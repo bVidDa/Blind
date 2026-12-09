@@ -20,12 +20,15 @@ if str(PYTHON_SRC) not in sys.path:
 import blind_a4 as ba  # noqa: E402
 from blind_a4 import Call, Limits, decode  # noqa: E402
 
-CHALLENGE_ORDER: tuple[str, ...] = (
+WAVE1_CHALLENGES: tuple[str, ...] = (
     "slp_chains",
     "tpdb_loops",
     "skolem_lrs",
     "oeis_synthesis",
     "cryptid_beaver",
+)
+
+WAVE2_CHALLENGES: tuple[str, ...] = (
     "petri_pop_protocols",
     "matrix_mortality_jsr",
     "sandpile_chipfiring",
@@ -34,6 +37,19 @@ CHALLENGE_ORDER: tuple[str, ...] = (
     "chc_svcomp_invariants",
     "antihydra_tag_cryptids",
 )
+
+WAVE3_CHALLENGES: tuple[str, ...] = (
+    "termcomp_ari_real",
+    "chccomp_lia_lin",
+    "spiral_mcm_mds_slp",
+    "mcc_pnml_biomodels_sbml",
+    "normaliz_latte_ehrhart",
+    "skolem_positivity_purser",
+    "vnncomp_onnx_int8_relu",
+    "bb6_cryptids_lean4_kernel",
+)
+
+CHALLENGE_ORDER: tuple[str, ...] = WAVE1_CHALLENGES + WAVE2_CHALLENGES + WAVE3_CHALLENGES
 
 
 @dataclass
@@ -228,6 +244,15 @@ def make_arg_parser(challenge: str, description: str) -> argparse.ArgumentParser
 
 def _fmt_opt_float(val: float | None, suffix: str = "") -> str:
     return "-" if val is None else f"{val:.2f}{suffix}"
+
+
+def axiom_short_name(axiom: Any) -> str:
+    """Extract a concise axiom name from a Blind-A4 certificate `axiom` string or tagged dict."""
+    if axiom is None:
+        return "None"
+    if isinstance(axiom, dict) and axiom:
+        return str(next(iter(axiom.keys())))
+    return str(axiom)
 
 
 def _fmt_pid_short(pid: int | str | None) -> str:

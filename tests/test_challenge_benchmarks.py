@@ -1,4 +1,4 @@
-"""Integration and parity tests for the 12-challenge Blind-A4 benchmark suite."""
+"""Integration and parity tests for the 20-challenge Blind-A4 benchmark suite & tools."""
 
 from __future__ import annotations
 
@@ -88,6 +88,62 @@ class TestChallengeBenchmarks(unittest.TestCase):
 
     def test_antihydra_tag_cryptids_smoke(self) -> None:
         self._assert_challenge_smoke("antihydra_tag_cryptids")
+
+    def test_termcomp_ari_real_smoke(self) -> None:
+        self._assert_challenge_smoke("termcomp_ari_real")
+
+    def test_chccomp_lia_lin_smoke(self) -> None:
+        self._assert_challenge_smoke("chccomp_lia_lin")
+
+    def test_spiral_mcm_mds_slp_smoke(self) -> None:
+        self._assert_challenge_smoke("spiral_mcm_mds_slp")
+
+    def test_mcc_pnml_biomodels_sbml_smoke(self) -> None:
+        self._assert_challenge_smoke("mcc_pnml_biomodels_sbml")
+
+    def test_normaliz_latte_ehrhart_smoke(self) -> None:
+        self._assert_challenge_smoke("normaliz_latte_ehrhart")
+
+    def test_skolem_positivity_purser_smoke(self) -> None:
+        self._assert_challenge_smoke("skolem_positivity_purser")
+
+    def test_vnncomp_onnx_int8_relu_smoke(self) -> None:
+        self._assert_challenge_smoke("vnncomp_onnx_int8_relu")
+
+    def test_bb6_cryptids_lean4_kernel_smoke(self) -> None:
+        self._assert_challenge_smoke("bb6_cryptids_lean4_kernel")
+
+    def test_analyze_results_cli_and_scaffold(self) -> None:
+        from benchmarks.challenges import analyze_results
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            rep_json = tmp / "w3.json"
+            rc = run_all.main(
+                ["--mode", "smoke", "--wave", "3", "--no-external", "--quiet", "--json", str(rep_json)]
+            )
+            self.assertEqual(rc, 0)
+
+            summary_json = tmp / "diag.json"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc_s = analyze_results.main(["summarize", str(rep_json), "--json", str(summary_json)])
+            self.assertEqual(rc_s, 0)
+            diag = json.loads(summary_json.read_text(encoding="utf-8"))
+            self.assertEqual(diag["verified_cases"], diag["total_cases"])
+            self.assertGreater(len(diag["ranked_gaps"]), 0)
+
+            plan_md = tmp / "plan.md"
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc_p = analyze_results.main(["propose", str(rep_json), "--out", str(plan_md)])
+            self.assertEqual(rc_p, 0)
+            self.assertTrue(plan_md.is_file())
+
+            scaf = tmp / "custom_bench.py"
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc_sc = analyze_results.main(["scaffold", "--name", "custom_ari", "--format", "ari", "--out", str(scaf)])
+            self.assertEqual(rc_sc, 0)
+            self.assertTrue(scaf.is_file())
 
     def test_run_all_smoke_consolidated_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

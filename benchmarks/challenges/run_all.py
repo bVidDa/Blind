@@ -1,4 +1,4 @@
-"""Unified CLI runner for the 12-challenge Blind-A4 benchmark suite."""
+"""Unified CLI runner for the 20-challenge Blind-A4 benchmark suite."""
 
 from __future__ import annotations
 
@@ -19,6 +19,9 @@ for _p in (str(REPO_ROOT), str(PYTHON_SRC)):
 import blind_a4 as ba  # noqa: E402
 from benchmarks.challenges.common import (  # noqa: E402
     CHALLENGE_ORDER,
+    WAVE1_CHALLENGES,
+    WAVE2_CHALLENGES,
+    WAVE3_CHALLENGES,
     ChallengeReport,
     InterestingPid,
     backend_name,
@@ -34,8 +37,14 @@ def _fmt_pid_short(pid: int | str | None) -> str:
     return s if len(s) <= 22 else f"{s[:10]}...{s[-8:]} ({len(s)}d)"
 
 
-def _parse_only(raw: str | None) -> list[str]:
+def _parse_only(raw: str | None, wave: str = "all") -> list[str]:
     if not raw:
+        if wave == "1":
+            return list(WAVE1_CHALLENGES)
+        if wave == "2":
+            return list(WAVE2_CHALLENGES)
+        if wave == "3":
+            return list(WAVE3_CHALLENGES)
         return list(CHALLENGE_ORDER)
     selected: list[str] = []
     valid = set(CHALLENGE_ORDER)
@@ -220,9 +229,10 @@ def render_executive_markdown(reports: list[ChallengeReport], *, mode: str, elap
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="benchmarks/challenges/run_all.py",
-        description="Run the 5-challenge Blind-A4 benchmark suite and emit consolidated reports.",
+        description="Run the 20-challenge Blind-A4 benchmark suite and emit consolidated reports.",
     )
     parser.add_argument("--mode", choices=("smoke", "quick", "full"), default="smoke")
+    parser.add_argument("--wave", choices=("1", "2", "3", "all"), default="all", help="Select Wave 1 (1-5), 2 (6-12), 3 (13-20), or all.")
     parser.add_argument("--only", type=str, default=None, help=f"Subset of {','.join(CHALLENGE_ORDER)}.")
     parser.add_argument("--json", type=Path, default=None, help="Consolidated JSON output path.")
     parser.add_argument("--save-dir", type=Path, default=None, help="Directory for per-challenge + summary JSON.")
@@ -234,7 +244,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
     try:
-        selected = _parse_only(args.only)
+        selected = _parse_only(args.only, wave=args.wave)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
