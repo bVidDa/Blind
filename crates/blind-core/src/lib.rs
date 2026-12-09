@@ -7,6 +7,7 @@ pub mod lean4_export;
 pub mod literal;
 pub mod pool;
 pub mod proof_cert;
+pub mod smt2_export;
 pub mod types;
 
 pub use census::{classify_region_engine, run_census, CensusClassStats, CensusReport, EngineClass};
@@ -18,6 +19,7 @@ pub use proof_cert::{
     export_lean4_theorem, prove_growth_certificate, prove_never_certificate,
     verify_proof_certificate, ProofAxiom, ProofCertificate, ProofError,
 };
+pub use smt2_export::export_smt2_theorem;
 pub use types::{EvalError, EvalResult, PoolConfig, PoolStats, StopResult};
 
 #[cfg(test)]

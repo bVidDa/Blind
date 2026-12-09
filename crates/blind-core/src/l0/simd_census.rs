@@ -23,6 +23,11 @@ use crate::census::{classify_region_engine, EngineClass};
 use crate::l0::fast_census::{
     classify_decoded_l0_stack, decode_roles_stack, try_classify_l0_u64_fast, StackOp, MAX_STACK_OPS,
 };
+use crate::pool::Pool;
+use crate::proof_cert::prove_never_certificate;
+use crate::types::StopResult;
+use smallvec::SmallVec;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const ALPHA_LEN: u64 = 18;
 const NUM_CLASSES: usize = 16;
@@ -159,6 +164,8 @@ struct DecodedTail {
     tail_dst_mask: u64,
     /// Union of `src_mask` across delta ops in `1..len`.
     tail_delta_src_mask: u64,
+    /// Nonzero iff some delta op in `1..len` has `(req & tail_prior_src) == 0`; holds its `req`.
+    tail_live_delta_req: u64,
 }
 
 #[inline]
@@ -170,6 +177,8 @@ fn decode_tail_for_q(q: u64, w0: u32) -> Option<DecodedTail> {
     let mut has_guards = false;
     let mut tail_dst_mask = 0u64;
     let mut tail_delta_src_mask = 0u64;
+    let mut tail_prior_src = 0u64;
+    let mut tail_live_delta_req = 0u64;
     let mut cursor = q;
     while cursor != 0 {
         if len == MAX_STACK_OPS {
@@ -183,7 +192,12 @@ fn decode_tail_for_q(q: u64, w0: u32) -> Option<DecodedTail> {
         if op.nsrc == 2 {
             has_deltas = true;
             tail_delta_src_mask |= op.src_mask;
+            let req = op.src_mask | op.guard_mask;
+            if tail_live_delta_req == 0 && (req & tail_prior_src) == 0 {
+                tail_live_delta_req = req;
+            }
         }
+        tail_prior_src |= op.src_mask;
         has_guards |= op.nguard > 0;
         tail_dst_mask |= op.dst_mask;
         ops[len] = op;
@@ -197,6 +211,7 @@ fn decode_tail_for_q(q: u64, w0: u32) -> Option<DecodedTail> {
         has_guards,
         tail_dst_mask,
         tail_delta_src_mask,
+        tail_live_delta_req,
     })
 }
 
@@ -266,19 +281,19 @@ unsafe fn screen_4_lanes_avx2(
 }
 
 /// Process a contiguous range of full `q`-blocks `[q_start, q_end)` (representing PIDs
-/// `18 * q_start + 1 ..= 18 * q_end`), accumulating counts and optional frontier PIDs.
+/// `18 * q_start + 1 ..= 18 * q_end`), accumulating counts and optional `(pid, class)` frontier.
 fn sweep_q_blocks(
     q_start: u64,
     q_end: u64,
     use_avx2: bool,
     collect_frontier: bool,
-) -> ([u64; NUM_CLASSES], Vec<u64>) {
+) -> ([u64; NUM_CLASSES], Vec<(u64, EngineClass)>) {
     let mut counts = [0u64; NUM_CLASSES];
     let mut frontier = Vec::new();
     let mut record = |pid: u64, cls: EngineClass| {
         counts[class_slot(cls)] += 1;
         if collect_frontier && is_frontier_class(cls) {
-            frontier.push(pid);
+            frontier.push((pid, cls));
         }
     };
 
@@ -296,8 +311,7 @@ fn sweep_q_blocks(
                 continue;
             };
 
-            // Fast case: tail has NO deltas AND we can immediately classify every non-delta `sid`
-            // in this group in O(1) without touching the ops array at all!
+            // Fast case: tail has NO deltas -> O(1) for non-delta op0 and disjoint delta op0.
             if !tail.has_deltas {
                 for &sid in group {
                     let (op0, _) = FIRST_OPS[sid];
@@ -310,9 +324,6 @@ fn sweep_q_blocks(
                         record(0, cls);
                         continue;
                     }
-                    // `op0` is the ONLY delta op (at index 0, so it is NEVER dead-at-cut!).
-                    // If `(op0.src_mask & (op0.dst_mask | tail.tail_dst_mask)) == 0`, it is 100%
-                    // guaranteed `NonrenewableL0` in O(1)!
                     if (op0.src_mask & (op0.dst_mask | tail.tail_dst_mask)) == 0 {
                         record(0, EngineClass::NonrenewableL0);
                         continue;
@@ -331,13 +342,12 @@ fn sweep_q_blocks(
                 continue;
             }
 
-            // AVX2 4-lane pre-screen when `group.len() >= 4` and `!tail.has_guards` and `tail.len == 2`:
-            // (for `tail.len == 2`, `op1` is the only tail op, so if `op0.src_mask` is disjoint
-            // from `tail.tail_delta_src_mask` AND `all_dsrc & all_dst == 0`, `NonrenewableL0` is exact!)
+            // Generalized AVX2 4-lane Nonrenewable pre-screen across ALL `tail.len` and guards!
+            let avx_active = use_avx2 && group.len() >= 4;
             let avx_mask = {
                 #[cfg(target_arch = "x86_64")]
                 {
-                    if use_avx2 && group.len() >= 4 && !tail.has_guards && tail.len == 2 {
+                    if avx_active {
                         let mut dsrc = [0u64; 4];
                         let mut dst = [0u64; 4];
                         for lane in 0..4 {
@@ -345,7 +355,6 @@ fn sweep_q_blocks(
                             dsrc[lane] = if op0.nsrc == 2 { op0.src_mask } else { 0 };
                             dst[lane] = op0.dst_mask;
                         }
-                        // Safety: guarded by runtime `is_x86_feature_detected!("avx2")` in `use_avx2`.
                         unsafe {
                             screen_4_lanes_avx2(
                                 dsrc,
@@ -360,19 +369,24 @@ fn sweep_q_blocks(
                 }
                 #[cfg(not(target_arch = "x86_64"))]
                 {
-                    let _ = use_avx2;
+                    let _ = avx_active;
                     0u32
                 }
             };
 
             for (gi, &sid) in group.iter().enumerate() {
                 let (op0, _) = FIRST_OPS[sid];
-                // AVX2-certified Nonrenewable fast path: op0 does not consume any tail delta src
-                // and no delta src is ever targeted by op0 or op1!
-                if gi < 4
-                    && ((avx_mask >> gi) & 1) != 0
-                    && op0.nguard == 0
-                    && (op0.src_mask & tail.tail_delta_src_mask) == 0
+                let disjoint = if avx_active && gi < 4 {
+                    ((avx_mask >> gi) & 1) != 0
+                } else {
+                    let all_dsrc =
+                        tail.tail_delta_src_mask | if op0.nsrc == 2 { op0.src_mask } else { 0 };
+                    all_dsrc != 0 && (all_dsrc & (op0.dst_mask | tail.tail_dst_mask)) == 0
+                };
+                if disjoint
+                    && (op0.nsrc == 2
+                        || (tail.tail_live_delta_req != 0
+                            && (op0.src_mask & tail.tail_live_delta_req) == 0))
                 {
                     record(0, EngineClass::NonrenewableL0);
                     continue;
@@ -397,7 +411,7 @@ fn sweep_scalar_slice(
     start: u64,
     end: u64,
     collect_frontier: bool,
-) -> ([u64; NUM_CLASSES], Vec<u64>) {
+) -> ([u64; NUM_CLASSES], Vec<(u64, EngineClass)>) {
     let mut counts = [0u64; NUM_CLASSES];
     let mut frontier = Vec::new();
     for pid in start..end {
@@ -405,21 +419,18 @@ fn sweep_scalar_slice(
             try_classify_l0_u64_fast(pid, None, None).unwrap_or_else(|| classify_slow_exact(pid));
         counts[class_slot(cls)] += 1;
         if collect_frontier && is_frontier_class(cls) {
-            frontier.push(pid);
+            frontier.push((pid, cls));
         }
     }
     (counts, frontier)
 }
 
-/// Run a multi-threaded `q`-factored + AVX2 L0 census over `[start, start + count)` (`start >= 1`)
-/// with 100.0000% exact parity against `classify_region_engine`.
-#[must_use]
-pub fn run_l0_simd_census(
+fn run_l0_simd_census_internal(
     start: u64,
     count: u64,
     threads: Option<usize>,
     collect_frontier: bool,
-) -> SimdCensusSummary {
+) -> (SimdCensusSummary, Vec<(u64, EngineClass)>) {
     let t0 = Instant::now();
     let use_avx2 = {
         #[cfg(target_arch = "x86_64")]
@@ -432,19 +443,21 @@ pub fn run_l0_simd_census(
         }
     };
     if count == 0 || start == 0 {
-        return SimdCensusSummary {
-            start,
-            count: 0,
-            used_avx2: use_avx2,
-            elapsed_ms: 0.0,
-            pids_per_sec: 0.0,
-            class_counts: Vec::new(),
-            frontier_pids: Vec::new(),
-        };
+        return (
+            SimdCensusSummary {
+                start,
+                count: 0,
+                used_avx2: use_avx2,
+                elapsed_ms: 0.0,
+                pids_per_sec: 0.0,
+                class_counts: Vec::new(),
+                frontier_pids: Vec::new(),
+            },
+            Vec::new(),
+        );
     }
 
     let end = start.saturating_add(count);
-    // Align to full 18-PID `q`-blocks: block `q` covers `[18*q + 1, 18*(q+1) + 1)`.
     let first_q = (start - 1).div_ceil(ALPHA_LEN);
     let aligned_start = first_q.saturating_mul(ALPHA_LEN).saturating_add(1).min(end);
     let last_q = if end > aligned_start {
@@ -460,45 +473,41 @@ pub fn run_l0_simd_census(
     let (mut total_counts, mut total_frontier) =
         sweep_scalar_slice(start, aligned_start, collect_frontier);
 
+    let merge_counts = |dst: &mut [u64; NUM_CLASSES], src: &[u64; NUM_CLASSES]| {
+        for i in 0..NUM_CLASSES {
+            dst[i] += src[i];
+        }
+    };
     if last_q > first_q {
         let total_q = last_q - first_q;
         let n_threads = threads
-            .unwrap_or_else(|| {
-                std::thread::available_parallelism()
-                    .map(usize::from)
-                    .unwrap_or(1)
-            })
+            .unwrap_or_else(|| std::thread::available_parallelism().map(usize::from).unwrap_or(1))
             .max(1)
             .min(total_q.max(1) as usize);
 
         if n_threads == 1 || total_q < 256 {
             let (c, f) = sweep_q_blocks(first_q, last_q, use_avx2, collect_frontier);
-            for i in 0..NUM_CLASSES {
-                total_counts[i] += c[i];
-            }
+            merge_counts(&mut total_counts, &c);
             total_frontier.extend(f);
         } else {
             let chunk = total_q.div_ceil(n_threads as u64);
-            let mut partials: Vec<([u64; NUM_CLASSES], Vec<u64>)> = Vec::with_capacity(n_threads);
+            let mut partials = Vec::with_capacity(n_threads);
             std::thread::scope(|s| {
-                let mut handles = Vec::with_capacity(n_threads);
-                for ti in 0..n_threads {
-                    let qs = first_q + (ti as u64) * chunk;
-                    if qs >= last_q {
-                        break;
-                    }
-                    let qe = (qs + chunk).min(last_q);
-                    handles
-                        .push(s.spawn(move || sweep_q_blocks(qs, qe, use_avx2, collect_frontier)));
-                }
+                let handles: Vec<_> = (0..n_threads)
+                    .map_while(|ti| {
+                        let qs = first_q + (ti as u64) * chunk;
+                        (qs < last_q).then(|| {
+                            let qe = (qs + chunk).min(last_q);
+                            s.spawn(move || sweep_q_blocks(qs, qe, use_avx2, collect_frontier))
+                        })
+                    })
+                    .collect();
                 for h in handles {
                     partials.push(h.join().expect("simd census worker panicked"));
                 }
             });
             for (c, f) in partials {
-                for i in 0..NUM_CLASSES {
-                    total_counts[i] += c[i];
-                }
+                merge_counts(&mut total_counts, &c);
                 total_frontier.extend(f);
             }
         }
@@ -506,9 +515,7 @@ pub fn run_l0_simd_census(
 
     if aligned_end < end {
         let (c, f) = sweep_scalar_slice(aligned_end, end, collect_frontier);
-        for i in 0..NUM_CLASSES {
-            total_counts[i] += c[i];
-        }
+        merge_counts(&mut total_counts, &c);
         total_frontier.extend(f);
     }
 
@@ -527,13 +534,381 @@ pub fn run_l0_simd_census(
         .collect();
     class_counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
 
-    SimdCensusSummary {
-        start,
-        count,
-        used_avx2: use_avx2,
+    let frontier_pids = total_frontier.iter().map(|&(p, _)| p).collect();
+    (
+        SimdCensusSummary {
+            start,
+            count,
+            used_avx2: use_avx2,
+            elapsed_ms,
+            pids_per_sec,
+            class_counts,
+            frontier_pids,
+        },
+        total_frontier,
+    )
+}
+
+/// Run a multi-threaded `q`-factored + AVX2 L0 census over `[start, start + count)` (`start >= 1`)
+/// with 100.0000% exact parity against `classify_region_engine`.
+#[must_use]
+pub fn run_l0_simd_census(
+    start: u64,
+    count: u64,
+    threads: Option<usize>,
+    collect_frontier: bool,
+) -> SimdCensusSummary {
+    run_l0_simd_census_internal(start, count, threads, collect_frontier).0
+}
+
+// ---------------------------------------------------------------------------
+// OPT-11: Multithreaded Rust Batch Frontier Hunter (`hunt_frontier_batch`)
+// ---------------------------------------------------------------------------
+
+const SMALL_PRIMES: [u64; 24] = [
+    2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89,
+];
+
+/// Unproven `GeneralL0` cryptid witness discovered during `hunt_frontier_batch`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct UnprovenCryptid {
+    pub pid: u64,
+    pub width: usize,
+    pub kind: String,
+    pub probe: Vec<u64>,
+}
+
+/// Deterministic report returned by [`hunt_frontier_batch`].
+#[derive(Clone, Debug, Serialize)]
+pub struct SimdHuntReport {
+    pub start: u64,
+    pub count: u64,
+    pub max_steps: u64,
+    pub used_avx2: bool,
+    pub elapsed_ms: f64,
+    pub census_elapsed_ms: f64,
+    pub pids_per_sec: f64,
+    pub class_counts: Vec<(String, u64)>,
+    pub frontier_count: usize,
+    pub frontier_pids: Vec<u64>,
+    pub general_l0_count: usize,
+    pub general_l0_pids: Vec<u64>,
+    pub parametric_closed_count: u64,
+    pub best_steps: u64,
+    pub best_pid: Option<u64>,
+    pub best_probe: Option<Vec<u64>>,
+    pub unproven_cryptids: Vec<UnprovenCryptid>,
+}
+
+#[derive(Default)]
+struct HuntWorkerAccum {
+    general_l0_pids: Vec<u64>,
+    parametric_closed_count: u64,
+    best_steps: u64,
+    best_pid: Option<u64>,
+    best_probe_idx: usize,
+    best_probe: Option<Vec<u64>>,
+    unproven_cryptids: Vec<UnprovenCryptid>,
+}
+
+impl HuntWorkerAccum {
+    fn update_beaver(&mut self, steps: u64, pid: u64, probe_idx: usize, probe: &[u64]) {
+        let better = self.best_pid.is_none_or(|bp| {
+            steps > self.best_steps
+                || (steps == self.best_steps && (pid, probe_idx) < (bp, self.best_probe_idx))
+        });
+        if better {
+            (self.best_steps, self.best_pid, self.best_probe_idx, self.best_probe) =
+                (steps, Some(pid), probe_idx, Some(probe.to_vec()));
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn merge(&mut self, other: Self) {
+        self.general_l0_pids.extend(other.general_l0_pids);
+        self.parametric_closed_count += other.parametric_closed_count;
+        self.unproven_cryptids.extend(other.unproven_cryptids);
+        if let (Some(pid), Some(probe)) = (other.best_pid, other.best_probe) {
+            self.update_beaver(other.best_steps, pid, other.best_probe_idx, &probe);
+        }
+    }
+}
+
+fn build_probes_for_width(probe_inputs: &[Vec<u64>], width: usize) -> Vec<Vec<u64>> {
+    if probe_inputs.is_empty() {
+        let sym2 = vec![2u64; width];
+        let mut asym32 = vec![2u64; width];
+        if width > 0 {
+            asym32[0] = 3;
+        }
+        let primes: Vec<u64> = (0..width)
+            .map(|i| {
+                SMALL_PRIMES
+                    .get(i)
+                    .copied()
+                    .unwrap_or_else(|| 97 + 2 * ((i - SMALL_PRIMES.len()) as u64))
+            })
+            .collect();
+        return vec![sym2, asym32, primes];
+    }
+    probe_inputs
+        .iter()
+        .map(|p| {
+            let mut v = Vec::with_capacity(width);
+            v.extend(p.iter().take(width).copied());
+            v.resize(width, 0);
+            v
+        })
+        .collect()
+}
+
+enum FastStop {
+    Found(u64),
+    UpTo,
+    Never,
+}
+
+/// Zero-allocation stack `u128` literal pre-stepper for the first 64 steps (`width <= 16`).
+/// Returns `Some(FastStop)` only when exact (`Found(t)`, exact cycle -> `Never`, no consumer of v0 -> `Never`,
+/// or `max_steps <= 64` reached); returns `None` to fall back to `Pool::first_zero_until`.
+fn fast_first_zero_u128(
+    ops: &[blind_ir::CompactOp],
+    width: usize,
+    probe: &[u64],
+    max_steps: u64,
+) -> Option<FastStop> {
+    if width == 0 || width > 16 {
+        return None;
+    }
+    if probe[0] == 0 {
+        return Some(FastStop::Found(0));
+    }
+    if max_steps == 0 {
+        return Some(FastStop::UpTo);
+    }
+    if !ops.iter().any(|op| op.src_slice().contains(&0)) {
+        return Some(FastStop::Never);
+    }
+    let mut st = [0u128; 16];
+    for (i, &v) in probe.iter().enumerate().take(width) {
+        st[i] = u128::from(v);
+    }
+    let mut hist = [[0u128; 16]; 32];
+    hist[0] = st;
+    let mut hist_len = 1usize;
+    let limit = max_steps.min(64);
+    for step in 1..=limit {
+        for op in ops {
+            if !op.guard_slice().iter().all(|&g| st[g as usize] > 0) {
+                continue;
+            }
+            let flow = if op.nsrc == 1 {
+                let s = op.sources[0] as usize;
+                let v = st[s];
+                st[s] = 0;
+                v
+            } else {
+                let (a, b) = (op.sources[0] as usize, op.sources[1] as usize);
+                let v = st[a].min(st[b]);
+                st[a] -= v;
+                st[b] -= v;
+                v
+            };
+            if flow > 0 {
+                for &t in op.target_slice() {
+                    st[t as usize] = st[t as usize].checked_add(flow)?;
+                }
+            }
+        }
+        if st[0] == 0 {
+            return Some(FastStop::Found(step));
+        }
+        if hist[..hist_len].iter().any(|h| h[..width] == st[..width]) {
+            return Some(FastStop::Never);
+        }
+        if hist_len < hist.len() {
+            hist[hist_len] = st;
+            hist_len += 1;
+        }
+    }
+    (limit == max_steps).then_some(FastStop::UpTo)
+}
+
+fn hunt_frontier_worker(
+    frontier_items: &[(u64, EngineClass)],
+    next_idx: &AtomicUsize,
+    probe_inputs: &[Vec<u64>],
+    max_steps: u64,
+) -> HuntWorkerAccum {
+    let mut acc = HuntWorkerAccum::default();
+    let mut pool = Pool::default();
+    let lim = Limits::l0();
+    let max_steps_nat = Nat::from_u64(max_steps);
+    let mut init_buf: SmallVec<[Nat; 16]> = SmallVec::new();
+
+    loop {
+        let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+        if idx >= frontier_items.len() {
+            break;
+        }
+        let (pid, cls) = frontier_items[idx];
+        let pid_nat = Nat::from_u64(pid);
+        let Ok(nodes) = decode(&pid_nat, &lim, None) else {
+            continue;
+        };
+        let Ok(ir) = lower_tree(&nodes) else {
+            continue;
+        };
+        if ir.width == 0 {
+            continue;
+        }
+        let is_general = cls == EngineClass::GeneralL0;
+        if is_general {
+            acc.general_l0_pids.push(pid);
+        } else if cls == EngineClass::ParametricClosedL0 {
+            acc.parametric_closed_count += 1;
+        }
+
+        let probes = build_probes_for_width(probe_inputs, ir.width);
+        let ops_opt = ir.flat_ops();
+        let mut recorded_cryptid = false;
+
+        for (probe_idx, probe_u64) in probes.iter().enumerate() {
+            let fast = ops_opt.and_then(|ops| fast_first_zero_u128(ops, ir.width, probe_u64, max_steps));
+            let outcome = match fast {
+                Some(FastStop::Found(t)) => Ok(StopResult::Found(Nat::from_u64(t))),
+                Some(FastStop::UpTo) => Ok(StopResult::UpTo(max_steps_nat.clone())),
+                Some(FastStop::Never) => Ok(StopResult::Never),
+                None => {
+                    init_buf.clear();
+                    init_buf.extend(probe_u64.iter().copied().map(Nat::from_u64));
+                    pool.first_zero_until(&ir, &init_buf, &max_steps_nat, 0)
+                }
+            };
+            match outcome {
+                Ok(StopResult::Found(t)) => {
+                    if let Some(steps_u64) = t.to_u64() {
+                        acc.update_beaver(steps_u64, pid, probe_idx, probe_u64);
+                    }
+                }
+                Ok(StopResult::UpTo(_)) | Ok(StopResult::Never) => {
+                    if is_general && !recorded_cryptid {
+                        if let Some(ops) = ops_opt {
+                            init_buf.clear();
+                            init_buf.extend(probe_u64.iter().copied().map(Nat::from_u64));
+                            if prove_never_certificate(ops, ir.width, &init_buf, 0, Some(&pid_nat))
+                                .is_none()
+                            {
+                                let kind = if matches!(outcome, Ok(StopResult::UpTo(_))) {
+                                    "up_to"
+                                } else {
+                                    "never"
+                                };
+                                acc.unproven_cryptids.push(UnprovenCryptid {
+                                    pid,
+                                    width: ir.width,
+                                    kind: kind.to_owned(),
+                                    probe: probe_u64.clone(),
+                                });
+                                recorded_cryptid = true;
+                            }
+                        }
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+    }
+    acc
+}
+
+/// OPT-11: Run a multithreaded SIMD L0 census + parallel Rust frontier hunter over `[start, start + count)`.
+#[must_use]
+pub fn hunt_frontier_batch(
+    start: u64,
+    count: u64,
+    probe_inputs: &[Vec<u64>],
+    max_steps: u64,
+    threads: usize,
+) -> SimdHuntReport {
+    let t0 = Instant::now();
+    let threads_opt = (threads > 0).then_some(threads);
+    let (mut census, mut frontier_items) =
+        run_l0_simd_census_internal(start, count, threads_opt, true);
+    frontier_items.sort_unstable_by_key(|&(pid, _)| pid);
+    census.frontier_pids = frontier_items.iter().map(|&(pid, _)| pid).collect();
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let n_threads = if threads > 0 {
+        threads
+    } else {
+        std::thread::available_parallelism()
+            .map(usize::from)
+            .unwrap_or(1)
+    }
+    .max(1)
+    .min(frontier_items.len().max(1));
+
+    let next_idx = AtomicUsize::new(0);
+    let mut merged = HuntWorkerAccum::default();
+
+    if !frontier_items.is_empty() {
+        #[cfg(not(target_arch = "wasm32"))]
+        if n_threads > 1 && frontier_items.len() >= 8 {
+            let (frontier_ref, cursor_ref) = (&frontier_items, &next_idx);
+            let partials: Vec<_> = std::thread::scope(|s| {
+                let handles: Vec<_> = (0..n_threads)
+                    .map(|_| {
+                        s.spawn(move || {
+                            hunt_frontier_worker(frontier_ref, cursor_ref, probe_inputs, max_steps)
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| h.join().expect("hunt_frontier_batch worker panicked"))
+                    .collect()
+            });
+            for part in partials {
+                merged.merge(part);
+            }
+        } else {
+            merged = hunt_frontier_worker(&frontier_items, &next_idx, probe_inputs, max_steps);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            merged = hunt_frontier_worker(&frontier_items, &next_idx, probe_inputs, max_steps);
+        }
+    }
+
+    merged.general_l0_pids.sort_unstable();
+    merged.unproven_cryptids.sort_by_key(|c| c.pid);
+
+    let elapsed_secs = t0.elapsed().as_secs_f64();
+    let elapsed_ms = elapsed_secs * 1000.0;
+    let pids_per_sec = if elapsed_secs > 0.0 {
+        (census.count as f64) / elapsed_secs
+    } else {
+        0.0
+    };
+
+    SimdHuntReport {
+        start: census.start,
+        count: census.count,
+        max_steps,
+        used_avx2: census.used_avx2,
         elapsed_ms,
+        census_elapsed_ms: census.elapsed_ms,
         pids_per_sec,
-        class_counts,
-        frontier_pids: total_frontier,
+        class_counts: census.class_counts,
+        frontier_count: census.frontier_pids.len(),
+        frontier_pids: census.frontier_pids,
+        general_l0_count: merged.general_l0_pids.len(),
+        general_l0_pids: merged.general_l0_pids,
+        parametric_closed_count: merged.parametric_closed_count,
+        best_steps: merged.best_steps,
+        best_pid: merged.best_pid,
+        best_probe: merged.best_probe,
+        unproven_cryptids: merged.unproven_cryptids,
     }
 }

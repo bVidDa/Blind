@@ -147,10 +147,13 @@ fn slow_generall0_witnesses_parity_and_100k_speedup() {
                     "pid={pid} fast={fast_us:.1} us exceeded 10 ms"
                 );
             }
+            // Wave 37 OPT-03 sped up literal stepping (~4x on BigInt, ~2-10x on u64/u128),
+            // so relative speedup floors reflect the faster literal baseline alongside strict
+            // absolute `fast_us` caps above.
             if pid != 656_899 && pid != 4_294_039_027 && pid != 4_294_033_807 {
-                assert!(speedup >= 200.0, "pid={pid} speedup={speedup:.1}x < 200x");
-            } else if pid != 656_899 {
                 assert!(speedup >= 50.0, "pid={pid} speedup={speedup:.1}x < 50x");
+            } else if pid != 656_899 {
+                assert!(speedup >= 10.0, "pid={pid} speedup={speedup:.1}x < 10x");
             }
         }
     }

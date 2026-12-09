@@ -801,6 +801,8 @@ fn synthesize_leaf_matrix_bdd(
     encode_synthesis(ops, n, total_width, max_ops)
 }
 
+use crate::d0::leaf_synth_opt::{synthesize_leaf_matrix_bdd_compact, try_peel_guarded_d0};
+
 /// Inverse synthesis: produce a canonical guarded D0 program + PID realizing `lm` on `0..lm.width`.
 pub(crate) fn synthesize_leaf_matrix_impl(
     lm: &LeafMatrix,
@@ -810,12 +812,30 @@ pub(crate) fn synthesize_leaf_matrix_impl(
     if let LeafNode::Leaf { mat, .. } = &lm.nodes[lm.root] {
         return synthesize_matrix(mat, max_ops);
     }
-    let layered = try_layered_synthesis(lm, &topo, max_ops);
-    let bdd = synthesize_leaf_matrix_bdd(lm, &topo, max_ops);
-    match (layered, bdd) {
-        (Some(l), Ok(b)) => Ok(if l.pid <= b.pid { l } else { b }),
-        (Some(l), Err(_)) => Ok(l),
-        (None, res) => res,
+    let mut best: Option<MatrixSynthesis> = None;
+    let consider = |best: &mut Option<MatrixSynthesis>, cand: MatrixSynthesis| {
+        let better = best.as_ref().is_none_or(|b| {
+            (cand.ops.len(), cand.auxiliaries, &cand.pid) < (b.ops.len(), b.auxiliaries, &b.pid)
+        });
+        if better {
+            *best = Some(cand);
+        }
+    };
+    if let Some(peeled) = try_peel_guarded_d0(lm, max_ops) {
+        consider(&mut best, peeled);
+    }
+    if let Some(layered) = try_layered_synthesis(lm, &topo, max_ops) {
+        consider(&mut best, layered);
+    }
+    if best.as_ref().is_none_or(|b| b.ops.len() > 8) {
+        if let Ok(compact) = synthesize_leaf_matrix_bdd_compact(lm, &topo, max_ops) {
+            consider(&mut best, compact);
+        }
+    }
+    if let Some(winner) = best {
+        Ok(winner)
+    } else {
+        synthesize_leaf_matrix_bdd(lm, &topo, max_ops)
     }
 }
 

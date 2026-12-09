@@ -3,7 +3,7 @@
   if (!Obs) return;
   const { $, el, statCard, mkChip, mkBar, mkTable, postJson, parseCsvInts, formatPosterior, copyText, downloadText, activateTab, jumpToMicroscope, renderGraphSvg } = Obs;
 
-  // ---- 1. TAB 1 UPGRADE: EXPORT BAR (.xd / Lean 4 0-axiom / JSON Cert) ----
+  // ---- 1. TAB 1 UPGRADE: EXPORT BAR (.xd / Lean 4 0-axiom / SMT-LIB2 / JSON Cert) ----
   let exportState = { filename: "export.txt", content: "" };
   const openExportModal = (data) => {
     exportState = { filename: data.filename || `pid_${data.pid}.${data.format}`, content: data.content || "" };
@@ -22,7 +22,7 @@
   $("exportCopyBtn").addEventListener("click", () => copyText(exportState.content));
   $("exportDlBtn").addEventListener("click", () => downloadText(exportState.filename, exportState.content));
 
-  const runExport = async (format) => {
+  const exportArtifact = async (format) => {
     $("microError").textContent = "";
     try {
       const micro = Obs.getCurrentMicro();
@@ -35,9 +35,10 @@
       openExportModal(await postJson("/api/export", body));
     } catch (err) { $("microError").textContent = `Export failed: ${err.message}`; }
   };
-  $("expXdBtn").addEventListener("click", () => runExport("xd"));
-  $("expLeanBtn").addEventListener("click", () => runExport("lean4"));
-  $("expJsonBtn").addEventListener("click", () => runExport("json"));
+  $("expXdBtn").addEventListener("click", () => exportArtifact("xd"));
+  $("expLeanBtn").addEventListener("click", () => exportArtifact("lean4"));
+  $("expSmt2Btn").addEventListener("click", () => exportArtifact("smt2"));
+  $("expJsonBtn").addEventListener("click", () => exportArtifact("json"));
 
   // ---- 2. TAB 2: 2D PHASE PORTRAIT STUDIO ----
   const PP_PRESETS = [
@@ -46,7 +47,17 @@
     { label: "PID 7354741 \u2014 Pisano Collatz Frontier", pid: "7354741", mode: "l0", x_var: 0, y_var: 1, stop_var: 0, base: [0, 0, 2, 2], grid_size: 12, max_steps: 250 },
     { label: "PID 7900273 \u2014 Canonical Hardware MOD", pid: "7900273", mode: "full", x_var: 2, y_var: 3, stop_var: 0, base: [5, 5, 0, 0], grid_size: 14, max_steps: 100 },
     { label: "PID 2 \u2014 \u03a9_TIPL Hyperplane Wall (x0=x1)", pid: "2", mode: "l0", x_var: 0, y_var: 1, stop_var: 0, base: [0, 0], grid_size: 14, max_steps: 100 },
+    { label: "PID 9451340 \u2014 24b Cryptid (PositiveRegime)", pid: "9451340", mode: "l0", x_var: 0, y_var: 1, stop_var: 0, base: [0, 0, 2, 2], grid_size: 12, max_steps: 200 },
+    { label: "PID 10061672 \u2014 24b Open Cryptid", pid: "10061672", mode: "l0", x_var: 0, y_var: 1, stop_var: 0, base: [0, 0, 2, 2], grid_size: 12, max_steps: 200 },
   ];
+  const AXIOM_COLORS = {
+    EuclideanDivisibility: "#10b981",
+    FarkasDual: "#8b5cf6",
+    OctagonInvariant: "#8b5cf6",
+    PeriodicOrbit: "#d946ef",
+    PositiveRegimeLock: "#84cc16",
+    PassModularInvariant: "#14b8a6",
+  };
   let ppData = null, ppGridMap = new Map(), ppGeom = { padL: 44, padT: 18, padR: 16, padB: 40, cellSize: 24, grid: 15 };
 
   const lerpRgb = (a, b, t) => {
@@ -58,10 +69,7 @@
       const t = Math.log1p(Math.max(0, Number(cell.step || 0))) / Math.log1p(Math.max(1, maxStep));
       return t < 0.5 ? lerpRgb([6, 182, 212], [56, 189, 248], t * 2) : lerpRgb([56, 189, 248], [245, 158, 11], (t - 0.5) * 2);
     }
-    if (cell.status === "never") {
-      const ax = String(cell.axiom || "");
-      return ax === "EuclideanDivisibility" ? "#10b981" : (ax === "FarkasDual" || ax === "OctagonInvariant") ? "#8b5cf6" : "#6366f1";
-    }
+    if (cell.status === "never") return AXIOM_COLORS[String(cell.axiom || "")] || "#6366f1";
     return "#f43f5e";
   };
 
@@ -138,7 +146,9 @@
       (d.cells || []).forEach((c) => { if (c.axiom) axCounts.set(c.axiom, (axCounts.get(c.axiom) || 0) + 1); });
       $("ppAxiomPills").replaceChildren(...(axCounts.size ? Array.from(axCounts.entries()).map(([ax, cnt]) => {
         const cls = ax === "EuclideanDivisibility" ? "ok" : (ax === "FarkasDual" || ax === "OctagonInvariant") ? "violet" : "indigo";
-        return el("span", `pill ${cls}`, `${ax}: ${cnt}`);
+        const pill = el("span", `pill ${cls}`, `${ax}: ${cnt}`);
+        if (AXIOM_COLORS[ax]) { pill.style.borderColor = AXIOM_COLORS[ax]; pill.style.color = AXIOM_COLORS[ax]; }
+        return pill;
       }) : [el("span", "muted", "No formal Never-Stop axioms tagged in this slice.")]));
       drawPhaseCanvas(null);
     } catch (err) { $("ppError").textContent = err.message; }

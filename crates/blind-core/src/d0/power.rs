@@ -2,6 +2,7 @@ use blind_bigint::{BitBudget, Nat, SignedInt};
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
+use crate::d0::budget_bound::check_matrix_power_budget;
 use crate::d0::matrix::{
     apply_functional_power, combine_cayley_vec, faddeev_leverrier_char_poly, peel_zero_axes,
     poly_pow_mod_t, scatter_vec, step_mul_vec, NatMatrix,
@@ -448,6 +449,7 @@ pub fn apply_cayley_hamilton(
     steps: &Nat,
     budget: &BitBudget,
 ) -> Result<Vec<Nat>, EvalError> {
+    check_matrix_power_budget(mat, x, steps, budget)?;
     let mut plan = CayleyHamiltonPlan::new(mat);
     let coeffs = plan.coeffs_for(steps, budget)?;
     combine_cayley_vec(mat, x, steps, &coeffs, budget)
@@ -520,6 +522,7 @@ impl MatrixPowerPlan {
                     return Ok(res);
                 }
             }
+            check_matrix_power_budget(w, wx, steps, budget)?;
             if let Some(ref tp) = transient {
                 if let Some(res) = tp.apply_with(w, wx, steps, budget, |c, cx, cs| {
                     c.apply_power(cx, cs, budget)
@@ -746,7 +749,11 @@ impl MatrixPowerCache {
         if let Some(pe) = self.plans.get_mut(&mhash) {
             pe.last_used = now;
             self.plan_hits += 1;
+            if pe.plan.unipotent.is_none() {
+                check_matrix_power_budget(mat, x, steps, budget)?;
+            }
         } else {
+            check_matrix_power_budget(mat, x, steps, budget)?;
             self.plan_misses += 1;
             let plan = MatrixPowerPlan::new(mat, budget, max_b);
             let bytes = plan.approx_bytes();

@@ -27,6 +27,13 @@ pub fn verify_d0_realization(ops: &[CompactOp], width: usize, target: &NatMatrix
             }
         }
     }
+    for r in n..width {
+        for c in 0..n {
+            if !full.get(r, c).is_zero() {
+                return false;
+            }
+        }
+    }
     true
 }
 
@@ -57,6 +64,20 @@ fn emit_fanout(
         return;
     }
     if dsts.len() == 2 {
+        if dsts[0] == dsts[1] {
+            let tmp = pool.pop().unwrap_or_else(|| {
+                let v = *next_aux;
+                *next_aux += 1;
+                v
+            });
+            ops.push(make_d0_op(src, &[], &[dsts[0], tmp]));
+            ops.push(make_d0_op(tmp, &[], &[dsts[0]]));
+            pool.push(tmp);
+            if src >= n && dsts[0] != src {
+                pool.push(src);
+            }
+            return;
+        }
         ops.push(make_d0_op(src, &[], &[dsts[0], dsts[1]]));
         if src >= n && dsts[0] != src && dsts[1] != src {
             pool.push(src);
@@ -477,15 +498,307 @@ fn is_strictly_better(cand: &MatrixSynthesis, best: &MatrixSynthesis) -> bool {
         < (best.ops.len(), best.auxiliaries, best.pid.bit_len())
 }
 
-/// Synthesize a compact D0 program for `target` combining baseline DP synthesis, Pippenger
-/// shared-subset DAG extraction, and local e-graph rewrite saturation, picking the verified
-/// realization with minimal `(ops.len(), auxiliaries, pid.bit_len())`.
+/// Fast pure-integer Euclidean cost upper bound (number of additive steps from `(1, 1)` to
+/// `(k - a, a)`, returning `None` if `gcd(k, a) != 1`).
+fn euclid_steps_count(k: u64, a: u64) -> Option<usize> {
+    if a == 0 || a >= k {
+        return None;
+    }
+    let (mut x, mut y) = (k - a, a);
+    let mut steps = 0usize;
+    while x != y {
+        if x > y {
+            let (q, r) = (x / y, x % y);
+            if r == 0 {
+                if y != 1 {
+                    return None;
+                }
+                steps = steps.saturating_add((q - 1) as usize);
+                x = 1;
+                break;
+            }
+            steps = steps.saturating_add(q as usize);
+            x = r;
+        } else {
+            let (q, r) = (y / x, y % x);
+            if r == 0 {
+                if x != 1 {
+                    return None;
+                }
+                steps = steps.saturating_add((q - 1) as usize);
+                y = 1;
+                break;
+            }
+            steps = steps.saturating_add(q as usize);
+            y = r;
+        }
+        if steps > 128 {
+            return None;
+        }
+    }
+    (x == 1 && y == 1).then_some(steps)
+}
+
+/// Emit the exact 3-register (`0, 1, 2`) forward D0 program realizing `x_0 -> k * x_0` from
+/// coprime split `(k - a, a)`, optionally preceded by `pow2_prefix` in-place doublings.
+fn emit_euclid_chain_u64(q_target: u64, a: u64, pow2_prefix: u32) -> Option<Vec<CompactOp>> {
+    if a == 0 || a >= q_target {
+        return None;
+    }
+    let (mut x, mut y) = (q_target - a, a);
+    let mut steps: Vec<bool> = Vec::with_capacity(40);
+    while x != y {
+        if x > y {
+            let (q, r) = (x / y, x % y);
+            if r == 0 {
+                if y != 1 {
+                    return None;
+                }
+                steps.extend(core::iter::repeat_n(true, (q - 1) as usize));
+                x = 1;
+                break;
+            }
+            steps.extend(core::iter::repeat_n(true, q as usize));
+            x = r;
+        } else {
+            let (q, r) = (y / x, y % x);
+            if r == 0 {
+                if x != 1 {
+                    return None;
+                }
+                steps.extend(core::iter::repeat_n(false, (q - 1) as usize));
+                y = 1;
+                break;
+            }
+            steps.extend(core::iter::repeat_n(false, q as usize));
+            y = r;
+        }
+    }
+    if x != 1 || y != 1 {
+        return None;
+    }
+
+    let mut ops = Vec::with_capacity(steps.len() + 2 * (pow2_prefix as usize) + 3);
+    // Start with value 1 in register `cur = 0`, registers `1, 2` at 0.
+    let mut cur: u32 = 0;
+    let a1: u32 = 1;
+    let mut a2: u32 = 2;
+    for _ in 0..pow2_prefix {
+        // Double `cur` into `a2` in 2 ops: `cur -> a1, a2; a1 -> a2`.
+        ops.push(make_d0_op(cur, &[], &[a1, a2]));
+        ops.push(make_d0_op(a1, &[], &[a2]));
+        // Now `a2` holds `2 * val`, while `cur` and `a1` are 0.
+        core::mem::swap(&mut cur, &mut a2);
+    }
+    // Split `cur` into `(rx, ry) = (a1, a2)` with `free = cur`.
+    ops.push(make_d0_op(cur, &[], &[a1, a2]));
+    let (mut rx, mut ry, mut free) = (a1, a2, cur);
+    for &inc_x in steps.iter().rev() {
+        if inc_x {
+            ops.push(make_d0_op(ry, &[], &[rx, free]));
+            core::mem::swap(&mut ry, &mut free);
+        } else {
+            ops.push(make_d0_op(rx, &[], &[ry, free]));
+            core::mem::swap(&mut rx, &mut free);
+        }
+    }
+    if rx == 0 {
+        ops.push(make_d0_op(ry, &[], &[0]));
+    } else if ry == 0 {
+        ops.push(make_d0_op(rx, &[], &[0]));
+    } else {
+        ops.push(make_d0_op(rx, &[], &[0]));
+        ops.push(make_d0_op(ry, &[], &[0]));
+    }
+    Some(ops)
+}
+
+fn best_euclid_u64(q_target: u64, pow2_prefix: u32) -> Option<Vec<CompactOp>> {
+    if q_target < 2 {
+        return None;
+    }
+    if q_target == 2 {
+        return emit_euclid_chain_u64(2, 1, pow2_prefix);
+    }
+    // Pure integer golden-ratio split `a ≈ q_target / phi^2 ≈ q_target * 381966 / 1_000_000`.
+    let (lo, hi) = if q_target <= 512 {
+        (1u64, q_target - 1)
+    } else if q_target <= 1024 {
+        (1u64, q_target / 2)
+    } else {
+        let center = ((u128::from(q_target) * 381_966) / 1_000_000) as u64;
+        (
+            center.saturating_sub(512).max(1),
+            center.saturating_add(512).min(q_target - 1),
+        )
+    };
+    let mut top: Vec<(usize, u64)> = Vec::with_capacity(16);
+    let mut worst_kept = usize::MAX;
+    for a in lo..=hi {
+        if let Some(st) = euclid_steps_count(q_target, a) {
+            if top.len() < 12 || st < worst_kept {
+                top.push((st, a));
+                if top.len() > 24 {
+                    top.sort_unstable();
+                    top.truncate(12);
+                    worst_kept = top.last().unwrap().0;
+                }
+            }
+        }
+    }
+    top.sort_unstable();
+    top.truncate(12);
+    let mut best: Option<Vec<CompactOp>> = None;
+    for (_, a) in top {
+        if let Some(cand) = emit_euclid_chain_u64(q_target, a, pow2_prefix) {
+            if best.as_ref().is_none_or(|b| cand.len() < b.len()) {
+                best = Some(cand);
+            }
+        }
+    }
+    best
+}
+
+/// Clean binary doubling chain for arbitrary `Nat` scalar `k >= 2` with ZERO redundant clear prefixes.
+fn build_scalar_binary_nat(k: &Nat) -> (Vec<CompactOp>, usize) {
+    let bits = k.bit_len();
+    let mut ops = Vec::with_capacity((bits as usize) * 3 + 2);
+    let mut cur: u32 = 0;
+    let t0: u32 = 1;
+    let mut t1: u32 = 2;
+    let acc: u32 = 3;
+    let mut acc_used = false;
+    for b in 0..bits {
+        let bit_set = match k {
+            Nat::Small(x) => b < 64 && ((x >> b) & 1) != 0,
+            Nat::Big(bi) => bi.bit(b),
+        };
+        let more = b + 1 < bits;
+        match (bit_set, more) {
+            (true, true) => {
+                // `cur -> acc, t0`, then double `t0` into `cur` via `t1`: `t0 -> cur, t1; t1 -> cur`.
+                ops.push(make_d0_op(cur, &[], &[acc, t0]));
+                ops.push(make_d0_op(t0, &[], &[cur, t1]));
+                ops.push(make_d0_op(t1, &[], &[cur]));
+                acc_used = true;
+            }
+            (false, true) => {
+                // Double `cur` into `t1` in 2 ops: `cur -> t0, t1; t0 -> t1`, then swap `cur <-> t1`.
+                ops.push(make_d0_op(cur, &[], &[t0, t1]));
+                ops.push(make_d0_op(t0, &[], &[t1]));
+                core::mem::swap(&mut cur, &mut t1);
+            }
+            (true, false) => {
+                if acc_used {
+                    ops.push(make_d0_op(cur, &[], &[acc]));
+                    if acc != 0 {
+                        ops.push(make_d0_op(acc, &[], &[0]));
+                    }
+                } else if cur != 0 {
+                    ops.push(make_d0_op(cur, &[], &[0]));
+                }
+            }
+            (false, false) => {}
+        }
+    }
+    let width = if acc_used { 4 } else { 3 };
+    (ops, width)
+}
+
+/// OPT-09: Clean, exact `1x1` scalar chain synthesizer (`x_0 -> k * x_0`) combining:
+/// 1. 3-register backward Euclidean continued-fraction chains (`O(log_phi k)` ops, 2 aux),
+/// 2. Small-factor compositions `k = 2^e * q` and `k = p * q` (`p in 2..=16`),
+/// 3. Clean arbitrary-precision `Nat` binary doubling without redundant `x_k -> 0` prefixes.
+#[must_use]
+pub fn build_scalar_chain_ops(k: &Nat) -> (Vec<CompactOp>, usize) {
+    if k.is_zero() {
+        return (vec![make_d0_op(0, &[], &[])], 1);
+    }
+    if *k == Nat::ONE {
+        return (
+            vec![make_d0_op(0, &[], &[1]), make_d0_op(1, &[], &[0])],
+            2,
+        );
+    }
+    let Some(ku) = k.to_u64() else {
+        return build_scalar_binary_nat(k);
+    };
+    if ku == 2 {
+        return (
+            vec![
+                make_d0_op(0, &[], &[1, 2]),
+                make_d0_op(1, &[], &[0]),
+                make_d0_op(2, &[], &[0]),
+            ],
+            3,
+        );
+    }
+
+    let mut best: Option<(Vec<CompactOp>, usize)> = best_euclid_u64(ku, 0).map(|ops| (ops, 3));
+
+    // Try peeling powers of 2 via 2-op in-place doubling prefix (`k = 2^e * q`).
+    let tz = ku.trailing_zeros();
+    if tz > 0 {
+        for e in 1..=tz.min(4) {
+            let q = ku >> e;
+            if q >= 2 {
+                if let Some(ops) = best_euclid_u64(q, e) {
+                    if best.as_ref().is_none_or(|b| ops.len() < b.0.len()) {
+                        best = Some((ops, 3));
+                    }
+                }
+            }
+        }
+        if ku == (1u64 << tz) && tz >= 2 {
+            // Pure power of 2: `2^(tz-1)` prefix doublings + split `2`.
+            if let Some(ops) = emit_euclid_chain_u64(2, 1, tz - 1) {
+                if best.as_ref().is_none_or(|b| ops.len() < b.0.len()) {
+                    best = Some((ops, 3));
+                }
+            }
+        }
+    }
+
+    // Try small-factor star-chain composition `k = p * q` for `p in 3..=16`.
+    for p in 3u64..=16 {
+        if ku % p == 0 {
+            let q = ku / p;
+            if q >= 2 {
+                if let (Some(op_p), Some(op_q)) = (best_euclid_u64(p, 0), best_euclid_u64(q, 0)) {
+                    let mut combined = op_p;
+                    combined.extend(op_q);
+                    if best.as_ref().is_none_or(|b| combined.len() < b.0.len()) {
+                        best = Some((combined, 3));
+                    }
+                }
+            }
+        }
+    }
+
+    best.unwrap_or_else(|| build_scalar_binary_nat(k))
+}
+
+/// Synthesize a compact D0 program for `target` combining baseline DP synthesis, OPT-09 scalar
+/// `1x1` Euclidean/factorized chains, Pippenger shared-subset DAG extraction, and local rewrite
+/// saturation, picking the verified realization with minimal `(ops.len(), auxiliaries, pid.bit_len())`.
 pub fn synthesize_matrix_dag(
     target: &NatMatrix,
     max_ops: Option<usize>,
 ) -> Result<MatrixSynthesis, EvalError> {
     let mut best = synthesize_matrix(target, max_ops)?;
     let n = target.rows;
+
+    // Candidate 0 (OPT-09): Clean scalar `1x1` Euclidean / factorized star-chain!
+    if n == 1 && target.cols == 1 {
+        let (sc_ops, sc_w) = build_scalar_chain_ops(target.get(0, 0));
+        if verify_d0_realization(&sc_ops, sc_w, target) {
+            if let Ok(syn) = encode_synthesis(sc_ops, 1, sc_w, max_ops) {
+                if is_strictly_better(&syn, &best) {
+                    best = syn;
+                }
+            }
+        }
+    }
 
     // Candidate 1: Local rewrite saturation applied directly to baseline synthesis!
     let (opt_base, opt_w) = optimize_d0_ops_local(&best.ops, n, best.width);

@@ -73,9 +73,22 @@ class ObservatoryServerTests(unittest.TestCase):
         self.assertEqual(headers.get("Cache-Control"), "no-store")
         html = raw.decode("utf-8")
         self.assertIn("Blind-A4 TIPL Observatory", html)
+        self.assertIn("expSmt2Btn", html)
+        self.assertIn("Export SMT-LIB2 (z3)", html)
         self.assertNotIn("innerHTML", html)
         self.assertNotIn("outerHTML", html)
         self.assertNotIn("cdn.", html.lower())
+
+        st_js, _, raw_js = self._get("/static/observatory_v2.js")
+        self.assertEqual(st_js, 200)
+        js_txt = raw_js.decode("utf-8")
+        self.assertIn('exportArtifact("smt2")', js_txt)
+        self.assertIn("9451340", js_txt)
+        self.assertIn("10061672", js_txt)
+        for ax_name in ("PeriodicOrbit", "PositiveRegimeLock", "PassModularInvariant"):
+            self.assertIn(ax_name, js_txt)
+        self.assertNotIn("innerHTML", js_txt)
+        self.assertNotIn("outerHTML", js_txt)
 
         # Path traversal & non-allowlisted static requests MUST return 404
         for bad in (
@@ -359,6 +372,25 @@ class ObservatoryServerTests(unittest.TestCase):
         self.assertEqual(st_n, 200)
         self.assertFalse(dn["verified"])
         self.assertIsNone(dn["axiom"])
+
+        # SMT-LIB2 (LIA) export on PID 1223239 [1,10,3] sv=2 + halting negative control
+        st_s, ds = self._post_json(
+            "/api/export", {"pid": 1223239, "mode": "l0", "format": "smt2", "initial": [1, 10, 3], "stop_variable": 2}
+        )
+        self.assertEqual(st_s, 200)
+        self.assertTrue(ds["verified"])
+        self.assertEqual(ds["axiom"], "EuclideanDivisibility")
+        self.assertEqual(ds["filename"], "blind_pid_1223239.smt2")
+        self.assertIn("(set-logic LIA)", ds["content"])
+        self.assertIn("(check-sat)", ds["content"])
+
+        st_sn, dsn = self._post_json(
+            "/api/export", {"pid": 1223239, "mode": "l0", "format": "smt2", "initial": [1, 11, 3], "stop_variable": 2}
+        )
+        self.assertEqual(st_sn, 200)
+        self.assertFalse(dsn["verified"])
+        self.assertIsNone(dsn["axiom"])
+        self.assertEqual(dsn["filename"], "blind_pid_1223239.smt2")
 
         # JSON certificate export
         st_j, dj = self._post_json(

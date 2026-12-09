@@ -4,9 +4,10 @@ use blind_core::census::{run_census_with_options, QuotientClass};
 use blind_core::d0::{
     canonical_search_matrix, canonical_search_signed, compile_leaf_matrix, format_leaf_matrix,
     parse_leaf_matrix, shortest_matrix_word, synthesize_leaf_matrix as core_synth_leaf,
-    synthesize_matrix as core_synth_matrix, synthesize_signed_matrix as core_synth_signed,
+    synthesize_matrix_dag as core_synth_matrix_dag, synthesize_signed_matrix as core_synth_signed,
     MatrixSynthesis, NatMatrix,
 };
+use blind_core::l0::simd_census::hunt_frontier_batch as core_hunt_frontier_batch;
 use blind_core::PoolStats;
 use blind_ir::{lower_tree, prune_dead_at_cut, CompactOp};
 use blind_store::LoadStats;
@@ -140,7 +141,7 @@ pub(crate) fn synthesize_matrix(
                     return Ok((s_syn, true));
                 }
             }
-            core_synth_matrix(&mat, None).map(|s| (s, false))
+            core_synth_matrix_dag(&mat, None).map(|s| (s, false))
         })
         .map_err(eval_err_to_py)?;
     let d = synthesis_to_dict(py, &syn)?;
@@ -645,4 +646,52 @@ pub(crate) fn parse_batch_inputs(
         return Err(PyValueError::new_err("states and steps length mismatch"));
     }
     Ok((rows_nat, per_row_steps, single_step))
+}
+
+#[pyfunction]
+#[pyo3(signature = (start, count, *, probe_inputs=None, max_steps=None, threads=None))]
+pub(crate) fn hunt_frontier_batch(
+    py: Python<'_>,
+    start: &Bound<'_, PyAny>,
+    count: &Bound<'_, PyAny>,
+    probe_inputs: Option<&Bound<'_, PyAny>>,
+    max_steps: Option<&Bound<'_, PyAny>>,
+    threads: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Py<PyAny>> {
+    let start_u64 = py_to_nonneg_u64(start, "start")?;
+    if start_u64 == 0 {
+        return Err(PyValueError::new_err("start must be >= 1"));
+    }
+    let count_u64 = py_to_nonneg_u64(count, "count")?;
+    let max_steps_u64 = match max_steps.filter(|m| !m.is_none()) {
+        Some(m) => py_to_nonneg_u64(m, "max_steps")?,
+        None => 5000,
+    };
+    let threads_usize = match threads.filter(|t| !t.is_none()) {
+        Some(t) => {
+            let v = py_to_nonneg_u64(t, "threads")?;
+            if v > u32::MAX as u64 {
+                return Err(PyValueError::new_err("threads must fit in u32"));
+            }
+            v as usize
+        }
+        None => 0,
+    };
+    let mut probes: Vec<Vec<u64>> = Vec::new();
+    if let Some(pin) = probe_inputs.filter(|p| !p.is_none()) {
+        for row_obj in pin.try_iter()? {
+            let mut row = Vec::new();
+            for item in row_obj?.try_iter()? {
+                row.push(py_to_nonneg_u64(&item?, "probe value")?);
+            }
+            probes.push(row);
+        }
+    }
+    let report = py.allow_threads(|| {
+        core_hunt_frontier_batch(start_u64, count_u64, &probes, max_steps_u64, threads_usize)
+    });
+    let s = serde_json::to_string(&report)
+        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("serialize error: {e}")))?;
+    let loads = py.import("json")?.getattr("loads")?;
+    Ok(loads.call1((s,))?.unbind())
 }

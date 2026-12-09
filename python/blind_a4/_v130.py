@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
 from typing import Iterable
 
@@ -18,6 +19,7 @@ def prove_never(
     *,
     limits: Limits | None = None,
     lean4: bool = False,
+    smt2: bool = False,
 ) -> dict | None:
     pid_i = _check_int(pid, "pid", 1)
     sv = _check_int(stop_variable, "stop_variable", 0)
@@ -25,18 +27,23 @@ def prove_never(
     if not isinstance(lim, Limits):
         raise TypeError("limits must be Limits or None")
     vals = [str(_check_int(v, "initial value", 0)) for v in initial]
+    flags = (1 if lean4 else 0) | (2 if smt2 else 0)
     nat = get_native()
     ptr = nat.lib.blind_prove_never_json(
         str(pid_i).encode("ascii"),
         json.dumps(vals).encode("utf-8"),
         sv,
         lim.to_json_bytes(),
-        1 if lean4 else 0,
+        flags,
     )
     data = nat.take_json(ptr)
     if not data.get("proven"):
         return None
-    return {"certificate": data["certificate"], "lean4": data.get("lean4")}
+    return {
+        "certificate": data["certificate"],
+        "lean4": data.get("lean4"),
+        "smt2": data.get("smt2"),
+    }
 
 
 def synthesize_sequence(
@@ -82,3 +89,37 @@ def simd_census_l0(
     nat = get_native()
     ptr = nat.lib.blind_simd_census_l0_json(st, cnt, th, 1 if collect_frontier else 0)
     return nat.take_json(ptr)["summary"]
+
+
+def hunt_frontier_batch(
+    start: int,
+    count: int,
+    *,
+    probe_inputs: Iterable[Iterable[int]] | None = None,
+    max_steps: int = 5000,
+    threads: int = 0,
+) -> dict:
+    st = _check_int(start, "start", 1)
+    cnt = _check_int(count, "count", 0)
+    ms = _check_int(max_steps, "max_steps", 0)
+    th = _check_int(threads, "threads", 0)
+    if th > (1 << 32) - 1:
+        raise ValueError("threads must fit in u32")
+    if probe_inputs is None:
+        probes_bytes = b"null"
+    else:
+        parsed = [[_check_int(v, "probe value", 0) for v in row] for row in probe_inputs]
+        probes_bytes = json.dumps(parsed).encode("utf-8")
+    nat = get_native()
+    fn = nat.lib.blind_hunt_frontier_batch_json
+    if fn.argtypes is None:
+        fn.argtypes = [
+            ctypes.c_uint64,
+            ctypes.c_uint64,
+            ctypes.c_char_p,
+            ctypes.c_uint64,
+            ctypes.c_uint32,
+        ]
+        fn.restype = ctypes.c_void_p
+    ptr = fn(st, cnt, probes_bytes, ms, th)
+    return nat.take_json(ptr)["report"]

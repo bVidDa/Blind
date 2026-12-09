@@ -618,6 +618,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(inspect_py::synthesize_sequence, m)?)?;
     m.add_function(wrap_pyfunction!(inspect_py::cone_densities, m)?)?;
     m.add_function(wrap_pyfunction!(inspect_py::simd_census_l0, m)?)?;
+    m.add_function(wrap_pyfunction!(synth::hunt_frontier_batch, m)?)?;
     m.add_function(wrap_pyfunction!(succinct_py::build_succinct_store, m)?)?;
     m.add_function(wrap_pyfunction!(succinct_py::behavioral_hash, m)?)?;
     Ok(())

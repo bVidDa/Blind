@@ -2,7 +2,7 @@ use blind_bigint::{BitBudget, Nat, SignedInt};
 use blind_ir::CompactOp;
 
 use crate::l0::poly_roots::{earliest_zero, same_sign_horizon, sign_of};
-use crate::literal::{check_state_budget, step_ops_nat};
+use crate::literal::{check_state_budget, step_ops_nat, try_step_burst_u128};
 use crate::types::{EvalError, EvalResult, StopResult};
 
 /// Exact polynomial in Newton basis `sum_{i=0..=deg} c[i] * C(k, i)`.
@@ -14,16 +14,12 @@ pub struct NewtonPoly {
 impl NewtonPoly {
     #[must_use]
     pub fn zero(deg: usize) -> Self {
-        Self {
-            c: vec![SignedInt::ZERO; deg + 1],
-        }
+        Self { c: vec![SignedInt::ZERO; deg + 1] }
     }
-
     #[must_use]
     pub fn eval(&self, k: &Nat) -> SignedInt {
         SignedInt::eval_newton(&self.c, k)
     }
-
     /// Shift `P(k) -> P(k + 1)` in Newton basis: `c'_i = c_i + c_{i+1}`.
     #[must_use]
     pub fn shift_one(&self) -> Self {
@@ -33,62 +29,34 @@ impl NewtonPoly {
         }
         Self { c: out }
     }
-
     fn combine(&self, rhs: &Self, add: bool) -> Self {
         let len = self.c.len().max(rhs.c.len());
         let c = (0..len)
             .map(|i| {
-                let (a, b) = (
-                    self.c.get(i).unwrap_or(&SignedInt::ZERO),
-                    rhs.c.get(i).unwrap_or(&SignedInt::ZERO),
-                );
-                if add {
-                    a.add_ref(b)
-                } else {
-                    a.sub_ref(b)
-                }
+                let a = self.c.get(i).unwrap_or(&SignedInt::ZERO);
+                let b = rhs.c.get(i).unwrap_or(&SignedInt::ZERO);
+                if add { a.add_ref(b) } else { a.sub_ref(b) }
             })
             .collect();
         Self { c }
     }
-
     #[must_use]
-    pub fn add_ref(&self, rhs: &Self) -> Self {
-        self.combine(rhs, true)
-    }
-
+    pub fn add_ref(&self, rhs: &Self) -> Self { self.combine(rhs, true) }
     #[must_use]
-    pub fn sub_ref(&self, rhs: &Self) -> Self {
-        self.combine(rhs, false)
-    }
-
+    pub fn sub_ref(&self, rhs: &Self) -> Self { self.combine(rhs, false) }
     #[must_use]
-    pub fn is_identically_zero(&self) -> bool {
-        self.c.iter().all(SignedInt::is_zero)
-    }
-
+    pub fn is_identically_zero(&self) -> bool { self.c.iter().all(SignedInt::is_zero) }
     #[must_use]
     pub fn delta(&self) -> Self {
-        if self.c.len() <= 1 {
-            return Self::zero(0);
-        }
-        Self {
-            c: self.c[1..].to_vec(),
-        }
+        if self.c.len() <= 1 { Self::zero(0) } else { Self { c: self.c[1..].to_vec() } }
     }
-
     /// Sound upper horizon `Some(k_max)` (or `None` meaning infinite) where `self.eval(k)`
     /// keeps the exact same sign (`>0`, `==0`, `<0`) as `self.eval(0)` for all `k in 0..=k_max`.
     #[must_use]
-    pub fn same_sign_horizon(&self, cap: &Nat) -> Option<Nat> {
-        same_sign_horizon(self, cap)
-    }
-
+    pub fn same_sign_horizon(&self, cap: &Nat) -> Option<Nat> { same_sign_horizon(self, cap) }
     /// Find earliest integer `k in 0..=limit` where `P(k) == 0`, if guaranteed same-sign before zero.
     #[must_use]
-    pub fn earliest_zero(&self, limit: &Nat) -> Option<Nat> {
-        earliest_zero(self, limit)
-    }
+    pub fn earliest_zero(&self, limit: &Nat) -> Option<Nat> { earliest_zero(self, limit) }
 }
 
 fn bisect_last_fn<F: Fn(&Nat) -> bool>(cap: &Nat, pred: F) -> Nat {
@@ -214,7 +182,8 @@ where
         done: core::mem::take(done),
         rem: core::mem::take(rem),
     };
-    let mut samples = vec![cur.state.clone()];
+    let mut samples = Vec::with_capacity(13);
+    samples.push(cur.state.clone());
     let mut outcome = DynamicLeapOutcome::NoFit;
     let mut proven_never = false;
 
@@ -290,17 +259,27 @@ pub fn eval_l0_dynamic(
         done: Nat::ZERO,
         rem: steps.clone(),
     };
-    let mut stalled_iters = 0usize;
+    let (mut stalled_iters, mut need_burst) = (0u32, false);
 
     while !cur.rem.is_zero() {
-        let lit_steps = if stalled_iters > 0 {
-            stalled_iters = 0;
-            Some(16u64.min(cur.rem.to_u64().unwrap_or(16)))
+        let lit_steps = if need_burst {
+            need_burst = false;
+            let burst = 16u64 << stalled_iters.min(5).saturating_sub(1);
+            Some(burst.min(cur.rem.to_u64().unwrap_or(burst)))
         } else {
             cur.rem.to_u64().filter(|&t| t < 8)
         };
         if let Some(count) = lit_steps {
-            for _ in 0..count {
+            let (taken, hit_stop) =
+                try_step_burst_u128(ops, &mut cur.state, count, stop_variable, budget);
+            if taken > 0 {
+                cur.done = cur.done.add_u64(taken);
+                cur.rem = cur.rem.sub_u64_checked(taken).unwrap();
+                if hit_stop {
+                    return Ok(cur.check_stop(&ctx).unwrap());
+                }
+            }
+            for _ in 0..(count - taken) {
                 if cur.rem.is_zero() {
                     break;
                 }
@@ -320,8 +299,11 @@ pub fn eval_l0_dynamic(
             |_| false,
         )? {
             DynamicLeapOutcome::Terminated(res) => return Ok(res),
-            DynamicLeapOutcome::Jumped | DynamicLeapOutcome::Dormant => {}
-            DynamicLeapOutcome::NoFit => stalled_iters += 1,
+            DynamicLeapOutcome::Jumped | DynamicLeapOutcome::Dormant => stalled_iters = 0,
+            DynamicLeapOutcome::NoFit => {
+                stalled_iters = stalled_iters.saturating_add(1);
+                need_burst = true;
+            }
         }
     }
 
@@ -409,6 +391,54 @@ pub fn fit_newton_if_exact(
     fit_newton_strided(samples, width, deg, 1)
 }
 
+#[inline]
+fn nat_low_u64(n: &Nat) -> u64 {
+    match n {
+        Nat::Small(v) => *v,
+        Nat::Big(b) => b.iter_u64_digits().next().unwrap_or(0),
+    }
+}
+
+/// Zero-alloc mod-2^64 forward-difference pre-filter rejecting non-polynomials in ~2ns.
+#[inline]
+fn passes_newton_mod64(samples: &[Vec<Nat>], width: usize, deg: usize, stride: usize) -> bool {
+    let n_pts = deg + 2;
+    if deg == 1 {
+        let (s0, s1, s2) = (&samples[0], &samples[stride], &samples[2 * stride]);
+        return (0..width).all(|v| {
+            nat_low_u64(&s0[v]).wrapping_add(nat_low_u64(&s2[v]))
+                == nat_low_u64(&s1[v]).wrapping_shl(1)
+        });
+    }
+    if deg == 2 {
+        let (s0, s1, s2, s3) = (
+            &samples[0],
+            &samples[stride],
+            &samples[2 * stride],
+            &samples[3 * stride],
+        );
+        return (0..width).all(|v| {
+            nat_low_u64(&s0[v]).wrapping_add(nat_low_u64(&s2[v]).wrapping_mul(3))
+                == nat_low_u64(&s3[v]).wrapping_add(nat_low_u64(&s1[v]).wrapping_mul(3))
+        });
+    }
+    if n_pts > 8 {
+        return true;
+    }
+    (0..width).all(|v| {
+        let mut row = [0u64; 8];
+        for (i, slot) in row.iter_mut().enumerate().take(n_pts) {
+            *slot = nat_low_u64(&samples[i * stride][v]);
+        }
+        for len in (2..=n_pts).rev() {
+            for i in 0..len - 1 {
+                row[i] = row[i + 1].wrapping_sub(row[i]);
+            }
+        }
+        row[0] == 0
+    })
+}
+
 pub(crate) fn fit_newton_strided(
     samples: &[Vec<Nat>],
     width: usize,
@@ -416,20 +446,23 @@ pub(crate) fn fit_newton_strided(
     stride: usize,
 ) -> Option<Vec<NewtonPoly>> {
     debug_assert_eq!(samples.len(), stride * (deg + 1) + 1);
+    if !passes_newton_mod64(samples, width, deg, stride) {
+        return None;
+    }
     let n_pts = deg + 2;
     let mut polys = vec![NewtonPoly::zero(deg); width];
+    let mut row_buf: Vec<SignedInt> = Vec::with_capacity(n_pts);
     for (v, poly) in polys.iter_mut().enumerate() {
-        let mut row: Vec<SignedInt> = (0..n_pts)
-            .map(|i| SignedInt::from_nat(&samples[i * stride][v]))
-            .collect();
-        poly.c[0] = row[0].clone();
-        for c_slot in poly.c.iter_mut().take(deg + 1).skip(1) {
-            row = (0..row.len() - 1)
-                .map(|i| row[i + 1].sub_ref(&row[i]))
-                .collect();
-            *c_slot = row[0].clone();
+        row_buf.clear();
+        row_buf.extend((0..n_pts).map(|i| SignedInt::from_nat(&samples[i * stride][v])));
+        poly.c[0] = row_buf[0].clone();
+        for (order, slot) in poly.c.iter_mut().enumerate().skip(1) {
+            for i in 0..n_pts - order {
+                row_buf[i] = row_buf[i + 1].sub_ref(&row_buf[i]);
+            }
+            *slot = row_buf[0].clone();
         }
-        if !row[1].sub_ref(&row[0]).is_zero() {
+        if row_buf[1] != row_buf[0] {
             return None;
         }
     }
@@ -653,42 +686,42 @@ impl GeoExpr {
     }
 }
 
-fn exact_int_ratio_ge2(num: &SignedInt, den: &SignedInt) -> Option<Nat> {
-    if den.is_zero() || num == den {
+fn exact_nat_diff_ratio_ge2(y0: &Nat, y1: &Nat, y2: &Nat) -> Option<Nat> {
+    let (a0, a1, a2) = if y1 > y0 && y2 > y1 {
+        (y0, y1, y2)
+    } else if y0 > y1 && y1 > y2 {
+        (y2, y1, y0)
+    } else {
+        return None;
+    };
+    if let (Some(u0), Some(u1), Some(u2)) = (a0.to_u64(), a1.to_u64(), a2.to_u64()) {
+        let (d0, d1) = if y1 > y0 {
+            (u128::from(u1 - u0), u128::from(u2 - u1))
+        } else {
+            (u128::from(u2 - u1), u128::from(u1 - u0))
+        };
+        return (d1 >= d0 * 2 && d1.is_multiple_of(d0)).then(|| Nat::from_u128(d1 / d0));
+    }
+    let (d0, d1) = if y1 > y0 {
+        (y1.sub_checked(y0)?, y2.sub_checked(y1)?)
+    } else {
+        (y0.sub_checked(y1)?, y1.sub_checked(y2)?)
+    };
+    if d1.bit_len() <= d0.bit_len() {
         return None;
     }
-    let (n, d) = if den.is_positive() {
-        (num.to_nat()?, den.to_nat()?)
-    } else {
-        (num.neg_ref().to_nat()?, den.neg_ref().to_nat()?)
-    };
-    let (q, rem) = n.div_rem(&d);
+    let (q, rem) = d1.div_rem(&d0);
     (rem.is_zero() && q >= Nat::from_u64(2)).then_some(q)
 }
 
 fn exact_div_si(num: &SignedInt, den: &SignedInt) -> Option<SignedInt> {
     let neg = num.is_negative() ^ den.is_negative();
-    let an = if num.is_negative() {
-        num.neg_ref()
-    } else {
-        num.clone()
-    }
-    .to_nat()?;
-    let ad = if den.is_negative() {
-        den.neg_ref()
-    } else {
-        den.clone()
-    }
-    .to_nat()
-    .filter(|d| !d.is_zero())?;
+    let abs = |x: &SignedInt| if x.is_negative() { x.neg_ref() } else { x.clone() }.to_nat();
+    let (an, ad) = (abs(num)?, abs(den).filter(|d| !d.is_zero())?);
     let (q, rem) = an.div_rem(&ad);
     rem.is_zero().then(|| {
         let sq = SignedInt::from_nat(&q);
-        if neg {
-            sq.neg_ref()
-        } else {
-            sq
-        }
+        if neg { sq.neg_ref() } else { sq }
     })
 }
 
@@ -706,7 +739,7 @@ fn fit_geo_affine(
     let diff = |s: usize, v: usize| {
         SignedInt::from_nat(&sl[s + 1][v]).sub_ref(&SignedInt::from_nat(&sl[s][v]))
     };
-    let r = (0..width).find_map(|v| exact_int_ratio_ge2(&diff(1, v), &diff(0, v)))?;
+    let r = (0..width).find_map(|v| exact_nat_diff_ratio_ge2(&sl[0][v], &sl[1][v], &sl[2][v]))?;
     let denom = SignedInt::from_nat(&r).sub_ref(&SignedInt::ONE);
     let mut exprs = Vec::with_capacity(width);
     for (v, s0) in sl[0].iter().enumerate().take(width) {
@@ -883,33 +916,15 @@ mod tests {
     use crate::literal::eval_region_literal;
     use blind_ir::region_from_flat_ops;
 
-    fn op(s: &[u32], g: &[u32], t: &[u32]) -> CompactOp {
-        CompactOp::from_slices(s, g, t)
-    }
-
-    fn nats(xs: &[u64]) -> Vec<Nat> {
-        xs.iter().copied().map(Nat::from_u64).collect()
-    }
-
+    fn op(s: &[u32], g: &[u32], t: &[u32]) -> CompactOp { CompactOp::from_slices(s, g, t) }
+    fn nats(xs: &[u64]) -> Vec<Nat> { xs.iter().copied().map(Nat::from_u64).collect() }
     fn run(ops: &[CompactOp], w: usize, init: &[Nat], t: u64, sv: Option<usize>) -> EvalResult {
         eval_l0_dynamic(ops, w, init, &Nat::from_u64(t), sv, &BitBudget::default()).unwrap()
     }
-
     fn assert_lit(ops: &[CompactOp], w: usize, init: &[u64], t: u64, sv: Option<usize>) {
-        let (reg, x0, tn, b) = (
-            region_from_flat_ops(ops.to_vec(), w),
-            nats(init),
-            Nat::from_u64(t),
-            BitBudget::default(),
-        );
-        let (fast, lit) = (
-            run(ops, w, &x0, t, sv),
-            eval_region_literal(&reg, &x0, &tn, sv, &b).unwrap(),
-        );
-        assert_eq!(
-            (fast.values, fast.steps, fast.terminated),
-            (lit.values, lit.steps, lit.terminated)
-        );
+        let (reg, x0, tn, b) = (region_from_flat_ops(ops.to_vec(), w), nats(init), Nat::from_u64(t), BitBudget::default());
+        let (fast, lit) = (run(ops, w, &x0, t, sv), eval_region_literal(&reg, &x0, &tn, sv, &b).unwrap());
+        assert_eq!((fast.values, fast.steps, fast.terminated), (lit.values, lit.steps, lit.terminated));
     }
 
     #[test]

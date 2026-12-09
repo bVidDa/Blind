@@ -6,7 +6,7 @@ import os
 
 from ._bridge import DEFAULT_MAX_INSTRUCTIONS, FORMAT_ID, Call
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 __all__ = [
     "__version__",
@@ -30,6 +30,7 @@ __all__ = [
     "cone_densities",
     "decode",
     "encode",
+    "hunt_frontier_batch",
     "leaf_matrix",
     "leaf_matrix_info",
     "prove_never",
@@ -68,6 +69,7 @@ if _core_mod is not None:
     cone_densities = _core_mod.cone_densities
     decode = _core_mod.decode
     encode = _core_mod.encode
+    hunt_frontier_batch = _core_mod.hunt_frontier_batch
     leaf_matrix_info = _core_mod.leaf_matrix_info
     leaf_matrix = _core_mod.leaf_matrix_info
     prove_never = _core_mod.prove_never
@@ -99,6 +101,12 @@ else:
         translate,
     )
     from ._succinct import SuccinctStore, behavioral_hash, build_succinct_store
-    from ._v130 import cone_densities, prove_never, simd_census_l0, synthesize_sequence
+    from ._v130 import (
+        cone_densities,
+        hunt_frontier_batch,
+        prove_never,
+        simd_census_l0,
+        synthesize_sequence,
+    )
 
 from .search import SequenceAtlas, search_sequence  # noqa: E402

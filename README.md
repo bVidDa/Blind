@@ -2,36 +2,37 @@
 
 > **The Integer Programming Language (TIPL) — Speed, with Memory as the final word.**
 
-Blind-A4 (`v1.4.0`) is a high-performance `MIT OR Apache-2.0` Rust + Python engine for compiling, analyzing, accelerating, proving, synthesizing, and caching programs encoded under the immutable `pid-tree-v1` bijection and the `.xd` textual language.
+Blind-A4 (`v1.5.0`) is a high-performance `MIT OR Apache-2.0` Rust + Python engine for compiling, analyzing, accelerating, proving, synthesizing, and caching programs encoded under the immutable `pid-tree-v1` bijection and the `.xd` textual language.
 
-Every positive integer $n \in \mathbb{N}^+$ decodes uniquely to an exact counter-machine tree operating on $\mathbb{N}^W$. Blind-A4 executes those programs at astronomical horizons ($T = 10^{12}$ and beyond) without losing exactness, certifies non-termination with standalone zero-`axiom` Lean 4 proofs, bounds RAM via content-addressed structural interning, and persists durable mathematical facts to SQLite WAL v5 and zero-copy `BLNDSUCC` mmap snapshots.
+Every positive integer $n \in \mathbb{N}^+$ decodes uniquely to an exact counter-machine tree operating on $\mathbb{N}^W$. Blind-A4 executes those programs at astronomical horizons ($T = 10^{12}$ and beyond) without losing exactness, certifies non-termination with standalone zero-`axiom` Lean 4 proofs and pure-`LIA` SMT-LIB2 (`z3`) verification scripts, bounds RAM via content-addressed structural interning, and persists durable mathematical facts to SQLite WAL v5 and zero-copy `BLNDSUCC` mmap snapshots.
 
 ---
 
-## Highlights in `v1.4.0`
+## Highlights in `v1.5.0`
 
-- **Deterministic `1..10M` L0 Census & Parametric Axiom Leap (Axioms 8–9):** History-independent `ConeEval` guarantees 100% bit-identical `ST == MT` AVX2 SIMD sweeps (`15.50M PIDs/s` on 4 threads, all `56,966` frontier PIDs). Axioms 8 (`EuclideanDivisibility`) and 9 (`GeometricSaturation`) close `275` `ParametricClosedL0` programs (absorbing `PID 1,223,239`, `PID 2,548,519`, and sole 3-delta `PID 8,847,079`), cutting residual `GeneralL0` by **76.39%** (`360 -> 85`).
-- **Zero-`axiom`, Zero-`sorry` Lean 4 Core Proof Compiler:** Self-contained, zero-Mathlib scalar-field Lean 4 exporter (`crates/blind-core/src/lean4_export.rs`) compiles all 7 non-termination proof axioms (`NoReachableConsumer`, `FarkasDual`, `ModularInvariant`, `RecurrentGuardLock`, `OctagonInvariant`, `EuclideanDivisibility`, `GeometricSaturation`) into kernel-checkable `theorem never_zero` modules.
-- **Experimental Frontier Science v2 ([`docs/research/TIPL_FRONTIER_V2.md`](docs/research/TIPL_FRONTIER_V2.md)):** Complete 85-PID post-leap `GeneralL0` taxonomy (tri-spectral algebraic exponentials $\{\varphi, 2, 1+\sqrt{2}\}$, exact torus oscillator `PID 7,354,737`, and Pisano epoch-doubler `PID 7,354,741` / `7,401,397`), `Canonical 1..20M` census (`77` `GeneralHierarchical` = `0.0004%`, led by exact hardware `MOD` circuit `PID 7,900,273` verified on `9,360` 4D + `512` 2D states with `0` counterexamples), zero-float `Fraction` $\Omega_{\text{TIPL}}(x_0)$ 2D phase surface (`184,000` queries, `0` undecided, sharp cliffs `0.999986 -> 0.750920 -> 0.550463`), and the 1–23 bit Busy Beaver ladder $BB_{\text{TIPL}}(b)$.
-- **`<0.3ms` `BLNDSUCC` `SuccinctStore` & TIPL Molecular Chemistry:** Zero-copy mmap `BLNDSUCC` v1 snapshots (`~0.08 ms` median 10k cold open, O(1) lookup) and canonical 128-bit FNV-1a `behavioral_hash` with bit-for-bit Rust/PyO3/FFI/CLI/MCP/Python parity (`blind store build-succinct`, `blind store lookup-succinct`, MCP `lookup_succinct_store`), paired with `blind_a4.chemistry` (`5` AST combinators: `sequential`, `parallel`, `guarded`, `feedback`, `call_loop`; `7` verified nonlinear targets: `min`, `abs_diff`, `max`, `divmod`, `mod`, `gcd`, `pow2_scale`; and `BidirectionalSynthesizer`).
-- **Modular TIPL Observatory v2:** Zero-CDN, zero-`innerHTML` loopback workbench (`python -m blind_a4.observatory`) split into `observatory.py`, `observatory_api.py`, and `static/{observatory.html,observatory.css,observatory_core.js,observatory_v2.js}` with 2D Phase Portrait, TIPL Molecule Composer, Active Scientist Bayesian Challenge, and `.xd` / zero-axiom Lean 4 / JSON export.
+- **Mathematical Leap II (Axioms 10–12), Dual-Prover SMT-LIB2 (`z3`) & Hierarchical `depth >= 1` Proofs:** Added `PeriodicOrbit`, `PositiveRegimeLock`, and `PassModularInvariant` alongside an independent pure-`LIA` SMT-LIB2 proof exporter (`crates/blind-core/src/smt2_export.rs`, `blind prove --smt2`, `prove_never(..., smt2=True)`), and extended `prove_never` + zero-`axiom`/zero-`sorry` Lean 4 compilation to hierarchical `depth >= 1` `CALL` programs (certifying canonical hardware `MOD` `PID 7,900,273`).
+- **20M-PID Deep Frontier Expedition (`24–27` Bits) & Post-Axiom-12 Cryptid Audit ([`docs/research/TIPL_EXPEDITION_V150.md`](docs/research/TIPL_EXPEDITION_V150.md)):** Re-audited all 12 landmark 22–25b cryptids (`24/28` non-halting canonical pairs = `85.71%` formally proven; `10/12` PIDs 100% closed; `24/24` zero-`axiom` Lean 4 and `72/72` SMT-LIB2 VCs `unsat` in live `z3 4.16.0`), swept **20,000,000** 24–27b PIDs in `1,500.48 ms` (`13.33M PIDs/s` AVX2, `154,129` frontier PIDs, only **`98` unproven cryptids** = `0.00049%`, `0` exponential survivors), and established **`BB_TIPL(24,25,26,27) = 235` steps** anchored by minimal 24b mod-10 Pisano epoch-doubler `PID 11,811,272`.
+- **Exact Performance, `seq_synth` v2 & Compact ROBDD/Scalar/SIMD Synthesis (Waves 37 & 39):** O(1) zero-float `BitBudget` pre-check (`PID 299,189` at $T=2^{21}$: `94,171 -> 31.2 µs`, `3,018x`), zero-alloc `u128`/`Nat` literal stepping (`PID 3,342,217`: `351.7 -> 29.3 µs`, `12.0x`), exact `i128` JSON parity, `seq_synth` v2 (`27/30` OEIS solved incl. `A000225`, `A001906`, and P-recursive `CALL` Factorials `A000142` `PID 5,354,477,617,757,154,288`), ROBDD leaf peeling (`leaf_ring_5`: `186 -> 4` ops / `1.0x`), clean `1x1` Euclidean chains (`[[65535]]`: `51 -> 25` ops, `A003313` ratio `1.215`), and multithreaded AVX2 `hunt_frontier_batch` (`11.4x`: `1,201 -> 105.5 ms` on 2M 24b PIDs).
+- **AI-Native `MCP v2` Server (13 Tools + 4 Resources) & Observatory v2.1:** Upgraded `blind mcp` with MCP `2024-11-05` resources (`blind://guide/ai_researcher`, `blind://grammar/xd`, `blind://catalog/atoms_top15`, `blind://catalog/open_cryptids`) and 4 new research tools (`blind_compile_xd`, `blind_conjecture_check`, `blind_hunt_frontier`, `blind_export_formal`, 13 tools total). Upgraded zero-CDN, zero-`innerHTML` loopback Observatory (`python -m blind_a4.observatory`) to **v2.1** with `Export SMT-LIB2 (z3)`, 24b cryptid Phase Portrait presets (`PID 9451340`, `PID 10061672`), and distinct Axiom 10–12 colors.
+- **Persistent Mnemotechnics & Molecular Chemistry Foundations (`v1.4.0`):** Deterministic `ST == MT` AVX2 census (`15.50M PIDs/s`), zero-copy `<0.3 ms` mmap `BLNDSUCC` `SuccinctStore` + canonical 128-bit `behavioral_hash`, and `blind_a4.chemistry` (`5` sound AST combinators, `7` verified nonlinear targets, `BidirectionalSynthesizer`).
 
 ---
 
 ## Architecture (6 Clean Layers)
 
 ```text
-  .xd RPN Interpreter / Python Bindings (PyO3 `_core` + `ctypes` fallback) / Observatory v2 / `blind ui`
+  .xd RPN Interpreter / Python Bindings (PyO3 `_core` + `ctypes` fallback) / Observatory v2.1 / `blind ui`
                        │  PyO3 `abi3-py310` (`blind-py`) + C ABI (`blind-ffi`)
                        ▼
-  [6] blind-py & blind-ffi    ── GIL-free PyO3 `_core` (`memoryview`/NumPy batches, `SuccinctStore`, BigInt),
+  [6] blind-py & blind-ffi    ── GIL-free PyO3 `_core` (`memoryview`/NumPy batches, `SuccinctStore`, `hunt_frontier_batch`, BigInt),
                                  panic-safe C ABI (`cdylib`) fallback (`BLIND_A4_FORCE_CTYPES=1`)
-  [5] blind-cli               ── `decode`, `translate`, `eval`, `inspect`, `prove`, `search-seq`, `store`, `mcp` (9 tools),
-                                 lazy `DiskWindow` `repl` (`--batch`), parallel/SIMD `census`, `synth-matrix`, `leaf-matrix`, `ui`
+  [5] blind-cli               ── `decode`, `translate`, `eval`, `inspect`, `prove` (`--lean4`/`--smt2`), `search-seq`, `store`,
+                                 `mcp` (13 tools + 4 resources), lazy `DiskWindow` `repl`, parallel/SIMD `census`, `synth-matrix`, `leaf-matrix`, `ui`
   [4] blind-store             ── Versioned SQLite WAL v5 (`pid_index`, `reverse_pids`, `d0_entries`, `hier_entries`, `DiskWindow`),
                                  `SequenceAtlas`, zero-copy mmap `BLNDSUCC` `SuccinctStore` + 128-bit `behavioral_hash`
-  [3] blind-core              ── L0 phase/bounds/cone-unroll/parametric Axioms 8–9/octagons/Ehrhart/AVX2 SIMD census,
-                                 zero-`axiom`/zero-`sorry` Lean 4 proof compiler, D0 Jordan/CH-16/GuardFlow/CRT/ROBDD/EFMDD,
+  [3] blind-core              ── L0 phase/bounds/cone-unroll/Axioms 8–12/octagons/Ehrhart/AVX2 SIMD census & frontier hunter,
+                                 zero-`axiom` Lean 4 (flat + `depth>=1`) & pure-`LIA` SMT-LIB2 exporters, `seq_synth` v2,
+                                 D0 Jordan/CH-16/BitBudget pre-check/GuardFlow/CRT/ROBDD leaf peeling/EFMDD,
                                  Hierarchy alpha-quotient/WCC-split/k-idempotent/L2+ replay/date-only `STOP`, `Pool::inspect`
   [2] blind-ir                ── Canonical `RegionIr` + `IrHash`, rank-4 coexistence pruning, dead-at-cut, reservoir closure
   [1] blind-codec + bigint    ── Immutable `pid-tree-v1` bijection + `SmallNat` (`u64` inline -> `BigUint`) + `BitBudget`
@@ -76,16 +77,16 @@ cargo run --release -p blind-cli -- synth-matrix --matrix "[[0,1],[1,1]]"
 cargo run --release -p blind-cli -- synth-matrix --matrix "[[1,-1],[-1,1]]" --signed --canonical
 cargo run --release -p blind-cli -- leaf-matrix 3 --l0 --resynth
 
-# Structural PID radiograph, zero-axiom Lean 4 non-termination proof, BLNDSUCC store, and stdio MCP server
+# Structural PID radiograph, dual-prover Lean 4 + SMT-LIB2 proofs, BLNDSUCC store, and stdio MCP v2 server
 cargo run --release -p blind-cli -- inspect 5633207 --json
-cargo run --release -p blind-cli -- prove 1223239 --l0 --input "1,10,3" --stop 2 --lean4
+cargo run --release -p blind-cli -- prove 1223239 --l0 --input "1,10,3" --stop 2 --lean4 - --smt2 -
 cargo run --release -p blind-cli -- store build-succinct --start 1 --count 10000 --mode behavioral --out idx.blndsucc --json
 cargo run --release -p blind-cli -- store lookup-succinct --store idx.blndsucc --pid 7 --json
 cargo run --release -p blind-cli -- search-seq --l0 --count 1000 --seed 1,1 --prefix 1,2 --json
 cargo run --release -p blind-cli -- mcp --db cache.sqlite --max-ram-mb 256
 ```
 
-### 3. Run Python Tests, Modular Observatory v2, `.xd` Interpreter & Benchmarks
+### 3. Run Python Tests, Modular Observatory v2.1, `.xd` Interpreter & Benchmarks
 
 ```powershell
 $env:PYTHONPATH = "python"
@@ -96,7 +97,7 @@ python benchmarks/run.py --mode quick --save benchmarks/results/latest.json
 python benchmarks/run.py --mode quick --compare benchmarks/results/latest.json
 ```
 
-In Python, `blind_a4.simd_census_l0` / `blind_a4.census` run deterministic AVX2 SIMD and structural censuses, `blind_a4.prove_never` emits verified non-termination certificates and zero-`axiom` Lean 4 proofs, `blind_a4.SuccinctStore` / `build_succinct_store` / `behavioral_hash` provide `<0.3 ms` mmap behavioral indexing, `blind_a4.chemistry` exposes 5 sound AST combinators and 7 verified nonlinear synthesis targets (`BidirectionalSynthesizer`), `blind_a4.SequenceAtlas` / `search_sequence` / `synthesize_sequence` / `cone_densities` provide exact zero-float sequence search and Ehrhart densities, `Pool.inspect(pid)` / `AnalyzedProgram.inspect()` emit `ProgramCertificate` radiographs, and `Pool.attach_disk` / `load_selected_disk` / `flush_disk` / `prune_disk` manage persistent SQLite v5 WAL sessions across `_core` (PyO3) and `_bridge` (`ctypes`) with 100% parity.
+In Python, `blind_a4.simd_census_l0` / `blind_a4.hunt_frontier_batch` / `blind_a4.census` run deterministic AVX2 SIMD censuses and multithreaded frontier hunts, `blind_a4.prove_never` emits verified non-termination certificates alongside zero-`axiom` Lean 4 (`lean4=True`, flat & hierarchical `depth >= 1`) and pure-`LIA` SMT-LIB2 (`smt2=True`) proofs, `blind_a4.SuccinctStore` / `build_succinct_store` / `behavioral_hash` provide `<0.3 ms` mmap behavioral indexing, `blind_a4.chemistry` exposes 5 sound AST combinators and 7 verified nonlinear synthesis targets (`BidirectionalSynthesizer`), `blind_a4.SequenceAtlas` / `search_sequence` / `synthesize_sequence` / `cone_densities` provide exact zero-float sequence search, `seq_synth` v2 synthesis, and Ehrhart densities, `Pool.inspect(pid)` / `AnalyzedProgram.inspect()` emit `ProgramCertificate` radiographs, and `Pool.attach_disk` / `load_selected_disk` / `flush_disk` / `prune_disk` manage persistent SQLite v5 WAL sessions across `_core` (PyO3) and `_bridge` (`ctypes`) with 100% parity.
 
 ## Contributing & AI Benchmark Rules
 

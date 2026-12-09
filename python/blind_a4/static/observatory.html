@@ -11,8 +11,8 @@
   <div class="brand">
     <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="16" fill="#0d1424" stroke="#38bdf8" stroke-width="1.5"/><circle cx="18" cy="18" r="9" fill="none" stroke="#a78bfa" stroke-width="1.2" stroke-dasharray="3 2"/><circle cx="18" cy="18" r="3" fill="#34d399"/><line x1="18" y1="2" x2="18" y2="8" stroke="#38bdf8" stroke-width="1.5"/><line x1="28" y1="18" x2="34" y2="18" stroke="#f59e0b" stroke-width="1.5"/></svg>
     <div>
-      <h1>Blind-A4 TIPL Observatory <span class="badge-v2">v2</span></h1>
-      <p>Exact algebraic machine microscope, 2D halting phase portraits, TIPL molecule chemistry, active science &amp; 0-axiom Lean 4 proofs</p>
+      <h1>Blind-A4 TIPL Observatory <span class="badge-v2">v2.1</span></h1>
+      <p>Exact algebraic machine microscope, 2D halting phase portraits, TIPL molecule chemistry, active science, 0-axiom Lean 4 &amp; SMT-LIB2 proofs</p>
     </div>
   </div>
   <div class="status-bar" id="healthBar"><span class="pill">connecting...</span></div>
@@ -35,7 +35,7 @@
         <select id="modeSelect" aria-label="Language Mode"><option value="l0">Flat L0 (max_depth=0)</option><option value="d0">Delta-Free D0 (max_deltas=0)</option><option value="full">Full Blind-A4 (Hierarchical)</option></select>
         <button id="inspectBtn" class="btn">Inspect Machine</button><button id="randomBtn" class="btn sec">Random PID</button>
         <span class="spacer"></span>
-        <div class="export-bar" role="group" aria-label="Export Artifacts"><span class="muted">Export:</span><button id="expXdBtn" class="btn sec sm">Export .xd</button><button id="expLeanBtn" class="btn emerald sm">Export Lean 4 (0-axiom)</button><button id="expJsonBtn" class="btn sec sm">Export JSON Cert</button></div>
+        <div class="export-bar" role="group" aria-label="Export Artifacts"><span class="muted">Export:</span><button id="expXdBtn" class="btn sec sm">Export .xd</button><button id="expLeanBtn" class="btn emerald sm">Export Lean 4 (0-axiom)</button><button id="expSmt2Btn" class="btn sm">Export SMT-LIB2 (z3)</button><button id="expJsonBtn" class="btn sec sm">Export JSON Cert</button></div>
       </div>
       <div class="row mt-8"><span class="muted">Curated specimens:</span><div class="row" id="specimenChips"></div></div>
       <div id="microError" class="error-box"></div>
@@ -111,6 +111,9 @@
           <span><i class="swatch sw-halt"></i>Halts: step gradient (cyan fast &rarr; amber slow)</span>
           <span><i class="swatch sw-div"></i>Never &middot; EuclideanDivisibility (emerald)</span>
           <span><i class="swatch sw-farkas"></i>Never &middot; FarkasDual / OctagonInvariant (violet)</span>
+          <span><i class="swatch" style="background:#d946ef"></i>Never &middot; PeriodicOrbit (fuchsia)</span>
+          <span><i class="swatch" style="background:#84cc16"></i>Never &middot; PositiveRegimeLock (lime)</span>
+          <span><i class="swatch" style="background:#14b8a6"></i>Never &middot; PassModularInvariant (teal)</span>
           <span><i class="swatch sw-sat"></i>Never &middot; GeometricSaturation / NoReachableConsumer / Other (indigo)</span>
           <span><i class="swatch sw-undec"></i>Undecided within max_steps (rose)</span>
         </div>

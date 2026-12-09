@@ -1,5 +1,6 @@
 pub mod call_split;
 pub mod clocks;
+pub mod hier_prove;
 pub mod inductive;
 pub mod lift;
 pub mod macro_lower;
@@ -8,6 +9,11 @@ pub mod path_expr;
 pub mod siblings;
 pub mod stop;
 pub mod summary;
+
+pub use hier_prove::{
+    prove_never_region_certificate, region_has_reachable_consumer, region_ops_count,
+    region_support_closure, verify_proof_region_certificate,
+};
 
 use blind_bigint::{BitBudget, Nat};
 use blind_codec::{Node, Row};

@@ -2,7 +2,7 @@ use blind_bigint::Nat;
 use blind_codec::{decode, Limits};
 use blind_core::d0::{
     canonical_search_matrix, canonical_search_signed, compile_leaf_matrix, format_leaf_matrix,
-    parse_leaf_matrix, shortest_matrix_word, synthesize_leaf_matrix, synthesize_matrix,
+    parse_leaf_matrix, shortest_matrix_word, synthesize_leaf_matrix, synthesize_matrix_dag,
     synthesize_signed_matrix, LeafMatrixHash, MatrixHash, MatrixSynthesis, NatMatrix,
 };
 use blind_ir::{lower_tree, prune_dead_at_cut, CompactOp};
@@ -193,7 +193,7 @@ pub unsafe extern "C" fn blind_synthesize_matrix(
             (res.synthesis, res.proved, Some(res.branches))
         } else {
             (
-                synthesize_matrix(&mat, None).map_err(|e| e.to_string())?,
+                synthesize_matrix_dag(&mat, None).map_err(|e| e.to_string())?,
                 false,
                 None,
             )
@@ -284,10 +284,10 @@ pub unsafe extern "C" fn blind_synth_matrix_json(
                 used_shortest = true;
                 Ok(s_syn)
             } else {
-                synthesize_matrix(&mat, None)
+                synthesize_matrix_dag(&mat, None)
             }
         } else {
-            synthesize_matrix(&mat, None)
+            synthesize_matrix_dag(&mat, None)
         };
         match syn {
             Ok(syn) => {

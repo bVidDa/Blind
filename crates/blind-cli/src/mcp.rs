@@ -1,7 +1,7 @@
-//! Zero-extra-dependency JSON-RPC 2.0 stdio MCP server (`blind mcp`).
+//! Zero-extra-dependency JSON-RPC 2.0 stdio MCP v2 server (`blind mcp`).
 //!
 //! Maintains a persistent warm `Pool` + optional WAL v5 `DiskStore` across tool calls and serves
-//! bounded, paginated JSON responses for all 6 Blind-A4 MCP tools.
+//! bounded, paginated JSON responses for all 13 Blind-A4 MCP tools plus 4 read-only MCP resources.
 
 use blind_bigint::Nat;
 use blind_codec::{decode, Limits};
@@ -17,6 +17,11 @@ use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
+use crate::mcp_research::{
+    handle_compile_xd, handle_conjecture_check, handle_export_formal, handle_hunt_frontier,
+    research_tools_schema,
+};
+use crate::mcp_resources::{handle_resources_list, handle_resources_read};
 use crate::search_cmd::{io_result_to_json, orbit_result_to_json, parse_io_pairs, parse_nat_list};
 use crate::store_cmd::lookup_succinct_query;
 use crate::{format_nodes, hex16, parse_matrix_tokens, synth_nat_core, synth_signed_core};
@@ -37,7 +42,7 @@ pub(crate) struct McpArgs {
 }
 
 pub(crate) struct McpState {
-    pool: Pool,
+    pub(crate) pool: Pool,
     store: Option<DiskStore>,
 }
 
@@ -116,7 +121,7 @@ fn handle_jsonrpc_line(state: &mut McpState, line: &str) -> Option<Value> {
             req_id,
             json!({
                 "protocolVersion": "2024-11-05",
-                "capabilities": { "tools": {} },
+                "capabilities": { "tools": {}, "resources": {} },
                 "serverInfo": {
                     "name": "blind-a4",
                     "version": env!("CARGO_PKG_VERSION"),
@@ -124,6 +129,11 @@ fn handle_jsonrpc_line(state: &mut McpState, line: &str) -> Option<Value> {
             }),
         ),
         "ping" => rpc_ok(req_id, json!({})),
+        "resources/list" => rpc_ok(req_id, handle_resources_list()),
+        "resources/read" => match handle_resources_read(&params) {
+            Ok(res) => rpc_ok(req_id, res),
+            Err((code, msg)) => rpc_err(req_id, code, msg),
+        },
         "tools/list" => rpc_ok(req_id, json!({ "tools": tools_schema() })),
         "tools/call" => handle_tool_call(state, req_id, &params),
         _ => rpc_err(req_id, -32601, format!("method not found: {method}")),
@@ -132,7 +142,7 @@ fn handle_jsonrpc_line(state: &mut McpState, line: &str) -> Option<Value> {
 }
 
 fn tools_schema() -> Value {
-    json!([
+    let mut val = json!([
         {
             "name": "blind_evaluate",
             "description": "Evaluate a Blind-A4 PID on a nonnegative integer input vector for `steps` passes with optional `stop` variable.",
@@ -291,7 +301,11 @@ fn tools_schema() -> Value {
                 "required": ["path"]
             }
         }
-    ])
+    ]);
+    if let Value::Array(ref mut items) = val {
+        items.extend(research_tools_schema());
+    }
+    val
 }
 
 fn handle_tool_call(state: &mut McpState, req_id: Value, params: &Value) -> Value {
@@ -312,6 +326,10 @@ fn handle_tool_call(state: &mut McpState, req_id: Value, params: &Value) -> Valu
         "blind_prove_never" => handle_prove_never(state, &args),
         "blind_synthesize_sequence" => handle_synthesize_sequence(&args),
         "lookup_succinct_store" => handle_lookup_succinct_store(&args),
+        "blind_compile_xd" => handle_compile_xd(&args),
+        "blind_conjecture_check" => handle_conjecture_check(state, &args),
+        "blind_hunt_frontier" => handle_hunt_frontier(&args),
+        "blind_export_formal" => handle_export_formal(state, &args),
         _ => return rpc_err(req_id, -32602, format!("unknown tool: {name}")),
     };
     match res {
@@ -332,7 +350,7 @@ fn handle_tool_call(state: &mut McpState, req_id: Value, params: &Value) -> Valu
     }
 }
 
-fn parse_nat_field(args: &Value, key: &str, default: Option<&str>) -> Result<Nat, String> {
+pub(crate) fn parse_nat_field(args: &Value, key: &str, default: Option<&str>) -> Result<Nat, String> {
     match args.get(key) {
         Some(Value::String(s)) => Nat::from_decimal_str(s.trim()),
         Some(Value::Number(n)) => n
@@ -347,7 +365,7 @@ fn parse_nat_field(args: &Value, key: &str, default: Option<&str>) -> Result<Nat
     }
 }
 
-fn parse_nat_array(args: &Value, key: &str) -> Result<Vec<Nat>, String> {
+pub(crate) fn parse_nat_array(args: &Value, key: &str) -> Result<Vec<Nat>, String> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(Vec::new()),
         Some(Value::String(s)) => parse_nat_list(s),
@@ -366,7 +384,7 @@ fn parse_nat_array(args: &Value, key: &str) -> Result<Vec<Nat>, String> {
     }
 }
 
-fn parse_limits(args: &Value) -> Result<Limits, String> {
+pub(crate) fn parse_limits(args: &Value) -> Result<Limits, String> {
     let l0 = args.get("l0").and_then(Value::as_bool).unwrap_or(false);
     let d0 = args.get("d0").and_then(Value::as_bool).unwrap_or(false);
     let depth = args

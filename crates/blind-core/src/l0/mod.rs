@@ -14,16 +14,19 @@ pub mod grading;
 pub mod pair;
 pub mod parametric_util;
 pub mod periodic_block;
+pub mod periodic_orbit;
 pub mod phase;
 pub mod plan;
 pub mod poly_roots;
 pub mod positive_fir;
+pub mod positive_regime;
 pub mod rational_spectrum;
 pub mod resources;
 pub mod returns;
 mod returns_loops;
 pub mod scc_dag;
 pub mod seq_synth;
+pub mod seq_synth_hier;
 pub mod simd_census;
 pub mod tropical_octagon;
 
@@ -38,7 +41,10 @@ pub use cfinite_positivity::{
 pub use cone_unroll::{
     compile_cone_branch_plan, is_cone_closed_l0, try_eval_cone_unroll, ConeBranchPlan,
 };
-pub use cvass_never::{try_prove_never_cvass_mod, verify_farkas_cert, NeverCertificate};
+pub use cvass_never::{
+    find_pass_modular_never_cert, try_prove_never_cvass_mod, verify_farkas_cert,
+    verify_pass_modular_cert, NeverCertificate,
+};
 pub use dynamic::{eval_l0_dynamic, fit_newton_if_exact, NewtonPoly};
 pub use ehrhart::{
     compute_cone_densities, count_lattice_points_in_box, ehrhart_polynomial_lattice_cone,
@@ -66,9 +72,17 @@ pub use periodic_block::{
     try_eval_periodic_block, try_eval_quotient_components, CoreOuterQuotient, PeriodicBlockPlan,
     SubComponent,
 };
+pub use periodic_orbit::{
+    try_prove_never_periodic_orbit, verify_periodic_orbit_cert, PeriodicOrbitCert,
+    MAX_PERIODIC_PERIOD, MAX_PERIODIC_PREFIX,
+};
 pub use phase::eval_l0_collaborative;
 pub use plan::{DeltaPlan, DormantPlan, L0Plan, L0PlanExt, L0PlanKind, PostPass1};
 pub use positive_fir::{try_shortcut_reservoir_step, PositiveFirClock};
+pub use positive_regime::{
+    try_eval_positive_regime, try_prove_never_positive_regime, verify_positive_regime_cert,
+    PositiveRegimeCert,
+};
 pub use rational_spectrum::{
     analyze_rational_spectrum, berkowitz_charpoly, berkowitz_charpoly_nat,
     factor_rational_spectrum, try_eval_cyclotomic_power, RationalSpectrum,
@@ -82,6 +96,7 @@ pub use seq_synth::{
     infer_minimal_cfinite_recurrence, synthesize_program_for_sequence, SeqSynthMethod,
     SynthesizedSequenceProgram,
 };
+pub use seq_synth_hier::{infer_linear_multiplicative_recurrence, try_synthesize_prec_call_loop};
 pub use simd_census::{run_l0_simd_census, SimdCensusSummary};
 pub use tropical_octagon::{
     find_inductive_dominant_deltas, step_pass_octagon, try_prove_never_octagon,

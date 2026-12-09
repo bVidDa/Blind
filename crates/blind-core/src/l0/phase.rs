@@ -12,6 +12,7 @@ use crate::l0::dynamic::{try_dynamic_leap_phase, DynamicLeapOutcome};
 use crate::l0::pair::try_eval_synchronized_pair;
 use crate::l0::parametric_util::try_eval_parametric_l0;
 use crate::l0::periodic_block::try_eval_wave18_l0;
+use crate::l0::positive_regime::try_eval_positive_regime;
 use crate::l0::resources::{eval_l0_component, eval_nat_matrix, eval_pure_d0};
 use crate::l0::returns::try_eval_finite_returns;
 use crate::literal::{check_state_budget, step_ops_nat};
@@ -310,6 +311,9 @@ pub fn eval_l0_collaborative(
                 }
                 if !tried_param {
                     tried_param = true;
+                    if let Some(tail) = try_eval_positive_regime(&current_ops, width, &state, &rem, stop_variable, budget)? {
+                        return Ok(combine_tail_checked(&current_ops, width, stop_variable, budget, &done, tail));
+                    }
                     if let Some(tail) = try_eval_parametric_l0(&current_ops, width, &state, &rem, stop_variable, budget)? {
                         return Ok(combine_tail_checked(&current_ops, width, stop_variable, budget, &done, tail));
                     }

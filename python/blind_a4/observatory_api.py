@@ -401,12 +401,12 @@ class ObservatoryV2:
             }
 
     def export_program(self, body: dict[str, Any]) -> dict[str, Any]:
-        """Export a program as `.xd` source, zero-axiom Lean 4 proof, or JSON certificate."""
+        """Export a program as `.xd` source, zero-axiom Lean 4 proof, SMT-LIB2, or JSON certificate."""
         pid = parse_int(body.get("pid"), "pid", 1)
         mode, limits = limits_for_mode(body.get("mode", "l0"))
         fmt = str(body.get("format") or "xd").strip().lower()
-        if fmt not in ("xd", "lean4", "json"):
-            raise ValueError(f"unknown export format {fmt!r}; expected 'xd', 'lean4', or 'json'")
+        if fmt not in ("xd", "lean4", "smt2", "json"):
+            raise ValueError(f"unknown export format {fmt!r}; expected 'xd', 'lean4', 'smt2', or 'json'")
 
         with self._state._lock:
             tree = ba.decode(pid, limits=limits)
@@ -430,7 +430,7 @@ class ObservatoryV2:
 
             prove_res, prove_err = None, "No Never-Stop certificate found for this state and stop variable."
             try:
-                prove_res = ba.prove_never(pid, init, sv, limits=limits, lean4=(fmt == "lean4"))
+                prove_res = ba.prove_never(pid, init, sv, limits=limits, lean4=(fmt == "lean4"), smt2=(fmt == "smt2"))
             except Exception as exc:
                 prove_err = str(exc)
 
@@ -441,6 +441,14 @@ class ObservatoryV2:
                     return {"ok": True, "pid": str(pid), "mode": mode, "format": "lean4", "filename": fname, "content": str(prove_res["lean4"]), "axiom": ax, "verified": True}
                 msg = f"-- No zero-axiom Lean 4 Never-Stop proof available for PID {pid} ({mode}) at initial={init}, stop_variable=x{sv}.\n-- Reason: {prove_err}\n"
                 return {"ok": True, "pid": str(pid), "mode": mode, "format": "lean4", "filename": fname, "content": msg, "axiom": None, "verified": False}
+
+            if fmt == "smt2":
+                fname = f"blind_pid_{pid}.smt2"
+                if prove_res is not None and prove_res.get("smt2"):
+                    return {"ok": True, "pid": str(pid), "mode": mode, "format": "smt2", "filename": fname, "content": str(prove_res["smt2"]), "axiom": ax, "verified": True}
+                reason = "SMT-LIB2 export is unavailable for hierarchical (depth >= 1) certificates." if prove_res is not None else prove_err
+                msg = f";; No SMT-LIB2 (LIA) Never-Stop proof available for PID {pid} ({mode}) at initial={init}, stop_variable=x{sv}.\n;; Reason: {reason}\n"
+                return {"ok": True, "pid": str(pid), "mode": mode, "format": "smt2", "filename": fname, "content": msg, "axiom": ax, "verified": False}
 
             cert_doc = {
                 "blind_a4_version": ba.__version__, "pid": str(pid), "mode": mode,

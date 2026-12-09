@@ -13,6 +13,40 @@ struct InspectResp<'a> {
     certificate: &'a blind_core::ProgramCertificate,
 }
 
+#[derive(Serialize)]
+struct ProveNeverResp<'a> {
+    ok: bool,
+    proven: bool,
+    certificate: &'a blind_core::ProofCertificate,
+    lean4: Option<String>,
+    smt2: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ProgramResp<T> {
+    ok: bool,
+    program: T,
+}
+
+#[derive(Serialize)]
+struct ReportResp<T> {
+    ok: bool,
+    report: T,
+}
+
+#[derive(Serialize)]
+struct SummaryResp<T> {
+    ok: bool,
+    summary: T,
+}
+
+fn serialize_c_json<T: Serialize>(resp: &T) -> *mut c_char {
+    match serde_json::to_string(resp) {
+        Ok(s) => to_c_string(s),
+        Err(e) => err_json(format!("serialize error: {e}")),
+    }
+}
+
 /// Inspect a PID structurally (simulation-free) via a live `BlindPool` handle.
 /// `quotient_budget < 0` uses the default guard-relevant ROBDD variable cap (8).
 ///
@@ -98,7 +132,8 @@ pub unsafe extern "C" fn blind_pool_inspect_program_json(
     .unwrap_or_else(|_| err_json("internal panic in blind_pool_inspect_program_json"))
 }
 
-/// Emit and verify a formal `StopResult::Never` certificate (optionally with Lean 4 source).
+/// Emit and verify a formal `StopResult::Never` certificate (optionally with Lean 4 and/or SMT-LIB2 source).
+/// `export_flags`: bit 0 (`0x01`) exports Lean 4, bit 1 (`0x02`) exports SMT-LIB2 (`(set-logic LIA)`).
 ///
 /// # Safety
 /// `pid_dec`, `input_json`, and optional `limits_json` must be valid NUL-terminated UTF-8 C strings.
@@ -108,7 +143,7 @@ pub unsafe extern "C" fn blind_prove_never_json(
     input_json: *const c_char,
     stop_variable: u64,
     limits_json: *const c_char,
-    want_lean4: u8,
+    export_flags: u8,
 ) -> *mut c_char {
     catch_unwind(AssertUnwindSafe(|| {
         let pid_str = match read_cstr(pid_dec) {
@@ -147,28 +182,35 @@ pub unsafe extern "C" fn blind_prove_never_json(
             Ok(r) => r,
             Err(e) => return err_json(e),
         };
-        let Some(ops) = ir.flat_ops() else {
-            return err_json("prove_never requires a flat L0/D0 program");
-        };
         if init.len() > ir.width {
             return err_json("input length exceeds program width");
         }
         init.resize(ir.width, Nat::ZERO);
         let sv = stop_variable as usize;
         if let Some(cert) =
-            blind_core::prove_never_certificate(ops, ir.width, &init, sv, Some(&pid))
+            blind_core::proof_cert::prove_never_region_certificate(&ir, &init, sv, Some(&pid))
         {
-            let lean4 = (want_lean4 != 0)
-                .then(|| blind_core::export_lean4_theorem(ops, ir.width, &init, &cert));
-            let val = serde_json::json!({
-                "ok": true,
-                "proven": true,
-                "certificate": cert,
-                "lean4": lean4,
-            });
-            to_c_string(val.to_string())
+            let lean4 = (export_flags & 1 != 0)
+                .then(|| blind_core::proof_cert::export_lean4_region_theorem(&ir, &init, &cert));
+            let smt2 = if export_flags & 2 != 0 {
+                ir.flat_ops()
+                    .map(|ops| blind_core::export_smt2_theorem(ops, ir.width, &init, &cert))
+            } else {
+                None
+            };
+            let resp = ProveNeverResp {
+                ok: true,
+                proven: true,
+                certificate: &cert,
+                lean4,
+                smt2,
+            };
+            serialize_c_json(&resp)
         } else {
-            to_c_string("{\"ok\":true,\"proven\":false,\"certificate\":null,\"lean4\":null}".into())
+            to_c_string(
+                "{\"ok\":true,\"proven\":false,\"certificate\":null,\"lean4\":null,\"smt2\":null}"
+                    .into(),
+            )
         }
     }))
     .unwrap_or_else(|_| err_json("internal panic in blind_prove_never_json"))
@@ -202,8 +244,10 @@ pub unsafe extern "C" fn blind_synthesize_sequence_json(
         }
         let mo = (max_ops >= 0).then_some(max_ops as usize);
         let prog = blind_core::l0::synthesize_program_for_sequence(&seq, max_order as usize, mo);
-        let val = serde_json::json!({ "ok": true, "program": prog });
-        to_c_string(val.to_string())
+        serialize_c_json(&ProgramResp {
+            ok: true,
+            program: prog,
+        })
     }))
     .unwrap_or_else(|_| err_json("internal panic in blind_synthesize_sequence_json"))
 }
@@ -245,8 +289,10 @@ pub unsafe extern "C" fn blind_cone_densities_json(
         };
         let sv = (stop_variable >= 0).then_some(stop_variable as usize);
         let rep = blind_core::l0::compute_cone_densities(ops, ir.width, sv);
-        let val = serde_json::json!({ "ok": true, "report": rep });
-        to_c_string(val.to_string())
+        serialize_c_json(&ReportResp {
+            ok: true,
+            report: rep,
+        })
     }))
     .unwrap_or_else(|_| err_json("internal panic in blind_cone_densities_json"))
 }
@@ -265,8 +311,10 @@ pub unsafe extern "C" fn blind_simd_census_l0_json(
     catch_unwind(AssertUnwindSafe(|| {
         let th = (threads > 0).then_some(threads as usize);
         let summary = blind_core::l0::run_l0_simd_census(start, count, th, collect_frontier != 0);
-        let val = serde_json::json!({ "ok": true, "summary": summary });
-        to_c_string(val.to_string())
+        serialize_c_json(&SummaryResp {
+            ok: true,
+            summary,
+        })
     }))
     .unwrap_or_else(|_| err_json("internal panic in blind_simd_census_l0_json"))
 }
