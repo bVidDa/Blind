@@ -1,26 +1,38 @@
-//! Exact zero-float parametric density & Ehrhart lattice-point counting for low-dimensional
-//! rational cones (`d <= 5`) and `ConeUnroll` leaf partitions.
+//! Exact zero-float parametric density & Ehrhart lattice-point counting for rational cones
+//! (`d <= 12`) and `ConeUnroll` / 1-pass delta-branch partitions.
 //!
 //! Computes:
 //! - Exact rational asymptotic density `p / q` (`gcd(p, q) = 1`, zero floats) of any convex
-//!   rational cone `C = { x in [0, 1]^d : A x >= 0 }` (`1 <= d <= 5`) via Kuhn triangulation
-//!   of `[0, 1]^d` + exact inductive simplicial halfspace clipping + exact rational determinant.
+//!   rational polytope `C = { x in [0, 1]^d : A x >= b }` (`1 <= d <= 12`) via Cartesian block
+//!   factorization, exact `O(k * 2^k)` bitmask order-polytope DP, unimodular order-polytope
+//!   reduction (`l0/ehrhart_decomp.rs`), and exact Kuhn simplicial clipping (`k <= 5`).
 //! - Exact Ehrhart lattice-point counting in `[0, B]^d` (`d <= 4`) and exact rational leaf
-//!   densities for any `ConeBranchPlan` (summing identically to `1/1`), plus exact `Never`
-//!   density certification.
+//!   densities for any `ConeBranchPlan` (including step-2 `TransientMatrix` refinement) plus a
+//!   sound 1-pass delta-branch fallback for cyclic-feedback L0 PIDs.
 
 use blind_bigint::{Nat, SignedInt};
 use blind_ir::CompactOp;
 use serde::Serialize;
+use smallvec::SmallVec;
 
-use crate::l0::cone_unroll::{compile_cone_branch_plan, ConeLeafKind};
-use crate::l0::cvass_never::try_prove_never_cvass_mod;
-use crate::l0::tropical_octagon::try_prove_never_octagon;
+use crate::l0::cone_algebra::{
+    split_core_and_sinks, step_symbolic_ops, Cone, LinExpr, Sign, MAX_CORE_VARS,
+};
+use crate::l0::cone_unroll::{compile_cone_branch_plan, CertifiedLeaf, ConeLeafKind};
+use crate::l0::cvass_never::{try_prove_never_cvass_mod, NeverCertificate};
+use crate::l0::ehrhart_decomp::{
+    polytope_volume_and_witness_decomp, rational_witness_to_nat, MAX_DECOMP_DIM, MAX_KUHN_COMP_DIM,
+};
+use crate::l0::pass_polyhedron::{
+    parse_signed_dec, try_prove_never_pass_linear, PassLinearInvariantCert,
+};
+use crate::l0::tropical_octagon::{try_prove_never_octagon, OctagonNeverCert};
 
-const MAX_VOLUME_DIM: usize = 5;
 const MAX_EHRHART_DIM: usize = 4;
+const MAX_CYCLIC_DELTAS: usize = 6;
+const MAX_CYCLIC_LEAVES: usize = 64;
 
-fn gcd_nat(mut a: Nat, mut b: Nat) -> Nat {
+pub(super) fn gcd_nat(mut a: Nat, mut b: Nat) -> Nat {
     while !b.is_zero() {
         let r = a.div_rem(&b).1;
         a = b;
@@ -29,7 +41,7 @@ fn gcd_nat(mut a: Nat, mut b: Nat) -> Nat {
     a
 }
 
-fn abs_nat(x: &SignedInt) -> Nat {
+pub(super) fn abs_nat(x: &SignedInt) -> Nat {
     if x.is_negative() {
         x.neg_ref().to_nat().unwrap_or(Nat::ZERO)
     } else {
@@ -45,26 +57,9 @@ pub struct Rat {
 }
 
 impl Rat {
-    pub fn zero() -> Self {
-        Self {
-            num: SignedInt::ZERO,
-            den: Nat::ONE,
-        }
-    }
-
-    pub fn one() -> Self {
-        Self {
-            num: SignedInt::ONE,
-            den: Nat::ONE,
-        }
-    }
-
-    pub fn from_i64(v: i64) -> Self {
-        Self {
-            num: SignedInt::from_i64(v),
-            den: Nat::ONE,
-        }
-    }
+    pub fn zero() -> Self { Self { num: SignedInt::ZERO, den: Nat::ONE } }
+    pub fn one() -> Self { Self { num: SignedInt::ONE, den: Nat::ONE } }
+    pub fn from_i64(v: i64) -> Self { Self { num: SignedInt::from_i64(v), den: Nat::ONE } }
 
     pub fn from_parts(num: SignedInt, den: Nat) -> Self {
         debug_assert!(!den.is_zero());
@@ -73,93 +68,39 @@ impl Rat {
         }
         let g = gcd_nat(abs_nat(&num), den.clone());
         if g > Nat::ONE {
-            let n_abs = abs_nat(&num).div_rem(&g).0;
-            let n_s = SignedInt::from_nat(&n_abs);
-            let n_signed = if num.is_negative() {
-                n_s.neg_ref()
-            } else {
-                n_s
-            };
-            let d_red = den.div_rem(&g).0;
-            Self {
-                num: n_signed,
-                den: d_red,
-            }
+            let n_s = SignedInt::from_nat(&abs_nat(&num).div_rem(&g).0);
+            Self { num: if num.is_negative() { n_s.neg_ref() } else { n_s }, den: den.div_rem(&g).0 }
         } else {
             Self { num, den }
         }
     }
 
-    #[inline]
-    pub fn is_zero(&self) -> bool {
-        self.num.is_zero()
-    }
-
-    #[inline]
-    pub fn is_pos(&self) -> bool {
-        self.num.is_positive()
-    }
-
-    #[inline]
-    pub fn is_neg(&self) -> bool {
-        self.num.is_negative()
-    }
-
-    pub fn abs(&self) -> Self {
-        if self.is_neg() {
-            Self {
-                num: self.num.neg_ref(),
-                den: self.den.clone(),
-            }
-        } else {
-            self.clone()
-        }
-    }
-
-    pub fn neg(&self) -> Self {
-        Self {
-            num: self.num.neg_ref(),
-            den: self.den.clone(),
-        }
-    }
+    #[inline] pub fn is_zero(&self) -> bool { self.num.is_zero() }
+    #[inline] pub fn is_pos(&self) -> bool { self.num.is_positive() }
+    #[inline] pub fn is_neg(&self) -> bool { self.num.is_negative() }
+    pub fn abs(&self) -> Self { if self.is_neg() { self.neg() } else { self.clone() } }
+    pub fn neg(&self) -> Self { Self { num: self.num.neg_ref(), den: self.den.clone() } }
+    pub fn sub(&self, rhs: &Self) -> Self { self.add(&rhs.neg()) }
 
     pub fn add(&self, rhs: &Self) -> Self {
-        if self.is_zero() {
-            return rhs.clone();
-        }
-        if rhs.is_zero() {
-            return self.clone();
-        }
-        let n = self
-            .num
-            .mul_ref(&SignedInt::from_nat(&rhs.den))
+        if self.is_zero() { return rhs.clone(); }
+        if rhs.is_zero() { return self.clone(); }
+        let n = self.num.mul_ref(&SignedInt::from_nat(&rhs.den))
             .add_ref(&rhs.num.mul_ref(&SignedInt::from_nat(&self.den)));
-        let d = self.den.mul_ref(&rhs.den);
-        Self::from_parts(n, d)
-    }
-
-    pub fn sub(&self, rhs: &Self) -> Self {
-        self.add(&rhs.neg())
+        Self::from_parts(n, self.den.mul_ref(&rhs.den))
     }
 
     pub fn mul(&self, rhs: &Self) -> Self {
-        if self.is_zero() || rhs.is_zero() {
-            return Self::zero();
-        }
-        let n = self.num.mul_ref(&rhs.num);
-        let d = self.den.mul_ref(&rhs.den);
-        Self::from_parts(n, d)
+        if self.is_zero() || rhs.is_zero() { return Self::zero(); }
+        Self::from_parts(self.num.mul_ref(&rhs.num), self.den.mul_ref(&rhs.den))
     }
 
     pub fn div(&self, rhs: &Self) -> Self {
         debug_assert!(!rhs.is_zero());
-        if self.is_zero() {
-            return Self::zero();
-        }
+        if self.is_zero() { return Self::zero(); }
         let n_mag = self.num.mul_ref(&SignedInt::from_nat(&rhs.den));
         let n = if rhs.is_neg() { n_mag.neg_ref() } else { n_mag };
-        let d = self.den.mul_ref(&abs_nat(&rhs.num));
-        Self::from_parts(n, d)
+        Self::from_parts(n, self.den.mul_ref(&abs_nat(&rhs.num)))
     }
 }
 
@@ -391,7 +332,7 @@ fn det_rat(mut mat: Vec<Vec<Rat>>) -> Rat {
     }
 }
 
-fn factorial_nat(d: usize) -> Nat {
+pub(super) fn factorial_nat(d: usize) -> Nat {
     let mut acc = 1u64;
     for k in 2..=(d as u64) {
         acc *= k;
@@ -418,10 +359,14 @@ fn simplex_volume_exact(s: &Simplex, d: usize) -> Rat {
     Rat::from_parts(det_abs.num, det_abs.den.mul_ref(&factorial_nat(d)))
 }
 
-/// Exact rational volume of `{ x in [0, 1]^d : forall h in halfspaces, h(x) >= 0 }` (`1 <= d <= 5`).
-#[must_use]
-pub fn polytope_unit_cube_volume_exact(d: usize, halfspaces: &[LinearHalfspace]) -> Option<Rat> {
-    if d == 0 || d > MAX_VOLUME_DIM {
+/// Exact Kuhn simplicial clipping volume (and optional barycenter interior witness) for an
+/// irreducible component of dimension `1 <= d <= 5`.
+pub(super) fn kuhn_volume_and_witness(
+    d: usize,
+    halfspaces: &[LinearHalfspace],
+    need_witness: bool,
+) -> Option<(Rat, Option<Vec<Rat>>)> {
+    if d == 0 || d > MAX_KUHN_COMP_DIM {
         return None;
     }
     let mut mesh = kuhn_triangulate_unit_cube(d);
@@ -435,17 +380,46 @@ pub fn polytope_unit_cube_volume_exact(d: usize, halfspaces: &[LinearHalfspace])
         }
         mesh = next;
         if mesh.is_empty() {
-            return Some(Rat::zero());
+            return Some((Rat::zero(), None));
         }
         if mesh.len() > 4096 {
             return None;
         }
     }
     let mut total = Rat::zero();
+    let mut first_pos: Option<&Simplex> = None;
     for s in &mesh {
-        total = total.add(&simplex_volume_exact(s, d));
+        let v = simplex_volume_exact(s, d);
+        if !v.is_zero() {
+            if first_pos.is_none() {
+                first_pos = Some(s);
+            }
+            total = total.add(&v);
+        }
     }
-    Some(total)
+    if total.is_zero() {
+        return Some((Rat::zero(), None));
+    }
+    let wit = if need_witness {
+        let simp = first_pos?;
+        let mut b = vec![Rat::zero(); d];
+        let inv_n = Rat::from_parts(SignedInt::ONE, Nat::from_u64((d + 1) as u64));
+        for v in simp {
+            for i in 0..d {
+                b[i] = b[i].add(&v[i].mul(&inv_n));
+            }
+        }
+        Some(b)
+    } else {
+        None
+    };
+    Some((total, wit))
+}
+
+/// Exact rational volume of `{ x in [0, 1]^d : forall h in halfspaces, h(x) >= 0 }` (`1 <= d <= 12`).
+#[must_use]
+pub fn polytope_unit_cube_volume_exact(d: usize, halfspaces: &[LinearHalfspace]) -> Option<Rat> {
+    polytope_volume_and_witness_decomp(d, halfspaces, false).map(|(vol, _)| vol)
 }
 
 /// Exact integer lattice-point count in `{ x in {0..=bound}^d : forall h, h(x) >= 0 }` (`d <= 4`)
@@ -578,50 +552,245 @@ fn leaf_kind_label(kind: &ConeLeafKind) -> &'static str {
     }
 }
 
-/// Compute exact rational asymptotic leaf densities for any flat L0 program covered by
-/// `ConeUnroll` (`core_vars.len() <= 5`), verifying that the full-dimensional leaves sum to `1/1`.
-#[must_use]
-pub fn compute_cone_densities(
-    ops: &[CompactOp],
+#[inline]
+fn all_pos_mask(k: usize) -> u8 { if k >= 8 { u8::MAX } else { (1u8 << k) - 1 } }
+
+fn cone_halfspaces(cone: &Cone) -> Vec<LinearHalfspace> {
+    cone.ineqs.iter().map(|(e, _)| LinearHalfspace { coeffs: e.c[..cone.k].to_vec(), rhs: 0 }).collect()
+}
+
+fn cone_open_interior(cone: &Cone) -> Cone {
+    let mut c = cone.clone();
+    c.pos_mask = all_pos_mask(c.k) & !c.zero_mask;
+    for (_, strict) in &mut c.ineqs { *strict = true; }
+    c
+}
+
+struct ConeCtx<'a> {
+    ops: &'a [CompactOp],
     width: usize,
-    stop_var: Option<usize>,
-) -> Option<ConeDensityReport> {
-    let plan = compile_cone_branch_plan(ops, width)?;
-    let d = plan.core_vars.len();
-    if d == 0 || d > MAX_VOLUME_DIM {
+    core_vars: &'a [usize],
+    core_idx: Vec<Option<usize>>,
+    sink_idx: Vec<Option<usize>>,
+    sink_len: usize,
+    never_src_mask: u8,
+}
+
+impl<'a> ConeCtx<'a> {
+    fn new(ops: &'a [CompactOp], width: usize, core_vars: &'a [usize], sink_vars: &[usize], never_src_mask: u8) -> Self {
+        let mut core_idx = vec![None; width];
+        for (ci, &gv) in core_vars.iter().enumerate() { core_idx[gv] = Some(ci); }
+        let mut sink_idx = vec![None; width];
+        for (si, &sv) in sink_vars.iter().enumerate() { sink_idx[sv] = Some(si); }
+        Self { ops, width, core_vars, core_idx, sink_idx, sink_len: sink_vars.len(), never_src_mask }
+    }
+
+    fn step_unbranched(&self, int_cone: &Cone, steps: usize, sv_c: usize) -> Option<(SmallVec<[LinExpr; MAX_CORE_VARS]>, Vec<LinExpr>)> {
+        let mut core: SmallVec<[LinExpr; MAX_CORE_VARS]> = (0..int_cone.k).map(LinExpr::unit).collect();
+        let mut sinks = vec![LinExpr::ZERO; self.sink_len];
+        for _ in 0..steps {
+            if !matches!(int_cone.classify_sign(&core[sv_c]), Sign::Pos) { return None; }
+            let mut stepped = Vec::new();
+            step_symbolic_ops(self.ops, 0, 0, &self.core_idx, &self.sink_idx, int_cone.clone(), core, sinks, &mut stepped, 2)?;
+            if stepped.len() != 1 || stepped[0].cone.zero_mask != 0 || stepped[0].cone.has_eq { return None; }
+            let out = stepped.pop().unwrap();
+            (core, sinks) = (out.core, out.sinks);
+        }
+        matches!(int_cone.classify_sign(&core[sv_c]), Sign::Pos).then_some((core, sinks))
+    }
+
+    fn ineq_holds(&self, coeffs: &[i64], rhs_pos: bool, core_t: &[LinExpr], sinks_t: &[LinExpr], int_cone: &Cone) -> bool {
+        let k = int_cone.k;
+        let (mut acc, mut has_pos_nc) = ([0i64; MAX_CORE_VARS], false);
+        for (v, &c) in coeffs.iter().enumerate() {
+            if c == 0 { continue; }
+            let row = if let Some(ci) = self.core_idx[v] {
+                Some(&core_t[ci].c[..k])
+            } else {
+                if c < 0 { return false; }
+                has_pos_nc = true;
+                self.sink_idx[v].map(|si| &sinks_t[si].c[..k])
+            };
+            if let Some(r) = row {
+                for (slot, &sv) in acc[..k].iter_mut().zip(r) {
+                    let Some(sum) = c.checked_mul(sv).and_then(|p| slot.checked_add(p)) else { return false };
+                    *slot = sum;
+                }
+            }
+        }
+        let s = int_cone.classify_sign(&LinExpr { c: acc });
+        if rhs_pos { matches!(s, Sign::Pos) || (has_pos_nc && matches!(s, Sign::Zero | Sign::NonNeg)) }
+        else { matches!(s, Sign::Zero | Sign::NonNeg | Sign::Pos) }
+    }
+
+    fn octagon_valid(&self, cert: &OctagonNeverCert, int_cone: &Cone, sv_c: usize) -> bool {
+        let Some((ct, st)) = self.step_unbranched(int_cone, cert.transient_steps as usize, sv_c) else { return false };
+        let mut coeffs = vec![0i64; self.width];
+        cert.invariants.iter().all(|b| {
+            if b.lhs_var >= self.width || b.rhs_var >= self.width { return false; }
+            coeffs.fill(0);
+            coeffs[b.lhs_var] += if b.lhs_neg { 1 } else { -1 };
+            coeffs[b.rhs_var] += if b.rhs_neg { 1 } else { -1 };
+            self.ineq_holds(&coeffs, b.rhs_const < 0, &ct, &st, int_cone)
+        })
+    }
+
+    fn pass_linear_valid(&self, cert: &PassLinearInvariantCert, int_cone: &Cone, sv_c: usize) -> bool {
+        let Some((ct, st)) = self.step_unbranched(int_cone, cert.prefix_steps, sv_c) else { return false };
+        cert.inequalities.iter().all(|iq| {
+            iq.coeffs.len() == self.width
+                && parse_signed_dec(&iq.rhs)
+                    .is_some_and(|rhs| self.ineq_holds(&iq.coeffs, rhs.is_positive(), &ct, &st, int_cone))
+        })
+    }
+
+    /// Sound cone-level certification that `x[sv] > 0` for all `t >= 0` across 100% asymptotic
+    /// density of `cone`'s open interior (NEVER promotes a point-specific modular witness).
+    fn is_parametrically_never(&self, cone: &Cone, hist: &[SmallVec<[LinExpr; MAX_CORE_VARS]>], witness: Option<&[Nat]>, sv: usize) -> bool {
+        let Some(sv_c) = self.core_idx[sv] else { return true };
+        let int_cone = cone_open_interior(cone);
+        if !hist.iter().all(|st| matches!(int_cone.classify_sign(&st[sv_c]), Sign::Pos)) { return false; }
+        if let Some(last) = hist.last() {
+            let (k, mut orbit, mut cur) = (int_cone.k, hist.to_vec(), last.clone());
+            for _ in 0..3 {
+                let mut stepped = Vec::new();
+                let ok = step_symbolic_ops(self.ops, 0, 0, &self.core_idx, &self.sink_idx, int_cone.clone(), cur, vec![LinExpr::ZERO; self.sink_len], &mut stepped, 2);
+                if ok.is_none() || stepped.len() != 1 || stepped[0].cone.zero_mask != 0 || stepped[0].cone.has_eq { break; }
+                let nxt = stepped.pop().unwrap().core;
+                if !matches!(int_cone.classify_sign(&nxt[sv_c]), Sign::Pos) { return false; }
+                let matched = orbit.iter().any(|prev| {
+                    let latched = (0..k).fold(0u8, |acc, i| {
+                        if ((self.never_src_mask >> i) & 1 != 0) && matches!(int_cone.classify_sign(&prev[i]), Sign::Pos) && matches!(int_cone.classify_sign(&nxt[i]), Sign::Pos) {
+                            acc | (1 << i)
+                        } else { acc }
+                    });
+                    int_cone.states_equal_masked(&nxt, prev, latched)
+                });
+                if matched { return true; }
+                orbit.push(nxt.clone());
+                cur = nxt;
+            }
+        }
+        let Some(w) = witness else { return false };
+        let id_core: SmallVec<[LinExpr; MAX_CORE_VARS]> = (0..int_cone.k).map(LinExpr::unit).collect();
+        let zero_sinks = vec![LinExpr::ZERO; self.sink_len];
+        if let Some(cert) = try_prove_never_cvass_mod(self.ops, self.width, w, sv) {
+            match cert {
+                NeverCertificate::NoReachableConsumer => return true,
+                NeverCertificate::FarkasDual(y) if self.ineq_holds(&y, true, &id_core, &zero_sinks, &int_cone) => return true,
+                _ => {}
+            }
+        }
+        try_prove_never_octagon(self.ops, self.width, w, sv).is_some_and(|c| self.octagon_valid(&c, &int_cone, sv_c))
+            || try_prove_never_pass_linear(self.ops, self.width, w, sv).is_some_and(|c| self.pass_linear_valid(&c, &int_cone, sv_c))
+    }
+
+    fn refine_transient_leaf(&self, leaf: &CertifiedLeaf, parent_vol: &Rat, steps: usize, stop_var: Option<usize>) -> Option<(Vec<(String, ExactRatio)>, Rat)> {
+        let k = self.core_vars.len();
+        let mut start = leaf.cone.clone();
+        start.pos_mask |= all_pos_mask(k) & !start.zero_mask;
+        let mut frontier = vec![(start, vec![(0..k).map(LinExpr::unit).collect::<SmallVec<[LinExpr; MAX_CORE_VARS]>>()])];
+        for _ in 0..steps {
+            let mut next = Vec::new();
+            for (cone, hist) in frontier {
+                let mut stepped = Vec::new();
+                step_symbolic_ops(self.ops, 0, 0, &self.core_idx, &self.sink_idx, cone, hist.last().unwrap().clone(), vec![LinExpr::ZERO; self.sink_len], &mut stepped, 16)?;
+                for out in stepped {
+                    if out.cone.zero_mask != 0 || out.cone.has_eq { continue; }
+                    let mut h2 = hist.clone();
+                    h2.push(out.core);
+                    next.push((out.cone, h2));
+                    if next.len() > 24 { return None; }
+                }
+            }
+            frontier = next;
+        }
+        let (mut entries, mut sub_total, mut sub_never) = (Vec::new(), Rat::zero(), Rat::zero());
+        for (sub_cone, hist) in &frontier {
+            let (vol, opt_wit) = polytope_volume_and_witness_decomp(k, &cone_halfspaces(sub_cone), stop_var.is_some())?;
+            if vol.is_zero() { continue; }
+            sub_total = sub_total.add(&vol);
+            entries.push(("TransientSubCone".to_string(), ExactRatio::from_rat(&vol)));
+            if let Some(sv) = stop_var {
+                let wit = opt_wit.as_deref().and_then(|wr| rational_witness_to_nat(wr, self.width, self.core_vars));
+                if self.is_parametrically_never(sub_cone, hist, wit.as_deref(), sv) {
+                    sub_never = sub_never.add(&vol);
+                }
+            }
+        }
+        (&sub_total == parent_vol).then_some((entries, sub_never))
+    }
+}
+
+/// 1-pass delta-branch cone partition fallback for cyclic-feedback L0 PIDs (`d <= 8`, `<= 6` deltas).
+fn compute_cyclic_fallback_densities(ops: &[CompactOp], width: usize, stop_var: Option<usize>) -> Option<ConeDensityReport> {
+    if ops.is_empty() || width == 0 || ops.iter().filter(|op| op.is_delta()).count() > MAX_CYCLIC_DELTAS {
         return None;
     }
-    let mut leaf_densities = Vec::new();
-    let mut total = Rat::zero();
-    let mut never_total = Rat::zero();
-    for leaf in &plan.leaves {
-        // Zero-masked cones live on lower-dimensional boundary hyperplanes (asymptotic density 0).
-        if leaf.cone.zero_mask != 0 {
-            continue;
-        }
-        let hs: Vec<LinearHalfspace> = leaf
-            .cone
-            .ineqs
-            .iter()
-            .map(|(expr, _)| LinearHalfspace {
-                coeffs: expr.c[..d].to_vec(),
-                rhs: 0,
-            })
-            .collect();
-        let vol = polytope_unit_cube_volume_exact(d, &hs)?;
-        if vol.is_zero() {
-            continue;
-        }
+    let (core_vars, sink_vars, never_src_mask) = split_core_and_sinks(ops, width);
+    let k = core_vars.len();
+    if k == 0 || k > MAX_CORE_VARS { return None; }
+    let ctx = ConeCtx::new(ops, width, &core_vars, &sink_vars, never_src_mask);
+    let init_core: SmallVec<[LinExpr; MAX_CORE_VARS]> = (0..k).map(LinExpr::unit).collect();
+    let mut stepped = Vec::new();
+    step_symbolic_ops(
+        ops, 0, 0, &ctx.core_idx, &ctx.sink_idx, Cone::from_masks(k, 0, all_pos_mask(k)),
+        init_core.clone(), vec![LinExpr::ZERO; ctx.sink_len], &mut stepped, MAX_CYCLIC_LEAVES * 2,
+    )?;
+    let (mut leaf_densities, mut total, mut never_total) = (Vec::new(), Rat::zero(), Rat::zero());
+    for out in &stepped {
+        if out.cone.zero_mask != 0 || out.cone.has_eq { continue; }
+        let (vol, opt_wit) = polytope_volume_and_witness_decomp(k, &cone_halfspaces(&out.cone), stop_var.is_some())?;
+        if vol.is_zero() { continue; }
+        if leaf_densities.len() >= MAX_CYCLIC_LEAVES { return None; }
         total = total.add(&vol);
-        leaf_densities.push((
-            leaf_kind_label(&leaf.kind).to_string(),
-            ExactRatio::from_rat(&vol),
-        ));
-        // If `stop_var` is given and lies in this cone's interior, check exact `Never` via witness!
+        leaf_densities.push(("CyclicCone".to_string(), ExactRatio::from_rat(&vol)));
         if let Some(sv) = stop_var {
-            if let Some(witness) = find_interior_integer_witness(d, &hs, width, &plan.core_vars) {
-                if try_prove_never_cvass_mod(ops, width, &witness, sv).is_some()
-                    || try_prove_never_octagon(ops, width, &witness, sv).is_some()
+            let wit = opt_wit.as_deref().and_then(|wr| rational_witness_to_nat(wr, width, &core_vars));
+            let hist = [init_core.clone(), out.core.clone()];
+            if ctx.is_parametrically_never(&out.cone, &hist, wit.as_deref(), sv) {
+                never_total = never_total.add(&vol);
+            }
+        }
+    }
+    (total == Rat::one()).then(|| ConeDensityReport {
+        dim: k,
+        leaf_densities,
+        total_density: ExactRatio::from_rat(&total),
+        never_stop_density: stop_var.map(|_| ExactRatio::from_rat(&never_total)),
+    })
+}
+
+/// Compute exact rational asymptotic leaf densities for any flat L0 program covered by
+/// `ConeUnroll` (`d <= 12` via Cartesian/order-polytope decomposition, with step-2 `TransientMatrix`
+/// refinement) or via sound 1-pass delta-branch fallback for cyclic-feedback L0 PIDs (`d <= 8`).
+#[must_use]
+pub fn compute_cone_densities(ops: &[CompactOp], width: usize, stop_var: Option<usize>) -> Option<ConeDensityReport> {
+    let Some(plan) = compile_cone_branch_plan(ops, width) else {
+        return compute_cyclic_fallback_densities(ops, width, stop_var);
+    };
+    let d = plan.core_vars.len();
+    if d == 0 || d > MAX_DECOMP_DIM { return None; }
+    let (_, _, never_src_mask) = split_core_and_sinks(ops, width);
+    let ctx = ConeCtx::new(ops, width, &plan.core_vars, &plan.sink_vars, never_src_mask);
+    let (mut leaf_densities, mut total, mut never_total) = (Vec::new(), Rat::zero(), Rat::zero());
+    for leaf in &plan.leaves {
+        if leaf.cone.zero_mask != 0 { continue; }
+        let (vol, opt_wit) = polytope_volume_and_witness_decomp(d, &cone_halfspaces(&leaf.cone), stop_var.is_some())?;
+        if vol.is_zero() { continue; }
+        total = total.add(&vol);
+        if let ConeLeafKind::TransientMatrix(ref tp) = leaf.kind {
+            if let Some((sub_entries, sub_never)) = ctx.refine_transient_leaf(leaf, &vol, (tp.transient + 1).min(3), stop_var) {
+                leaf_densities.extend(sub_entries);
+                never_total = never_total.add(&sub_never);
+                continue;
+            }
+        }
+        leaf_densities.push((leaf_kind_label(&leaf.kind).to_string(), ExactRatio::from_rat(&vol)));
+        if let Some(sv) = stop_var {
+            if let Some(w) = opt_wit.as_deref().and_then(|wr| rational_witness_to_nat(wr, width, &plan.core_vars)) {
+                if try_prove_never_cvass_mod(ops, width, &w, sv).is_some()
+                    || try_prove_never_octagon(ops, width, &w, sv).is_some()
                 {
                     never_total = never_total.add(&vol);
                 }
@@ -634,48 +803,4 @@ pub fn compute_cone_densities(
         total_density: ExactRatio::from_rat(&total),
         never_stop_density: stop_var.map(|_| ExactRatio::from_rat(&never_total)),
     })
-}
-
-/// Find a small positive integer interior witness point in `{ x > 0 : A x > 0 }` by taking the
-/// barycenter of the first clipped simplex and clearing its denominators!
-fn find_interior_integer_witness(
-    d: usize,
-    halfspaces: &[LinearHalfspace],
-    width: usize,
-    core_vars: &[usize],
-) -> Option<Vec<Nat>> {
-    let mut mesh = kuhn_triangulate_unit_cube(d);
-    for h in halfspaces {
-        let mut next = Vec::new();
-        for s in &mesh {
-            next.extend(clip_simplex_by_halfspace(s, h));
-        }
-        mesh = next;
-        if mesh.is_empty() {
-            return None;
-        }
-    }
-    let simp = mesh
-        .iter()
-        .find(|s| !simplex_volume_exact(s, d).is_zero())?;
-    // Barycenter `b = (1/(d+1)) * sum v_k` lies strictly in the interior of `simp`!
-    let mut b = vec![Rat::zero(); d];
-    let inv_n = Rat::from_parts(SignedInt::ONE, Nat::from_u64((d + 1) as u64));
-    for v in simp {
-        for i in 0..d {
-            b[i] = b[i].add(&v[i].mul(&inv_n));
-        }
-    }
-    // Clear denominators by multiplying by LCM of denominators.
-    let mut scale = Nat::ONE;
-    for r in &b {
-        let g = gcd_nat(scale.clone(), r.den.clone());
-        scale = scale.div_rem(&g).0.mul_ref(&r.den);
-    }
-    let mut full = vec![Nat::ONE; width];
-    for (ci, &pv) in core_vars.iter().enumerate() {
-        let num = abs_nat(&b[ci].num).mul_ref(&scale.div_rem(&b[ci].den).0);
-        full[pv] = num;
-    }
-    Some(full)
 }

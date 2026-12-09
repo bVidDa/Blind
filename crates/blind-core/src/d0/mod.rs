@@ -14,6 +14,7 @@ pub mod scc;
 pub mod semigroup_growth;
 pub mod support;
 pub mod synth_dag;
+mod synth_prune;
 pub mod synth_search;
 pub mod synthesis;
 pub mod unipotent;

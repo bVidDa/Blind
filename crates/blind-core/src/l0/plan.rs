@@ -700,32 +700,63 @@ pub(crate) fn verify_fast_deg2(
         .then_some(ks)
 }
 
-fn verify_fast_period2_deg1(
+fn verify_fast_period_p_deg1(
     ops: &[CompactOp],
     c: &[[i128; 3]],
     w: usize,
     sv: Option<usize>,
+    stride: usize,
 ) -> Option<Option<u128>> {
     let mut cur = [[0i128; 3]; 32];
     cur[..w].copy_from_slice(&c[..w]);
     let mut ks: Option<u128> = None;
-    step_fast_deg2_ops(ops, &mut cur, &mut ks)?;
-    if let Some(si) = sv {
-        let [o0, o1, o2] = cur[si];
-        if o0 <= 0 {
-            return None;
-        }
-        if let Some(h) = deg2_nonneg_horizon(o0 - 1, o1, o2).ok()? {
-            ks = Some(ks.map_or(h, |v| v.min(h)));
+    for pass in 0..stride {
+        step_fast_deg2_ops(ops, &mut cur, &mut ks)?;
+        if pass + 1 < stride {
+            if let Some(si) = sv {
+                let [o0, o1, o2] = cur[si];
+                if o0 <= 0 {
+                    return None;
+                }
+                if let Some(h) = deg2_nonneg_horizon(o0 - 1, o1, o2).ok()? {
+                    ks = Some(ks.map_or(h, |v| v.min(h)));
+                }
+            }
         }
     }
-    step_fast_deg2_ops(ops, &mut cur, &mut ks)?;
     (0..w)
         .all(|i| {
             let [a0, a1, _] = c[i];
             a0.checked_add(a1) == Some(cur[i][0]) && a1 == cur[i][1] && cur[i][2] == 0
         })
         .then_some(ks)
+}
+
+#[inline]
+fn try_match_stride_deg1(
+    ops: &[CompactOp],
+    s: &[[u64; 32]],
+    t0: usize,
+    stride: usize,
+    w: usize,
+    sv: Option<usize>,
+    c: &mut [[i128; 3]; 32],
+) -> Option<FastProbe> {
+    let (i1, i2) = (t0 + stride, t0 + 2 * stride);
+    if !(0..w).all(|i| {
+        let (v0, v1, v2) = (s[t0][i] as i128, s[i1][i] as i128, s[i2][i] as i128);
+        c[i] = [v0, v1 - v0, 0];
+        v2 - v1 == v1 - v0
+    }) {
+        return None;
+    }
+    let ks = verify_fast_period_p_deg1(ops, c, w, sv, stride)?;
+    Some(FastProbe::Verified {
+        m: 2,
+        stride: stride as u64,
+        base_steps: i2 as u64,
+        ks,
+    })
 }
 
 pub(crate) enum FastProbe {
@@ -740,7 +771,7 @@ pub(crate) enum FastProbe {
 }
 
 /// Probe `u64`-fitting states (`width <= 32`) for an exact stride-1 (deg 1..=2) or
-/// stride-2 (deg 1) polynomial leap without heap allocations.
+/// stride-2..=4 (deg 1, with transient offset `t0 <= 4`) polynomial leap without heap allocations.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn probe_fast_deg12(
     ops: &[CompactOp],
@@ -759,17 +790,19 @@ pub(crate) fn probe_fast_deg12(
     {
         return Ok(FastProbe::None);
     }
-    let mut s = [[0u64; 32]; 6];
+    let mut s = [[0u64; 32]; 13];
     for (i, v) in state.iter().enumerate() {
         let Some(u) = v.to_u64() else {
             return Ok(FastProbe::None);
         };
         s[0][i] = u;
     }
-    let max_step = if rem.to_u64().is_none_or(|t| t >= 7) {
-        5usize
-    } else {
-        3usize
+    let max_step = match rem.to_u64() {
+        None => 12usize,
+        Some(t) if t >= 14 => 12usize,
+        Some(t) if t >= 10 => 9usize,
+        Some(t) if t >= 7 => 6usize,
+        Some(_) => 3usize,
     };
     for step_idx in 1..=max_step {
         let (prev, curr) = s.split_at_mut(step_idx);
@@ -835,21 +868,22 @@ pub(crate) fn probe_fast_deg12(
                 });
             }
         }
-    }
-    if max_step == 5
-        && (0..w).all(|i| {
-            let (v1, v3, v5) = (s[1][i] as i128, s[3][i] as i128, s[5][i] as i128);
-            c[i] = [v1, v3 - v1, 0];
-            v5 - v3 == v3 - v1
-        })
-    {
-        if let Some(ks) = verify_fast_period2_deg1(ops, c, w, sv) {
-            return Ok(FastProbe::Verified {
-                m: 2,
-                stride: 2,
-                base_steps: 5,
-                ks,
-            });
+        // Check affine periodic strides 2..=4 as soon as `t0 + 2*stride == step_idx` is reached.
+        let checks: &[(usize, usize)] = match step_idx {
+            5 => &[(1, 2)],
+            6 => &[(2, 2)],
+            7 => &[(1, 3)],
+            8 => &[(2, 3)],
+            9 => &[(1, 4)],
+            10 => &[(2, 4)],
+            11 => &[(3, 4)],
+            12 => &[(4, 4)],
+            _ => &[],
+        };
+        for &(t0, stride) in checks {
+            if let Some(fp) = try_match_stride_deg1(ops, &s, t0, stride, w, sv, c) {
+                return Ok(fp);
+            }
         }
     }
     Ok(FastProbe::None)

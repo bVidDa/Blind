@@ -36,8 +36,17 @@ use crate::l0::periodic_orbit::{
     orbit_has_linear_ray, try_prove_never_periodic_orbit, verify_periodic_orbit_cert,
     PeriodicOrbitCert,
 };
+use crate::l0::periodic_stride::{
+    try_prove_never_periodic_stride, verify_periodic_stride_cert, PeriodicAffineStrideCert,
+};
 use crate::l0::positive_regime::{
     try_prove_never_positive_regime, verify_positive_regime_cert, PositiveRegimeCert,
+};
+use crate::l0::modular_epoch::{
+    try_prove_never_modular_epoch, verify_modular_epoch_cert, ModularEpochCert,
+};
+use crate::l0::pass_polyhedron::{
+    try_prove_never_pass_linear, verify_pass_linear_cert, PassLinearInvariantCert,
 };
 use crate::l0::tropical_octagon::{
     try_prove_never_octagon, verify_octagon_never_cert, OctagonNeverCert,
@@ -58,6 +67,9 @@ pub enum ProofError {
     InvalidPeriodicOrbitCertificate,
     InvalidPositiveRegimeCertificate,
     InvalidPassModularInvariant,
+    InvalidPeriodicStrideCertificate,
+    InvalidPassLinearCertificate,
+    InvalidModularEpochCertificate,
     InvalidGrowthWitness,
     ConsumerReachable,
 }
@@ -87,6 +99,9 @@ pub enum ProofAxiom {
         residue: u64,
         support_zero_mask: u64,
     },
+    PeriodicAffineStride(PeriodicAffineStrideCert),
+    PassLinearInvariant(PassLinearInvariantCert),
+    ModularEpochReturn(ModularEpochCert),
     SemigroupGrowthWitness { growth: String },
 }
 
@@ -114,8 +129,22 @@ pub fn prove_never_certificate(
     if width == 0 || initial.len() != width || stop_var >= width || initial[stop_var].is_zero() {
         return None;
     }
-    let axiom = if let Some(cert) = try_prove_never_cvass_mod(ops, width, initial, stop_var) {
-        match cert {
+    let make_verified = |axiom: ProofAxiom| -> Option<ProofCertificate> {
+        let cert = ProofCertificate {
+            pid: pid.map(Nat::to_decimal_string),
+            width,
+            stop_var,
+            initial: initial.iter().map(Nat::to_decimal_string).collect(),
+            ops_count: ops.len(),
+            axiom,
+        };
+        verify_proof_certificate(ops, width, initial, &cert)
+            .ok()
+            .map(|()| cert)
+    };
+
+    if let Some(cert) = try_prove_never_cvass_mod(ops, width, initial, stop_var) {
+        let axiom = match cert {
             NeverCertificate::NoReachableConsumer => ProofAxiom::NoReachableConsumer,
             NeverCertificate::FarkasDual(y) => {
                 let mut dot = SignedInt::ZERO;
@@ -149,47 +178,46 @@ pub fn prove_never_certificate(
                 residue,
                 support_zero_mask,
             },
+        };
+        if let Some(verified) = make_verified(axiom) {
+            return Some(verified);
         }
-    } else {
-        let orb = try_prove_never_periodic_orbit(ops, width, initial, stop_var);
-        if let Some(ref po) = orb {
-            if po.period >= 4 && !orbit_has_linear_ray(ops, initial, po) {
-                ProofAxiom::PeriodicOrbit(po.clone())
-            } else if let Some(oct) = try_prove_never_octagon(ops, width, initial, stop_var) {
-                ProofAxiom::OctagonInvariant(oct)
-            } else if let Some(euc) = try_prove_never_euclidean(ops, width, initial, stop_var) {
-                ProofAxiom::EuclideanDivisibility(euc)
-            } else if let Some(reg) = try_prove_never_positive_regime(ops, width, initial, stop_var) {
-                ProofAxiom::PositiveRegimeLock(reg)
-            } else if let Some(geo) = try_prove_never_geometric(ops, width, initial, stop_var) {
-                ProofAxiom::GeometricSaturation(geo)
-            } else {
-                ProofAxiom::PeriodicOrbit(po.clone())
-            }
+    }
+
+    let orb = try_prove_never_periodic_orbit(ops, width, initial, stop_var);
+    let axiom = if let Some(ref po) = orb {
+        if po.period >= 4 && !orbit_has_linear_ray(ops, initial, po) {
+            ProofAxiom::PeriodicOrbit(po.clone())
         } else if let Some(oct) = try_prove_never_octagon(ops, width, initial, stop_var) {
             ProofAxiom::OctagonInvariant(oct)
-        } else if let Some(reg) = try_prove_never_positive_regime(ops, width, initial, stop_var) {
-            ProofAxiom::PositiveRegimeLock(reg)
         } else if let Some(euc) = try_prove_never_euclidean(ops, width, initial, stop_var) {
             ProofAxiom::EuclideanDivisibility(euc)
+        } else if let Some(reg) = try_prove_never_positive_regime(ops, width, initial, stop_var) {
+            ProofAxiom::PositiveRegimeLock(reg)
+        } else if let Some(geo) = try_prove_never_geometric(ops, width, initial, stop_var) {
+            ProofAxiom::GeometricSaturation(geo)
         } else {
-            ProofAxiom::GeometricSaturation(try_prove_never_geometric(
-                ops, width, initial, stop_var,
-            )?)
+            ProofAxiom::PeriodicOrbit(po.clone())
         }
+    } else if let Some(oct) = try_prove_never_octagon(ops, width, initial, stop_var) {
+        ProofAxiom::OctagonInvariant(oct)
+    } else if let Some(reg) = try_prove_never_positive_regime(ops, width, initial, stop_var) {
+        ProofAxiom::PositiveRegimeLock(reg)
+    } else if let Some(euc) = try_prove_never_euclidean(ops, width, initial, stop_var) {
+        ProofAxiom::EuclideanDivisibility(euc)
+    } else if let Some(geo) = try_prove_never_geometric(ops, width, initial, stop_var) {
+        ProofAxiom::GeometricSaturation(geo)
+    } else if let Some(ps) = try_prove_never_periodic_stride(ops, width, initial, stop_var) {
+        ProofAxiom::PeriodicAffineStride(ps)
+    } else if let Some(pl) = try_prove_never_pass_linear(ops, width, initial, stop_var) {
+        ProofAxiom::PassLinearInvariant(pl)
+    } else {
+        ProofAxiom::ModularEpochReturn(try_prove_never_modular_epoch(
+            ops, width, initial, stop_var,
+        )?)
     };
 
-    let cert = ProofCertificate {
-        pid: pid.map(Nat::to_decimal_string),
-        width,
-        stop_var,
-        initial: initial.iter().map(Nat::to_decimal_string).collect(),
-        ops_count: ops.len(),
-        axiom,
-    };
-    verify_proof_certificate(ops, width, initial, &cert)
-        .ok()
-        .map(|()| cert)
+    make_verified(axiom)
 }
 
 /// Emit a verified semigroup growth certificate for a flat `GuardFlowD0` / `PureD0` program.
@@ -366,6 +394,15 @@ pub fn verify_proof_certificate(
             }
             Ok(())
         }
+        ProofAxiom::PeriodicAffineStride(ps) => {
+            verify_periodic_stride_cert(ops, width, initial, sv, ps)
+        }
+        ProofAxiom::PassLinearInvariant(pl) => {
+            verify_pass_linear_cert(ops, width, initial, sv, pl)
+        }
+        ProofAxiom::ModularEpochReturn(me) => {
+            verify_modular_epoch_cert(ops, width, initial, sv, me)
+        }
         ProofAxiom::SemigroupGrowthWitness { .. } => unreachable!(),
     }
 }
@@ -393,3 +430,8 @@ pub fn export_lean4_region_theorem(
 ) -> String {
     crate::lean4_export::export_lean4_region_theorem(region, initial, cert)
 }
+
+pub use crate::lean4_export::{
+    export_lean4_parametric_theorem, export_lean4_split_bundle, Lean4SplitBundle,
+};
+pub use crate::smt2_export::export_smt2_region_theorem;

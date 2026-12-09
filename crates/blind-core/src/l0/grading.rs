@@ -164,14 +164,32 @@ pub enum KerFaceKind {
 }
 
 /// One certified rational grading layer `w in N^W` partitioning `ops` into `drain_ops` and `ker_ops`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Precomputes `drain_mask`, `pruned_ker_ops`, `ker_d0_ops`, and reusable `GuardFlowPlan` so warm
+/// `try_eval_graded` evaluations perform zero redundant pruning or `GuardFlowPlan` construction.
+#[derive(Clone, Debug)]
 pub struct GradingLayer {
     pub weights: Vec<Nat>,
     pub drain_ops: Vec<usize>,
     pub ker_ops: Vec<CompactOp>,
     pub all_deltas_drain: bool,
     pub strictly_positive_core: bool,
+    pub(crate) drain_mask: Vec<bool>,
+    pub(crate) pruned_ker_ops: Vec<CompactOp>,
+    pub(crate) ker_d0_ops: Vec<CompactOp>,
+    pub(crate) ker_guard_flow: Option<GuardFlowPlan>,
 }
+
+impl PartialEq for GradingLayer {
+    fn eq(&self, other: &Self) -> bool {
+        self.weights == other.weights
+            && self.drain_ops == other.drain_ops
+            && self.ker_ops == other.ker_ops
+            && self.all_deltas_drain == other.all_deltas_drain
+            && self.strictly_positive_core == other.strictly_positive_core
+    }
+}
+
+impl Eq for GradingLayer {}
 
 /// Compiled `Clone + Debug` rational grading & `kerFace` peeling plan (storable in `L0PlanCache`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -235,12 +253,32 @@ pub fn verify_grading(ops: &[CompactOp], width: usize, weights: &[Nat]) -> Optio
     }
     let all_deltas_drain = !ker_ops.iter().any(CompactOp::is_delta);
     let strictly_positive_core = (0..width).all(|v| !consumed[v] || !weights[v].is_zero());
+    let mut drain_mask = vec![false; ops.len()];
+    for &pc in &drain_ops {
+        drain_mask[pc] = true;
+    }
+    let pruned_ker_ops = prune_dead_at_cut(&ker_ops, width);
+    let ker_d0_ops: Vec<CompactOp> = if all_deltas_drain {
+        ker_ops.clone()
+    } else {
+        ker_ops
+            .iter()
+            .copied()
+            .filter(|op| !op.is_delta())
+            .collect()
+    };
+    let ker_guard_flow =
+        (!ker_d0_ops.is_empty()).then(|| GuardFlowPlan::new(ker_d0_ops.clone(), width));
     Some(GradingLayer {
         weights: weights.to_vec(),
         drain_ops,
         ker_ops,
         all_deltas_drain,
         strictly_positive_core,
+        drain_mask,
+        pruned_ker_ops,
+        ker_d0_ops,
+        ker_guard_flow,
     })
 }
 
@@ -463,7 +501,7 @@ pub fn compile_grading_plan(ops: &[CompactOp], width: usize) -> Option<GradingPl
         let Some(layer) = find_maximal_rational_grading(&cur, width) else {
             break;
         };
-        let next_ker = prune_dead_at_cut(&layer.ker_ops, width);
+        let next_ker = layer.pruned_ker_ops.clone();
         let done = next_ker.is_empty()
             || !next_ker.iter().any(CompactOp::is_delta)
             || next_ker.len() >= cur.len();
@@ -567,16 +605,16 @@ pub fn try_eval_graded(
     let mut peeled_any = false;
 
     for layer in &plan.layers {
-        if layer.drain_ops.is_empty() || layer.drain_ops.iter().any(|&pc| pc >= cur_ops.len()) {
+        if layer.drain_ops.is_empty()
+            || layer.drain_mask.len() != cur_ops.len()
+            || layer.drain_ops.iter().any(|&pc| pc >= cur_ops.len())
+        {
             break;
         }
-        let mut drain_mask = vec![false; cur_ops.len()];
-        for &pc in &layer.drain_ops {
-            drain_mask[pc] = true;
-        }
+        let drain_mask = &layer.drain_mask;
         let mut phi = eval_potential(&layer.weights, &state);
         if phi.is_zero() || drain_permanently_dead(&cur_ops, layer, &state) {
-            cur_ops = prune_dead_at_cut(&layer.ker_ops, width);
+            cur_ops = layer.pruned_ker_ops.clone();
             peeled_any = true;
             if cur_ops.is_empty() {
                 break;
@@ -585,16 +623,6 @@ pub fn try_eval_graded(
         }
 
         let include_ker_deltas = !layer.all_deltas_drain;
-        let ker_d0_ops: Vec<CompactOp> = if layer.all_deltas_drain {
-            layer.ker_ops.clone()
-        } else {
-            layer
-                .ker_ops
-                .iter()
-                .copied()
-                .filter(|op| !op.is_delta())
-                .collect()
-        };
         let mut cached_gf: Option<GuardFlowPlan> = None;
         let (mut drain_steps, mut silent_steps) = (0usize, 0usize);
         let mut peeled_this_layer = false;
@@ -604,12 +632,12 @@ pub fn try_eval_graded(
             let entry = MaskKey::from_state(&state);
             if !any_active_op_can_fire_in_pass(
                 &cur_ops,
-                &drain_mask,
+                drain_mask,
                 width,
                 &entry,
                 include_ker_deltas,
             ) {
-                if ker_d0_ops.is_empty() {
+                if layer.ker_d0_ops.is_empty() {
                     return Ok(Some(EvalResult {
                         values: state,
                         steps: done.add_ref(&rem),
@@ -617,13 +645,17 @@ pub fn try_eval_graded(
                         terminated: false,
                     }));
                 }
-                let gf =
-                    cached_gf.get_or_insert_with(|| GuardFlowPlan::new(ker_d0_ops.clone(), width));
+                let gf = cached_gf.get_or_insert_with(|| {
+                    layer
+                        .ker_guard_flow
+                        .clone()
+                        .unwrap_or_else(|| GuardFlowPlan::new(layer.ker_d0_ops.clone(), width))
+                });
                 let pred_res =
                     gf.evaluate_until_predicate(&state, &rem, stop_variable, budget, |mask| {
                         any_active_op_can_fire_in_pass(
                             &cur_ops,
-                            &drain_mask,
+                            drain_mask,
                             width,
                             mask,
                             include_ker_deltas,
@@ -721,7 +753,7 @@ pub fn try_eval_graded(
         }
 
         if peeled_this_layer {
-            cur_ops = prune_dead_at_cut(&layer.ker_ops, width);
+            cur_ops = layer.pruned_ker_ops.clone();
             peeled_any = true;
             if cur_ops.is_empty() || rem.is_zero() {
                 break;

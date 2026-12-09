@@ -103,10 +103,22 @@ fn seq_synth_v2_affine_and_signed_order2() {
     let (_, m_n2n) = check_seq_gen(&[0, 2, 8, 24, 64, 160, 384], &[896, 2048, 4608]);
     assert_eq!(m_n2n, SeqSynthMethod::SignedOrder2MatrixDag);
 
-    // Honest non-solvable stretch sequences remain None.
-    assert!(synthesize_program_for_sequence(&nats(&[1, 1, 2, 5, 14, 42, 132, 429]), 5, None).is_none());
+    // Catalan & SternDiatomic now synthesize in Wave 44; Primes remain honest non-holonomic None.
+    let cat = synthesize_program_for_sequence(&nats(&[1, 1, 2, 5, 14, 42, 132, 429]), 5, None)
+        .expect("Catalan must synthesize");
+    assert!(matches!(
+        cat.method,
+        SeqSynthMethod::PRecursiveRationalCall {
+            p1: 4,
+            p0: 2,
+            q1: 1,
+            q0: 2
+        }
+    ));
+    let stern = synthesize_program_for_sequence(&nats(&[1, 1, 2, 1, 3, 2, 3, 1, 4, 3]), 5, None)
+        .expect("SternDiatomic must synthesize");
+    assert_eq!(stern.method, SeqSynthMethod::BinaryDiatomicCall);
     assert!(synthesize_program_for_sequence(&nats(&[2, 3, 5, 7, 11, 13, 17, 19]), 5, None).is_none());
-    assert!(synthesize_program_for_sequence(&nats(&[1, 1, 2, 1, 3, 2, 3, 1, 4, 3]), 5, None).is_none());
 }
 
 #[test]

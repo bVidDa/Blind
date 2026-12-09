@@ -15,6 +15,11 @@ use crate::d0::matrix::NatMatrix;
 use crate::d0::power::try_apply_unipotent_power;
 use crate::types::EvalError;
 
+/// Maximum matrix dimension supported by SCC-factorized rational spectrum & cyclotomic powering.
+pub const MAX_SPECTRUM_ROWS: usize = 24;
+/// Maximum single-SCC block size permitted for dense Berkowitz charpoly inside `analyze_rational_spectrum`.
+pub const MAX_SPECTRUM_SCC_SIZE: usize = 16;
+
 /// Exact spectral summary of an integer square matrix `M in Z^{W x W}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RationalSpectrum {
@@ -135,14 +140,116 @@ pub fn berkowitz_charpoly(mat: &[Vec<SignedInt>]) -> Vec<SignedInt> {
     p
 }
 
-/// Division-free Berkowitz characteristic polynomial of a `NatMatrix`.
+fn tarjan_sccs_nat(mat: &NatMatrix) -> Vec<Vec<usize>> {
+    let n = mat.rows;
+    struct St<'a> {
+        mat: &'a NatMatrix,
+        n: usize,
+        idx: usize,
+        ix: Vec<usize>,
+        low: Vec<usize>,
+        on: Vec<bool>,
+        stk: Vec<usize>,
+        sccs: Vec<Vec<usize>>,
+    }
+    fn dfs(v: usize, s: &mut St<'_>) {
+        (s.ix[v], s.low[v], s.on[v]) = (s.idx, s.idx, true);
+        s.idx += 1;
+        s.stk.push(v);
+        for w in 0..s.n {
+            if s.mat.get(w, v).is_zero() {
+                continue;
+            }
+            if s.ix[w] == usize::MAX {
+                dfs(w, s);
+                s.low[v] = s.low[v].min(s.low[w]);
+            } else if s.on[w] {
+                s.low[v] = s.low[v].min(s.ix[w]);
+            }
+        }
+        if s.low[v] == s.ix[v] {
+            let mut comp = Vec::new();
+            while let Some(w) = s.stk.pop() {
+                s.on[w] = false;
+                comp.push(w);
+                if w == v {
+                    break;
+                }
+            }
+            comp.sort_unstable();
+            s.sccs.push(comp);
+        }
+    }
+    let mut s = St {
+        mat,
+        n,
+        idx: 0,
+        ix: vec![usize::MAX; n],
+        low: vec![0; n],
+        on: vec![false; n],
+        stk: Vec::new(),
+        sccs: Vec::new(),
+    };
+    for v in 0..n {
+        if s.ix[v] == usize::MAX {
+            dfs(v, &mut s);
+        }
+    }
+    s.sccs
+}
+
+fn poly_mul(a: &[SignedInt], b: &[SignedInt]) -> Vec<SignedInt> {
+    if a.is_empty() || b.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![SignedInt::ZERO; a.len() + b.len() - 1];
+    for (i, ca) in a.iter().enumerate() {
+        if ca.is_zero() {
+            continue;
+        }
+        for (j, cb) in b.iter().enumerate() {
+            if !cb.is_zero() {
+                out[i + j] = out[i + j].add_ref(&ca.mul_ref(cb));
+            }
+        }
+    }
+    out
+}
+
+fn berkowitz_charpoly_nat_sccs(mat: &NatMatrix, sccs: &[Vec<usize>]) -> Vec<SignedInt> {
+    if mat.rows == 0 {
+        return vec![SignedInt::ONE];
+    }
+    let mut acc = vec![SignedInt::ONE];
+    for comp in sccs {
+        let factor = if comp.len() == 1 {
+            let v = comp[0];
+            vec![SignedInt::from_nat(mat.get(v, v)).neg_ref(), SignedInt::ONE]
+        } else {
+            let k = comp.len();
+            let sub: Vec<Vec<SignedInt>> = (0..k)
+                .map(|r| {
+                    (0..k)
+                        .map(|c| SignedInt::from_nat(mat.get(comp[r], comp[c])))
+                        .collect()
+                })
+                .collect();
+            berkowitz_charpoly(&sub)
+        };
+        acc = poly_mul(&acc, &factor);
+    }
+    acc
+}
+
+/// SCC block-factorized division-free Berkowitz characteristic polynomial of a `NatMatrix`:
+/// `chi_M(lambda) = prod_i chi_{M_{C_i}}(lambda)`.
 #[must_use]
 pub fn berkowitz_charpoly_nat(mat: &NatMatrix) -> Vec<SignedInt> {
-    let w = mat.rows;
-    let rows: Vec<Vec<SignedInt>> = (0..w)
-        .map(|r| (0..w).map(|c| SignedInt::from_nat(mat.get(r, c))).collect())
-        .collect();
-    berkowitz_charpoly(&rows)
+    if mat.rows == 0 || mat.rows != mat.cols {
+        return vec![SignedInt::ONE];
+    }
+    let sccs = tarjan_sccs_nat(mat);
+    berkowitz_charpoly_nat_sccs(mat, &sccs)
 }
 
 /// Exact polynomial division `num / den` in `Z[x]` when `den` is monic (`den.last() == 1`).
@@ -225,13 +332,17 @@ fn eval_is_zero(p: &[SignedInt], r: i64) -> bool {
     acc.is_zero()
 }
 
-/// Extract exact periodic rational spectrum of a `NatMatrix` (`W <= 16`).
+/// Extract exact periodic rational spectrum of a `NatMatrix` (`W <= 24`, per-SCC `<= 16`).
 #[must_use]
 pub fn analyze_rational_spectrum(mat: &NatMatrix) -> Option<RationalSpectrum> {
-    if mat.rows == 0 || mat.rows != mat.cols || mat.rows > 16 {
+    if mat.rows == 0 || mat.rows != mat.cols || mat.rows > MAX_SPECTRUM_ROWS {
         return None;
     }
-    let charpoly = berkowitz_charpoly_nat(mat);
+    let sccs = tarjan_sccs_nat(mat);
+    if sccs.iter().any(|c| c.len() > MAX_SPECTRUM_SCC_SIZE) {
+        return None;
+    }
+    let charpoly = berkowitz_charpoly_nat_sccs(mat, &sccs);
     Some(factor_rational_spectrum(charpoly))
 }
 
@@ -375,7 +486,7 @@ pub fn try_eval_cyclotomic_power(
     steps: &Nat,
     budget: &BitBudget,
 ) -> Result<Option<Vec<Nat>>, EvalError> {
-    if mat.rows == 0 || mat.rows > 12 || steps.to_u64().is_some_and(|t| t < 8) {
+    if mat.rows == 0 || mat.rows > MAX_SPECTRUM_ROWS || steps.to_u64().is_some_and(|t| t < 8) {
         return Ok(None);
     }
     let Some(spec) = analyze_rational_spectrum(mat) else {

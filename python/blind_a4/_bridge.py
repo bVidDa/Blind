@@ -369,7 +369,9 @@ def synthesize_signed_matrix(matrix, canonical: bool = False) -> dict:
     return d
 
 
-def leaf_matrix(pid: int, limits: Limits | None = None, resynth: bool = False) -> dict:
+def leaf_matrix(
+    pid: int, limits: Limits | None = None, resynth: bool = False, synthesize: bool = False
+) -> dict:
     pid_i = _check_int(pid, "pid", 1)
     if limits is not None and not isinstance(limits, Limits):
         raise TypeError("limits must be Limits or None")
@@ -387,7 +389,10 @@ def leaf_matrix(pid: int, limits: Limits | None = None, resynth: bool = False) -
     nat = get_native()
     out_ptr = ctypes.c_void_p(0)
     rc = nat.lib.blind_leaf_matrix_json(
-        str(pid_i).encode("ascii"), lim_ptr, 1 if resynth else 0, ctypes.byref(out_ptr)
+        str(pid_i).encode("ascii"),
+        lim_ptr,
+        1 if (resynth or synthesize) else 0,
+        ctypes.byref(out_ptr),
     )
     d = _take_out_json(nat, rc, out_ptr)
     if "synthesis" in d:
@@ -395,8 +400,10 @@ def leaf_matrix(pid: int, limits: Limits | None = None, resynth: bool = False) -
     return d
 
 
-def leaf_matrix_info(pid: int, limits: Limits | None = None, resynth: bool = False) -> dict:
-    return leaf_matrix(pid, limits=limits, resynth=resynth)
+def leaf_matrix_info(
+    pid: int, limits: Limits | None = None, resynth: bool = False, synthesize: bool = False
+) -> dict:
+    return leaf_matrix(pid, limits=limits, resynth=resynth, synthesize=synthesize)
 
 
 def synthesize_leaf_matrix(expr: str) -> dict:

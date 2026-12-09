@@ -16,7 +16,11 @@ use serde::Serialize;
 use std::sync::{Arc, OnceLock};
 
 use crate::d0::{synthesize_matrix_dag, NatMatrix};
-use crate::l0::seq_synth_hier::try_synthesize_prec_call_loop;
+use crate::l0::seq_synth_hier::{
+    try_synthesize_prec_call_loop, try_synthesize_prec_rational_call,
+    try_synthesize_stern_diatomic_call,
+};
+use crate::l0::seq_synth_quasi::try_synthesize_quasi_polynomial_pascal;
 use crate::literal::{eval_region_literal, step_ops_nat};
 
 /// Synthesis strategy that produced a verified program for a target integer sequence.
@@ -32,11 +36,20 @@ pub enum SeqSynthMethod {
     SignedOrder2MatrixDag,
     /// Non-negative forward finite-difference Pascal/unipotent matrix compiled via `synthesize_matrix_dag`.
     PolynomialPascalDag { degree: usize },
+    /// Degree `>= 2` periodic Ehrhart quasi-polynomial compiled into a non-negative `D0`
+    /// block-permutation cyclotomic-Pascal matrix (`M^period` unipotent).
+    QuasiPolynomialPascal { degree: usize, period: usize },
     /// Pure periodic rotation matrix compiled via `synthesize_matrix_dag`.
     PeriodicCycleDag { period: usize },
     /// Super-exponential P-recursive linear-ratio recurrence (`a_{t+1} = (c*t + d) * a_t`)
     /// compiled into a verified `depth=1` zero-delta `CALL` multiplication loop.
     PRecursiveCallLoop,
+    /// General order-1 rational P-recursive recurrence `(q1*n + q0)*a_{n+1} = (p1*n + p0)*a_n`
+    /// compiled into a verified canonical `depth=1` `CALL` multiply + divmod program.
+    PRecursiveRationalCall { p1: u64, p0: u64, q1: u64, q0: u64 },
+    /// 2-regular Stern diatomic sequence (`s(2k)=s(k), s(2k+1)=s(k)+s(k+1)`) compiled into a
+    /// verified canonical `depth=1` `CALL` Dijkstra binary algorithm.
+    BinaryDiatomicCall,
 }
 
 /// Verified synthesized Blind program reproducing a target integer sequence.
@@ -50,6 +63,8 @@ pub struct SynthesizedSequenceProgram {
     pub recurrence_coeffs: Option<Vec<String>>,
     pub method: SeqSynthMethod,
     pub verified_prefix_len: usize,
+    pub limits_mode: String,
+    pub depth: usize,
 }
 
 fn gcd_nat(mut a: Nat, mut b: Nat) -> Nat {
@@ -275,6 +290,8 @@ fn compile_and_verify_matrix(
         recurrence_coeffs,
         method,
         verified_prefix_len: seq.len(),
+        limits_mode: "d0".to_string(),
+        depth: 0,
     })
 }
 
@@ -401,6 +418,8 @@ fn verify_cached_pascal(
         recurrence_coeffs: None,
         method: SeqSynthMethod::PolynomialPascalDag { degree: deg },
         verified_prefix_len: seq.len(),
+        limits_mode: "d0".to_string(),
+        depth: 0,
     })
 }
 
@@ -788,6 +807,18 @@ pub fn synthesize_program_for_sequence(
     } else if let Some(res) = try_synthesize_affine_order1(seq, max_ops) {
         return Some(res);
     }
-    // 4. Super-exponential P-recursive `depth=1` `CALL` multiplication loop (`a_{t+1} = (c*t+d)*a_t`).
-    try_synthesize_prec_call_loop(seq, max_ops)
+    // 4. Degree >= 2 periodic Ehrhart quasi-polynomials via cyclotomic-Pascal D0 matrices.
+    if let Some(res) = try_synthesize_quasi_polynomial_pascal(seq, max_ops) {
+        return Some(res);
+    }
+    // 5. Super-exponential P-recursive `depth=1` `CALL` multiplication loop (`a_{t+1} = (c*t+d)*a_t`).
+    if let Some(res) = try_synthesize_prec_call_loop(seq, max_ops) {
+        return Some(res);
+    }
+    // 6. General rational-factor order-1 P-recursive `CALL` (`A000108` Catalan, `A000984` CentralBinomial).
+    if let Some(res) = try_synthesize_prec_rational_call(seq, max_ops) {
+        return Some(res);
+    }
+    // 7. 2-regular Stern diatomic `CALL` (`A002487`).
+    try_synthesize_stern_diatomic_call(seq, max_ops)
 }

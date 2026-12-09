@@ -13,11 +13,15 @@
 
 use blind_bigint::{BitBudget, Nat};
 use blind_ir::{CompactOp, Hasher128};
+use core::fmt::Write as _;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use crate::d0::matrix::NatMatrix;
 use crate::d0::support::MaskKey;
+use crate::d0::synthesis::{
+    encode_synthesis, finalize_ops_with_clear_and_pad, make_d0_op, MatrixSynthesis,
+};
 use crate::literal::check_state_budget;
 use crate::types::EvalError;
 
@@ -165,6 +169,13 @@ impl EdgeDd {
         self.nodes.len()
     }
 
+    /// Number of directed edges (1 root edge + 2 outgoing edges per internal branch node).
+    #[inline]
+    #[must_use]
+    pub fn edge_count(&self) -> usize {
+        1 + 2 * self.nodes.len().saturating_sub(1)
+    }
+
     /// Evaluate one pass on `initial` in `O(path_len)` elementary ops without materializing `W x W` matrices.
     pub fn apply_state(&self, initial: &[Nat], budget: &BitBudget) -> Result<Vec<Nat>, EvalError> {
         let mask = MaskKey::from_state(initial);
@@ -295,29 +306,34 @@ impl EdgeDdBuilder {
     }
 
     fn finish(self, root: EdgeRef) -> EdgeDd {
-        let mut h = Hasher128::new();
-        h.write_bytes(b"blind-edge-dd-v2");
-        h.write_u64(self.width as u64);
-        h.write_u64(self.nodes.len() as u64);
-        hash_edge_ref(&mut h, &root);
-        for node in &self.nodes {
-            match node {
-                EdgeNode::Terminal => h.write_u8(0),
-                EdgeNode::Branch { var, lo, hi } => {
-                    h.write_u8(1);
-                    h.write_u32(*var);
-                    hash_edge_ref(&mut h, lo);
-                    hash_edge_ref(&mut h, hi);
-                }
-            }
-        }
+        let hash = compute_edge_dd_hash(self.width, &self.nodes, &root);
         EdgeDd {
             width: self.width,
             nodes: self.nodes,
             root,
-            hash: EdgeDdHash(h.finish().0),
+            hash,
         }
     }
+}
+
+fn compute_edge_dd_hash(width: usize, nodes: &[EdgeNode], root: &EdgeRef) -> EdgeDdHash {
+    let mut h = Hasher128::new();
+    h.write_bytes(b"blind-edge-dd-v2");
+    h.write_u64(width as u64);
+    h.write_u64(nodes.len() as u64);
+    hash_edge_ref(&mut h, root);
+    for node in nodes {
+        match node {
+            EdgeNode::Terminal => h.write_u8(0),
+            EdgeNode::Branch { var, lo, hi } => {
+                h.write_u8(1);
+                h.write_u32(*var);
+                hash_edge_ref(&mut h, lo);
+                hash_edge_ref(&mut h, hi);
+            }
+        }
+    }
+    EdgeDdHash(h.finish().0)
 }
 
 fn hash_edge_ref(h: &mut Hasher128, e: &EdgeRef) {
@@ -491,4 +507,444 @@ fn build_dynamic_edge_dd(
     let hi = build_dynamic_edge_dd(b, ops, vars, idx + 1, fixed)?;
     fixed[v as usize] = 0;
     b.mk(v, lo, hi)
+}
+
+/// Count guard-relevant variables in a flat D0 op list (identical cone definition to `LeafMatrix` v1).
+#[must_use]
+pub fn count_relevant_guard_vars(ops: &[CompactOp], width: usize) -> usize {
+    let mut rel = vec![false; width];
+    for op in ops.iter().rev() {
+        if op
+            .target_slice()
+            .iter()
+            .any(|&t| (t as usize) < width && rel[t as usize])
+        {
+            for &s in op.src_slice() {
+                if (s as usize) < width {
+                    rel[s as usize] = true;
+                }
+            }
+        }
+        for &g in op.guard_slice() {
+            if (g as usize) < width {
+                rel[g as usize] = true;
+            }
+        }
+    }
+    rel.iter().filter(|&&b| b).count()
+}
+
+fn fmt_edge_ref(out: &mut String, e: &EdgeRef) {
+    out.push_str("([");
+    for (i, op) in e.op.ops.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "{}->(", op.sources[0]);
+        for (j, &t) in op.target_slice().iter().enumerate() {
+            if j > 0 {
+                out.push(',');
+            }
+            let _ = write!(out, "{t}");
+        }
+        out.push(')');
+    }
+    let _ = write!(out, "]@{})", e.target);
+}
+
+/// Format an `EdgeDd` into a canonical, lossless round-trip text representation.
+#[must_use]
+pub fn format_edge_dd(ed: &EdgeDd) -> String {
+    let mut out = String::new();
+    let _ = write!(out, "edgedd(width={}, root=", ed.width);
+    fmt_edge_ref(&mut out, &ed.root);
+    out.push_str(") {");
+    for (idx, node) in ed.nodes.iter().enumerate().skip(1) {
+        if let EdgeNode::Branch { var, lo, hi } = node {
+            if idx > 1 {
+                out.push(';');
+            }
+            let _ = write!(out, " {idx}:v{var}?");
+            fmt_edge_ref(&mut out, hi);
+            out.push(':');
+            fmt_edge_ref(&mut out, lo);
+        }
+    }
+    if ed.nodes.len() > 1 {
+        out.push(' ');
+    }
+    out.push('}');
+    out
+}
+
+fn parse_u32_tok(s: &str, label: &str) -> Result<u32, EvalError> {
+    s.trim()
+        .parse::<u32>()
+        .map_err(|_| EvalError::InvalidInput(format!("invalid {label} in EdgeDd: {s:?}")))
+}
+
+fn parse_edge_ref(s: &str, width: usize, max_target: usize) -> Result<EdgeRef, EvalError> {
+    let inner = s
+        .trim()
+        .strip_prefix("([")
+        .and_then(|r| r.strip_suffix(')'))
+        .ok_or_else(|| EvalError::InvalidInput(format!("invalid EdgeRef syntax: {s:?}")))?;
+    let (ops_str, tgt_str) = inner
+        .rsplit_once("]@")
+        .ok_or_else(|| EvalError::InvalidInput(format!("missing ']@' in EdgeRef: {s:?}")))?;
+    let target = parse_u32_tok(tgt_str, "target")?;
+    if (target as usize) >= max_target {
+        return Err(EvalError::InvalidInput(format!(
+            "EdgeRef target {target} out of range (max {max_target})"
+        )));
+    }
+    let mut ops = SmallVec::new();
+    let mut rest = ops_str.trim();
+    while !rest.is_empty() {
+        let arrow = rest
+            .find("->(")
+            .ok_or_else(|| EvalError::InvalidInput(format!("missing '->(' in EdgeOp: {rest:?}")))?;
+        let src = parse_u32_tok(&rest[..arrow], "source")?;
+        if (src as usize) >= width {
+            return Err(EvalError::InvalidInput(format!(
+                "EdgeOp source {src} out of range for width {width}"
+            )));
+        }
+        let after_arrow = &rest[arrow + 3..];
+        let close = after_arrow
+            .find(')')
+            .ok_or_else(|| EvalError::InvalidInput("unclosed target list in EdgeOp".into()))?;
+        let tgts_str = after_arrow[..close].trim();
+        let mut tgts: SmallVec<[u32; 2]> = SmallVec::new();
+        if !tgts_str.is_empty() {
+            for tok in tgts_str.split(',') {
+                let t = parse_u32_tok(tok, "target var")?;
+                if (t as usize) >= width || tgts.len() >= 2 {
+                    return Err(EvalError::InvalidInput(format!(
+                        "invalid EdgeOp target {t} for width {width}"
+                    )));
+                }
+                tgts.push(t);
+            }
+        }
+        ops.push(make_d0_op(src, &[], &tgts));
+        rest = after_arrow[close + 1..].trim();
+        if let Some(next) = rest.strip_prefix(',') {
+            rest = next.trim();
+            if rest.is_empty() {
+                return Err(EvalError::InvalidInput("trailing comma in EdgeOp".into()));
+            }
+        } else if !rest.is_empty() {
+            return Err(EvalError::InvalidInput(format!(
+                "unexpected trailing tokens in EdgeOp: {rest:?}"
+            )));
+        }
+    }
+    Ok(EdgeRef {
+        op: EdgeOp { ops },
+        target,
+    })
+}
+
+/// Parse an `EdgeDd` formatted by [`format_edge_dd`].
+pub fn parse_edge_dd(expr: &str) -> Result<EdgeDd, EvalError> {
+    let s = expr.trim();
+    let rest = s
+        .strip_prefix("edgedd(")
+        .ok_or_else(|| EvalError::InvalidInput("expected 'edgedd(' prefix".into()))?;
+    let brace = rest
+        .find('{')
+        .ok_or_else(|| EvalError::InvalidInput("expected '{' in EdgeDd".into()))?;
+    let header = rest[..brace]
+        .trim()
+        .strip_suffix(')')
+        .ok_or_else(|| EvalError::InvalidInput("expected ')' before '{' in EdgeDd".into()))?;
+    let body = rest[brace + 1..]
+        .trim()
+        .strip_suffix('}')
+        .ok_or_else(|| EvalError::InvalidInput("expected closing '}' in EdgeDd".into()))?
+        .trim();
+
+    let (w_part, root_part) = header
+        .split_once(", root=")
+        .ok_or_else(|| EvalError::InvalidInput("expected 'width=W, root=...' header".into()))?;
+    let width_str = w_part
+        .trim()
+        .strip_prefix("width=")
+        .ok_or_else(|| EvalError::InvalidInput("expected 'width=' in EdgeDd header".into()))?;
+    let width = width_str
+        .trim()
+        .parse::<usize>()
+        .map_err(|_| EvalError::InvalidInput("invalid width in EdgeDd".into()))?;
+    if width == 0 {
+        return Err(EvalError::InvalidInput("EdgeDd width must be >= 1".into()));
+    }
+
+    let mut nodes = vec![EdgeNode::Terminal];
+    if !body.is_empty() {
+        for item in body.split(';') {
+            let item = item.trim();
+            if item.is_empty() {
+                continue;
+            }
+            if nodes.len() >= MAX_EDGE_DD_NODES {
+                return Err(EvalError::InvalidInput("EdgeDd exceeds node cap".into()));
+            }
+            let (id_part, rest_node) = item
+                .split_once(":v")
+                .ok_or_else(|| EvalError::InvalidInput(format!("expected 'id:v...' in {item:?}")))?;
+            let id = parse_u32_tok(id_part, "node id")? as usize;
+            if id != nodes.len() {
+                return Err(EvalError::InvalidInput(format!(
+                    "expected sequential EdgeDd node id {}, got {id}",
+                    nodes.len()
+                )));
+            }
+            let (var_str, edges_str) = rest_node
+                .split_once('?')
+                .ok_or_else(|| EvalError::InvalidInput(format!("expected '?' in {item:?}")))?;
+            let var = parse_u32_tok(var_str, "branch var")?;
+            if (var as usize) >= width {
+                return Err(EvalError::InvalidInput(format!(
+                    "branch var {var} out of range for width {width}"
+                )));
+            }
+            let (hi_str, lo_str) = edges_str
+                .split_once("):")
+                .ok_or_else(|| EvalError::InvalidInput(format!("expected '):' in {item:?}")))?;
+            let hi_owned = format!("{hi_str})");
+            let hi = parse_edge_ref(&hi_owned, width, id)?;
+            let lo = parse_edge_ref(lo_str, width, id)?;
+            nodes.push(EdgeNode::Branch { var, lo, hi });
+        }
+    }
+    let root = parse_edge_ref(root_part, width, nodes.len())?;
+    let hash = compute_edge_dd_hash(width, &nodes, &root);
+    Ok(EdgeDd {
+        width,
+        nodes,
+        root,
+        hash,
+    })
+}
+
+fn mark_op_written(op: &CompactOp, written: &mut [bool]) {
+    written[op.sources[0] as usize] = true;
+    for &t in op.target_slice() {
+        written[t as usize] = true;
+    }
+}
+
+fn op_writes_var(op: &CompactOp, var: u32) -> bool {
+    op.sources[0] == var || op.target_slice().contains(&var)
+}
+
+/// Fast-path zero-auxiliary `O(nodes)` chain decompiler for series-parallel `EdgeDd`s.
+/// Preserves exact `EdgeDdHash` whenever `ops` touches all principal variables.
+fn try_decompile_edge_dd_chain(ed: &EdgeDd) -> Option<Vec<CompactOp>> {
+    let mut ops = Vec::new();
+    let mut written = vec![false; ed.width];
+    let mut cur = ed.root.clone();
+    let mut steps = 0usize;
+    loop {
+        for &op in &cur.op.ops {
+            ops.push(make_d0_op(op.sources[0], &[], op.target_slice()));
+            mark_op_written(&op, &mut written);
+        }
+        if cur.target == EDGE_DD_TERMINAL {
+            return Some(ops);
+        }
+        steps += 1;
+        if steps > ed.nodes.len() {
+            return None;
+        }
+        let EdgeNode::Branch { var: g, lo, hi } = &ed.nodes[cur.target as usize] else {
+            return None;
+        };
+        let g = *g;
+        // Pattern 1: 1-guard diamond `lo.target == hi.target` and `hi.op` ends with `lo.op`.
+        if lo.target == hi.target
+            && hi.op.ops.len() >= lo.op.ops.len()
+            && !written[g as usize]
+        {
+            let diff = hi.op.ops.len() - lo.op.ops.len();
+            if hi.op.ops[diff..] == lo.op.ops[..]
+                && !hi.op.ops[..diff]
+                    .iter()
+                    .any(|o| op_writes_var(o, g))
+            {
+                for op in &hi.op.ops[..diff] {
+                    ops.push(make_d0_op(op.sources[0], &[g], op.target_slice()));
+                    mark_op_written(op, &mut written);
+                }
+                cur = lo.clone();
+                continue;
+            }
+        }
+        // Pattern 2: 2-guard diamond `hi = ([], Branch(g2, lo2 == lo, hi2))`.
+        if hi.op.is_identity() && hi.target != EDGE_DD_TERMINAL && !written[g as usize] {
+            if let EdgeNode::Branch {
+                var: g2,
+                lo: lo2,
+                hi: hi2,
+            } = &ed.nodes[hi.target as usize]
+            {
+                let g2 = *g2;
+                if lo == lo2
+                    && lo2.target == hi2.target
+                    && hi2.op.ops.len() >= lo2.op.ops.len()
+                    && !written[g2 as usize]
+                {
+                    let diff = hi2.op.ops.len() - lo2.op.ops.len();
+                    if hi2.op.ops[diff..] == lo2.op.ops[..]
+                        && !hi2.op.ops[..diff]
+                            .iter()
+                            .any(|o| op_writes_var(o, g) || op_writes_var(o, g2))
+                    {
+                        for op in &hi2.op.ops[..diff] {
+                            ops.push(make_d0_op(op.sources[0], &[g, g2], op.target_slice()));
+                            mark_op_written(op, &mut written);
+                        }
+                        cur = lo.clone();
+                        continue;
+                    }
+                }
+            }
+        }
+        return None;
+    }
+}
+
+fn collect_topo_branch_nodes(ed: &EdgeDd) -> Vec<u32> {
+    let mut visited = vec![false; ed.nodes.len()];
+    let mut post = Vec::new();
+    fn dfs(ed: &EdgeDd, u: u32, visited: &mut [bool], post: &mut Vec<u32>) {
+        if u == EDGE_DD_TERMINAL || visited[u as usize] {
+            return;
+        }
+        visited[u as usize] = true;
+        if let EdgeNode::Branch { lo, hi, .. } = &ed.nodes[u as usize] {
+            dfs(ed, lo.target, visited, post);
+            dfs(ed, hi.target, visited, post);
+        }
+        post.push(u);
+    }
+    dfs(ed, ed.root.target, &mut visited, &mut post);
+    post.reverse();
+    post
+}
+
+/// General `O(nodes + edge_ops)` DAG compiler for arbitrary `EdgeDd`s using strictly clean D0
+/// auxiliary path/guard flags (zero `2^k` leaf explosion).
+fn compile_edge_dd_dag_ops(ed: &EdgeDd) -> Vec<CompactOp> {
+    let w = ed.width;
+    let topo = collect_topo_branch_nodes(ed);
+    let mut ops = Vec::new();
+    if topo.is_empty() {
+        for &op in &ed.root.op.ops {
+            ops.push(make_d0_op(op.sources[0], &[], op.target_slice()));
+        }
+        return ops;
+    }
+
+    let mut next_aux = w as u32;
+    let mut alloc = || {
+        let id = next_aux;
+        next_aux += 1;
+        id
+    };
+    let tok = alloc();
+    let tmp = alloc();
+
+    let mut branch_vars: Vec<u32> = Vec::new();
+    for &u in &topo {
+        if let EdgeNode::Branch { var, .. } = ed.nodes[u as usize] {
+            branch_vars.push(var);
+        }
+    }
+    branch_vars.sort_unstable();
+    branch_vars.dedup();
+
+    let mut pos_flag: FxHashMap<u32, u32> = FxHashMap::default();
+    let mut neg_flag: FxHashMap<u32, u32> = FxHashMap::default();
+    for &v in &branch_vars {
+        pos_flag.insert(v, alloc());
+        neg_flag.insert(v, alloc());
+    }
+    let mut reach: FxHashMap<u32, u32> = FxHashMap::default();
+    for &u in &topo {
+        reach.insert(u, alloc());
+    }
+
+    // 1. Snapshot total positive token `tok = sum x_v` and `pos_flag[v] = initial[v]`.
+    for v in 0..w as u32 {
+        ops.push(make_d0_op(v, &[], &[tmp, tok]));
+        if let Some(&pf) = pos_flag.get(&v) {
+            ops.push(make_d0_op(tmp, &[], &[v, pf]));
+        } else {
+            ops.push(make_d0_op(tmp, &[], &[v]));
+        }
+    }
+    // 2. Build `neg_flag[v] > 0 iff initial[v] == 0 && tok > 0`.
+    for &v in &branch_vars {
+        let pf = pos_flag[&v];
+        let nf = neg_flag[&v];
+        ops.push(make_d0_op(tok, &[], &[tmp, nf]));
+        ops.push(make_d0_op(tmp, &[], &[tok]));
+        ops.push(make_d0_op(nf, &[pf], &[]));
+    }
+    // 3. Execute root edge ops unconditionally, then activate `reach[root.target]`.
+    for &op in &ed.root.op.ops {
+        ops.push(make_d0_op(op.sources[0], &[], op.target_slice()));
+    }
+    ops.push(make_d0_op(tok, &[], &[reach[&ed.root.target]]));
+
+    // 4. Execute each branch node in topological order from root down to Terminal.
+    for &u in &topo {
+        let EdgeNode::Branch { var, lo, hi } = &ed.nodes[u as usize] else {
+            continue;
+        };
+        let ru = reach[&u];
+        let nf = neg_flag[var];
+        let pf = pos_flag[var];
+
+        for &op in &lo.op.ops {
+            ops.push(make_d0_op(op.sources[0], &[ru, nf], op.target_slice()));
+        }
+        if lo.target != EDGE_DD_TERMINAL {
+            ops.push(make_d0_op(ru, &[nf], &[reach[&lo.target]]));
+        } else {
+            ops.push(make_d0_op(ru, &[nf], &[]));
+        }
+
+        for &op in &hi.op.ops {
+            ops.push(make_d0_op(op.sources[0], &[ru, pf], op.target_slice()));
+        }
+        if hi.target != EDGE_DD_TERMINAL {
+            ops.push(make_d0_op(ru, &[pf], &[reach[&hi.target]]));
+        } else {
+            ops.push(make_d0_op(ru, &[pf], &[]));
+        }
+    }
+
+    // 5. Clean all persistent flag auxiliaries back to 0 for exact multi-step equivalence.
+    for &v in &branch_vars {
+        ops.push(make_d0_op(pos_flag[&v], &[], &[]));
+        ops.push(make_d0_op(neg_flag[&v], &[], &[]));
+    }
+    ops
+}
+
+/// Resynthesize an `EdgeDd` directly into a compact guarded D0 program (`MatrixSynthesis`) in
+/// `O(nodes + edge_ops)` without exploding to `2^k` leaves.
+pub fn resynthesize_edge_dd(
+    ed: &EdgeDd,
+    max_ops: Option<usize>,
+) -> Result<MatrixSynthesis, EvalError> {
+    if ed.width == 0 {
+        return Err(EvalError::InvalidInput("EdgeDd width must be >= 1".into()));
+    }
+    let raw_ops = try_decompile_edge_dd_chain(ed).unwrap_or_else(|| compile_edge_dd_dag_ops(ed));
+    let (final_ops, final_width) = finalize_ops_with_clear_and_pad(&raw_ops, ed.width);
+    encode_synthesis(final_ops, ed.width, final_width, max_ops)
 }

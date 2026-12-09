@@ -17,8 +17,13 @@ use crate::l0::tropical_octagon::{step_pass_octagon, OctagonDbm, OctagonNeverCer
 use crate::literal::{exec_op_nat, step_ops_nat};
 use crate::proof_cert::{ProofAxiom, ProofCertificate};
 
+pub mod axioms_ext;
 pub mod hier;
+pub mod parametric;
 pub use hier::export_lean4_region_theorem;
+pub use parametric::{
+    export_lean4_parametric_theorem, export_lean4_split_bundle, Lean4SplitBundle,
+};
 
 /// Export a self-contained, zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4 core proof module.
 #[must_use]
@@ -41,6 +46,19 @@ pub fn export_lean4_theorem(ops: &[CompactOp], width: usize, initial: &[Nat], ce
             residue,
             support_zero_mask,
         } => ctx.emit_pass_modular(&mut s, *modulus, *residue, *support_zero_mask),
+        ProofAxiom::PeriodicAffineStride(ps) => axioms_ext::emit_periodic_stride(&ctx, &mut s, ps),
+        ProofAxiom::PassLinearInvariant(pl) => {
+            let body = crate::l0::pass_polyhedron_export::emit_lean4_pass_linear_body(
+                ops, width, initial, cert.stop_var, pl,
+            );
+            s.push_str(&body);
+        }
+        ProofAxiom::ModularEpochReturn(me) => {
+            let body = crate::l0::modular_epoch_export::emit_lean4_modular_epoch_body(
+                ops, width, initial, cert.stop_var, me,
+            );
+            s.push_str(&body);
+        }
         ProofAxiom::SemigroupGrowthWitness { growth } => {
             let _ = writeln!(s, "-- Exact Mandel-Simon / Weber-Seidl semigroup growth law.\ndef growthLaw : String := \"{growth}\"\ntheorem growth_law_eq : growthLaw = \"{growth}\" := rfl");
         }
@@ -50,12 +68,12 @@ pub fn export_lean4_theorem(ops: &[CompactOp], width: usize, initial: &[Nat], ce
 }
 
 #[derive(Clone, Copy)]
-struct LeanCtx<'a> { ops: &'a [CompactOp], width: usize, initial: &'a [Nat], sv: usize }
+pub(super) struct LeanCtx<'a> { pub(super) ops: &'a [CompactOp], pub(super) width: usize, pub(super) initial: &'a [Nat], pub(super) sv: usize }
 #[derive(Clone, Copy, Debug)]
-enum OpBranch { Unchanged, FireOne(usize), FireDelta(usize, usize) }
+pub(super) enum OpBranch { Unchanged, FireOne(usize), FireDelta(usize, usize) }
 struct CompInfo { in_comp_op: Vec<bool>, in_comp_var: Vec<bool>, ro_guards: Vec<usize>, never_src_mask: u8 }
 
-fn dedup_guards(op: &CompactOp) -> Vec<usize> {
+pub(super) fn dedup_guards(op: &CompactOp) -> Vec<usize> {
     let mut out = Vec::new();
     for &g in op.guard_slice() { if !out.contains(&(g as usize)) { out.push(g as usize); } }
     out
@@ -86,22 +104,22 @@ fn branch_updates(st: &str, branch: OpBranch, mults: &[usize]) -> Vec<(usize, St
 fn fmt_struct_update(st: &str, up: &[(usize, String)]) -> String {
     if up.is_empty() { st.into() } else { format!("{{ {st} with {} }}", up.iter().map(|(v, e)| format!("x{v} := {e}")).collect::<Vec<_>>().join(", ")) }
 }
-fn op_branch_eq_prop(op: &CompactOp, width: usize, prev: &str, next: &str, vars: &[usize], br: OpBranch) -> String {
+pub(super) fn op_branch_eq_prop(op: &CompactOp, width: usize, prev: &str, next: &str, vars: &[usize], br: OpBranch) -> String {
     let up = branch_updates(prev, br, &target_mults(op, width));
     vars.iter().map(|&v| format!("{next}.x{v} = {}", up.iter().find(|&&(u, _)| u == v).map_or_else(|| format!("{prev}.x{v}"), |(_, e)| e.clone()))).collect::<Vec<_>>().join(" ∧ ")
 }
 
-fn and_tac(n: usize, single: &str, elem: &str) -> String {
+pub(super) fn and_tac(n: usize, single: &str, elem: &str) -> String {
     match n { 0 => "trivial".into(), 1 => single.into(), k => format!("exact ⟨{}⟩", vec![elem; k].join(", ")) }
 }
-fn and_omega(n: usize) -> String { and_tac(n, "omega", "by omega") }
-fn fmt_int_linexpr(st: &str, terms: &[(usize, i64)]) -> String {
+pub(super) fn and_omega(n: usize) -> String { and_tac(n, "omega", "by omega") }
+pub(super) fn fmt_int_linexpr(st: &str, terms: &[(usize, i64)]) -> String {
     let parts: Vec<String> = terms.iter().filter(|&&(_, c)| c != 0).map(|&(v, c)| match c {
         1 => format!("Int.ofNat {st}.x{v}"), -1 => format!("(-(Int.ofNat {st}.x{v}))"), k => format!("({k} : Int) * Int.ofNat {st}.x{v}"),
     }).collect();
     if parts.is_empty() { "(0 : Int)".into() } else { parts.join(" + ") }
 }
-fn emit_op_split_leaves(s: &mut String, op: &CompactOp, target: Option<&str>, indent: usize, leaf: &str) {
+pub(super) fn emit_op_split_leaves(s: &mut String, op: &CompactOp, target: Option<&str>, indent: usize, leaf: &str) {
     fn rec(s: &mut String, rg: usize, delta: bool, cmd: &str, ind_n: usize, leaf: &str) {
         let ind = " ".repeat(ind_n);
         if rg > 0 {
@@ -114,7 +132,7 @@ fn emit_op_split_leaves(s: &mut String, op: &CompactOp, target: Option<&str>, in
     let cmd = target.map_or_else(|| "split".into(), |h| format!("split at {h}"));
     rec(s, dedup_guards(op).len(), op.nsrc == 2 && op.sources[0] != op.sources[1], &cmd, indent, leaf);
 }
-fn emit_runsteps_ind(s: &mut String, pfx: &str, pred: &str) {
+pub(super) fn emit_runsteps_ind(s: &mut String, pfx: &str, pred: &str) {
     let _ = writeln!(s, "theorem {pfx}_runSteps (t : Nat) (st : State) (h : {pred} st) : {pred} (runSteps t st) := by\n  induction t generalizing st with\n  | zero => exact h\n  | succ n ih => exact ih (stepPass st) ({pfx}_stepPass st h)\n");
 }
 fn emit_period_iter(s: &mut String, name: &str, pred: &str, per: &str, loop_thm: &str) {
@@ -132,9 +150,8 @@ fn emit_finite_cases(s: &mut String, var: &str, hyp: &str, lim: usize, step_pfx:
 }
 
 impl LeanCtx<'_> {
-    fn emit_preamble(&self, s: &mut String, cert: &ProofCertificate) {
-        let pid_label = cert.pid.as_deref().unwrap_or("custom");
-        let _ = writeln!(s, "-- Auto-generated by Blind-A4 Lean 4 Core Proof Compiler (zero-float, zero-Mathlib)\n-- PID: {pid_label} | width: {} | stop_var: {} | cert: {:?}\nnamespace BlindA4Cert\n\nstructure State where", self.width, self.sv, cert.axiom);
+    pub(super) fn emit_spec_defs(&self, s: &mut String) {
+        let _ = writeln!(s, "structure State where");
         for v in 0..self.width { let _ = writeln!(s, "  x{v} : Nat"); }
         let init_f: Vec<String> = (0..self.width)
             .map(|v| format!("x{v} := {}", self.initial.get(v).map_or_else(|| "0".into(), Nat::to_decimal_string))).collect();
@@ -156,9 +173,19 @@ impl LeanCtx<'_> {
         }
         let pass_expr = (0..self.ops.len()).fold("st".to_string(), |acc, i| format!("stepOp{i} ({acc})"));
         let _ = writeln!(s, "\ndef stepPass (st : State) : State := {pass_expr}\n\ndef runSteps : Nat -> State -> State\n  | 0, st => st\n  | n + 1, st => runSteps n (stepPass st)\n");
+    }
+
+    pub(super) fn emit_runsteps_lemmas(&self, s: &mut String) {
+        let _ = writeln!(s, "theorem runSteps_succ (n : Nat) (st : State) :\n    runSteps (n + 1) st = stepPass (runSteps n st) := by\n  induction n generalizing st with\n  | zero => rfl\n  | succ k ih => exact ih (stepPass st)\n");
+        let _ = writeln!(s, "theorem runSteps_add (a b : Nat) (st : State) :\n    runSteps (a + b) st = runSteps b (runSteps a st) := by\n  induction a generalizing st with\n  | zero =>\n    have h : 0 + b = b := by omega\n    rw [h]; rfl\n  | succ k ih =>\n    have h : k + 1 + b = (k + b) + 1 := by omega\n    rw [h]; exact ih (stepPass st)\n");
+    }
+
+    fn emit_preamble(&self, s: &mut String, cert: &ProofCertificate) {
+        let pid_label = cert.pid.as_deref().unwrap_or("custom");
+        let _ = writeln!(s, "-- Auto-generated by Blind-A4 Lean 4 Core Proof Compiler (zero-float, zero-Mathlib)\n-- PID: {pid_label} | width: {} | stop_var: {} | cert: {:?}\nnamespace BlindA4Cert\n", self.width, self.sv, cert.axiom);
+        self.emit_spec_defs(s);
         if !matches!(cert.axiom, ProofAxiom::SemigroupGrowthWitness { .. }) {
-            let _ = writeln!(s, "theorem runSteps_succ (n : Nat) (st : State) :\n    runSteps (n + 1) st = stepPass (runSteps n st) := by\n  induction n generalizing st with\n  | zero => rfl\n  | succ k ih => exact ih (stepPass st)\n");
-            let _ = writeln!(s, "theorem runSteps_add (a b : Nat) (st : State) :\n    runSteps (a + b) st = runSteps b (runSteps a st) := by\n  induction a generalizing st with\n  | zero =>\n    have h : 0 + b = b := by omega\n    rw [h]; rfl\n  | succ k ih =>\n    have h : k + 1 + b = (k + b) + 1 := by omega\n    rw [h]; exact ih (stepPass st)\n");
+            self.emit_runsteps_lemmas(s);
         }
     }
 
@@ -168,7 +195,7 @@ impl LeanCtx<'_> {
         let _ = writeln!(s, "theorem checkPrefixPos_sound (k : Nat) (st : State) (h : checkPrefixPos k st = true)\n    (t : Nat) (ht : t < k) : (runSteps t st).x{sv} > 0 := by\n  induction k generalizing st t with\n  | zero => omega\n  | succ m ih =>\n    simp only [checkPrefixPos] at h\n    split at h\n    · cases t with\n      | zero => assumption\n      | succ t' => exact ih (stepPass st) h t' (by omega)\n    · cases h\n");
     }
 
-    fn emit_prefix_pos(&self, s: &mut String, p_expr: &str) {
+    pub(super) fn emit_prefix_pos(&self, s: &mut String, p_expr: &str) {
         self.emit_prefix_pos_defs(s);
         let _ = writeln!(s, "theorem prefix_pos (t : Nat) (ht : t < {p_expr}) : (runSteps t initState).x{} > 0 :=\n  checkPrefixPos_sound {p_expr} initState (by decide) t ht\n", self.sv);
     }
@@ -180,7 +207,7 @@ impl LeanCtx<'_> {
         }
     }
 
-    fn compute_can_pos(&self, state: &[Nat]) -> Vec<bool> {
+    pub(super) fn compute_can_pos(&self, state: &[Nat]) -> Vec<bool> {
         let mut cp: Vec<bool> = (0..self.width).map(|v| !state[v].is_zero()).collect();
         loop {
             let mut ch = false;
@@ -194,7 +221,7 @@ impl LeanCtx<'_> {
         cp
     }
 
-    fn emit_per_op_inv(&self, s: &mut String, pred: &str, extra: &str, n: usize, pfx: &str) {
+    pub(super) fn emit_per_op_inv(&self, s: &mut String, pred: &str, extra: &str, n: usize, pfx: &str) {
         let leaf = format!("simp only [{pred}{extra}] at *; {}", and_omega(n));
         for (i, op) in self.ops.iter().enumerate() {
             let _ = writeln!(s, "theorem {pfx}_stepOp{i} (st : State) (h : {pred} st) : {pred} (stepOp{i} st) := by\n  unfold stepOp{i}");
@@ -274,22 +301,23 @@ impl LeanCtx<'_> {
         let _ = writeln!(s, "theorem dot_pos_implies_pos (st : State) (h : dotY st > 0) : st.x{} > 0 := by\n  simp only [dotY] at h\n  omega\n\ntheorem never_zero (t : Nat) : (runSteps t initState).x{} > 0 :=\n  dot_pos_implies_pos _ (dot_pos_all t)", self.sv, self.sv);
     }
 
-    fn emit_oct_branch(&self, s: &mut String, idx: usize, gp: usize, dbm: &OctagonDbm, nb: usize, ind_n: usize) {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn emit_oct_branch(&self, s: &mut String, idx: usize, gp: usize, dbm: &OctagonDbm, pred: &str, nb: usize, ind_n: usize) {
         let ind = " ".repeat(ind_n);
-        if idx == self.ops.len() { let _ = writeln!(s, "{ind}simp only [octInv]\n{ind}{}", and_omega(nb)); return; }
+        if idx == self.ops.len() { let _ = writeln!(s, "{ind}simp only [{pred}]\n{ind}{}", and_omega(nb)); return; }
         let (op, all_v, guards) = (&self.ops[idx], (0..self.width).collect::<Vec<_>>(), dedup_guards(&self.ops[idx]));
         let (prev, next) = (if idx == 0 { "st".into() } else { format!("s{idx}") }, format!("s{}", idx + 1));
         if gp == 0 { let _ = writeln!(s, "{ind}unfold stepOp{idx} at h{idx}"); }
         let finish = |s: &mut String, pad: &str, br: OpBranch, nd: &OctagonDbm, ni: usize| {
             let eqs = op_branch_eq_prop(op, self.width, &prev, &next, &all_v, br);
             let _ = writeln!(s, "{pad}have h{idx}_eq : {eqs} := by rw [← h{idx}]; dsimp only; {}\n{pad}clear h{idx}", and_tac(all_v.len(), "rfl", "rfl"));
-            self.emit_oct_branch(s, idx + 1, 0, nd, nb, ni);
+            self.emit_oct_branch(s, idx + 1, 0, nd, pred, nb, ni);
         };
         if gp < guards.len() {
             let (mut df, mut ds) = (dbm.clone(), dbm.clone());
             df.constrain_lower(guards[gp], 1); ds.constrain_upper(guards[gp], 0);
             let _ = writeln!(s, "{ind}split at h{idx}\n{ind}·");
-            if df.close_strong() { self.emit_oct_branch(s, idx, gp + 1, &df, nb, ind_n + 2); } else { let _ = writeln!(s, "{ind}  omega"); }
+            if df.close_strong() { self.emit_oct_branch(s, idx, gp + 1, &df, pred, nb, ind_n + 2); } else { let _ = writeln!(s, "{ind}  omega"); }
             let _ = writeln!(s, "{ind}·");
             if ds.close_strong() { finish(s, &format!("{ind}  "), OpBranch::Unchanged, &ds, ind_n + 2); } else { let _ = writeln!(s, "{ind}  omega"); }
             return;
@@ -323,7 +351,7 @@ impl LeanCtx<'_> {
         let _ = writeln!(s, "def octInv (st : State) : Prop :=\n  {}\n\ntheorem oct_init : octInv (runSteps transientSteps initState) := by\n  unfold octInv\n  decide\n\ntheorem octInv_stepPass (st : State) (h : octInv st) : octInv (stepPass st) := by\n  simp only [octInv] at h\n  unfold stepPass", if cl.is_empty() { "True".into() } else { cl.join(" ∧ ") });
         for i in 0..self.ops.len() { let _ = writeln!(s, "  generalize h{i} : stepOp{i} {} = s{}", if i == 0 { "st".into() } else { format!("s{i}") }, i + 1); }
         let dbm = OctagonDbm::from_bounds(self.width, &oct.invariants).unwrap_or_else(|| OctagonDbm::top_nonneg(self.width));
-        self.emit_oct_branch(s, 0, 0, &dbm, cl.len(), 2);
+        self.emit_oct_branch(s, 0, 0, &dbm, "octInv", cl.len(), 2);
         let _ = writeln!(s);
         emit_runsteps_ind(s, "octInv", "octInv");
         let _ = writeln!(s, "theorem octInv_implies_pos (st : State) (h : octInv st) : st.x{} > 0 := by\n  simp only [octInv] at h\n  omega\n", self.sv);

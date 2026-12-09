@@ -8,7 +8,7 @@ use blind_codec::{decode, Limits};
 use blind_core::census::{classify_region_engine, run_census_with_options};
 use blind_core::l0::synthesize_program_for_sequence;
 use blind_core::proof_cert::{
-    export_lean4_theorem, prove_never_certificate, verify_proof_certificate,
+    export_lean4_region_theorem, prove_never_region_certificate, verify_proof_region_certificate,
 };
 use blind_core::{Pool, PoolConfig, StopResult};
 use blind_store::{DiskStore, SequenceAtlas};
@@ -256,7 +256,7 @@ fn tools_schema() -> Value {
         },
         {
             "name": "blind_prove_never",
-            "description": "Emit and independently verify a formal StopResult::Never certificate (Farkas, Mod-m, GuardLock, Octagon) with optional Lean 4 export.",
+            "description": "Emit and independently verify a formal StopResult::Never certificate for flat L0/D0 OR hierarchical depth>=1 CALL programs with optional Lean 4 export.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -265,6 +265,8 @@ fn tools_schema() -> Value {
                     "stop_variable": { "type": "integer", "minimum": 0 },
                     "l0": { "type": "boolean" },
                     "d0": { "type": "boolean" },
+                    "depth": { "type": "integer", "minimum": 0 },
+                    "deltas": { "type": "integer", "minimum": 0 },
                     "lean4": { "type": "boolean", "default": false }
                 },
                 "required": ["pid", "input", "stop_variable"]
@@ -733,9 +735,12 @@ fn handle_prove_never(state: &mut McpState, args: &Value) -> Result<Value, Strin
         .pool
         .analyze(&pid, &lim, None)
         .map_err(|e| e.to_string())?;
-    let ops = ir
-        .flat_ops()
-        .ok_or("prove_never requires a flat L0/D0 region")?;
+    if sv >= ir.width {
+        return Err(format!(
+            "stop_variable {sv} out of range for width {}",
+            ir.width
+        ));
+    }
     if init.len() > ir.width {
         return Err(format!(
             "input length {} exceeds width {}",
@@ -744,12 +749,12 @@ fn handle_prove_never(state: &mut McpState, args: &Value) -> Result<Value, Strin
         ));
     }
     init.resize(ir.width, Nat::ZERO);
-    let Some(cert) = prove_never_certificate(ops, ir.width, &init, sv, Some(&pid)) else {
+    let Some(cert) = prove_never_region_certificate(&ir, &init, sv, Some(&pid)) else {
         return Ok(json!({ "proven": false, "certificate": Value::Null }));
     };
-    verify_proof_certificate(ops, ir.width, &init, &cert).map_err(|e| e.to_string())?;
+    verify_proof_region_certificate(&ir, &init, &cert).map_err(|e| e.to_string())?;
     let want_lean = args.get("lean4").and_then(Value::as_bool).unwrap_or(false);
-    let lean4 = want_lean.then(|| export_lean4_theorem(ops, ir.width, &init, &cert));
+    let lean4 = want_lean.then(|| export_lean4_region_theorem(&ir, &init, &cert));
     Ok(json!({
         "proven": true,
         "certificate": cert,

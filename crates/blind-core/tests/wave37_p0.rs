@@ -82,9 +82,16 @@ fn wave37_opt01_octagon_i128_2p96_and_2p130_exact_certs_and_lean4() {
         assert!(lean.contains("def octInv"));
     }
 
-    // Above OctagonDbm i128/8 cap (2^130): must cleanly return None without panicking, and
-    // must not steal Axiom 9 GeometricSaturation on PID 1741759 at 2^130!
-    assert!(prove_never_certificate(ops, ir.width, &[p130.clone(), p130.clone(), p130.clone()], 0, Some(&pid)).is_none());
+    // Above OctagonDbm i128/8 cap (2^130): Octagon must cleanly return None without panicking,
+    // while arbitrary-precision Axiom 16 PassLinearInvariant now certifies PID 2761 at 2^130!
+    // Must also not steal Axiom 9 GeometricSaturation on PID 1741759 at 2^130.
+    let p130_init = vec![p130.clone(), p130.clone(), p130.clone()];
+    assert!(blind_core::l0::try_prove_never_octagon(ops, ir.width, &p130_init, 0).is_none());
+    let p130_cert = prove_never_certificate(ops, ir.width, &p130_init, 0, Some(&pid))
+        .expect("PID 2761 at 2^130 should now be certified by BigInt PassLinearInvariant");
+    assert!(matches!(p130_cert.axiom, ProofAxiom::PassLinearInvariant(_)));
+    verify_proof_certificate(ops, ir.width, &p130_init, &p130_cert).unwrap();
+    assert_clean_lean4(&export_lean4_theorem(ops, ir.width, &p130_init, &p130_cert), 0);
     let g_pid = Nat::from_u64(1_741_759);
     let g_ir = lower_tree(&decode(&g_pid, &lim, None).unwrap()).unwrap();
     let g_ops = g_ir.flat_ops().unwrap();
@@ -276,8 +283,18 @@ fn wave37_opt12_pascal_order_template_cache_and_exact_dispatch() {
     let (_, m_trib) = check_gen(&[0, 0, 1, 1, 2, 4, 7, 13, 24, 44], &[81, 149]);
     assert_eq!(m_trib, SeqSynthMethod::CompanionDag { order: 3 });
 
-    // 4. Non-C-finite / non-linear-P-recursive stretch sequences still return None.
-    assert!(synthesize_program_for_sequence(&nats(&[1, 1, 2, 5, 14, 42, 132, 429]), 5, None).is_none());
+    // 4. Catalan now synthesizes via rational P-recursive CALL; Primes remain non-holonomic None.
+    let cat_prog = synthesize_program_for_sequence(&nats(&[1, 1, 2, 5, 14, 42, 132, 429]), 5, None)
+        .expect("Catalan must synthesize via PRecursiveRationalCall");
+    assert_eq!(
+        cat_prog.method,
+        SeqSynthMethod::PRecursiveRationalCall {
+            p1: 4,
+            p0: 2,
+            q1: 1,
+            q0: 2,
+        }
+    );
     assert!(synthesize_program_for_sequence(&nats(&[2, 3, 5, 7, 11, 13, 17, 19]), 5, None).is_none());
 
     // 5. BigInt quadratic `n^2 + 2^80` verifies bit-for-bit via cached Pascal template.

@@ -7,10 +7,10 @@ use blind_core::census::classify_region_engine;
 use blind_core::hierarchy::hier_prove::region_ops_count;
 use blind_core::l0::simd_census::hunt_frontier_batch;
 use blind_core::proof_cert::{
-    export_lean4_region_theorem, prove_never_region_certificate, verify_proof_region_certificate,
-    ProofAxiom,
+    export_lean4_parametric_theorem, export_lean4_region_theorem, export_lean4_split_bundle,
+    prove_never_region_certificate, verify_proof_region_certificate, ProofAxiom,
 };
-use blind_core::smt2_export::export_smt2_theorem;
+use blind_core::smt2_export::export_smt2_region_theorem;
 use blind_core::StopResult;
 use blind_ir::lower_tree;
 use serde_json::{json, Value};
@@ -65,11 +65,13 @@ pub(crate) fn research_tools_schema() -> Vec<Value> {
         }),
         json!({
             "name": "blind_export_formal",
-            "description": "Dual-prover formal StopResult::Never exporter (zero-axiom Lean 4 for flat & hierarchical depth>=1, plus SMT-LIB2 LIA for flat L0/D0).",
+            "description": "Dual-prover formal StopResult::Never exporter (zero-axiom Lean 4 + SMT-LIB2 LIA for both flat L0/D0 and hierarchical depth>=1 CALL programs, with optional parametric proofs and Comparator-style spec/proof split).",
             "inputSchema": { "type": "object", "properties": {
                 "pid": { "type": "string" }, "input": { "type": "array", "items": { "type": "string" } },
                 "stop": { "type": "integer", "minimum": 0 },
                 "format": { "type": "string", "enum": ["lean4", "smt2", "both"], "default": "both" },
+                "parametric": { "type": "boolean", "default": false },
+                "split_spec": { "type": "boolean", "default": false },
                 "l0": { "type": "boolean" }, "d0": { "type": "boolean" },
                 "depth": { "type": "integer", "minimum": 0 }, "deltas": { "type": "integer", "minimum": 0 }
             }, "required": ["pid", "input", "stop"] }
@@ -358,6 +360,9 @@ fn axiom_name(axiom: &ProofAxiom) -> &'static str {
         ProofAxiom::PeriodicOrbit(_) => "PeriodicOrbit",
         ProofAxiom::PositiveRegimeLock(_) => "PositiveRegimeLock",
         ProofAxiom::PassModularInvariant { .. } => "PassModularInvariant",
+        ProofAxiom::PeriodicAffineStride(_) => "PeriodicAffineStride",
+        ProofAxiom::PassLinearInvariant(_) => "PassLinearInvariant",
+        ProofAxiom::ModularEpochReturn(_) => "ModularEpochReturn",
         ProofAxiom::SemigroupGrowthWitness { .. } => "SemigroupGrowthWitness",
     }
 }
@@ -516,20 +521,50 @@ pub(crate) fn handle_export_formal(state: &mut McpState, args: &Value) -> Result
     };
     verify_proof_region_certificate(&ir, &init, &cert).map_err(|e| e.to_string())?;
 
-    let lean4 = matches!(format, "lean4" | "both").then(|| export_lean4_region_theorem(&ir, &init, &cert));
+    let parametric = args.get("parametric").and_then(Value::as_bool).unwrap_or(false);
+    let split_spec = args.get("split_spec").and_then(Value::as_bool).unwrap_or(false);
+    let param_src = if parametric {
+        ir.flat_ops()
+            .and_then(|ops| export_lean4_parametric_theorem(ops, ir.width, &init, &cert))
+    } else {
+        None
+    };
+    let is_parametric = param_src.is_some();
+    let lean4 = if matches!(format, "lean4" | "both") {
+        Some(param_src.unwrap_or_else(|| export_lean4_region_theorem(&ir, &init, &cert)))
+    } else {
+        None
+    };
     let (smt2, smt2_note) = if matches!(format, "smt2" | "both") {
-        if let Some(ops) = ir.flat_ops() {
-            (Some(export_smt2_theorem(ops, ir.width, &init, &cert)), None)
-        } else {
-            (None, Some("SMT-LIB2 export currently supports flat L0/D0 regions only; use format='lean4' for hierarchical depth>=1 CALL programs."))
+        match export_smt2_region_theorem(&ir, &init, &cert) {
+            Some(src) => (Some(src), None),
+            None => (
+                None,
+                Some("SMT-LIB2 export is unavailable for this hierarchical axiom or exceeded unroll budget."),
+            ),
         }
     } else {
         (None, None)
     };
 
-    Ok(json!({
+    let mut resp = json!({
         "pid": pid.to_decimal_string(), "width": ir.width, "depth": ir.depth, "stop": stop,
         "verified": true, "axiom": axiom_name(&cert.axiom), "certificate": cert,
         "lean4": lean4, "smt2": smt2, "smt2_note": smt2_note,
-    }))
+    });
+    if let Some(obj) = resp.as_object_mut() {
+        if parametric || split_spec {
+            obj.insert("parametric".into(), json!(is_parametric));
+        }
+        if split_spec {
+            let bundle = export_lean4_split_bundle(&ir, &init, &cert, parametric);
+            obj.insert("lean4_spec".into(), json!(bundle.spec_lean));
+            obj.insert("lean4_proof".into(), json!(bundle.proof_lean));
+            obj.insert(
+                "has_non_vacuity_witness".into(),
+                json!(bundle.has_non_vacuity_witness),
+            );
+        }
+    }
+    Ok(resp)
 }

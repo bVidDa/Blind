@@ -1,10 +1,11 @@
 //! MCP 2024-11-05 Read-Only Resources (`resources/list`, `resources/read`) for Blind-A4.
 //!
-//! Exposes 4 high-signal AI-researcher resources:
+//! Exposes 5 high-signal AI-researcher resources:
 //! - `blind://guide/ai_researcher` (`text/markdown`)
 //! - `blind://grammar/xd` (`text/markdown`)
 //! - `blind://catalog/atoms_top15` (`application/json`)
 //! - `blind://catalog/open_cryptids` (`application/json`)
+//! - `blind://cryptids/open_pack` (`application/json`)
 
 use serde_json::{json, Value};
 
@@ -12,6 +13,7 @@ pub(crate) const URI_GUIDE: &str = "blind://guide/ai_researcher";
 pub(crate) const URI_GRAMMAR: &str = "blind://grammar/xd";
 pub(crate) const URI_ATOMS: &str = "blind://catalog/atoms_top15";
 pub(crate) const URI_CRYPTIDS: &str = "blind://catalog/open_cryptids";
+pub(crate) const URI_OPEN_PACK: &str = "blind://cryptids/open_pack";
 
 const GUIDE_AI_RESEARCHER_MD: &str = r#"# Blind-A4 Autonomous AI Researcher Guide (MCP v2)
 
@@ -149,10 +151,10 @@ fn open_cryptids_json() -> Value {
             },
             {
                 "pid": "7354741", "space": "l0", "width": 4, "depth": 0,
-                "engine_class": "GeneralL0", "status": "open",
-                "axiom": null,
+                "engine_class": "GeneralL0", "status": "proved",
+                "axiom": "ModularEpochReturn",
                 "source": "x0 -> x1, x2; (x2, x3) -> x0, x1; x1 [if x2>0] -> x3",
-                "notes": "Pisano-modular exponential epoch doubler: exponential halting time (17,187 steps on [18,2,2,2]) and OPEN unproven Lucas-mod-5 Never orbit on [1,6,4,1] sv=0."
+                "notes": "Pisano-modular exponential epoch doubler: halts at 17,187 steps on [18,2,2,2]; Lucas-mod-5 orbit on [1,6,4,1] (9 Z3 VCs) and [5,7,11,13] (49 Z3 VCs) formally certified Never in v1.6.0 via Axiom 15 ModularEpochReturn."
             },
             {
                 "pid": "7900273", "space": "canonical", "width": 4, "depth": 1,
@@ -170,10 +172,81 @@ fn open_cryptids_json() -> Value {
             },
             {
                 "pid": "10061672", "space": "l0", "width": 4, "depth": 0,
-                "engine_class": "GeneralL0", "status": "open",
-                "axiom": null,
+                "engine_class": "GeneralL0", "status": "proved",
+                "axiom": "OctagonInvariant",
                 "source": "(x0, x1) -> x2, x3; x3 [if x1>0] -> x0; x2 -> x0, x1",
-                "notes": "OPEN 24-bit guarded cryptid: evaluates to StopResult::Never on [2,3,5,7] sv=0 without a formal Never certificate yet."
+                "notes": "24-bit transient negative-guard affine lock: formerly smallest v1.5.0 survivor, now formally certified Never on all canonical probes ([2,3,5,7], [1,6,4,1], [5,7,11,13]) in v1.6.0 via OctagonInvariant + Lean 4 + Z3."
+            }
+        ]
+    })
+}
+
+fn open_pack_json() -> Value {
+    json!({
+        "pack": "blind_a4_open_cryptid_challenge_pack",
+        "engine_version": "1.6.0",
+        "schema_version": "0.4",
+        "docs_path": "docs/research/OPEN_CRYPTID_CHALLENGE_PACK.md",
+        "manifest_path": "docs/research/formalization.yaml",
+        "reaudit_summary": {
+            "total_pids_scanned": 20_000_000,
+            "v150_open_survivors": 98,
+            "v160_closed_survivors": 96,
+            "v160_remaining_open": 2,
+            "closure_pct": 97.96,
+            "lean4_zero_axiom_all_clean": true,
+            "z3_version": "4.16.0",
+            "z3_survivor_vcs_unsat": 366,
+            "landmark_nonhalting_closed": "28/28",
+            "landmark_z3_vcs_unsat": 136,
+            "axiom_breakdown": {
+                "OctagonInvariant": 52,
+                "PeriodicAffineStride": 27,
+                "PassLinearInvariant": 10,
+                "ModularEpochReturn": 5,
+                "PositiveRegimeLock": 2
+            }
+        },
+        "open_challenges": [
+            {
+                "id": "open_12315829_sink_lucas_mod5_a",
+                "pid": "12315829", "space": "l0", "bits": 24, "width": 5, "depth": 0,
+                "initial_state": [1, 6, 4, 1, 2], "stop_var": 0,
+                "quotient_hash": "6b1b44956d7ae777e6b478679e9442cc",
+                "source": "x0 -> x1, x2; (x2, x3) -> x0, x1; x1 [if x0>0, x2>0] -> x3, x4",
+                "barrier": "Sink-projected ModularEpochReturn (monotone write-only sink x4 outside mod-5 Lucas core)"
+            },
+            {
+                "id": "open_13015669_sink_lucas_mod5_b",
+                "pid": "13015669", "space": "l0", "bits": 24, "width": 6, "depth": 0,
+                "initial_state": [1, 6, 4, 1, 2, 3], "stop_var": 0,
+                "quotient_hash": "e456431124f11b0c7bc41c88cace7d58",
+                "source": "x0 -> x1, x2; (x2, x3) -> x0, x1; x1 [if x2>0, x4>0] -> x3, x5",
+                "barrier": "Read-only guard (x4=2) + sink-projected ModularEpochReturn (monotone sink x5)"
+            },
+            {
+                "id": "open_antihydra_bb6",
+                "pid": "303934434990895781206196329848261191293", "space": "canonical", "bits": 128, "width": 8, "depth": 1,
+                "initial_state": [8, 0, 0, 1, 0, 0, 0, 1], "stop_var": 7,
+                "barrier": "June 2024 BB(6) Antihydra cryptid: (n,B)->(3n/2,B+2) even / ((3n-1)/2,B-1) odd; halts iff B==0"
+            },
+            {
+                "id": "open_5n_plus_1_hydra",
+                "pid": "1031270974948529537510845749138645779277424444002131481518971217533", "space": "canonical", "bits": 220, "width": 7, "depth": 1,
+                "initial_state": [7, 0, 0, 1, 0, 0, 0], "stop_var": 0,
+                "barrier": "5n+1 / n/2 Hydra on n0=7 (conjectured divergent; n0=1 and n0=13 already proved PeriodicOrbit)"
+            },
+            {
+                "id": "open_mahler_3_2_digraph",
+                "pid": "332928860665334621590524282446633119765319176219741755070372340440820972333290116438236779765869004655", "space": "canonical", "bits": 338, "width": 10, "depth": 1,
+                "initial_state": [1, 2, 0, 0, 1, 0, 0, 0, 0, 0], "stop_var": 0,
+                "barrier": "Mahler floor(3x/2) bulk-firing CALL digraph; needs hierarchical inductive lower-bound invariants"
+            },
+            {
+                "id": "open_post_1921_3tag_0100",
+                "pid": "62998431687158967123214187881025284885573113066504386682612580030737891078865984524868242056605194794757427155133906188654244657007280815343379100075714173", "space": "canonical", "bits": 515, "width": 10, "depth": 1,
+                "initial_state": [1227133513, 0, 0, 1, 0, 0, 0, 0, 1073741824, 0], "stop_var": 8,
+                "barrier": "Emil Post 1921 3-Tag (0->00, 1->1101) open seed (100)^11"
             }
         ]
     })
@@ -206,6 +279,12 @@ pub(crate) fn handle_resources_list() -> Value {
                 "name": "Landmark Frontier & Open Cryptid PIDs",
                 "description": "10 landmark frontier PIDs (1223239..10061672) with exact engine classes, decoded TIPL source, and proved/open status.",
                 "mimeType": "application/json"
+            },
+            {
+                "uri": URI_OPEN_PACK,
+                "name": "v1.6.0 Open Cryptid Challenge Pack (98 -> 2 Re-Audit & 6 Frontiers)",
+                "description": "Exact v1.5.0->v1.6.0 20M-PID cryptid re-audit (96/98 closed, 366 Z3 VCs unsat) plus the 2 surviving 24b L0 cryptids and 4 classical depth-1 CALL open frontiers.",
+                "mimeType": "application/json"
             }
         ]
     })
@@ -226,6 +305,10 @@ pub(crate) fn handle_resources_read(params: &Value) -> Result<Value, (i64, Strin
         URI_CRYPTIDS => (
             "application/json",
             serde_json::to_string_pretty(&open_cryptids_json()).unwrap_or_default(),
+        ),
+        URI_OPEN_PACK => (
+            "application/json",
+            serde_json::to_string_pretty(&open_pack_json()).unwrap_or_default(),
         ),
         _ => return Err((-32602, format!("unknown resource URI: {uri}"))),
     };

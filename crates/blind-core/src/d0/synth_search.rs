@@ -1,4 +1,4 @@
-use blind_bigint::{BitBudget, Nat, SignedInt};
+use blind_bigint::{Nat, SignedInt};
 use blind_codec::{build_alphabet, shape_id, Limits};
 use blind_ir::CompactOp;
 use rustc_hash::FxHashMap;
@@ -9,6 +9,11 @@ use crate::d0::leaf_matrix::{
     abs_nat, feasible_regions, push_cone, synthesize_leaf_matrix, LeafMatrix, LeafNode,
 };
 use crate::d0::matrix::NatMatrix;
+use crate::d0::synth_prune::{
+    can_finish_fast, fib_pair, find_slots_u64, max_rem_for_budget, nat_pow2, ordered_shape_indices,
+    probe_matches, remaining_ops_lower_bound_d0, vec_op, D0State, L0Meta, PruneSpec,
+    TranspositionTable,
+};
 use crate::d0::synthesis::{
     encode_with_slots, make_l0_op, synthesize_matrix, synthesize_signed_matrix, MatrixSynthesis,
 };
@@ -37,7 +42,7 @@ pub(crate) enum MatrixSpec<'a> {
 }
 
 impl<'a> MatrixSpec<'a> {
-    fn n(&self) -> usize {
+    pub(crate) fn n(&self) -> usize {
         match self {
             Self::Natural(m) => m.rows,
             Self::Signed { n, .. } => *n,
@@ -56,7 +61,7 @@ impl<'a> MatrixSpec<'a> {
                 .collect(),
         }
     }
-    fn apply(&self, x: &[Nat]) -> Vec<Nat> {
+    pub(crate) fn apply(&self, x: &[Nat]) -> Vec<Nat> {
         let pos: Vec<bool> = x.iter().map(|v| !v.is_zero()).collect();
         let (n, mat) = (self.n(), self.face_signed(&pos));
         (0..n)
@@ -73,45 +78,6 @@ impl<'a> MatrixSpec<'a> {
                     .unwrap_or(Nat::ZERO)
             })
             .collect()
-    }
-}
-
-fn nat_pow2(exp: usize) -> Nat {
-    if exp < 64 {
-        Nat::from_u64(1u64 << exp)
-    } else if exp < 128 {
-        Nat::from_u128(1u128 << exp)
-    } else {
-        Nat::from_u64(2)
-            .pow_u64_budget(exp as u64, &BitBudget::default())
-            .unwrap()
-    }
-}
-fn probe_matches(ops: &[CompactOp], w: usize, slots: &[u32], inp: &[Nat], exp: &[Nat]) -> bool {
-    let (mut st, mut want) = (vec![Nat::ZERO; w], vec![Nat::ZERO; w]);
-    for (i, &s) in slots.iter().enumerate() {
-        (st[s as usize], want[s as usize]) = (inp[i].clone(), exp[i].clone());
-    }
-    step_ops_nat(ops, &mut st);
-    st == want
-}
-fn vec_op(a: &[SignedInt], b: &[SignedInt], sub: bool) -> Vec<SignedInt> {
-    a.iter()
-        .zip(b)
-        .map(|(x, y)| if sub { x.sub_ref(y) } else { x.add_ref(y) })
-        .collect()
-}
-fn fib_pair(k: usize) -> (Nat, Nat) {
-    if k == 0 {
-        return (Nat::ZERO, Nat::ONE);
-    }
-    let (a, b) = fib_pair(k / 2);
-    let c = a.mul_ref(&b.add_ref(&b).sub_checked(&a).unwrap_or(Nat::ZERO));
-    let d = a.mul_ref(&a).add_ref(&b.mul_ref(&b));
-    if k % 2 == 1 {
-        (d.clone(), c.add_ref(&d))
-    } else {
-        (c, d)
     }
 }
 
@@ -138,10 +104,11 @@ struct SpecState {
     powers: Vec<Nat>,
     entries: FxHashMap<u8, (Vec<Nat>, Vec<Nat>)>,
     mixed_face: bool,
+    ps: PruneSpec,
 }
 
 impl SpecState {
-    fn build(spec: &MatrixSpec<'_>, delta: bool) -> Self {
+    fn build(spec: &MatrixSpec<'_>, delta: bool, allow_guards: bool) -> Self {
         let n = spec.n();
         let (mut sp, mut pos, mut dec) = (Self::default(), vec![false; n], vec![false; n]);
         sp.dirs = vec![0u8; n];
@@ -220,12 +187,13 @@ impl SpecState {
             }),
         }
         sp.min_w = n + usize::from(all_pos);
-        sp.min_rows = 1.max(lo).max(
-            dec.iter()
-                .filter(|&&d| d)
-                .count()
-                .div_ceil(1 + usize::from(delta)),
-        );
+        sp.ps = PruneSpec::build(spec, delta, allow_guards, &sp.totals, &sp.basis, &sp.probes);
+        sp.mixed_face |= sp.ps.has_mixed_row;
+        let l0_min = L0Meta::default().rem(&sp.ps, sp.min_gains, sp.loss).2;
+        sp.min_rows = 1
+            .max(lo)
+            .max(l0_min)
+            .max(dec.iter().filter(|&&d| d).count().div_ceil(1 + usize::from(delta)));
         sp.active_out = pos.iter().filter(|&&p| p).count();
         sp.mass_cap = mass.to_u64().unwrap_or(65_535).min(65_535);
         sp.peak_cap = peak.to_u64().unwrap_or(65_535).min(65_535);
@@ -338,25 +306,32 @@ impl SpecState {
         if w < n {
             return None;
         }
-        let gv = matches!(spec, MatrixSpec::Signed { data, .. } if data.iter().any(SignedInt::is_negative))
+        let gv = ops.iter().any(|op| op.is_delta() || op.nguard > 0)
+            || matches!(spec, MatrixSpec::Signed { data, .. } if data.iter().any(SignedInt::is_negative))
             || matches!(spec, MatrixSpec::Leaf(lm) if matches!(lm.nodes[lm.root], LeafNode::Branch { .. }));
-        let (mut roles, mut loss, mut gains, mut nd) = (vec![0u8; w], false, 0usize, true);
+        let (mut roles_arr, mut roles_vec, mut loss, mut gains, mut nd) = ([0u8; 16], Vec::new(), false, 0usize, true);
+        let roles: &mut [u8] = if w <= 16 { &mut roles_arr[..w] } else { roles_vec.resize(w, 0); &mut roles_vec };
         if gv {
             for op in ops {
                 nd &= !op.is_delta();
                 loss |= op.src_slice().len() > op.target_slice().len();
                 gains += usize::from(op.src_slice().len() < op.target_slice().len());
-                for &s in op.src_slice() {
-                    roles[s as usize] |= 1;
-                }
-                for &d in op.target_slice() {
-                    roles[d as usize] |= 2;
-                }
+                for &s in op.src_slice() { roles[s as usize] |= 1; }
+                for &d in op.target_slice() { roles[d as usize] |= 2; }
             }
             if (self.loss && !loss) || self.min_gains > gains || (self.mixed_face && nd) {
                 return None;
             }
         }
+        let (ps, dirs) = (core::mem::take(&mut self.ps), core::mem::take(&mut self.dirs));
+        let fast = find_slots_u64(ops, w, &ps, &dirs, roles, gv, |sl| {
+            if !gv { return true; }
+            if nd && self.mixed_face { return false; }
+            if nd && self.small && spec.n() <= 8 && ops.len() < 1024 { return self.verify_masks(ops, w, sl, spec); }
+            mapping_regions(ops, w, spec, sl)
+        });
+        (self.ps, self.dirs) = (ps, dirs);
+        if let Some(res) = fast { return res; }
         let (mut mass, mut cols) = (vec![Nat::ZERO; w], vec![Vec::new(); w]);
         for i in 0..w {
             let mut x = vec![Nat::ZERO; w];
@@ -566,7 +541,7 @@ pub fn verify_d0_leaf_by_mask_bank(
         return None;
     }
     let spec = MatrixSpec::Leaf(lm);
-    let mut sp = SpecState::build(&spec, false);
+    let mut sp = SpecState::build(&spec, false, true);
     (sp.small && lm.width <= 8 && ops.len() < 1024)
         .then(|| sp.verify_masks(ops, width, slots, &spec))
 }
@@ -578,6 +553,7 @@ struct BranchState {
     splits: usize,
     sum: u64,
     max: u64,
+    l0: L0Meta,
 }
 
 struct SearchCtx<'a> {
@@ -599,75 +575,65 @@ struct SearchCtx<'a> {
     orig_w: usize,
     needed: usize,
     st: BranchState,
+    d0: D0State,
+    tt: TranspositionTable,
+    digits: [u64; 2],
+    prev_l0: L0Meta,
 }
 
 impl<'a> SearchCtx<'a> {
     fn can_finish(&self, val: &Nat, w: &Nat, max_w: usize, min_w: usize, needed: usize) -> bool {
+        let (rd, rg, rem_l0) = self.st.l0.rem(&self.sp.ps, self.sp.min_gains, self.sp.loss);
         let rem = needed
+            .max(rem_l0)
             .max(self.sp.min_rows.saturating_sub(self.st.depth))
             .max(self.sp.min_w.saturating_sub(max_w).div_ceil(self.shape_cap));
-        if rem <= 1 {
-            return rem == 0 || val.add_ref(w) < self.ceiling;
-        }
-        let base = (self.radix as usize) * (1 + min_w);
-        if (rem - 1) * (base.ilog2() as usize) >= self.ceiling.bit_len() as usize {
-            return false;
-        }
-        let (rn, mut acc, mut p) = (Nat::from_u64(base as u64), Nat::ONE, Nat::ONE);
-        for _ in 1..rem {
-            p = p.mul_ref(&rn);
-            acc = acc.add_ref(&p);
-        }
-        val.add_ref(&w.mul_ref(&acc)) < self.ceiling
+        if self.cfg.max_ops.is_some_and(|m| self.st.depth + rem > m) { return false; }
+        let d1 = if rem > 0 && rem == rd { self.digits[0] } else if rem > 0 && rem == rg { self.digits[1] } else { 1 };
+        can_finish_fast(val, w, &self.ceiling, self.radix, min_w, rem, d1)
     }
 
     fn extend(&mut self, prefix: &Nat, weight: &Nat, w: usize) {
-        for idx in 0..self.shapes.len() {
-            if self.aborted || self.branches >= self.cfg.max_branches {
-                self.aborted = true;
-                return;
-            }
+        let (rd, rg, _) = self.st.l0.rem(&self.sp.ps, self.sp.min_gains, self.sp.loss);
+        let (order, split_at) = ordered_shape_indices(&self.shapes, rd > 0, rg > 0);
+        let mut pos_in = 0usize;
+        while pos_in < order.len() {
+            let idx = order[pos_in];
+            if self.aborted || self.branches >= self.cfg.max_branches { self.aborted = true; return; }
             self.branches += 1;
             let (pos, s, c, a) = self.shapes[idx];
             let val = prefix.add_ref(&weight.mul_ref(&Nat::from_u64((pos + 1) as u64)));
             if val >= self.ceiling {
+                if pos_in < split_at { pos_in = split_at; continue; }
                 return;
             }
+            pos_in += 1;
             let nw = weight.mul_ref(&Nat::from_u64(self.radix));
-            let prev = (self.counts, self.orig_w, self.needed, self.st);
-            let (split, cap) = (
-                self.sp.track && s == 1 && a == 2,
-                self.sp.mass_cap.max(self.sp.peak_cap),
-            );
+            let prev = (self.counts, self.orig_w, self.needed, self.st, self.prev_l0);
+            self.prev_l0 = self.st.l0;
+            self.st.l0 = self.st.l0.optimistic(s, a);
+            let (split, cap) = (self.sp.track && s == 1 && a == 2, self.sp.mass_cap.max(self.sp.peak_cap));
             self.st.splits += usize::from(split);
-            if split {
-                self.st.sum = (prev.3.sum + prev.3.max).min(cap);
-            }
+            if split { self.st.sum = (prev.3.sum + prev.3.max).min(cap); }
             self.st.max = if a > 0 { prev.3.sum } else { prev.3.max };
             self.needed = 0;
             if self.sp.track {
                 let (mut sc, mut mc, mut steps) = (self.st.sum, self.st.max, 0);
-                while sc < self.sp.mass_cap || mc < self.sp.peak_cap {
-                    let nx = (sc + mc).min(cap);
-                    mc = sc;
-                    sc = nx;
-                    steps += 1;
-                }
+                while sc < self.sp.mass_cap || mc < self.sp.peak_cap { (sc, mc, steps) = ((sc + mc).min(cap), sc, steps + 1); }
                 self.needed = self.sp.splits.saturating_sub(self.st.splits).max(steps);
             }
-            if self.can_finish(&val, &nw, w + (s + c + a) as usize, w, self.needed) {
+            let nw_next = nw.mul_ref(&Nat::from_u64((w + 1) as u64));
+            if self.can_finish(&val, &nw_next, w + (s + c + a) as usize, w.max((s + c + a) as usize), self.needed) {
                 (self.counts, self.orig_w) = ([s, c, a], w);
                 self.role(0, w, &val, &nw, SmallVec::new());
             }
-            (self.counts, self.orig_w, self.needed, self.st) = prev;
+            (self.counts, self.orig_w, self.needed, self.st, self.prev_l0) = prev;
         }
     }
 
     fn try_commit(&mut self, w: usize) {
         if let Some(slots) = self.sp.find_slots(&self.path, w, self.spec) {
-            if let Ok(syn) =
-                encode_with_slots(self.path.clone(), &slots, w, self.cfg.max_ops, &self.limits)
-            {
+            if let Ok(syn) = encode_with_slots(self.path.clone(), &slots, w, self.cfg.max_ops, &self.limits) {
                 if syn.pid < self.best.pid {
                     self.ceiling = self.ceiling.clone().min(syn.pid.clone());
                     self.best = syn;
@@ -677,55 +643,51 @@ impl<'a> SearchCtx<'a> {
     }
 
     fn role(&mut self, k: usize, w: usize, base: &Nat, place: &Nat, rem: SmallVec<[u32; 6]>) {
-        if self.aborted || base >= &self.ceiling {
-            return;
-        }
+        if self.aborted || base >= &self.ceiling { return; }
         if k == 3 {
-            if !self.can_finish(base, place, w, w, self.needed) {
-                return;
-            }
-            let (saved_e, mut ne, mut enough) = (self.st.empty, self.st.empty, true);
+            let (saved_st, mut ne, mut enough, mut dis) = (self.st, self.st.empty, true, false);
             if w <= 60 {
-                let dis = self.row[0]
-                    .iter()
-                    .chain(&self.row[1])
-                    .any(|&r| (saved_e & (1 << r)) != 0);
-                if dis && w == self.orig_w {
-                    return;
-                }
-                if !dis {
-                    if self.row[0].len() == 1 && self.row[1].is_empty() {
-                        ne |= 1 << self.row[0][0];
-                    }
-                    for &t in &self.row[2] {
-                        ne &= !(1 << t);
-                    }
+                dis = self.row[0].iter().chain(&self.row[1]).any(|&r| (saved_st.empty & (1 << r)) != 0)
+                    || (self.row[0].len() == 2 && self.row[1].is_empty()
+                        && saved_st.l0.zpairs.is_disjoint(self.row[0][0] as usize, self.row[0][1] as usize));
+                if dis && w == self.orig_w { return; }
+                if dis { self.st.l0 = self.prev_l0; } else {
+                    if self.row[0].len() == 1 && self.row[1].is_empty() { ne |= 1 << self.row[0][0]; }
+                    for &t in &self.row[2] { ne &= !(1 << t); }
                 }
                 if self.sp.active_out > 0 && ne != 0 {
-                    enough =
-                        (w - (ne & ((1u64 << w) - 1)).count_ones() as usize) >= self.sp.active_out;
+                    enough = (w - (ne & ((1u64 << w) - 1)).count_ones() as usize) >= self.sp.active_out;
                 }
             }
-            self.path
-                .push(make_l0_op(&self.row[0], &self.row[1], &self.row[2]));
-            if self.needed == 0
-                && enough
-                && base >= &self.lower
-                && base < &self.ceiling
-                && w >= self.sp.min_w
-                && self.path.len() >= self.sp.min_rows
+            let d0_undo = self.sp.ps.track_d0.then(|| self.d0.apply(self.orig_w, w, self.row[0][0] as usize, &self.row[2]));
+            let cap_rem = if self.sp.ps.track_d0 { max_rem_for_budget(base, place, &self.ceiling, self.radix, w) } else { 0 };
+            let rem_need = self.needed.max(remaining_ops_lower_bound_d0(&self.d0, w, &self.sp.ps, cap_rem));
+            let ok = self.can_finish(base, place, w, w, rem_need)
+                && !(self.sp.ps.track_d0 && !self.d0.overflow && self.tt.check_and_insert(
+                    self.d0.fingerprint(w), base, place, self.st.depth, self.cfg.max_ops.is_some()));
+            if !ok {
+                if let Some(u) = d0_undo { self.d0.undo(&u); }
+                self.st = saved_st;
+                return;
+            }
+            let nr = L0Meta::step_reach(saved_st.l0.reach, self.orig_w, w, &self.row[0], &self.row[1], &self.row[2], dis);
+            self.path.push(make_l0_op(&self.row[0], &self.row[1], &self.row[2]));
+            if rem_need == 0 && self.st.l0.rem(&self.sp.ps, self.sp.min_gains, self.sp.loss).2 == 0
+                && enough && base >= &self.lower && base < &self.ceiling
+                && w >= self.sp.min_w && self.path.len() >= self.sp.min_rows && L0Meta::reach_ok(nr, w, &self.sp.ps)
             {
                 self.try_commit(w);
             }
-            if self.cfg.max_ops.is_none_or(|m| self.path.len() < m)
-                && base.add_ref(place) < self.ceiling
-            {
+            if self.cfg.max_ops.is_none_or(|m| self.path.len() < m) && base.add_ref(place) < self.ceiling {
+                let nz = saved_st.l0.zpairs.after_op(&self.row[0], &self.row[2], !self.row[1].is_empty(), dis);
                 let saved_row = core::mem::take(&mut self.row);
-                (self.st.depth, self.st.empty) = (self.st.depth + 1, ne);
+                (self.st.depth, self.st.empty, self.st.l0.zpairs, self.st.l0.reach) = (self.st.depth + 1, ne, nz, nr);
                 self.extend(base, place, w);
-                (self.st.depth, self.st.empty, self.row) = (self.st.depth - 1, saved_e, saved_row);
+                self.row = saved_row;
             }
             self.path.pop();
+            if let Some(u) = d0_undo { self.d0.undo(&u); }
+            self.st = saved_st;
             return;
         }
         if self.branches >= self.cfg.max_branches {
@@ -752,6 +714,7 @@ impl<'a> SearchCtx<'a> {
             go(self, SmallVec::new(), 0, base, place);
             return;
         }
+        let drop_only = k == 0 && self.counts[1] == 0 && self.counts[2] == 0 && self.orig_w <= 60;
         let ns0 = place.mul_ref(&Nat::from_u64((avail + 1) as u64));
         go(self, SmallVec::new(), cnt, base, &ns0);
         for p0 in 0..avail {
@@ -760,6 +723,9 @@ impl<'a> SearchCtx<'a> {
                 break;
             }
             let id0 = id_at(p0);
+            if drop_only && (self.st.empty & (1u64 << id0)) != 0 {
+                continue;
+            }
             if cnt == 1 {
                 go(self, SmallVec::from_slice(&[id0]), 0, &v0, &ns0);
                 continue;
@@ -771,7 +737,14 @@ impl<'a> SearchCtx<'a> {
                 if v1 >= self.ceiling {
                     break;
                 }
-                go(self, SmallVec::from_slice(&[id0, id_at(p1)]), 0, &v1, &ns1);
+                let id1 = id_at(p1);
+                if drop_only
+                    && ((self.st.empty & (1u64 << id1)) != 0
+                        || self.st.l0.zpairs.is_disjoint(id0 as usize, id1 as usize))
+                {
+                    continue;
+                }
+                go(self, SmallVec::from_slice(&[id0, id1]), 0, &v1, &ns1);
             }
         }
     }
@@ -797,9 +770,21 @@ pub(crate) fn canonical_search_with_incumbent(
             }
         }
     }
+    let min_delta_d = shapes
+        .iter()
+        .filter(|&&(_, s, _, _)| s == 2)
+        .map(|&(p, _, _, _)| (p + 1) as u64)
+        .min()
+        .unwrap_or(1);
+    let min_gain_d = shapes
+        .iter()
+        .filter(|&&(_, s, _, a)| s == 1 && a == 2)
+        .map(|&(p, _, _, _)| (p + 1) as u64)
+        .min()
+        .unwrap_or(1);
     let mut ctx = SearchCtx {
         spec: &spec,
-        sp: SpecState::build(&spec, cfg.allow_delta),
+        sp: SpecState::build(&spec, cfg.allow_delta, cfg.allow_guards),
         limits,
         radix: alphabet.len() as u64,
         shapes,
@@ -821,11 +806,16 @@ pub(crate) fn canonical_search_with_incumbent(
             max: 1,
             ..Default::default()
         },
+        d0: D0State::default(),
+        tt: TranspositionTable::default(),
+        digits: [min_delta_d, min_gain_d],
+        prev_l0: L0Meta::default(),
     };
     let (mut lower, mut ceiling) = (Nat::ONE, Nat::from_u64(4096));
     while lower < ctx.best.pid && !ctx.aborted {
         ctx.lower = lower.clone();
         ctx.ceiling = ctx.best.pid.clone().min(ceiling.clone());
+        ctx.tt.clear();
         ctx.extend(&Nat::ZERO, &Nat::ONE, 0);
         lower = ceiling.clone();
         ceiling = ceiling.mul_ref(&Nat::from_u64(32));

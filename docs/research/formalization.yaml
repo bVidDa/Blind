@@ -1,0 +1,354 @@
+schema_version: "0.4"
+engine: "Blind-A4"
+engine_version: "1.6.0"
+bijection: "pid-tree-v1"
+verifiers:
+  lean4: "zero-axiom / zero-sorry / zero-Mathlib core"
+  smt2: "pure-LIA (set-logic LIA), verified in live z3 4.16.0"
+
+audit_summary:
+  landmark_pids_total: 12
+  landmark_pids_fully_closed: 12
+  landmark_nonhalting_pairs_proven: 28
+  landmark_nonhalting_pairs_total: 28
+  landmark_z3_vcs_unsat: 136
+  expedition_20m_v150_survivors: 98
+  expedition_20m_v160_closed: 96
+  expedition_20m_v160_open: 2
+  expedition_20m_z3_vcs_unsat: 366
+  survivor_axiom_breakdown:
+    OctagonInvariant: 52
+    PeriodicAffineStride: 27
+    PassLinearInvariant: 10
+    ModularEpochReturn: 5
+    PositiveRegimeLock: 2
+
+proven_theorems:
+  - id: "thm_1223239_euclidean"
+    title: "Minimal Euclidean Divisibility Cryptid"
+    pid: "1223239"
+    space: "l0"
+    bits: 21
+    width: 3
+    depth: 0
+    initial_state: [1, 3, 2]
+    stop_var: 2
+    status: "proved"
+    axiom: "EuclideanDivisibility"
+    lean4_lines: 220
+    lean4_clean: true
+    smt2_lines: 52
+    z3_vcs_unsat: 3
+
+  - id: "thm_1741759_geom_sat"
+    title: "Exponential-to-Linear Saturation Machine"
+    pid: "1741759"
+    space: "l0"
+    bits: 21
+    width: 4
+    depth: 0
+    initial_state: [1, 2, 5, 3]
+    stop_var: 0
+    status: "proved"
+    axiom: "OctagonInvariant"
+    lean4_lines: 95
+    lean4_clean: true
+    smt2_lines: 48
+    z3_vcs_unsat: 3
+
+  - id: "thm_1908943_sawtooth"
+    title: "Minimal Guarded Parametric Sawtooth Oscillator"
+    pid: "1908943"
+    space: "l0"
+    bits: 21
+    width: 4
+    depth: 0
+    initial_state: [1, 2, 100, 3]
+    stop_var: 0
+    status: "proved"
+    axiom: "EuclideanDivisibility"
+    lean4_lines: 348
+    lean4_clean: true
+    smt2_lines: 57
+    z3_vcs_unsat: 3
+
+  - id: "thm_3342217_fibonacci_exp"
+    title: "Tri-Spectral Golden-Ratio Exponential Family"
+    pid: "3342217"
+    space: "l0"
+    bits: 22
+    width: 4
+    depth: 0
+    initial_state: [3, 2, 2, 2]
+    stop_var: 0
+    status: "proved"
+    axiom: "OctagonInvariant"
+    lean4_lines: 95
+    lean4_clean: true
+    smt2_lines: 48
+    z3_vcs_unsat: 3
+
+  - id: "thm_6686005_pell_exp"
+    title: "Tri-Spectral Silver-Ratio Exponential Family"
+    pid: "6686005"
+    space: "l0"
+    bits: 23
+    width: 4
+    depth: 0
+    initial_state: [3, 2, 2, 2]
+    stop_var: 0
+    status: "proved"
+    axiom: "OctagonInvariant"
+    lean4_lines: 95
+    lean4_clean: true
+    smt2_lines: 49
+    z3_vcs_unsat: 3
+
+  - id: "thm_7354737_torus"
+    title: "Doubly-Guarded Torus Oscillator"
+    pid: "7354737"
+    space: "l0"
+    bits: 23
+    width: 4
+    depth: 0
+    initial_state: [5, 7, 11, 13]
+    stop_var: 0
+    status: "proved"
+    axiom: "PeriodicOrbit"
+    lean4_lines: 103
+    lean4_clean: true
+    smt2_lines: 57
+    z3_vcs_unsat: 3
+
+  - id: "thm_7354741_pisano_mod5"
+    title: "Pisano-Modular Lucas Mod-5 Epoch Doubler (Both Probes Closed)"
+    pid: "7354741"
+    space: "l0"
+    bits: 23
+    width: 4
+    depth: 0
+    initial_state: [1, 6, 4, 1]
+    stop_var: 0
+    status: "proved"
+    axiom: "ModularEpochReturn"
+    lean4_lines: 687
+    lean4_clean: true
+    smt2_lines: 221
+    z3_vcs_unsat: 9
+    additional_witness:
+      initial_state: [5, 7, 11, 13]
+      lean4_lines: 3607
+      smt2_lines: 1041
+      z3_vcs_unsat: 49
+
+  - id: "thm_7900273_hier_mod"
+    title: "Minimal Depth-1 Hierarchical Hardware MOD Circuit"
+    pid: "7900273"
+    space: "canonical"
+    bits: 23
+    width: 4
+    depth: 1
+    initial_state: [2, 1, 3, 7]
+    stop_var: 2
+    status: "proved"
+    axiom: "PeriodicOrbit"
+    lean4_lines: 112
+    lean4_clean: true
+    smt2_lines: 92
+    z3_vcs_unsat: 3
+
+  - id: "thm_9451340_24b_2delta"
+    title: "24-bit 2-Delta Guarded Growth Cryptid"
+    pid: "9451340"
+    space: "l0"
+    bits: 24
+    width: 4
+    depth: 0
+    initial_state: [3, 2, 2, 2]
+    stop_var: 0
+    status: "proved"
+    axiom: "PositiveRegimeLock"
+    lean4_lines: 117
+    lean4_clean: true
+    smt2_lines: 59
+    z3_vcs_unsat: 3
+
+  - id: "thm_10061672_neg_guard_lock"
+    title: "24-bit Transient Negative-Guard Affine Lock (Former Top-1 Survivor)"
+    pid: "10061672"
+    space: "l0"
+    bits: 24
+    width: 4
+    depth: 0
+    initial_state: [2, 3, 5, 7]
+    stop_var: 0
+    status: "proved"
+    axiom: "OctagonInvariant"
+    lean4_lines: 114
+    lean4_clean: true
+    smt2_lines: 48
+    z3_vcs_unsat: 3
+
+  - id: "thm_12160868_lucas_mod10"
+    title: "24-bit Dual Lucas Mod-10 Period-12 Epoch-Doubler"
+    pid: "12160868"
+    space: "l0"
+    bits: 24
+    width: 4
+    depth: 0
+    initial_state: [2, 3, 5, 7]
+    stop_var: 0
+    status: "proved"
+    axiom: "ModularEpochReturn"
+    lean4_lines: 1507
+    lean4_clean: true
+    smt2_lines: 479
+    z3_vcs_unsat: 25
+
+  - id: "thm_20598152_period6_sawtooth"
+    title: "25-bit Period-6 Guarded Quasi-Affine Sawtooth Pump"
+    pid: "20598152"
+    space: "l0"
+    bits: 25
+    width: 5
+    depth: 0
+    initial_state: [1, 6, 4, 1, 2]
+    stop_var: 0
+    status: "proved"
+    axiom: "PeriodicAffineStride"
+    lean4_lines: 289
+    lean4_clean: true
+    smt2_lines: 93
+    z3_vcs_unsat: 3
+
+  - id: "thm_34904462_2delta_stride2"
+    title: "26-bit 2-Delta Period-2 Stride-Alternating Pump"
+    pid: "34904462"
+    space: "l0"
+    bits: 26
+    width: 5
+    depth: 0
+    initial_state: [2, 3, 5, 7, 11]
+    stop_var: 0
+    status: "proved"
+    axiom: "OctagonInvariant"
+    lean4_lines: 122
+    lean4_clean: true
+    smt2_lines: 53
+    z3_vcs_unsat: 3
+
+  - id: "thm_67504929_mod9_counter"
+    title: "27-bit Mod-9 Rotating Counter Epoch-Doubler"
+    pid: "67504929"
+    space: "l0"
+    bits: 27
+    width: 5
+    depth: 0
+    initial_state: [2, 3, 5, 7, 11]
+    stop_var: 0
+    status: "proved"
+    axiom: "PassLinearInvariant"
+    lean4_lines: 159
+    lean4_clean: true
+    smt2_lines: 51
+    z3_vcs_unsat: 3
+
+  - id: "thm_68090162_dyadic_lock"
+    title: "27-bit 2-Delta Self-Synchronizing Dyadic-Lock Epoch-Doubler"
+    pid: "68090162"
+    space: "l0"
+    bits: 27
+    width: 5
+    depth: 0
+    initial_state: [3, 2, 2, 2, 2]
+    stop_var: 0
+    status: "proved"
+    axiom: "PassLinearInvariant"
+    lean4_lines: 144
+    lean4_clean: true
+    smt2_lines: 53
+    z3_vcs_unsat: 3
+
+open_challenges:
+  - id: "open_12315829_sink_lucas_mod5_a"
+    title: "24-bit Sink-Coupled Mod-5 Lucas Epoch-Doubler A"
+    pid: "12315829"
+    space: "l0"
+    bits: 24
+    width: 5
+    depth: 0
+    quotient_hash: "6b1b44956d7ae777e6b478679e9442cc"
+    source: "x0 -> x1, x2; (x2, x3) -> x0, x1; x1 [if x0>0, x2>0] -> x3, x4"
+    initial_state: [1, 6, 4, 1, 2]
+    stop_var: 0
+    status: "open"
+    barrier: "Sink-projected ModularEpochReturn (monotone write-only sink x4 outside 4-var epoch core)"
+    empirical_law: "x0 + x2 = 5, x0 reset cycle [1, 3, 4, 2] mod 5, x4_{k+1} = x4_k + x3_{k+1}"
+
+  - id: "open_13015669_sink_lucas_mod5_b"
+    title: "24-bit Guarded Sink-Coupled Mod-5 Lucas Epoch-Doubler B"
+    pid: "13015669"
+    space: "l0"
+    bits: 24
+    width: 6
+    depth: 0
+    quotient_hash: "e456431124f11b0c7bc41c88cace7d58"
+    source: "x0 -> x1, x2; (x2, x3) -> x0, x1; x1 [if x2>0, x4>0] -> x3, x5"
+    initial_state: [1, 6, 4, 1, 2, 3]
+    stop_var: 0
+    status: "open"
+    barrier: "Read-only guard + sink-projected ModularEpochReturn (x4=2 constant, sink x5 accumulates)"
+    empirical_law: "x0 + x2 = 5, x4 = 2, x0 reset cycle [1, 3, 4, 2] mod 5, x5_{k+1} = x5_k + x3_{k+1}"
+
+  - id: "open_antihydra_bb6"
+    title: "Antihydra BB(6) Cryptid (June 2024 bbchallenge)"
+    pid: "303934434990895781206196329848261191293"
+    space: "canonical"
+    bits: 128
+    width: 8
+    depth: 1
+    source: "x0 -> x1, x2; CALL (x1 [if x2>0] -> 0) { (x2, x3) -> x4; x4 [if x2>0] -> x3, x5; (x2, x5) -> x6 }; x1 -> x0, x2; x2 -> x0; x6 -> x0; x3 -> x5, x7; x5 -> x3, x7; x4 -> x0, x5; (x5, x7) -> x3"
+    initial_state: [8, 0, 0, 1, 0, 0, 0, 1]
+    stop_var: 7
+    status: "open"
+    barrier: "Collatz-type 2-adic equidistribution / BB(6) non-halting conjecture"
+    empirical_law: "(n, B) -> (3n/2, B+2) if even else ((3n-1)/2, B-1); halts iff B == 0"
+
+  - id: "open_5n_plus_1_hydra"
+    title: "Generalized 5n+1 / n/2 Collatz Hydra (n0 = 7)"
+    pid: "1031270974948529537510845749138645779277424444002131481518971217533"
+    space: "canonical"
+    bits: 220
+    width: 7
+    depth: 1
+    initial_state: [7, 0, 0, 1, 0, 0, 0]
+    stop_var: 0
+    status: "open"
+    barrier: "Conjectured divergent Collatz-type orbit (n0=1 and n0=13 already proved PeriodicOrbit)"
+    empirical_law: "T(n) = n/2 if even else 5n+1; trajectory 7 -> 36 -> 18 -> 9 -> 46 -> 23 -> ..."
+
+  - id: "open_mahler_3_2_digraph"
+    title: "Mahler floor(3x/2) Depth-1 CALL Bulk-Firing Digraph"
+    pid: "332928860665334621590524282446633119765319176219741755070372340440820972333290116438236779765869004655"
+    space: "canonical"
+    bits: 338
+    width: 10
+    depth: 1
+    initial_state: [1, 2, 0, 0, 1, 0, 0, 0, 0, 0]
+    stop_var: 0
+    status: "open"
+    barrier: "Hierarchical inductive lower-bound invariants across nested CALL floor-division loops"
+    empirical_law: "x_{t+1} = floor(3*x_t/2): 2, 3, 4, 6, 9, 13, 19, 28, 42, 63, 94, ... (OEIS A061419)"
+
+  - id: "open_post_1921_3tag_0100"
+    title: "Post 1921 Open 3-Tag System (0 -> 00, 1 -> 1101, seed (100)^11)"
+    pid: "62998431687158967123214187881025284885573113066504386682612580030737891078865984524868242056605194794757427155133906188654244657007280815343379100075714173"
+    space: "canonical"
+    bits: 515
+    width: 10
+    depth: 1
+    initial_state: [1227133513, 0, 0, 1, 0, 0, 0, 0, 1073741824, 0]
+    stop_var: 8
+    status: "open"
+    barrier: "Emil Post's 1921 open 3-Tag decidability problem (halts on 0100, proves 110 PeriodicOrbit)"
+    empirical_law: "Delete 3 left bits; append 00 if leading 0 else 1101; (100)^11 undecided"

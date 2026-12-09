@@ -7,14 +7,20 @@ pub mod cone_unroll;
 pub mod cvass_never;
 pub mod dynamic;
 pub mod ehrhart;
+pub mod ehrhart_decomp;
 pub mod euclidean_never;
 pub mod fast_census;
 pub mod geometric_accel;
 pub mod grading;
+pub mod modular_epoch;
+pub mod modular_epoch_export;
 pub mod pair;
 pub mod parametric_util;
+pub mod pass_polyhedron;
+pub mod pass_polyhedron_export;
 pub mod periodic_block;
 pub mod periodic_orbit;
+pub mod periodic_stride;
 pub mod phase;
 pub mod plan;
 pub mod poly_roots;
@@ -27,6 +33,7 @@ mod returns_loops;
 pub mod scc_dag;
 pub mod seq_synth;
 pub mod seq_synth_hier;
+pub mod seq_synth_quasi;
 pub mod simd_census;
 pub mod tropical_octagon;
 
@@ -51,6 +58,10 @@ pub use ehrhart::{
     eval_ehrhart_poly, polytope_unit_cube_volume_exact, ConeDensityReport, ExactRatio,
     LinearHalfspace, Rat,
 };
+pub use ehrhart_decomp::{
+    order_polytope_linear_extensions, polytope_volume_and_witness_decomp,
+    rational_witness_to_nat, MAX_DECOMP_DIM,
+};
 pub use euclidean_never::{
     is_euclidean_component_closed, try_eval_euclidean, try_prove_never_euclidean,
     verify_euclidean_never_cert, EuclideanConeSpec, EuclideanNeverCert, EuclideanTerminalKind,
@@ -66,7 +77,18 @@ pub use grading::{
     compile_grading_plan, find_maximal_rational_grading, try_eval_graded, verify_grading,
     GradingLayer, GradingPlan, KerFaceKind,
 };
+pub use modular_epoch::{
+    try_eval_modular_epoch, try_prove_never_modular_epoch, verify_modular_epoch_cert, EpochMode,
+    ModularEpochCert, MAX_EPOCH_BOUNCE, MAX_EPOCH_MODES, MAX_EPOCH_OPS, MAX_EPOCH_PREFIX,
+    MAX_EPOCH_WIDTH,
+};
+pub use modular_epoch_export::{emit_lean4_modular_epoch_body, emit_smt2_modular_epoch_module};
 pub use pair::try_eval_synchronized_pair;
+pub use pass_polyhedron::{
+    try_prove_never_pass_linear, verify_pass_linear_cert, BranchFarkasWitness, PassLinearIneq,
+    PassLinearInvariantCert,
+};
+pub use pass_polyhedron_export::{emit_lean4_pass_linear_body, emit_smt2_pass_linear_spec};
 pub use periodic_block::{
     analyze_core_outer_quotient, compile_periodic_block_plan, is_outer_d0_quotient_covered,
     try_eval_periodic_block, try_eval_quotient_components, CoreOuterQuotient, PeriodicBlockPlan,
@@ -75,6 +97,11 @@ pub use periodic_block::{
 pub use periodic_orbit::{
     try_prove_never_periodic_orbit, verify_periodic_orbit_cert, PeriodicOrbitCert,
     MAX_PERIODIC_PERIOD, MAX_PERIODIC_PREFIX,
+};
+pub use periodic_stride::{
+    try_eval_periodic_stride, try_prove_never_periodic_stride, verify_periodic_stride_cert,
+    DeltaBranch, PeriodicAffineStrideCert, StrideOpChoice, MAX_STRIDE_OPS, MAX_STRIDE_PERIOD,
+    MAX_STRIDE_PREFIX, MAX_STRIDE_WIDTH,
 };
 pub use phase::eval_l0_collaborative;
 pub use plan::{DeltaPlan, DormantPlan, L0Plan, L0PlanExt, L0PlanKind, PostPass1};
@@ -96,7 +123,15 @@ pub use seq_synth::{
     infer_minimal_cfinite_recurrence, synthesize_program_for_sequence, SeqSynthMethod,
     SynthesizedSequenceProgram,
 };
-pub use seq_synth_hier::{infer_linear_multiplicative_recurrence, try_synthesize_prec_call_loop};
+pub use seq_synth_hier::{
+    infer_linear_multiplicative_recurrence, infer_rational_p_recurrence, infer_stern_diatomic,
+    try_synthesize_prec_call_loop, try_synthesize_prec_rational_call,
+    try_synthesize_stern_diatomic_call,
+};
+pub use seq_synth_quasi::{
+    build_quasi_pascal_matrix, infer_quasi_polynomial_diffs,
+    try_synthesize_quasi_polynomial_pascal,
+};
 pub use simd_census::{run_l0_simd_census, SimdCensusSummary};
 pub use tropical_octagon::{
     find_inductive_dominant_deltas, step_pass_octagon, try_prove_never_octagon,

@@ -45,7 +45,8 @@ pub(crate) fn cert_to_py_dict(py: Python<'_>, cert: &ProgramCertificate) -> PyRe
 }
 
 #[pyfunction]
-#[pyo3(signature = (pid, initial, stop_variable, *, limits=None, lean4=false, smt2=false))]
+#[pyo3(signature = (pid, initial, stop_variable, *, limits=None, lean4=false, smt2=false, parametric=false, split_spec=false))]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn prove_never(
     py: Python<'_>,
     pid: &Bound<'_, PyAny>,
@@ -54,6 +55,8 @@ pub(crate) fn prove_never(
     limits: Option<&Bound<'_, PyAny>>,
     lean4: bool,
     smt2: bool,
+    parametric: bool,
+    split_spec: bool,
 ) -> PyResult<Py<PyAny>> {
     let pid_nat = crate::py_to_nat(pid, true, "pid must be >= 1")?;
     if pid_nat.is_zero() {
@@ -81,11 +84,23 @@ pub(crate) fn prove_never(
     else {
         return Ok(py.None());
     };
-    let lean_src =
-        lean4.then(|| blind_core::proof_cert::export_lean4_region_theorem(&ir, &init, &cert));
+    let param_src = if parametric {
+        ir.flat_ops().and_then(|ops| {
+            blind_core::lean4_export::export_lean4_parametric_theorem(ops, ir.width, &init, &cert)
+        })
+    } else {
+        None
+    };
+    let is_parametric = param_src.is_some();
+    let lean_src = if lean4 {
+        Some(param_src.unwrap_or_else(|| {
+            blind_core::proof_cert::export_lean4_region_theorem(&ir, &init, &cert)
+        }))
+    } else {
+        None
+    };
     let smt2_src = if smt2 {
-        ir.flat_ops()
-            .map(|ops| blind_core::export_smt2_theorem(ops, ir.width, &init, &cert))
+        blind_core::smt2_export::export_smt2_region_theorem(&ir, &init, &cert)
     } else {
         None
     };
@@ -95,6 +110,15 @@ pub(crate) fn prove_never(
     out.set_item("certificate", parse_json_exact(py, &cert_json)?)?;
     out.set_item("lean4", lean_src)?;
     out.set_item("smt2", smt2_src)?;
+    if parametric || split_spec {
+        out.set_item("parametric", is_parametric)?;
+    }
+    if split_spec {
+        let bundle =
+            blind_core::lean4_export::export_lean4_split_bundle(&ir, &init, &cert, parametric);
+        out.set_item("lean4_spec", bundle.spec_lean)?;
+        out.set_item("lean4_proof", bundle.proof_lean)?;
+    }
     Ok(out.into_any().unbind())
 }
 

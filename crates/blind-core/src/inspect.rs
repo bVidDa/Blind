@@ -328,27 +328,70 @@ fn lcm_usize(a: usize, b: usize) -> usize {
     a.checked_div(x).map_or(0, |q| q.saturating_mul(b))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UpstreamGrowth {
+    None,
+    Poly(usize),
+    Exponential,
+    Unknown,
+}
+
+fn poly_growth_law(deg: usize) -> GrowthLaw {
+    match deg {
+        0 => GrowthLaw::Constant,
+        1 => GrowthLaw::Affine,
+        d => GrowthLaw::Polynomial(d),
+    }
+}
+
+fn summarize_upstream_growth(up_sccs: &[usize], scc_growth: &[GrowthLaw]) -> UpstreamGrowth {
+    let mut acc = UpstreamGrowth::None;
+    for &u in up_sccs {
+        let g = match scc_growth[u] {
+            GrowthLaw::Zero | GrowthLaw::BoundedFinite => UpstreamGrowth::None,
+            GrowthLaw::Constant | GrowthLaw::Periodic(_) => UpstreamGrowth::Poly(0),
+            GrowthLaw::Affine => UpstreamGrowth::Poly(1),
+            GrowthLaw::Polynomial(d) => UpstreamGrowth::Poly(d),
+            GrowthLaw::Exponential => return UpstreamGrowth::Exponential,
+            GrowthLaw::Unknown => UpstreamGrowth::Unknown,
+        };
+        acc = match (acc, g) {
+            (UpstreamGrowth::Exponential, _) | (_, UpstreamGrowth::Exponential) => {
+                UpstreamGrowth::Exponential
+            }
+            (UpstreamGrowth::Unknown, _) | (_, UpstreamGrowth::Unknown) => UpstreamGrowth::Unknown,
+            (UpstreamGrowth::Poly(a), UpstreamGrowth::Poly(b)) => UpstreamGrowth::Poly(a.max(b)),
+            (UpstreamGrowth::Poly(a), UpstreamGrowth::None)
+            | (UpstreamGrowth::None, UpstreamGrowth::Poly(a)) => UpstreamGrowth::Poly(a),
+            (UpstreamGrowth::None, UpstreamGrowth::None) => UpstreamGrowth::None,
+        };
+    }
+    acc
+}
+
 /// Exact static growth law of a PureD0 matrix restricted to SCC `vars`.
-fn classify_d0_scc_growth(mat: &NatMatrix, vars: &[usize], has_up: bool) -> GrowthLaw {
+fn classify_d0_scc_growth(mat: &NatMatrix, vars: &[usize], up: UpstreamGrowth) -> GrowthLaw {
     let k = vars.len();
     if k == 0 {
         return GrowthLaw::Zero;
     }
     let sub = |r: usize, c: usize| mat.get(vars[r], vars[c]);
     if (0..k).all(|r| (0..k).all(|c| sub(r, c).is_zero())) {
-        return if has_up {
-            GrowthLaw::Affine
-        } else {
-            GrowthLaw::Zero
+        return match up {
+            UpstreamGrowth::None => GrowthLaw::Zero,
+            UpstreamGrowth::Poly(d_up) => poly_growth_law(d_up),
+            UpstreamGrowth::Exponential => GrowthLaw::Exponential,
+            UpstreamGrowth::Unknown => GrowthLaw::Unknown,
         };
     }
     if (0..k)
         .all(|r| (0..k).all(|c| (r == c && sub(r, c).is_one()) || (r != c && sub(r, c).is_zero())))
     {
-        return if has_up {
-            GrowthLaw::Affine
-        } else {
-            GrowthLaw::Constant
+        return match up {
+            UpstreamGrowth::None => GrowthLaw::Constant,
+            UpstreamGrowth::Poly(d_up) => poly_growth_law(d_up + 1),
+            UpstreamGrowth::Exponential => GrowthLaw::Exponential,
+            UpstreamGrowth::Unknown => GrowthLaw::Unknown,
         };
     }
     let (mut pnext, mut rcnt, mut is_perm) = (vec![usize::MAX; k], vec![0usize; k], true);
@@ -381,12 +424,17 @@ fn classify_d0_scc_growth(mat: &NatMatrix, vars: &[usize], has_up: bool) -> Grow
                 order = lcm_usize(order, len);
             }
         }
-        return if has_up {
-            GrowthLaw::Affine
-        } else if order == 1 {
-            GrowthLaw::Constant
-        } else {
-            GrowthLaw::Periodic(order)
+        return match up {
+            UpstreamGrowth::None => {
+                if order == 1 {
+                    GrowthLaw::Constant
+                } else {
+                    GrowthLaw::Periodic(order)
+                }
+            }
+            UpstreamGrowth::Poly(d_up) => poly_growth_law(d_up + 1),
+            UpstreamGrowth::Exponential => GrowthLaw::Exponential,
+            UpstreamGrowth::Unknown => GrowthLaw::Unknown,
         };
     }
     let has_ge2 = (0..k).any(|c| {
@@ -409,10 +457,11 @@ fn classify_d0_scc_growth(mat: &NatMatrix, vars: &[usize], has_up: bool) -> Grow
         let mut cur = nmat.clone();
         for deg in 1..=k {
             if cur.iter().all(|&x| x == 0) {
-                return match deg {
-                    1 => GrowthLaw::Constant,
-                    2 => GrowthLaw::Affine,
-                    _ => GrowthLaw::Polynomial(deg - 1),
+                return match up {
+                    UpstreamGrowth::None => poly_growth_law(deg - 1),
+                    UpstreamGrowth::Poly(d_up) => poly_growth_law(deg + d_up),
+                    UpstreamGrowth::Exponential => GrowthLaw::Exponential,
+                    UpstreamGrowth::Unknown => GrowthLaw::Unknown,
                 };
             }
             let mut next = vec![0u8; k * k];
@@ -427,7 +476,11 @@ fn classify_d0_scc_growth(mat: &NatMatrix, vars: &[usize], has_up: bool) -> Grow
         }
         return GrowthLaw::Exponential;
     }
-    GrowthLaw::Unknown
+    if up == UpstreamGrowth::Exponential {
+        GrowthLaw::Exponential
+    } else {
+        GrowthLaw::Unknown
+    }
 }
 
 /// Exact structural mortality partition: zero heuristics!
@@ -736,11 +789,9 @@ impl Pool {
         let mut components = Vec::with_capacity(sccs.len());
         let mut scc_growth = Vec::with_capacity(sccs.len());
         for (sid, vars) in sccs.iter().enumerate() {
-            let has_pers_up = up_s[sid]
-                .iter()
-                .any(|&u| !matches!(scc_growth[u], GrowthLaw::Zero | GrowthLaw::BoundedFinite));
+            let up_growth = summarize_upstream_growth(&up_s[sid], &scc_growth);
             let growth = if let Some(ref m) = d0_mat {
-                classify_d0_scc_growth(m, vars, has_pers_up)
+                classify_d0_scc_growth(m, vars, up_growth)
             } else if let Some(sg) = gf_semigroup_growth {
                 match sg {
                     SemigroupGrowth::Zero => GrowthLaw::Zero,

@@ -20,6 +20,12 @@ struct ProveNeverResp<'a> {
     certificate: &'a blind_core::ProofCertificate,
     lean4: Option<String>,
     smt2: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parametric: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lean4_spec: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lean4_proof: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -133,7 +139,8 @@ pub unsafe extern "C" fn blind_pool_inspect_program_json(
 }
 
 /// Emit and verify a formal `StopResult::Never` certificate (optionally with Lean 4 and/or SMT-LIB2 source).
-/// `export_flags`: bit 0 (`0x01`) exports Lean 4, bit 1 (`0x02`) exports SMT-LIB2 (`(set-logic LIA)`).
+/// `export_flags`: bit 0 (`0x01`) exports Lean 4, bit 1 (`0x02`) exports SMT-LIB2 (`(set-logic LIA)`),
+/// bit 2 (`0x04`) enables parametric quantified Lean 4, bit 3 (`0x08`) exports `Comparator`-style spec/proof split.
 ///
 /// # Safety
 /// `pid_dec`, `input_json`, and optional `limits_json` must be valid NUL-terminated UTF-8 C strings.
@@ -190,13 +197,39 @@ pub unsafe extern "C" fn blind_prove_never_json(
         if let Some(cert) =
             blind_core::proof_cert::prove_never_region_certificate(&ir, &init, sv, Some(&pid))
         {
-            let lean4 = (export_flags & 1 != 0)
-                .then(|| blind_core::proof_cert::export_lean4_region_theorem(&ir, &init, &cert));
-            let smt2 = if export_flags & 2 != 0 {
-                ir.flat_ops()
-                    .map(|ops| blind_core::export_smt2_theorem(ops, ir.width, &init, &cert))
+            let want_lean = export_flags & 1 != 0;
+            let want_smt2 = export_flags & 2 != 0;
+            let want_param = export_flags & 4 != 0;
+            let want_split = export_flags & 8 != 0;
+            let param_src = if want_param {
+                ir.flat_ops().and_then(|ops| {
+                    blind_core::lean4_export::export_lean4_parametric_theorem(
+                        ops, ir.width, &init, &cert,
+                    )
+                })
             } else {
                 None
+            };
+            let is_param = param_src.is_some();
+            let lean4 = if want_lean {
+                Some(param_src.unwrap_or_else(|| {
+                    blind_core::proof_cert::export_lean4_region_theorem(&ir, &init, &cert)
+                }))
+            } else {
+                None
+            };
+            let smt2 = if want_smt2 {
+                blind_core::smt2_export::export_smt2_region_theorem(&ir, &init, &cert)
+            } else {
+                None
+            };
+            let (lean4_spec, lean4_proof) = if want_split {
+                let b = blind_core::lean4_export::export_lean4_split_bundle(
+                    &ir, &init, &cert, want_param,
+                );
+                (Some(b.spec_lean), Some(b.proof_lean))
+            } else {
+                (None, None)
             };
             let resp = ProveNeverResp {
                 ok: true,
@@ -204,6 +237,9 @@ pub unsafe extern "C" fn blind_prove_never_json(
                 certificate: &cert,
                 lean4,
                 smt2,
+                parametric: (want_param || want_split).then_some(is_param),
+                lean4_spec,
+                lean4_proof,
             };
             serialize_c_json(&resp)
         } else {

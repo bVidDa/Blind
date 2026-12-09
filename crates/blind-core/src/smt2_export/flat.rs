@@ -1,28 +1,26 @@
-//! Independent, self-contained `SMT-LIB2` (`(set-logic LIA)`) formal proof exporter for `Blind-A4`.
+//! Flat L0/D0 `SMT-LIB2` (`(set-logic LIA)`) formal proof exporter for `Blind-A4`.
 //!
-//! Compiles every verified `ProofCertificate` into a `z3` / `cvc5`-checkable `SMT-LIB2` module:
-//! 1. Exact bit-for-bit transition encoding (`stepOp_{i}_{v}`, `stepPass_{v}`) over `Int` (`>= 0`).
-//! 2. Exact inductive invariant `(define-fun Inv ((x0 Int) ...) Bool ...)` across all 7
-//!    non-termination axioms, plus a reusable `SmtInvariantSpec` extension point for new axioms.
-//! 3. Three explicit `(push 1) ... (check-sat) (pop 1)` verification conditions (VC1 Base/Prefix,
-//!    VC2 Inductive Step, VC3 Safety), all expected to return `unsat`.
+//! Compiles every verified flat `ProofCertificate` into a `z3` / `cvc5`-checkable `SMT-LIB2`
+//! module with exact bit-for-bit transition encoding (`stepOp_{i}_{v}`, `stepPass_{v}`) and
+//! 3 explicit `(push 1) ... (check-sat) (pop 1)` VCs (Base/Prefix, Inductive Step, Safety).
 
 use blind_bigint::{Nat, SignedInt};
 use blind_ir::CompactOp;
 use core::fmt::Write;
 
+use super::{
+    emit_single_op_funs, fmt_and, fmt_int, fmt_linexpr, fmt_or, fmt_params, fmt_signed, fmt_vars,
+};
 use crate::l0::euclidean_never::{EuclideanNeverCert, EuclideanTerminalKind};
 use crate::l0::geometric_accel::{GeometricNeverCert, SaturatedTerminalCert};
 use crate::l0::periodic_orbit::PeriodicOrbitCert;
+use crate::l0::periodic_stride::PeriodicAffineStrideCert;
 use crate::l0::positive_regime::PositiveRegimeCert;
 use crate::l0::tropical_octagon::OctagonNeverCert;
 use crate::literal::step_ops_nat;
 use crate::proof_cert::{ProofAxiom, ProofCertificate};
 
 /// Reusable inductive SMT-LIB2 invariant specification.
-///
-/// New `ProofAxiom` variants (e.g. Wave 38 Axioms 10–12) can be hooked into
-/// `export_smt2_theorem` in ~10–15 lines by returning an `SmtInvariantSpec`.
 pub(crate) struct SmtInvariantSpec {
     pub axiom_label: String,
     pub prefix_steps: usize,
@@ -31,7 +29,7 @@ pub(crate) struct SmtInvariantSpec {
     pub extra_defs: Vec<String>,
 }
 
-/// Export a self-contained `SMT-LIB2` (`(set-logic LIA)`) proof module for any `ProofCertificate`.
+/// Export a self-contained `SMT-LIB2` (`(set-logic LIA)`) proof module for any flat `ProofCertificate`.
 #[must_use]
 pub fn export_smt2_theorem(
     ops: &[CompactOp],
@@ -57,6 +55,15 @@ pub fn export_smt2_theorem(
         ProofAxiom::PassModularInvariant { modulus, residue, support_zero_mask } => {
             build_pass_modular_spec(width, sv, *modulus, *residue, *support_zero_mask)
         }
+        ProofAxiom::PeriodicAffineStride(ps) => build_periodic_stride_spec(width, ps),
+        ProofAxiom::PassLinearInvariant(pl) => {
+            crate::l0::pass_polyhedron_export::build_pass_linear_smt2_spec(pl)
+        }
+        ProofAxiom::ModularEpochReturn(me) => {
+            return crate::l0::modular_epoch_export::emit_smt2_modular_epoch_module(
+                ops, width, initial, sv, pid, me,
+            );
+        }
         ProofAxiom::SemigroupGrowthWitness { growth } => {
             return emit_growth_smt2(ops, width, pid, growth);
         }
@@ -64,71 +71,11 @@ pub fn export_smt2_theorem(
     emit_inductive_smt2_module(ops, width, initial, sv, pid, &spec)
 }
 
-fn fmt_int(v: i128) -> String { if v >= 0 { v.to_string() } else { format!("(- {})", v.unsigned_abs()) } }
-fn fmt_signed(v: &SignedInt) -> String {
-    if v.is_negative() { format!("(- {})", v.neg_ref().to_nat().unwrap().to_decimal_string()) }
-    else { v.to_nat().unwrap().to_decimal_string() }
-}
-fn fmt_op(op: &str, empty: &str, cl: &[String]) -> String {
-    match cl.len() { 0 => empty.into(), 1 => cl[0].clone(), _ => format!("({op} {})", cl.join(" ")) }
-}
-fn fmt_and(cl: &[String]) -> String { fmt_op("and", "true", cl) }
-fn fmt_or(cl: &[String]) -> String { fmt_op("or", "false", cl) }
-fn fmt_params(w: usize) -> String { (0..w).map(|v| format!("(x{v} Int)")).collect::<Vec<_>>().join(" ") }
-fn fmt_vars(pfx: &str, w: usize) -> String { (0..w).map(|v| format!("{pfx}{v}")).collect::<Vec<_>>().join(" ") }
-fn fmt_linexpr(terms: &[(usize, i64)]) -> String {
-    let parts: Vec<String> = terms.iter().filter(|&&(_, c)| c != 0).map(|&(v, c)| match c {
-        1 => format!("x{v}"), -1 => format!("(- x{v})"), k => format!("(* {} x{v})", fmt_int(i128::from(k))),
-    }).collect();
-    fmt_op("+", "0", &parts)
-}
-fn dedup_guards(op: &CompactOp) -> Vec<usize> {
-    let mut out = Vec::new();
-    for &g in op.guard_slice() { if !out.contains(&(g as usize)) { out.push(g as usize); } }
-    out
-}
-fn target_mults(op: &CompactOp, width: usize) -> Vec<usize> {
-    let mut m = vec![0usize; width];
-    for &t in op.target_slice() { if (t as usize) < width { m[t as usize] += 1; } }
-    m
-}
-fn scale_term(v: usize, m: usize) -> String { match m { 0 => "0".into(), 1 => format!("x{v}"), k => format!("(* {k} x{v})") } }
-fn add_scaled(dst: usize, src: usize, m: usize) -> String {
-    match m { 0 => format!("x{dst}"), 1 => format!("(+ x{dst} x{src})"), k => format!("(+ x{dst} (* {k} x{src}))") }
-}
-fn op_coord_fire_expr(op: &CompactOp, v: usize, mults: &[usize]) -> String {
-    if op.nsrc == 1 || op.sources[0] == op.sources[1] {
-        let s = op.sources[0] as usize;
-        return if v == s { scale_term(s, mults[s]) } else { add_scaled(v, s, mults[v]) };
-    }
-    let (a, b) = (op.sources[0] as usize, op.sources[1] as usize);
-    let br = |sm: usize, bg: usize| -> String {
-        if v == sm { scale_term(sm, mults[sm]) }
-        else if v == bg {
-            match mults[bg] { 0 => format!("(- x{bg} x{sm})"), 1 => format!("x{bg}"), m => add_scaled(bg, sm, m - 1) }
-        } else { add_scaled(v, sm, mults[v]) }
-    };
-    format!("(ite (>= x{a} x{b}) {} {})", br(b, a), br(a, b))
-}
-
 fn emit_transition_system(s: &mut String, ops: &[CompactOp], width: usize) {
     let params = fmt_params(width);
     let (mut mod_vars, mut read_vars) = (Vec::with_capacity(ops.len()), Vec::with_capacity(ops.len()));
     for (idx, op) in ops.iter().enumerate() {
-        let (guards, mults) = (dedup_guards(op), target_mults(op, width));
-        let mut mv: Vec<usize> = op.src_slice().iter().chain(op.target_slice()).map(|&u| u as usize).filter(|&u| u < width).collect();
-        mv.sort_unstable();
-        mv.dedup();
-        let mut rv = mv.clone();
-        rv.extend(guards.iter().copied().filter(|&g| g < width));
-        rv.sort_unstable();
-        rv.dedup();
-        let gcond = (!guards.is_empty()).then(|| fmt_and(&guards.iter().map(|&g| format!("(> x{g} 0)")).collect::<Vec<_>>()));
-        for &v in &mv {
-            let fire = op_coord_fire_expr(op, v, &mults);
-            let body = gcond.as_ref().map_or(fire.clone(), |gc| format!("(ite {gc} {fire} x{v})"));
-            let _ = writeln!(s, "(define-fun stepOp_{idx}_{v} ({params}) Int {body})");
-        }
+        let (mv, rv) = emit_single_op_funs(s, &format!("stepOp_{idx}"), op, width, &params);
         mod_vars.push(mv);
         read_vars.push(rv);
     }
@@ -186,7 +133,9 @@ pub(crate) fn emit_inductive_smt2_module(
     // VC1 (Base / Prefix): verify prefix states t = 0..prefix_steps have x_sv > 0 and enter Inv.
     let _ = writeln!(s, "; VC1 (Base / Prefix): prefix_steps={}\n(push 1)", spec.prefix_steps);
     if spec.prefix_steps == 0 {
-        let init_args = (0..width).map(|v| initial.get(v).map_or_else(|| "0".into(), Nat::to_decimal_string)).collect::<Vec<_>>().join(" ");
+        let init_args = (0..width)
+            .map(|v| initial.get(v).map_or_else(|| "0".into(), Nat::to_decimal_string))
+            .collect::<Vec<_>>().join(" ");
         let _ = writeln!(s, "(assert (not (Inv {init_args})))");
     } else {
         for t in 0..=spec.prefix_steps {
@@ -248,16 +197,24 @@ pub(crate) fn emit_inductive_smt2_module(
 
 fn emit_growth_smt2(ops: &[CompactOp], width: usize, pid: Option<&str>, growth: &str) -> String {
     let mut s = String::with_capacity(1024);
-    let _ = writeln!(s, "; Auto-generated by Blind-A4 SMT-LIB2 Formal Proof Exporter\n; PID: {} | width: {width} | axiom: SemigroupGrowthWitness({growth})\n(set-logic LIA)\n", pid.unwrap_or("custom"));
+    let _ = writeln!(
+        s,
+        "; Auto-generated by Blind-A4 SMT-LIB2 Formal Proof Exporter\n\
+         ; PID: {} | width: {width} | axiom: SemigroupGrowthWitness({growth})\n\
+         (set-logic LIA)\n",
+        pid.unwrap_or("custom")
+    );
     emit_transition_system(&mut s, ops, width);
     let _ = writeln!(s, "; Structural semigroup growth law ({growth}).\n(push 1)\n(assert false)\n(check-sat) ; expected: unsat\n(pop 1)");
     s
 }
+
 fn step_seq(ops: &[CompactOp], start: &[Nat], count: usize) -> Vec<Vec<Nat>> {
     let mut v = vec![start.to_vec()];
     for _ in 0..count { let mut n = v.last().unwrap().clone(); step_ops_nat(ops, &mut n); v.push(n); }
     v
 }
+
 fn compute_can_pos(ops: &[CompactOp], width: usize, state: &[Nat]) -> Vec<bool> {
     let mut cp: Vec<bool> = (0..width).map(|v| !state[v].is_zero()).collect();
     loop {
@@ -271,22 +228,31 @@ fn compute_can_pos(ops: &[CompactOp], width: usize, state: &[Nat]) -> Vec<bool> 
     }
     cp
 }
+
 fn build_support_spec(ops: &[CompactOp], width: usize, initial: &[Nat], sv: usize, prefix_steps: usize, mod_info: Option<(u64, u64)>) -> SmtInvariantSpec {
     let st_ref = step_seq(ops, initial, prefix_steps).pop().unwrap();
     let (mut clauses, label) = if let Some((m, r)) = mod_info {
         (vec![format!("(= (mod x{sv} {m}) {r})")], format!("ModularInvariant(mod={m}, rem={r})"))
     } else if prefix_steps > 0 {
         (vec![format!("(> x{sv} 0)")], format!("RecurrentGuardLock(prefix_steps={prefix_steps})"))
-    } else { (vec![format!("(> x{sv} 0)")], "NoReachableConsumer".into()) };
-    for (v, &pos) in compute_can_pos(ops, width, &st_ref).iter().enumerate() { if !pos { clauses.push(format!("(= x{v} 0)")); } }
+    } else {
+        (vec![format!("(> x{sv} 0)")], "NoReachableConsumer".into())
+    };
+    for (v, &pos) in compute_can_pos(ops, width, &st_ref).iter().enumerate() {
+        if !pos { clauses.push(format!("(= x{v} 0)")); }
+    }
     SmtInvariantSpec { axiom_label: label, prefix_steps, stride: 1, inv_body: fmt_and(&clauses), extra_defs: Vec::new() }
 }
+
 fn build_farkas_spec(ops: &[CompactOp], width: usize, initial: &[Nat], y: &[i64]) -> SmtInvariantSpec {
     let terms: Vec<(usize, i64)> = y.iter().copied().enumerate().collect();
     let mut clauses = vec![format!("(> {} 0)", fmt_linexpr(&terms))];
-    for (v, &pos) in compute_can_pos(ops, width, initial).iter().enumerate() { if !pos { clauses.push(format!("(= x{v} 0)")); } }
+    for (v, &pos) in compute_can_pos(ops, width, initial).iter().enumerate() {
+        if !pos { clauses.push(format!("(= x{v} 0)")); }
+    }
     SmtInvariantSpec { axiom_label: format!("FarkasDual(y={y:?})"), prefix_steps: 0, stride: 1, inv_body: fmt_and(&clauses), extra_defs: Vec::new() }
 }
+
 fn build_octagon_spec(oct: &OctagonNeverCert) -> SmtInvariantSpec {
     let clauses: Vec<String> = oct.invariants.iter().map(|b| {
         let term = |v: usize, neg: bool| if neg { format!("(- x{v})") } else { format!("x{v}") };
@@ -297,7 +263,9 @@ fn build_octagon_spec(oct: &OctagonNeverCert) -> SmtInvariantSpec {
         prefix_steps: oct.transient_steps as usize, stride: 1, inv_body: fmt_and(&clauses), extra_defs: Vec::new(),
     }
 }
+
 struct CompInfo { in_comp_var: Vec<bool>, ro_guards: Vec<usize>, never_src_mask: u8 }
+
 fn analyze_component(ops: &[CompactOp], width: usize, sv: usize, core: &[usize]) -> CompInfo {
     let mut p: Vec<usize> = (0..width).collect();
     fn find(p: &mut [usize], mut x: usize) -> usize { while p[x] != x { p[x] = p[p[x]]; x = p[x]; } x }
@@ -321,9 +289,11 @@ fn analyze_component(ops: &[CompactOp], width: usize, sv: usize, core: &[usize])
     let never_src_mask = core.iter().enumerate().take(8).fold(0u8, |m, (ci, &v)| if !is_src[v] { m | (1 << ci) } else { m });
     CompInfo { in_comp_var, ro_guards, never_src_mask }
 }
+
 fn ro_clauses(initial: &[Nat], ro: &[usize]) -> Vec<String> {
     ro.iter().map(|&g| if initial[g].is_zero() { format!("(= x{g} 0)") } else { format!("(> x{g} 0)") }).collect()
 }
+
 fn cone_clauses(core: &[usize], zm: u8, pm: u8, ineqs: &[(Vec<i64>, bool)]) -> Vec<String> {
     let mut cl = Vec::new();
     for (ci, &v) in core.iter().enumerate() {
@@ -336,9 +306,11 @@ fn cone_clauses(core: &[usize], zm: u8, pm: u8, ineqs: &[(Vec<i64>, bool)]) -> V
     }
     cl
 }
+
 fn lat_mask_for(core: &[usize], never_src: u8, st: &[Nat]) -> u8 {
     core.iter().enumerate().take(8).fold(0u8, |m, (ci, &v)| if ((never_src >> ci) & 1) != 0 && !st[v].is_zero() { m | (1 << ci) } else { m })
 }
+
 fn profile_formula(core: &[usize], st: &[Nat], lat: u8) -> String {
     fmt_and(&core.iter().enumerate().map(|(ci, &v)| if (lat >> ci) & 1 != 0 { format!("(> x{v} 0)") } else { format!("(= x{v} {})", st[v].to_decimal_string()) }).collect::<Vec<_>>())
 }
@@ -352,7 +324,6 @@ fn ray_formula(ops: &[CompactOp], core: &[usize], never_src: u8, base: &[Nat], q
     for (ci, &v) in core.iter().enumerate() {
         s_exit[v] = SignedInt::from_nat(&base[v]).add_ref(&qs.mul_ref(&deltas[ci])).to_nat().unwrap_or(Nat::ZERO);
     }
-    // Quantifier-free LIA parametric elimination using a non-latched moving pivot coordinate.
     let p_ci = (0..core.len()).find(|&ci| ((lat >> ci) & 1) == 0 && deltas[ci].is_negative())
         .or_else(|| (0..core.len()).find(|&ci| ((lat >> ci) & 1) == 0 && !deltas[ci].is_zero()));
     let Some(p_ci) = p_ci else { return (profile_formula(core, base, lat), s_exit); };
@@ -419,9 +390,7 @@ fn build_euclidean_spec(ops: &[CompactOp], width: usize, initial: &[Nat], sv: us
             push_posts(&mut disjuncts, &post_st, ps);
             let anchor = post_st.last().unwrap();
             let lat_a = lat_mask_for(core, comp.never_src_mask, anchor);
-            for st in step_seq(ops, anchor, per).iter().take(per) {
-                disjuncts.push(profile_formula(core, st, lat_a));
-            }
+            for st in step_seq(ops, anchor, per).iter().take(per) { disjuncts.push(profile_formula(core, st, lat_a)); }
         }
         EuclideanTerminalKind::SawtoothCycle { post_steps_1, post_steps_2 } => {
             let p1 = post_steps_1 as usize;
@@ -497,8 +466,7 @@ fn build_periodic_orbit_spec(ops: &[CompactOp], width: usize, initial: &[Nat], p
     let anchor = step_seq(ops, initial, per.prefix_steps).pop().unwrap();
     let cyc = step_seq(ops, &anchor, per.period);
     let disj: Vec<String> = cyc.iter().take(per.period).map(|st| {
-        let eqs: Vec<String> = (0..width).map(|v| format!("(= x{v} {})", st[v].to_decimal_string())).collect();
-        fmt_and(&eqs)
+        fmt_and(&(0..width).map(|v| format!("(= x{v} {})", st[v].to_decimal_string())).collect::<Vec<_>>())
     }).collect();
     SmtInvariantSpec {
         axiom_label: format!("PeriodicOrbit(prefix={}, period={})", per.prefix_steps, per.period),
@@ -520,11 +488,35 @@ fn build_positive_regime_spec(ops: &[CompactOp], width: usize, initial: &[Nat], 
 
 fn build_pass_modular_spec(width: usize, sv: usize, modulus: u64, residue: u64, zero_mask: u64) -> SmtInvariantSpec {
     let mut cl = vec![format!("(= (mod x{sv} {modulus}) {residue})")];
-    for v in 0..width.min(64) {
-        if ((zero_mask >> v) & 1) != 0 { cl.push(format!("(= x{v} 0)")); }
-    }
+    for v in 0..width.min(64) { if ((zero_mask >> v) & 1) != 0 { cl.push(format!("(= x{v} 0)")); } }
     SmtInvariantSpec {
         axiom_label: format!("PassModularInvariant(mod={modulus}, rem={residue})"),
         prefix_steps: 0, stride: 1, inv_body: fmt_and(&cl), extra_defs: Vec::new(),
+    }
+}
+
+fn build_periodic_stride_spec(width: usize, ps: &PeriodicAffineStrideCert) -> SmtInvariantSpec {
+    let s0: Vec<Nat> = ps.base_state.iter().map(|s| Nat::from_decimal_str(s).unwrap_or(Nat::ZERO)).collect();
+    let d: Vec<Nat> = ps.stride.iter().map(|s| Nat::from_decimal_str(s).unwrap_or(Nat::ZERO)).collect();
+    let pv = (0..width).find(|&v| !d.get(v).is_none_or(Nat::is_zero)).unwrap_or(0);
+    let (dp, bp, dp_str) = (&d[pv], s0[pv].to_decimal_string(), d[pv].to_decimal_string());
+    let step_diff = format!("(- x{pv} {bp})");
+    let mut cl = vec![format!("(>= x{pv} {bp})")];
+    if *dp > Nat::ONE { cl.push(format!("(= (mod {step_diff} {dp_str}) 0)")); }
+    for v in 0..width {
+        if v == pv { continue; }
+        let bv = s0[v].to_decimal_string();
+        if d[v].is_zero() { cl.push(format!("(= x{v} {bv})")); }
+        else if d[v] == *dp { cl.push(format!("(= (- x{v} {bv}) {step_diff})")); }
+        else {
+            let dv_str = d[v].to_decimal_string();
+            let lhs = if *dp == Nat::ONE { format!("(- x{v} {bv})") } else { format!("(* {dp_str} (- x{v} {bv}))") };
+            let rhs = if d[v] == Nat::ONE { step_diff.clone() } else { format!("(* {dv_str} {step_diff})") };
+            cl.push(format!("(= {lhs} {rhs})"));
+        }
+    }
+    SmtInvariantSpec {
+        axiom_label: format!("PeriodicAffineStride(prefix={}, period={})", ps.prefix_steps, ps.period),
+        prefix_steps: ps.prefix_steps, stride: ps.period.max(1), inv_body: fmt_and(&cl), extra_defs: Vec::new(),
     }
 }

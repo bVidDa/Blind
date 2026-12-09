@@ -405,6 +405,55 @@ fn eval_guard_flow_date_only_u64(
     None
 }
 
+fn try_fast_probe_stop(
+    ops: &[CompactOp],
+    w: usize,
+    initial: &[Nat],
+    eff_steps: &Nat,
+    stop_var: usize,
+    bgt: &blind_bigint::BitBudget,
+    budget_upto: Option<Nat>,
+) -> Result<Option<FastStopOutcome>, EvalError> {
+    let mut fast_c = [[0i128; 3]; 32];
+    match crate::l0::plan::probe_fast_deg12(
+        ops,
+        w,
+        initial,
+        &Nat::ZERO,
+        eff_steps,
+        Some(stop_var),
+        bgt,
+        &mut fast_c,
+    )? {
+        crate::l0::plan::FastProbe::Terminated(res) => {
+            Ok(Some(FastStopOutcome::Resolved(res.first_zero)))
+        }
+        crate::l0::plan::FastProbe::Verified { ks: None, .. } => {
+            let [a0, a1, a2] = fast_c[stop_var];
+            if a0 > 0 && crate::l0::plan::deg2_nonneg_horizon(a0 - 1, a1, a2) == Ok(None) {
+                return Ok(Some(FastStopOutcome::Resolved(StopResult::Never)));
+            }
+            Ok(Some(FastStopOutcome::Fallback { budget_upto }))
+        }
+        crate::l0::plan::FastProbe::Verified {
+            ks: Some(k),
+            stride,
+            base_steps,
+            ..
+        } => {
+            let end_step = Nat::from_u128(k)
+                .mul_ref(&Nat::from_u64(stride))
+                .add_u64(base_steps);
+            if &end_step <= eff_steps {
+                Ok(Some(FastStopOutcome::Fallback { budget_upto }))
+            } else {
+                Ok(None)
+            }
+        }
+        crate::l0::plan::FastProbe::None => Ok(None),
+    }
+}
+
 /// Date-only zero-materialization stop solver + L0 stop solver dispatch for `Pool::first_zero_until`.
 pub(crate) fn try_first_zero_fast(
     pool: &mut Pool,
@@ -507,6 +556,18 @@ pub(crate) fn try_first_zero_fast(
         }
     }
 
+    // Zero-alloc polynomial/periodic-stride fast check (`stride 1..=4`): resolves infinite
+    // polynomial `Never` in ~1-2 us and skips expensive 256-step core probes / O(W^3) octagon
+    // widening whenever an exact finite countdown ends within `eff_steps`.
+    let bgt = pool.config().bit_budget;
+    if plan.all_ops_reachable(initial) && eff_steps.bit_len() <= 256 {
+        if let Some(out) =
+            try_fast_probe_stop(&plan.pruned_ops, w, initial, eff_steps, stop_var, &bgt, None)?
+        {
+            return Ok(out);
+        }
+    }
+
     // Wire existing L0 stop solvers: core-quotient first_zero + P-saturated produced-reservoir stop.
     let mut budget_upto = None;
     match try_eval_core_quotient_first_zero(ops, w, initial, eff_steps, stop_var, 256) {
@@ -515,7 +576,6 @@ pub(crate) fn try_first_zero_fast(
         StopResult::UpTo(t) if &t == eff_steps => budget_upto = Some(t),
         StopResult::UpTo(_) => {}
     }
-    let bgt = pool.config().bit_budget;
     if let Some(sr) = first_zero_saturated(ops, w, initial, eff_steps, stop_var, &bgt)? {
         match sr {
             StopResult::Found(t) => return Ok(FastStopOutcome::Resolved(StopResult::Found(t))),
@@ -523,9 +583,23 @@ pub(crate) fn try_first_zero_fast(
             StopResult::UpTo(t) => budget_upto = Some(t),
         }
     }
-    if try_prove_never_cvass_mod(ops, w, initial, stop_var).is_some()
-        || try_prove_never_octagon(ops, w, initial, stop_var).is_some()
-    {
+    if try_prove_never_cvass_mod(ops, w, initial, stop_var).is_some() {
+        return Ok(FastStopOutcome::Resolved(StopResult::Never));
+    }
+    if plan.all_ops_reachable(initial) && eff_steps.bit_len() > 256 {
+        if let Some(out) = try_fast_probe_stop(
+            &plan.pruned_ops,
+            w,
+            initial,
+            eff_steps,
+            stop_var,
+            &bgt,
+            budget_upto.clone(),
+        )? {
+            return Ok(out);
+        }
+    }
+    if try_prove_never_octagon(ops, w, initial, stop_var).is_some() {
         return Ok(FastStopOutcome::Resolved(StopResult::Never));
     }
     Ok(FastStopOutcome::Fallback { budget_upto })

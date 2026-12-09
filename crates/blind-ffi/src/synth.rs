@@ -1,5 +1,8 @@
 use blind_bigint::Nat;
 use blind_codec::{decode, Limits};
+use blind_core::d0::edge_dd::{
+    compile_edge_dd, count_relevant_guard_vars, format_edge_dd, parse_edge_dd, resynthesize_edge_dd,
+};
 use blind_core::d0::{
     canonical_search_matrix, canonical_search_signed, compile_leaf_matrix, format_leaf_matrix,
     parse_leaf_matrix, shortest_matrix_word, synthesize_leaf_matrix, synthesize_matrix_dag,
@@ -15,6 +18,7 @@ use crate::{err_json, read_cstr, to_c_string, BlindPool};
 pub type PoolHandle = BlindPool;
 
 const MAX_FFI_LEAF_REL_VARS: usize = 12;
+const MAX_FFI_EDGE_DD_REL_VARS: usize = 64;
 const SHORTEST_MAX_STATES: usize = 200_000;
 const CANONICAL_MAX_BRANCHES: usize = 200_000;
 
@@ -383,29 +387,90 @@ pub unsafe extern "C" fn blind_leaf_matrix_json(
         } else {
             raw_ops
         };
-        let Some(lm) = compile_leaf_matrix(ops, ir.width, MAX_FFI_LEAF_REL_VARS) else {
-            *out_json = err_json("failed to compile LeafMatrix (too many guard variables)");
-            return -1;
+        let rel_vars = count_relevant_guard_vars(ops, ir.width);
+        let lm_opt = if rel_vars <= 8 {
+            compile_leaf_matrix(ops, ir.width, 8)
+        } else {
+            None
         };
-        let mut resp = serde_json::json!({
-            "ok": true,
-            "width": lm.width,
-            "hash_hex": hex16(&lm.hash.0),
-            "node_count": lm.nodes.len(),
-            "root": lm.root,
-            "formatted": format_leaf_matrix(&lm),
-        });
-        if resynth != 0 {
-            match synthesize_leaf_matrix(&lm, None) {
-                Ok(syn) => resp["synthesis"] = synthesis_json_fields(&syn),
-                Err(e) => {
-                    *out_json = err_json(e);
-                    return -1;
+        if let Some(lm) = lm_opt {
+            let mut resp = serde_json::json!({
+                "ok": true,
+                "width": lm.width,
+                "hash_hex": hex16(&lm.hash.0),
+                "node_count": lm.nodes.len(),
+                "root": lm.root,
+                "formatted": format_leaf_matrix(&lm),
+            });
+            if resynth != 0 {
+                match synthesize_leaf_matrix(&lm, None) {
+                    Ok(syn) => resp["synthesis"] = synthesis_json_fields(&syn),
+                    Err(e) => {
+                        *out_json = err_json(e);
+                        return -1;
+                    }
+                }
+            }
+            *out_json = to_c_string(resp.to_string());
+            return 0;
+        }
+        if rel_vars <= MAX_FFI_EDGE_DD_REL_VARS {
+            if let Some(ed) = compile_edge_dd(ops, ir.width, None) {
+                let qhash = hex16(&ed.hash.0);
+                let regions_bound = (1u128 << rel_vars).to_string();
+                let mut resp = serde_json::json!({
+                    "ok": true,
+                    "mode": "edge_dd_v2",
+                    "width": ed.width,
+                    "op_count": ops.len(),
+                    "relevant_vars": rel_vars,
+                    "edge_dd_nodes": ed.node_count(),
+                    "edge_dd_edges": ed.edge_count(),
+                    "edge_dd_terminals": 1usize,
+                    "node_count": ed.node_count(),
+                    "quotient_hash": qhash,
+                    "hash_hex": qhash,
+                    "linear_regions_bound": regions_bound,
+                    "formatted": format_edge_dd(&ed),
+                });
+                if resynth != 0 {
+                    match resynthesize_edge_dd(&ed, None) {
+                        Ok(syn) => resp["synthesis"] = synthesis_json_fields(&syn),
+                        Err(e) => {
+                            *out_json = err_json(e);
+                            return -1;
+                        }
+                    }
+                }
+                *out_json = to_c_string(resp.to_string());
+                return 0;
+            }
+            if rel_vars <= MAX_FFI_LEAF_REL_VARS {
+                if let Some(lm) = compile_leaf_matrix(ops, ir.width, MAX_FFI_LEAF_REL_VARS) {
+                    let mut resp = serde_json::json!({
+                        "ok": true,
+                        "width": lm.width,
+                        "hash_hex": hex16(&lm.hash.0),
+                        "node_count": lm.nodes.len(),
+                        "root": lm.root,
+                        "formatted": format_leaf_matrix(&lm),
+                    });
+                    if resynth != 0 {
+                        match synthesize_leaf_matrix(&lm, None) {
+                            Ok(syn) => resp["synthesis"] = synthesis_json_fields(&syn),
+                            Err(e) => {
+                                *out_json = err_json(e);
+                                return -1;
+                            }
+                        }
+                    }
+                    *out_json = to_c_string(resp.to_string());
+                    return 0;
                 }
             }
         }
-        *out_json = to_c_string(resp.to_string());
-        0
+        *out_json = err_json("failed to compile LeafMatrix/EdgeDd (too many guard variables)");
+        -1
     }))
     .unwrap_or_else(|_| {
         *out_json = err_json("panic in blind_leaf_matrix_json");
@@ -435,6 +500,36 @@ pub unsafe extern "C" fn blind_synth_leaf_matrix_json(
                 return -1;
             }
         };
+        if expr_str.trim_start().starts_with("edgedd(") {
+            let ed = match parse_edge_dd(expr_str) {
+                Ok(e) => e,
+                Err(e) => {
+                    *out_json = err_json(e);
+                    return -1;
+                }
+            };
+            return match resynthesize_edge_dd(&ed, None) {
+                Ok(syn) => {
+                    let qhash = hex16(&ed.hash.0);
+                    let mut val = synthesis_json_fields(&syn);
+                    val["ok"] = serde_json::json!(true);
+                    val["mode"] = serde_json::json!("edge_dd_v2");
+                    val["principal_width"] = serde_json::json!(ed.width);
+                    val["hash_hex"] = serde_json::json!(qhash);
+                    val["quotient_hash"] = serde_json::json!(qhash);
+                    val["node_count"] = serde_json::json!(ed.node_count());
+                    val["edge_dd_nodes"] = serde_json::json!(ed.node_count());
+                    val["edge_dd_edges"] = serde_json::json!(ed.edge_count());
+                    val["formatted"] = serde_json::json!(format_edge_dd(&ed));
+                    *out_json = to_c_string(val.to_string());
+                    0
+                }
+                Err(e) => {
+                    *out_json = err_json(e);
+                    -1
+                }
+            };
+        }
         let lm = match parse_leaf_matrix(expr_str) {
             Ok(l) => l,
             Err(e) => {
