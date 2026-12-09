@@ -327,20 +327,30 @@ def _build_safety_corpus() -> list[SafetyCase]:
         # --- Family 3: chc_lia_lin_frontier ---
         c("chc_euc_nondiv_100k", chc, "proven", "smoke", 2, (1, 100_000, 2), HUGE_T96, pid=1223239,
           expected_axiom="EuclideanDivisibility", note="CHC-COMP 3∤99998 (Axiom 8 ~1ms vs Spacer 500ms TO)"),
-        c("chc_frontier_negguard_10061672", chc, "frontier", "smoke", 0, (2, 3, 5, 7), 5_000,
-          pid=10_061_672, oracle_steps=120, note="Axiom 13 frontier: Spacer proves unsat; Blind-A4 None"),
+        c("chc_negguard_10061672", chc, "proven", "smoke", 0, (2, 3, 5, 7), 5_000,
+          pid=10_061_672, expected_axiom="OctagonInvariant", oracle_steps=120,
+          note="Closed in v1.6.0: 36-op Octagon beats Spacer (~180x) on transient guard lock"),
         c("chc_geo_sat_2p130", chc, "proven", "quick", 0, (1, 1, p130 + 4, 1), HUGE_T140, pid=1741759,
           expected_axiom="GeometricSaturation", note="CHC-COMP 2^130 doubling-to-affine saturation"),
-        c("chc_frontier_weighted_2x_y", chc, "frontier", "quick", 0, (100_000, 150_000, 1, 0), 5_000,
-          tree=t_weighted_2x_y, oracle_steps=120, note="Axiom 16 frontier (2*x0-x1>=50000): Spacer solves"),
-        c("chc_frontier_pisano_7354741", chc, "frontier", "quick", 0, (1, 6, 4, 1), 5_000,
-          pid=7_354_741, oracle_steps=150, note="Axiom 15 frontier: Lucas-mod-5 doubler defeats both"),
+        c("chc_weighted_2x_y", chc, "proven", "quick", 0, (100_000, 150_000, 1, 0), 5_000,
+          tree=t_weighted_2x_y, expected_axiom="PassLinearInvariant", oracle_steps=120,
+          note="Closed in v1.6.0: Axiom 16 PassLinearInvariant (2*x0-x1>=50000) beats Spacer"),
+        c("chc_pisano_7354741", chc, "proven", "quick", 0, (1, 6, 4, 1), 5_000,
+          pid=7_354_741, expected_axiom="ModularEpochReturn", oracle_steps=150,
+          note="Closed in v1.6.0: Axiom 15 ModularEpochReturn proves Lucas-mod-5 vs Spacer timeout"),
         c("chc_euc_sawtooth_p35", chc, "proven", "full", 2, (1, 2, 100, 3), 10**18, pid=1_908_943,
           expected_axiom="EuclideanDivisibility", note="CHC-COMP period-35 sawtooth vs Spacer timeout"),
         c("chc_countdown_25_20", chc, "proven", "full", 0, (25, 20, 1, 0, 0), HUGE_T96, tree=t_countdown,
           expected_axiom="OctagonInvariant", note="CHC-COMP countdown (25,20): Octagon ~0.5ms vs Spacer TO"),
-        c("chc_frontier_2delta_34904462", chc, "frontier", "full", 0, (2, 3, 5, 7, 11), 5_000,
-          pid=34_904_462, oracle_steps=120, note="Axiom 14 frontier: 2-delta stride pump vs Spacer"),
+        c("chc_2delta_34904462", chc, "proven", "full", 0, (2, 3, 5, 7, 11), 5_000,
+          pid=34_904_462, expected_axiom="OctagonInvariant", oracle_steps=120,
+          note="Closed in v1.6.0: 36-op Octagon proves 2-delta stride pump vs Spacer timeout"),
+        c("chc_frontier_sink_lucas_12315829", chc, "frontier", "smoke", 0, (1, 6, 4, 1, 2), 5_000,
+          pid=12_315_829, oracle_steps=150,
+          note="Post-v1.6.0 survivor 1/2: sink-coupled mod-5 Lucas doubler (both Blind-A4 & Spacer fail)"),
+        c("chc_frontier_sink_lucas_13015669", chc, "frontier", "full", 0, (1, 6, 4, 1, 2, 3), 5_000,
+          pid=13_015_669, oracle_steps=150,
+          note="Post-v1.6.0 survivor 2/2: guarded sink-coupled mod-5 Lucas doubler"),
     ]
 
 
@@ -585,15 +595,18 @@ _INTERESTING_SPECS: tuple[tuple[str, str, str, str, str], ...] = (
      "Depth-1 CALL odd-sum descent solves isqrt(10^16+12345) in ~3us with exact quadratic invariants."),
     ("nla_cohencu_xd", "canonical", "nla_cohencu_cubic", "Accelerated nla-digbench cohencu.c ($cohencu)",
      "Computes exact 10^45 = (10^15)^3 via cubic finite-difference CALL loop in ~4us."),
-    ("chc_frontier_negguard_10061672", "l0", "chc_frontier_spacer_wins",
-     "Spacer-Solved Transient Guard Lock (PID 10061672)",
-     "Axiom 13 frontier: z3 Spacer proves unsat in ~16ms while Blind-A4 prove_never returns None."),
-    ("chc_frontier_weighted_2x_y", "l0", "chc_frontier_polyhedral",
-     "Spacer-Solved Weighted Linear 2*x0-x1 (PID 397687403363392)",
-     "Axiom 16 frontier: pass-level 2*x0-x1>=50000 defeats Farkas/Octagon; Spacer solves (~30-60ms)."),
-    ("chc_frontier_pisano_7354741", "l0", "chc_frontier_both_fail",
-     "Hard CHC Pisano Lucas-mod-5 (PID 7354741)",
-     "Axiom 15 frontier: modular epoch doubler defeats both Blind-A4 and z3 Spacer (500ms timeout)."),
+    ("chc_negguard_10061672", "l0", "chc_octagon_vs_spacer",
+     "Transient Guard Lock Closed (PID 10061672)",
+     "Closed in v1.6.0 by 36-op OctagonInvariant (~180x faster than z3 Spacer) + Lean 4 + SMT2."),
+    ("chc_weighted_2x_y", "l0", "chc_axiom16_polyhedral",
+     "Weighted Linear 2*x0-x1 Closed (PID 397687403363392)",
+     "Closed in v1.6.0 by Axiom 16 PassLinearInvariant (2*x0-x1>=50000) + Lean 4 + SMT2."),
+    ("chc_pisano_7354741", "l0", "chc_axiom15_pisano",
+     "Pisano Lucas-mod-5 Closed (PID 7354741)",
+     "Closed in v1.6.0 by Axiom 15 ModularEpochReturn while z3 Spacer times out at 500ms."),
+    ("chc_frontier_sink_lucas_12315829", "l0", "chc_frontier_post_v160",
+     "Post-v1.6.0 Sink-Coupled Lucas Survivor (PID 12315829)",
+     "1 of only 2 flat L0 survivors out of 20M PIDs (24-27b); defeats both Blind-A4 and Spacer."),
 )
 
 
@@ -616,28 +629,19 @@ def _collect_interesting_and_targets(
     ]
     targets: list[dict[str, Any]] = [
         {
-            "target": "Axiom 13 — NegativeRegimeLock (PID 10061672, Spacer-solved in ~16ms)",
-            "pid": 10_061_672,
+            "target": "Sink-projected Axiom 15 ModularEpochReturn (PID 12315829 & 13015669)",
+            "pid": 12_315_829,
             "reason": (
-                "Generalize Axiom 11 to lock guards FALSE (`g == 0`) after a finite prefix t0 <= 4; "
-                "closes transient negative-guard CHC loops where Spacer currently beats Blind-A4."
+                "Project out write-only monotone sink registers (x4/x5) during ModularEpochReturn "
+                "synthesis to close the last 2 / 20,000,000 flat L0 CHC survivors."
             ),
         },
         {
-            "target": "Axiom 16 — Pass-Level Polyhedral / Weighted Farkas (PID 397687403363392)",
-            "pid": 397_687_403_363_392,
+            "target": "SMT-LIB2 z3 latency on period-35 SawtoothCycle (PID 1908943)",
+            "pid": 1_908_943,
             "reason": (
-                "Synthesize pass-level weighted linear invariants `a.x >= c` with |a_i| > 1 "
-                "(e.g. `2*x0 - x1 >= 50000`) over the full pass transition rather than per-op deltas "
-                "or unit-coefficient Octagons; Spacer proves this LIA-Lin benchmark."
-            ),
-        },
-        {
-            "target": "Axiom 14 & 15 — MultiPhaseQuasiAffine / ModularEpochInvariant (PID 34904462 / 7354741)",
-            "pid": 7_354_741,
-            "reason": (
-                "Close hard CHC-COMP frontier machines (Lucas-mod-5 epoch doubler 7354741 and "
-                "2-delta stride pump 34904462) where Blind-A4 returns None and Spacer times out or stalls."
+                "Simplify SawtoothCycle LIA encoding in smt2_export/flat.rs so z3 verifies the "
+                "unsat VCs in milliseconds rather than ~9.7s."
             ),
         },
     ]

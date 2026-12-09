@@ -442,13 +442,13 @@ def _build_corpus() -> list[ProtocolCase]:
         c("crn_autocat_unbounded", crn, "never", "full", t_auto_dbl, (3, 0, 0), 0, 10**9,
           expected_axiom="OctagonInvariant",
           note="Unbounded autocatalytic doubling X->2X (X_t=3*2^t): X>0 forever via OctagonInvariant"),
-        c("frontier_crn_rev_huge_eq", crn, "frontier", "smoke", t_rev, (HUGE_N, 50, 7, 5, 0, 0), 0,
-          5_000, invariants=inv_rev, oracle_steps=40,
-          note="Frontier CRN: A+7<->B+5 at A=10^18; mass sum forces A>=5, 5e17 transient defeats Axioms 1-12"),
-        c("frontier_crn_cat3_huge_cycle", crn, "frontier", "quick", t_cat3,
-          (HUGE_N + 3, HUGE_N + 7, HUGE_N + 11, 5, 3, 7, 0), 0, 5_000, invariants=inv_cat3,
-          oracle_steps=40,
-          note="Frontier CRN: 3-species cycle k=(5,3,7) at 10^18; A>=3 across 2-phase 7.5e17 transient"),
+        c("crn_rev_huge_eq_safe", crn, "never", "smoke", t_rev, (HUGE_N, 50, 7, 5, 0, 0), 0,
+          5_000, expected_axiom="PassLinearInvariant", invariants=inv_rev, oracle_steps=40,
+          note="Reversible CRN A+7<->B+5 at A=10^18: mass sum forces A>=5 via Axiom 16 PassLinearInvariant"),
+        c("crn_cat3_huge_cycle_safe", crn, "never", "quick", t_cat3,
+          (HUGE_N + 3, HUGE_N + 7, HUGE_N + 11, 5, 3, 7, 0), 0, 5_000,
+          expected_axiom="PassLinearInvariant", invariants=inv_cat3, oracle_steps=40,
+          note="3-species cycle k=(5,3,7) at 10^18: A>=3 across 2-phase transient via Axiom 16"),
     ]
 
 
@@ -634,27 +634,11 @@ def _collect_interesting_and_targets(
     ]
     targets: list[dict[str, Any]] = [
         {
-            "target": "Conservation-Coupled Equilibrium Floor Axiom (Reversible CRNs)",
-            "pid": by_id["frontier_crn_rev_huge_eq"].pid if "frontier_crn_rev_huge_eq" in by_id else None,
+            "target": "PNML / SBML Importer for Industrial MCC Petri Nets & Systems-Biology CRNs",
             "reason": (
-                "Synthesize P-invariant mass sums (A+B=M) with post-pass refill lower bounds "
-                "(B_mid>=k_r => A'>=min(M,k_r)>0) to certify reversible equilibria in O(1) without O(M) transients."
-            ),
-        },
-        {
-            "target": "Multi-Phase Cyclic CRN Flux-Acceleration & Fixed-Point Lower-Bound Axiom",
-            "pid": by_id["frontier_crn_cat3_huge_cycle"].pid if "frontier_crn_cat3_huge_cycle" in by_id else None,
-            "reason": (
-                "Accelerate piecewise-linear multi-species catalytic cycles (A->B->C->A with unequal rates) "
-                "across phase transitions where one species saturates/empties, closing 2-phase 10^18 transients."
-            ),
-        },
-        {
-            "target": "Hierarchical SMT-LIB2 Certificate Export for depth>=1 Call Protocols",
-            "pid": by_id["crn_enzyme_hier_safe"].pid if "crn_enzyme_hier_safe" in by_id else None,
-            "reason": (
-                "Extend `prove_never(..., smt2=True)` to emit pure-LIA SMT-LIB2 VCs for depth-1 Call "
-                "hierarchical batch CRNs (Lean 4 is exported & zero-axiom audited, while smt2 is None)."
+                "All 32 Petri/CRN benchmark cases (including depth-1 hierarchical SMT2 & 10^18 "
+                "reversible equilibria via Axiom 16) are now 100% closed; adding PNML/SBML parsers "
+                "opens direct evaluation on full MCC and BioModels corpora."
             ),
         },
     ]

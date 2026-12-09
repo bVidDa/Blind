@@ -386,7 +386,6 @@ def _run_family_2(
     else:
         schedule.extend([("cascade", k) for k in (4, 8, 12, 16, 24, 32)] + [("orgate", k) for k in (4, 8, 12, 16, 24, 32)])
 
-    leaf_v1_rejected_k: list[int] = []
     for variant, k in schedule:
         base_ops, pert_ops, width, guard_vars = _build_edge_dd_system(variant, k)
         pid, order = ba.encode(base_ops, limits=d0, index_to_name=True)
@@ -407,13 +406,13 @@ def _run_family_2(
             lm_nodes = int(lm["node_count"])
             lm_ok = lm["hash_hex"] == qh and lm_nodes > 0
         elif variant in ("fanin", "cascade"):
-            try:
-                ba.leaf_matrix_info(pid, limits=d0)
-                lm_ok = False
-            except (ba.BlindError, ValueError):
-                lm_ok = True
-                if k not in leaf_v1_rejected_k:
-                    leaf_v1_rejected_k.append(k)
+            lm = ba.leaf_matrix_info(pid, limits=d0)
+            lm_nodes = int(lm["node_count"])
+            lm_ok = (
+                lm.get("mode") == "edge_dd_v2"
+                and lm["hash_hex"] == qh
+                and lm_nodes == k + 1
+            )
 
         ap = pool.analyze(pid, limits=d0)
         eval_ok, py_eval_us, blind_eval_us = True, 0.0, 0.0
@@ -452,13 +451,13 @@ def _run_family_2(
             )
 
     opt_targets.append({
-        "target": "EdgeDd v2 synthesis & inspection API beyond rel <= 8",
+        "target": "EdgeDd v2 direct synthesis API beyond rel <= 8 (`synthesize_leaf_matrix`)",
         "reason": (
-            "`pool.inspect` and `behavioral_hash` compile `EdgeDd` v2 in O(k) for `k = 12..32` "
-            f"(2^32 distinct faces in <0.5ms), but `ba.leaf_matrix_info` and `ba.synthesize_leaf_matrix` "
-            f"remain capped at `LeafMatrix` v1 (`rel <= 8`), rejecting k={leaf_v1_rejected_k}."
+            "`pool.inspect`, `behavioral_hash`, and `ba.leaf_matrix_info` now expose `EdgeDd` v2 "
+            "in O(k) up to `rel <= 64` (2^32 distinct faces in <0.5ms); extending `synthesize_leaf_matrix` "
+            "to synthesize directly from EdgeDd specs unlocks guarded synthesis beyond `rel <= 8`."
         ),
-        "metric": {"leaf_v1_rejected_k": leaf_v1_rejected_k, "edge_dd_verified_max_k": 32},
+        "metric": {"edge_dd_verified_max_k": 32},
     })
 
 

@@ -310,7 +310,7 @@ def _run_family_1_cone_densities(
                 pid, "l0", CHALLENGE_ID, "cone_transient_gap" if spec.transient_lower_bound else "exact_cone_partition",
                 spec.title, why, {"dim": dim, "leaves": len(leaf_pairs), "never_stop": str(never_d)}, format_tipl_tree(pid, limits=l0),
             ))
-            if spec.transient_lower_bound:
+            if spec.transient_lower_bound and never_d < Fraction(5, 6):
                 opt_targets.append({
                     "target": "ehrhart.rs TransientMatrix multi-step cone splitting (PID 1100)",
                     "family": "cone_densities_exact_audit",
@@ -333,26 +333,35 @@ def _run_family_1_cone_densities(
         (sn, sf, su, stot), simp_us, _ = time_us(
             lambda prog=ap, ww=w, sc=scale: _count_stop_outcomes(prog, _iter_scaled_simplex(ww, sc), 0, horizon=256), rounds=1, warmup=0
         )
-        ok_frontier = (rep is None) and (sn + sf + su == stot) and (stot == math.comb(scale, w))
-        cases.append(CaseResult(
-            f"cone_cyclic_frontier_pid{pid}", "cone_densities_exact_audit", "partial" if ok_frontier else "error",
-            ok_frontier, blind_p50, simp_us, f"simplex_D{w}({scale})", None, pid,
-            {
-                "title": title, "width": w, "cone_densities_returned": None if rep is None else "report",
-                "simplex_points": stot, "emp_simplex_never": Fraction(sn, stot),
-                "emp_simplex_found": Fraction(sf, stot), "emp_simplex_unknown": Fraction(su, stot),
-            },
-        ))
-
-    if cyclic_pids_seen:
-        opt_targets.append({
-            "target": f"Cyclic delta ConeBranchPlan coverage (L0 PIDs {', '.join(str(p) for p in cyclic_pids_seen)})",
-            "family": "cone_densities_exact_audit",
-            "reason": (
-                "Cyclic delta feedback loops bypass `compile_cone_branch_plan`, so `ba.cone_densities` "
-                "returns `None`; piecewise-linear return-map cones would unlock exact density certification."
-            ),
-        })
+        if rep is not None:
+            leaf_sum = sum((_parse_ratio(r) for _, r in rep["leaf_densities"]), Fraction(0))
+            tot_d, nev_d = _parse_ratio(rep["total_density"]), _parse_ratio(rep["never_stop_density"])
+            ok_cyclic = (
+                int(rep["dim"]) == w and leaf_sum == tot_d == Fraction(1)
+                and Fraction(0) <= nev_d <= Fraction(1) and (sn + sf + su == stot) and (stot == math.comb(scale, w))
+            )
+            cases.append(CaseResult(
+                f"cone_cyclic_pid{pid}", "cone_densities_exact_audit", "ok" if ok_cyclic else "error",
+                ok_cyclic, blind_p50, simp_us, f"simplex_D{w}({scale})",
+                round(simp_us / max(blind_p50, 0.01), 2), pid,
+                {
+                    "title": title, "width": w, "leaf_count": len(rep["leaf_densities"]),
+                    "total_density": tot_d, "never_stop_density": nev_d,
+                    "simplex_points": stot, "emp_simplex_never": Fraction(sn, stot),
+                    "emp_simplex_found": Fraction(sf, stot), "emp_simplex_unknown": Fraction(su, stot),
+                },
+            ))
+        else:
+            ok_frontier = (sn + sf + su == stot) and (stot == math.comb(scale, w))
+            cases.append(CaseResult(
+                f"cone_cyclic_frontier_pid{pid}", "cone_densities_exact_audit", "partial" if ok_frontier else "error",
+                ok_frontier, blind_p50, simp_us, f"simplex_D{w}({scale})", None, pid,
+                {
+                    "title": title, "width": w, "cone_densities_returned": None,
+                    "simplex_points": stot, "emp_simplex_never": Fraction(sn, stot),
+                    "emp_simplex_found": Fraction(sf, stot), "emp_simplex_unknown": Fraction(su, stot),
+                },
+            ))
 
     return cases, {"cone_exact_verified": f"{conserved}/{covered_total}", "cone_cyclic_frontier": cyclic_audited}
 
@@ -644,12 +653,14 @@ def _run_family_3_frobenius_and_frontier(
                 "reason": "2D half-integral triangle `C(floor(r/2)+2, 2)` is period-2 degree-2; `synthesize_sequence` lacks cyclotomic Pascal DAGs.",
             })
 
-    # 3B: `cone_densities` Dimension Frontier (d = 5, 6, 7 L0 programs)
+    # 3B: `cone_densities` Ehrhart 2.0 Dimension Scaling (d = 5, 6, 7 exact; d = 13 cap probe)
+    d13_sep = tuple(((2 * i, 2 * i + 1), (), (13,)) for i in range(6)) + (((12,), (), (13,)),)
     dim_specs: tuple[tuple[str, int, tuple[Any, ...], bool, str, str], ...] = (
-        ("dim_frontier_d5_order", 5, _ordered_delta_tree(5), True, "5D Coupled Ordered Delta (MAX_VOLUME_DIM=5 ceiling)", "smoke"),
-        ("dim_frontier_d6_order", 6, _ordered_delta_tree(6), False, "6D Coupled Ordered Delta (exceeds MAX_VOLUME_DIM=5)", "smoke"),
-        ("dim_frontier_d6_separable", 6, (((0, 1), (), (6,)), ((2, 3), (), (6,)), ((4, 5), (), (6,))), False, "6D Separable 3-Pair Delta (8x1/8, blocked by d>5)", "quick"),
-        ("dim_frontier_d7_order", 7, _ordered_delta_tree(7), False, "7D Coupled Ordered Delta (7!=5040 > 4096 simplex cap)", "quick"),
+        ("dim_ehrhart2_d5_order", 5, _ordered_delta_tree(5), True, "5D Coupled Ordered Delta (Ehrhart 2.0 DP)", "smoke"),
+        ("dim_ehrhart2_d6_order", 6, _ordered_delta_tree(6), True, "6D Coupled Ordered Delta (Ehrhart 2.0 order-polytope DP)", "smoke"),
+        ("dim_ehrhart2_d6_separable", 6, (((0, 1), (), (6,)), ((2, 3), (), (6,)), ((4, 5), (), (6,))), True, "6D Separable 3-Pair Delta (Cartesian 8x1/8)", "quick"),
+        ("dim_ehrhart2_d7_order", 7, _ordered_delta_tree(7), True, "7D Coupled Ordered Delta (Ehrhart 2.0 order-polytope DP)", "quick"),
+        ("dim_frontier_d13_separable", 13, d13_sep, False, "13D Separable Delta (exceeds Ehrhart 2.0 d<=12 cap)", "smoke"),
     )
     capped_dims: list[int] = []
     for cid, d_exp, tree, expect_some, desc, min_mode in dim_specs:
@@ -659,7 +670,7 @@ def _run_family_3_frobenius_and_frontier(
         sv = vmap[0]
         rep, cd_p50, _ = time_us(
             lambda p=pid, s=sv: ba.cone_densities(p, stop_variable=s, limits=l0),
-            rounds=1 if d_exp == 5 and mode == "smoke" else 3, warmup=0 if d_exp == 5 and mode == "smoke" else 1,
+            rounds=1 if d_exp >= 6 and mode == "smoke" else 3, warmup=0 if d_exp >= 6 and mode == "smoke" else 1,
         )
         if expect_some:
             assert rep is not None
@@ -669,35 +680,35 @@ def _run_family_3_frobenius_and_frontier(
             cases.append(CaseResult(
                 cid, "frobenius_and_dim_frontier", "ok" if ok_d else "error", ok_d, cd_p50, pid=pid,
                 metrics={
-                    "description": desc, "core_dim": d_exp, "kuhn_simplices": math.factorial(d_exp),
+                    "description": desc, "core_dim": d_exp,
                     "leaf_count": len(rep["leaf_densities"]), "total_density": tot_d, "never_stop_density": nev_d,
                 },
             ))
+            if cid == "dim_ehrhart2_d6_separable":
+                interesting.append(InterestingPid(
+                    pid, "l0", CHALLENGE_ID, "cone_ehrhart2_separable",
+                    "6D Separable 3-Pair Delta Cone (Closed by Ehrhart 2.0)",
+                    "3 disjoint 2D pairs resolved exactly via Cartesian factorization in Ehrhart 2.0.",
+                    {"core_dim": 6, "blocks": [2, 2, 2], "leaves": len(rep["leaf_densities"])},
+                    format_tipl_tree(pid, limits=l0),
+                ))
         else:
             ok_cap = rep is None
             capped_dims.append(d_exp)
             cases.append(CaseResult(
                 cid, "frobenius_and_dim_frontier", "partial" if ok_cap else "error", ok_cap, cd_p50, pid=pid,
                 metrics={
-                    "description": desc, "core_dim": d_exp, "kuhn_simplices": math.factorial(d_exp),
-                    "ehrhart_dim_cap": 5, "returned_none_cleanly": ok_cap,
+                    "description": desc, "core_dim": d_exp,
+                    "ehrhart_dim_cap": 12, "returned_none_cleanly": ok_cap,
                 },
             ))
-            if cid == "dim_frontier_d6_separable":
-                interesting.append(InterestingPid(
-                    pid, "l0", CHALLENGE_ID, "cone_dim_frontier_separable",
-                    "6D Separable 3-Pair Delta Cone (Blocked by MAX_VOLUME_DIM=5)",
-                    "3 disjoint 2D pairs (analytical density = eight 1/8 cones), blocked by global MAX_VOLUME_DIM=5.",
-                    {"core_dim": 6, "blocks": [2, 2, 2], "analytical_leaves": 8}, format_tipl_tree(pid, limits=l0),
-                ))
 
     opt_targets.append({
-        "target": f"ehrhart.rs MAX_VOLUME_DIM=5 cap (probed d={sorted(set(capped_dims))})",
+        "target": f"ehrhart.rs Ehrhart 2.0 d <= 12 cap (probed d={sorted(set(capped_dims))})",
         "family": "frobenius_and_dim_frontier",
         "reason": (
-            "Kuhn triangulation of `[0,1]^d` creates `d!` simplices (`5!=120` in ~3-5ms, `6!=720`, "
-            "`7!=5040 > 4096` mesh cap). Block-separable Cartesian factorization + Lawrence-Varchenko / "
-            "Barvinok signed-cone volumes would lift the `d <= 5` cap cleanly."
+            "Ehrhart 2.0 solves Cartesian and order-polytope cone volumes exactly up to `d <= 12`; "
+            "extending separable block factorization beyond `d = 12` scales to arbitrary disjoint blocks."
         ),
     })
 
@@ -705,7 +716,7 @@ def _run_family_3_frobenius_and_frontier(
     return cases, {
         "frobenius_verified": f"{frob_ok}/{frob_total}",
         "quasipoly_verified": f"{quasi_ok}/{quasi_total}",
-        "dim_frontier_cap_verified": f"d=5 ok, d>5 clean None ({len(capped_dims)} {probe_word})",
+        "dim_frontier_cap_verified": f"d=5..7 ok, d>12 clean None ({len(capped_dims)} {probe_word})",
     }
 
 

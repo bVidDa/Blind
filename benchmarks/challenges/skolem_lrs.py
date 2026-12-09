@@ -372,13 +372,13 @@ def _run_family_b(
             )
 
     opt_targets.append({
-        "target": "rational_spectrum::try_eval_cyclotomic_power width > 12 cap",
+        "target": "rational_spectrum::try_eval_cyclotomic_power width > 24 SCC cap",
         "reason": (
-            "Cyclotomic unipotent lift caps matrix dimension at `rows <= 12` "
-            "(crates/blind-core/src/l0/rational_spectrum.rs); lifting sparse SCC blocks "
-            "beyond width 12 extends huge-horizon O(W^3) powering to larger periodic DAGs."
+            "SCC-factorized Berkowitz lifts cyclotomic unipotent power blocks up to `rows <= 24` "
+            "(crates/blind-core/src/l0/rational_spectrum.rs); lifting dense SCC blocks beyond "
+            "width 24 extends huge-horizon O(W^3) powering to even larger periodic DAGs."
         ),
-        "metric": {"current_row_cap": 12},
+        "metric": {"current_row_cap": 24},
     })
 
 

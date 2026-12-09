@@ -409,22 +409,29 @@ def _build_corpus() -> list[LoopCase]:
         c("never_passmod_delta", "never_axioms_10_12", "never", "full", 0, (3, 5, 0, 0, 0, 2, 0),
           HUGE_T96, tree=t_pmd, expected_axiom="PassModularInvariant",
           note="Axiom 12 PassModularInvariant: live-delta canonical +2*(x1-min(x1,x5)) mod 2"),
-        # 8. Post-Axiom-12 unproven non-halting frontier specimens (Axioms 13-15 targets)
-        c("frontier_pisano_7354741", "frontier_unproven", "frontier", "smoke", 0, (1, 6, 4, 1),
-          5_000, pid=7354741, oracle_steps=150,
-          note="Axiom 15 target: Pisano Lucas-mod-5 epoch-doubler (M_k mod 5 != 0)"),
-        c("frontier_neg_guard_10061672", "frontier_unproven", "frontier", "quick", 0, (2, 3, 5, 7),
-          5_000, pid=10_061_672, oracle_steps=120,
-          note="Axiom 13 target: 24b transient negative-guard affine lock (x1=0 after t=1)"),
-        c("frontier_sawtooth_20598152", "frontier_unproven", "frontier", "full", 0, (1, 6, 4, 1, 2),
-          5_000, pid=20_598_152, oracle_steps=120,
-          note="Axiom 14 target: 25b period-6 guarded quasi-affine sawtooth pump"),
-        c("frontier_2delta_34904462", "frontier_unproven", "frontier", "full", 0, (2, 3, 5, 7, 11),
-          5_000, pid=34_904_462, oracle_steps=120,
-          note="Axiom 14 target: 26b 2-delta period-2 stride-alternating pump (+9/+10)"),
-        c("frontier_dyadic_68090162", "frontier_unproven", "frontier", "full", 0, (3, 2, 2, 2, 2),
-          5_000, pid=68_090_162, oracle_steps=150,
-          note="Axiom 15 target: 27b self-synchronizing dyadic-lock epoch-doubler (396*2^(k-7))"),
+        # 8. Axioms 13-16 (PeriodicAffineStride, ModularEpochReturn, PassLinearInvariant) & 36-op Octagon
+        c("never_pisano_7354741", "never_axioms_13_16", "never", "smoke", 0, (1, 6, 4, 1),
+          5_000, pid=7354741, expected_axiom="ModularEpochReturn", oracle_steps=150,
+          note="Axiom 15 ModularEpochReturn: Pisano Lucas-mod-5 epoch-doubler (M_k mod 5 != 0)"),
+        c("never_neg_guard_10061672", "never_axioms_13_16", "never", "quick", 0, (2, 3, 5, 7),
+          5_000, pid=10_061_672, expected_axiom="OctagonInvariant", oracle_steps=120,
+          note="36-op OctagonInvariant: 24b transient negative-guard affine lock (x1=0 after t=1)"),
+        c("never_sawtooth_20598152", "never_axioms_13_16", "never", "full", 0, (1, 6, 4, 1, 2),
+          5_000, pid=20_598_152, expected_axiom="PeriodicAffineStride", oracle_steps=120,
+          note="Axioms 13-14 PeriodicAffineStride: 25b period-6 guarded quasi-affine sawtooth pump"),
+        c("never_2delta_34904462", "never_axioms_13_16", "never", "full", 0, (2, 3, 5, 7, 11),
+          5_000, pid=34_904_462, expected_axiom="OctagonInvariant", oracle_steps=120,
+          note="36-op OctagonInvariant: 26b 2-delta period-2 stride-alternating pump (+9/+10)"),
+        c("never_dyadic_68090162", "never_axioms_13_16", "never", "full", 0, (3, 2, 2, 2, 2),
+          5_000, pid=68_090_162, expected_axiom="PassLinearInvariant", oracle_steps=150,
+          note="Axiom 16 PassLinearInvariant: 27b self-synchronizing dyadic-lock epoch-doubler"),
+        # 9. Post-v1.6.0 surviving 20M-PID L0 frontier (only 2 / 20,000,000 remain open!)
+        c("frontier_sink_lucas_12315829", "frontier_unproven", "frontier", "smoke", 0, (1, 6, 4, 1, 2),
+          5_000, pid=12_315_829, oracle_steps=150,
+          note="Post-v1.6.0 L0 survivor 1/2: sink-coupled mod-5 Lucas epoch-doubler (x4 write-only sink)"),
+        c("frontier_sink_lucas_13015669", "frontier_unproven", "frontier", "full", 0, (1, 6, 4, 1, 2, 3),
+          5_000, pid=13_015_669, oracle_steps=150,
+          note="Post-v1.6.0 L0 survivor 2/2: guarded sink-coupled mod-5 Lucas epoch-doubler (x5 sink)"),
     ]
 
 
@@ -599,14 +606,16 @@ _INTERESTING_SPECS: tuple[tuple[str, str, str, str], ...] = (
      "Period-35 sawtooth cycle closed in O(1) at T=10^18 by Axiom 8 + Lean 4."),
     ("never_guard_lock_4step", "axiom4_guard_lock", "4-Step Recurrent Guard Lock",
      "Consumer guard dies at t=4; closed by <=16-step RecurrentGuardLock + Lean 4."),
-    ("frontier_pisano_7354741", "frontier_axiom15", "Unproven Pisano Lucas-mod-5 (PID 7354741)",
-     "Axiom 15 target: Lucas-mod-5 residue invariant on [1,6,4,1] sv=0."),
-    ("frontier_neg_guard_10061672", "frontier_axiom13", "24b Negative-Guard Lock (PID 10061672)",
-     "Axiom 13 target: transient-delayed guard x1=0 affine lock on [2,3,5,7] sv=0."),
-    ("frontier_2delta_34904462", "frontier_axiom14", "26b 2-Delta Stride Pump (PID 34904462)",
-     "Axiom 14 target: period-2 stride-alternating (+9/+10) unguarded 2-delta pump."),
-    ("frontier_dyadic_68090162", "frontier_axiom15", "27b Dyadic-Lock Doubler (PID 68090162)",
-     "Axiom 15 target: self-synchronizing 396*2^(k-7) epoch-doubler with x0(t) >= 3 forever."),
+    ("never_pisano_7354741", "axiom15_modular_epoch", "Pisano Lucas-mod-5 Epoch-Doubler (PID 7354741)",
+     "Closed by Axiom 15 ModularEpochReturn + zero-axiom Lean 4 + live z3 SMT2 VCs."),
+    ("never_sawtooth_20598152", "axiom13_14_periodic_stride", "25b Period-6 Sawtooth Pump (PID 20598152)",
+     "Closed by Axioms 13-14 PeriodicAffineStride + zero-axiom Lean 4 + SMT2/z3."),
+    ("never_dyadic_68090162", "axiom16_pass_linear", "27b Dyadic-Lock Doubler (PID 68090162)",
+     "Closed by Axiom 16 PassLinearInvariant + zero-axiom Lean 4 + SMT2/z3."),
+    ("frontier_sink_lucas_12315829", "frontier_post_v160", "24b Sink-Coupled Mod-5 Lucas A (PID 12315829)",
+     "1 of only 2 flat L0 survivors out of 20M PIDs (24-27b): write-only sink x4 defeats Axiom 15."),
+    ("frontier_sink_lucas_13015669", "frontier_post_v160", "24b Sink-Coupled Mod-5 Lucas B (PID 13015669)",
+     "2 of only 2 flat L0 survivors out of 20M PIDs (24-27b): guarded write-only sink x5 defeats Axiom 15."),
 )
 
 
@@ -636,27 +645,19 @@ def _collect_interesting_and_targets(
     ]
     targets: list[dict[str, Any]] = [
         {
-            "target": "Axiom 13 — NegativeRegimeLock / Transient FarkasDual (PID 10061672)",
-            "pid": 10_061_672,
+            "target": "Sink-projected Axiom 15 ModularEpochReturn (PID 12315829 & 13015669)",
+            "pid": 12_315_829,
             "reason": (
-                "Generalize Axiom 11 to lock guards FALSE (`g == 0`) after a finite prefix t0 <= 4; "
-                "closes transient negative-guard affine locks (~50+ of 83 surviving 24-27b `never` cryptids)."
+                "Project out write-only monotone sink registers (x4/x5) during ModularEpochReturn "
+                "synthesis; closes the last 2 / 20,000,000 flat L0 cryptids across 24-27 bits."
             ),
         },
         {
-            "target": "Axiom 14 — MultiPhaseQuasiAffine stride invariants (PID 20598152 / 34904462)",
-            "pid": 34_904_462,
+            "target": "SMT-LIB2 z3 latency on period-35 SawtoothCycle (PID 1908943)",
+            "pid": 1_908_943,
             "reason": (
-                "Certify p-step macro-transitions T^p(x) = x + Delta with Delta >= 0 and zero drift on "
-                "bounded core coordinates (period-6 sawtooth 20598152, 2-delta stride pump 34904462)."
-            ),
-        },
-        {
-            "target": "Axiom 15 — ModularEpochInvariant (PID 7354741 / 68090162)",
-            "pid": 7_354_741,
-            "reason": (
-                "Certify epoch-level return maps E(r, M) = (f(r), 2M + c(r)) over zero-free modular "
-                "residue cycles (Lucas mod 5 on 7354741, dyadic lock 396*2^(k-7) on 68090162)."
+                "Blind-A4 proves PID 1908943 in ~170us, while z3 takes ~9.7s to discharge its "
+                "v1.6.0 SMT-LIB2 VCs; simplify SawtoothCycle LIA auxiliary encoding in smt2_export/flat.rs."
             ),
         },
     ]

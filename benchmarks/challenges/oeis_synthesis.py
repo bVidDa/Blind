@@ -94,11 +94,8 @@ OEIS_CATALOG: tuple[OeisEntry, ...] = (
     OeisEntry("A000035", "Period2", (0, 1, 0, 1, 0, 1, 0, 1), (0, 1, 0), "periodic", "smoke"),
     OeisEntry("A010872", "Period3", (0, 1, 2, 0, 1, 2, 0, 1, 2), (0, 1, 2), "periodic", "smoke"),
     OeisEntry("A010873", "Period4", (0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3), (0, 1, 2), "periodic", "full"),
-    # Honest Non-C-Finite Stretch Frontier
-    OeisEntry(
-        "A000108", "Catalan", (1, 1, 2, 5, 14, 42, 132, 429), (1430, 4862, 16796), "stretch_non_c_finite", "smoke",
-        "Non-C-finite (P-recursive algebraic GF); requires CALL-level nonlinear convolution synthesis.",
-    ),
+    # P-Recursive & 2-Regular CALL Synthesis + Remaining Open Stretch Frontier
+    OeisEntry("A000108", "Catalan", (1, 1, 2, 5, 14, 42, 132, 429), (1430, 4862, 16796), "p_recursive_call", "smoke"),
     OeisEntry(
         "A000142", "Factorials", (1, 1, 2, 6, 24, 120, 720, 5040), (40320, 362880, 3628800),
         "p_recursive_call", "smoke",
@@ -107,10 +104,7 @@ OEIS_CATALOG: tuple[OeisEntry, ...] = (
         "A000040", "Primes", (2, 3, 5, 7, 11, 13, 17, 19), (23, 29, 31), "stretch_non_c_finite", "quick",
         "Non-holonomic arithmetic sequence; requires guarded trial-division / sieve CALL program synthesis.",
     ),
-    OeisEntry(
-        "A002487", "SternDiatomic", (1, 1, 2, 1, 3, 2, 3, 1, 4, 3), (5, 2, 5), "stretch_non_c_finite", "full",
-        "2-regular Mahler sequence a(2n)=a(n), a(2n+1)=a(n)+a(n+1); requires parity-guarded CALL synthesis.",
-    ),
+    OeisEntry("A002487", "SternDiatomic", (1, 1, 2, 1, 3, 2, 3, 1, 4, 3), (5, 2, 5), "binary_diatomic_call", "full"),
 )
 
 _NONLINEAR_ORACLES: dict[str, Callable[[int, int], int | tuple[int, int]]] = {
@@ -172,7 +166,6 @@ def _py_fit_linear_recurrence(seq: tuple[int, ...], max_order: int = 5) -> tuple
 def _run_family_a_oeis(
     pool: Pool, mode: str, interesting: list[InterestingPid], opt_targets: list[dict[str, Any]]
 ) -> tuple[list[CaseResult], dict[str, Any]]:
-    d0 = limits_for_mode("d0")
     entries = [e for e in OEIS_CATALOG if _MODE_RANK[e.min_mode] <= _MODE_RANK[mode]]
     rounds = 3 if mode == "smoke" else 5
     cases: list[CaseResult] = []
@@ -212,7 +205,8 @@ def _run_family_a_oeis(
         init = tuple(int(x) for x in res["initial_state"])
         out_var, ops_count = int(res["output_var"]), int(res["ops_count"])
         method_str = _format_synth_method(res.get("method"))
-        ap = pool.analyze(pid, limits=d0)
+        lim = limits_for_mode(str(res.get("limits_mode") or "d0"))
+        ap = pool.analyze(pid, limits=lim)
 
         got_prefix = tuple(int(ap.apply(init, steps=k)[out_var]) for k in range(len(entry.prefix)))
         got_hidden = tuple(
@@ -225,7 +219,7 @@ def _run_family_a_oeis(
         status = "ok" if (prefix_ok and hidden_ok) else ("partial" if prefix_ok else "error")
 
         pid_sharing.setdefault(pid, []).append(f"{entry.oeis_id} {entry.name}")
-        discovered.append((entry, pid, ops_count, method_str, format_tipl_tree(pid, limits=d0)))
+        discovered.append((entry, pid, ops_count, method_str, format_tipl_tree(pid, limits=lim)))
         cases.append(
             CaseResult(
                 case_id=f"oeis_{entry.oeis_id}_{entry.name}", family="oeis_sequences", status=status,

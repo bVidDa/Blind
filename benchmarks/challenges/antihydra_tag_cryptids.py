@@ -578,14 +578,14 @@ def _run_family_3(
         info=inf118, extra={"bb_steps": 235, "terminal": got_r118[-1]},
     )
 
-    # Case 3D: PID 12,160,868 (24b dual Lucas mod-10 zero-free orbit on [2,3,5,7])
+    # Case 3D: PID 12,160,868 (24b dual Lucas mod-10 zero-free orbit — closed by Axiom 15 in v1.6.0)
     inf121, ap121 = pool.inspect(12_160_868, limits=_L0), pool.analyze(12_160_868, limits=_L0)
     fz121, b_us, _ = time_us(lambda: ap121.first_zero_until([2, 3, 5, 7], horizon, 0), rounds=rounds, warmup=1)
-    ax121, _ = _safe_prove_never(12_160_868, [2, 3, 5, 7], 0, limits=_L0)
+    ax121, lean121 = _safe_prove_never(12_160_868, [2, 3, 5, 7], 0, limits=_L0, lean4=True)
     exp_lucas = [9, 7, 6, 3, 9, 2, 1, 3, 4, 7, 1, 8]
     sts121 = [list(ap121.apply([2, 3, 5, 7], t_r)) for t_r in (1, 2, 4, 8, 15, 29, 57, 112, 221, 438, 872, 1739)]
     ok121 = (
-        fz121.kind == "up_to" and ax121 is None
+        fz121.kind != "found" and ax121 == "ModularEpochReturn" and lean121
         and [st[2] for st in sts121] == exp_lucas
         and [st[0] % 10 for st in sts121] == (exp_lucas[1:] + exp_lucas[:1])
         and all(st[1] == 10 and st[3] == 0 and st[0] > 0 for st in sts121)
@@ -593,70 +593,77 @@ def _run_family_3(
     )
     cases.append(_case(
         "v150_pid_12160868_lucas_mod10", fam, ok121, b_us, pid=12_160_868,
-        metrics={"bit_len": 24, "horizon": horizon, "first_zero_kind": fz121.kind, "lucas_orbit": exp_lucas},
+        metrics={
+            "bit_len": 24, "horizon": horizon, "first_zero_kind": fz121.kind,
+            "prove_never_axiom": ax121, "lean4_ok": lean121, "lucas_orbit": exp_lucas,
+        },
     ))
     _add_interesting(
-        interesting, seen_pids, pid=12_160_868, space="l0", category="v150_lucas_mod10",
+        interesting, seen_pids, pid=12_160_868, space="l0", category="v160_axiom15_closed",
         title="24b Dual Lucas Mod-10 Zero-Free Orbit",
-        why="12 resets visit zero-free period-12 Lucas mod-10 orbit [9,7,6,3,9,2,1,3,4,7,1,8]; Axiom 15 target.",
+        why="Period-12 Lucas mod-10 orbit [9,7,6,3,9,2,1,3,4,7,1,8] closed by Axiom 15 + Lean 4.",
         info=inf121, extra={"orbit_period": 12, "prove_never": ax121},
     )
 
-    # Case 3E: PID 10,061,672 (24b Axiom 13 transient negative-guard lock)
+    # Case 3E: PID 10,061,672 (24b transient negative-guard lock — closed by 36-op Octagon in v1.6.0)
     inf100, ap100 = pool.inspect(10_061_672, limits=_L0), pool.analyze(10_061_672, limits=_L0)
     fz100, b_us, _ = time_us(lambda: ap100.first_zero_until([2, 3, 5, 7], horizon, 0), rounds=rounds, warmup=1)
-    ax100_unp, _ = _safe_prove_never(10_061_672, [2, 3, 5, 7], 0, limits=_L0)
+    ax100_2357, lean100_2357 = _safe_prove_never(10_061_672, [2, 3, 5, 7], 0, limits=_L0, lean4=True)
     ax100_fd, lean100 = _safe_prove_never(10_061_672, [3, 2, 2, 2], 0, limits=_L0, lean4=True)
     ok100 = (
-        fz100.kind == "never" and ax100_unp is None and ax100_fd == "FarkasDual" and lean100
+        fz100.kind == "never" and ax100_2357 == "OctagonInvariant" and lean100_2357
+        and ax100_fd == "FarkasDual" and lean100
         and all(list(ap100.apply([2, 3, 5, 7], t)) == [16, 8, 0, 8 * (t - 1)] for t in (1, 2, 5, 25, 200, 500))
     )
     cases.append(_case(
         "v150_pid_10061672_axiom13_lock", fam, ok100, b_us, pid=10_061_672,
         metrics={
-            "bit_len": 24, "probe_2357_kind": fz100.kind, "probe_3222_axiom": ax100_fd,
-            "lean4_3222_ok": lean100, "formula": "[16,8,0,8*(t-1)]",
+            "bit_len": 24, "probe_2357_kind": fz100.kind, "probe_2357_axiom": ax100_2357,
+            "probe_3222_axiom": ax100_fd, "lean4_ok": lean100 and lean100_2357, "formula": "[16,8,0,8*(t-1)]",
         },
     ))
     _add_interesting(
-        interesting, seen_pids, pid=10_061_672, space="l0", category="v150_axiom13_target",
+        interesting, seen_pids, pid=10_061_672, space="l0", category="v160_octagon36_closed",
         title="24b Transient Negative-Guard Affine Lock",
-        why="Locks x1'=0 at t>=1 yielding [16,8,0,8(t-1)]; FarkasDual on [3,2,2,2], Axiom 13 target on [2,3,5,7].",
-        info=inf100, extra={"farkas_3222": ax100_fd, "unproven_2357": ax100_unp is None},
+        why="Locks x1'=0 at t>=1 yielding [16,8,0,8(t-1)]; formally closed by 36-op Octagon + Lean 4.",
+        info=inf100, extra={"farkas_3222": ax100_fd, "axiom_2357": ax100_2357},
     )
 
-    # Case 3F: PID 67,504,929 (27b mod-9 rotating counter epoch-doubler)
+    # Case 3F: PID 67,504,929 (27b mod-9 rotating counter — closed by Axiom 16 PassLinearInvariant)
     inf675, ap675 = pool.inspect(67_504_929, limits=_L0), pool.analyze(67_504_929, limits=_L0)
     fz675, b_us, _ = time_us(lambda: ap675.first_zero_until([2, 3, 5, 7, 11], horizon, 0), rounds=rounds, warmup=1)
-    ax675, _ = _safe_prove_never(67_504_929, [2, 3, 5, 7, 11], 0, limits=_L0)
+    ax675, lean675 = _safe_prove_never(67_504_929, [2, 3, 5, 7, 11], 0, limits=_L0, lean4=True)
     resets_675 = (
         (1, 3, 10, 6), (3, 4, 19, 5), (6, 5, 37, 4), (11, 6, 73, 3), (20, 7, 145, 2), (37, 8, 289, 1),
         (70, 9, 577, 0), (136, 1, 1162, 8), (266, 2, 2323, 7), (525, 3, 4645, 6), (1042, 4, 9289, 5),
     )
     sts675 = [list(ap675.apply([2, 3, 5, 7, 11], t_r)) for t_r, *_ in resets_675]
-    ok675 = fz675.kind == "up_to" and ax675 is None and all(
+    ok675 = fz675.kind != "found" and ax675 == "PassLinearInvariant" and lean675 and all(
         st == [ex0, 0, ex2, ex3, 11] and st[0] + st[3] == 9 for st, (_, ex0, ex2, ex3) in zip(sts675, resets_675)
     )
     cases.append(_case(
         "v150_pid_67504929_mod9_doubler", fam, ok675, b_us, pid=67_504_929,
-        metrics={"bit_len": 27, "horizon": horizon, "invariant": "x0+x3==9,x4==11", "x0_cycle": [s[0] for s in sts675]},
+        metrics={
+            "bit_len": 27, "horizon": horizon, "prove_never_axiom": ax675, "lean4_ok": lean675,
+            "invariant": "x0+x3==9,x4==11", "x0_cycle": [s[0] for s in sts675],
+        },
     ))
     _add_interesting(
-        interesting, seen_pids, pid=67_504_929, space="l0", category="v150_mod9_doubler",
+        interesting, seen_pids, pid=67_504_929, space="l0", category="v160_axiom16_closed",
         title="27b Mod-9 Rotating Counter Epoch-Doubler",
-        why="Conserves x0+x3=9; resets rotate x0 through 1..9 while doubling x2; Axiom 15 target.",
-        info=inf675, extra={"resets_verified": len(resets_675)},
+        why="Conserves x0+x3=9; formally closed by Axiom 16 PassLinearInvariant + Lean 4.",
+        info=inf675, extra={"resets_verified": len(resets_675), "axiom": ax675},
     )
 
-    # Case 3G: PID 68,090,162 (27b self-synchronizing dyadic lock 396 * 2^(k-7))
+    # Case 3G: PID 68,090,162 (27b dyadic lock 396 * 2^(k-7) — closed by Axiom 16 PassLinearInvariant)
     inf680, ap680 = pool.inspect(68_090_162, limits=_L0), pool.analyze(68_090_162, limits=_L0)
     fz680, b_us, _ = time_us(lambda: ap680.first_zero_until([3, 2, 2, 2, 2], horizon, 0), rounds=rounds, warmup=1)
-    ax680, _ = _safe_prove_never(68_090_162, [3, 2, 2, 2, 2], 0, limits=_L0)
+    ax680, lean680 = _safe_prove_never(68_090_162, [3, 2, 2, 2, 2], 0, limits=_L0, lean4=True)
     trans_680 = (
         (1, [7, 2, 0, 2, 6]), (3, [13, 2, 0, 2, 12]), (7, [25, 1, 0, 3, 25]),
         (14, [50, 1, 0, 3, 50]), (27, [100, 2, 0, 2, 99]), (52, [199, 3, 0, 1, 197]),
     )
-    ok680 = fz680.kind == "up_to" and ax680 is None and all(
+    ok680 = fz680.kind != "found" and ax680 == "PassLinearInvariant" and lean680 and all(
         list(ap680.apply([3, 2, 2, 2, 2], t_r)) == exp_st for t_r, exp_st in trans_680
     )
     dyadic_epochs, t_cur = [], 102
@@ -669,13 +676,16 @@ def _run_family_3(
         t_cur += exp_m // 4 + 1
     cases.append(_case(
         "v150_pid_68090162_dyadic_lock", fam, ok680, b_us, pid=68_090_162,
-        metrics={"bit_len": 27, "horizon": horizon, "invariant": "M_k=396*2^(k-7)", "epochs": dyadic_epochs},
+        metrics={
+            "bit_len": 27, "horizon": horizon, "prove_never_axiom": ax680, "lean4_ok": lean680,
+            "invariant": "M_k=396*2^(k-7)", "epochs": dyadic_epochs,
+        },
     ))
     _add_interesting(
-        interesting, seen_pids, pid=68_090_162, space="l0", category="v150_dyadic_lock",
+        interesting, seen_pids, pid=68_090_162, space="l0", category="v160_axiom16_closed",
         title="27b Self-Synchronizing Dyadic-Lock Doubler",
-        why=f"Locks onto M_k=396*2^(k-7) at Delta_T=M_k/4+1 (verified k=7..{cfg['dyadic_max_k']}); Axiom 15 target.",
-        info=inf680, extra={"dyadic_max_k": cfg["dyadic_max_k"], "last_M": dyadic_epochs[-1][2]},
+        why=f"M_k=396*2^(k-7) (k=7..{cfg['dyadic_max_k']}) formally closed by Axiom 16 + Lean 4.",
+        info=inf680, extra={"dyadic_max_k": cfg["dyadic_max_k"], "axiom": ax680},
     )
     return cases
 
@@ -703,16 +713,8 @@ def run_challenge(mode: str = "smoke", *, use_external: bool = True) -> Challeng
 
     opt_targets = [
         {
-            "target": "Axiom 13 — NegativeRegimeLock / Transient FarkasDual (PID 10,061,672)",
-            "reason": "Generalize Axiom 11 to guards locked FALSE after a finite prefix (24b PID 10061672).",
-        },
-        {
-            "target": "Axiom 14 — MultiPhaseQuasiAffine macro-stride invariants",
-            "reason": "Certify p-step macro-transitions T^p(x) = x + Delta (25b PID 20598152, 26b PID 34904462).",
-        },
-        {
-            "target": "Axiom 15 — ModularEpochInvariant (Pisano/Lucas, Mod-9 & Dyadic Locks)",
-            "reason": "Certify E(r,M)=(f(r),2M+c(r)) over zero-free cycles (12160868, 67504929, 68090162).",
+            "target": "Sink-projected Axiom 15 ModularEpochReturn (PID 12,315,829 & 13,015,669)",
+            "reason": "Close the final 2 / 20,000,000 flat L0 survivors (write-only sink x4/x5 outside mod-5 core).",
         },
         {
             "target": "Hierarchical PeriodicOrbit budget extension (Post 3-Tag seed '10010')",

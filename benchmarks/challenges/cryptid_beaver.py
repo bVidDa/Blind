@@ -283,7 +283,7 @@ def _run_family_a(
     ax_luc, _ = _safe_prove_never(7354741, [1, 6, 4, 1], 0, limits=_L0)
     ok741 = (
         fz_s.kind == "found" and int(fz_s.step) == 24 and o741 == 24
-        and big_ok and fz_luc.kind == "up_to" and ax_luc is None
+        and big_ok and fz_luc.kind != "found" and ax_luc == "ModularEpochReturn"
     )
     cases.append(_case(
         "pid_7354741_pisano_doubler", fam, ok741, b_us, pid=7354741, base_us=o_us, base_name="py_oracle",
@@ -294,10 +294,10 @@ def _run_family_a(
         },
     ))
     _add_interesting(
-        interesting, seen_pids, pid=7354741, space="l0", category="pisano_cryptid",
+        interesting, seen_pids, pid=7354741, space="l0", category="axiom15_pisano_cryptid",
         title="23b Pisano Modular Epoch-Doubler",
-        why="Exponential halting (24 on [3,2,2,2]; 17,187 on [18,2,2,2]); unproven [1,6,4,1].",
-        info=inf741, extra={"halt_3222": 24, "unproven_witness": [1, 6, 4, 1]},
+        why="Exponential halting (24 on [3,2,2,2]; 17,187 on [18,2,2,2]); [1,6,4,1] closed by Axiom 15.",
+        info=inf741, extra={"halt_3222": 24, "lucas_axiom": ax_luc},
     )
 
     # A8: PID 7900273 (23b Canonical hardware MOD + depth-1 hierarchical prove_never)
@@ -664,24 +664,17 @@ def run_challenge(mode: str = "smoke", *, use_external: bool = True) -> Challeng
     all_cases = cases_a + cases_b + cases_c
     opt_targets = [
         {
-            "target": "Axiom 13 — NegativeRegimeLock / Transient FarkasDual (24-27b cryptids)",
+            "target": "Sink-projected Axiom 15 ModularEpochReturn (PID 12315829 & 13015669)",
             "reason": (
-                "Generalize Axiom 11 PositiveRegimeLock to guards locked FALSE (`g == 0`) after a "
-                "finite transient prefix (e.g. 24b PID 10061672), sealing >50% of post-Axiom-12 survivors."
+                "Only 2 / 20,000,000 flat L0 PIDs survive across 24-27 bits after v1.6.0 Axioms 13-16; "
+                "projecting out write-only sink registers (x4/x5) closes both to 0 / 20,000,000."
             ),
         },
         {
-            "target": "Axiom 14 — MultiPhaseQuasiAffine macro-stride invariants",
+            "target": "Hierarchical depth-1 Call non-periodic invariants (Collatz n=27 / Antihydra)",
             "reason": (
-                "Certify p-step macro-transitions T^p(x) = x + Delta with bounded core coordinates "
-                "(25b period-6 sawtooth PID 20598152, 26b 2-delta stride pump PID 34904462)."
-            ),
-        },
-        {
-            "target": "Axiom 15 — ModularEpochInvariant (Pisano & dyadic epoch-doublers)",
-            "reason": (
-                "Certify epoch-level return maps E(r, M) = (f(r), 2M + c(r)) over zero-free modular "
-                "residue cycles (PID 7354741 Lucas mod 5, 24b PID 12160868 mod 10, 27b PID 68090162)."
+                "Periodic depth-1 cycles (Collatz n=7, hardware MOD) are formally certified with Lean 4 + "
+                "SMT2; general non-periodic depth>=1 counter proofs remain open."
             ),
         },
     ]

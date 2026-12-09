@@ -494,17 +494,19 @@ def _run_relu_region_case(pool: Pool, k_gates: int, *, rounds: int) -> CaseResul
         and insp_d0["quotient_hash"] != insp_d0["ir_hash"]
     )
 
-    lm_nodes, lm_mode, lm_ok = None, "edgedd_only", True
+    lm_nodes, lm_mode, lm_ok = None, "edge_dd_v2", True
     if k_gates <= 8:
         lm = ba.leaf_matrix_info(pid_d0, limits=D0, resynth=False)
         lm_nodes, lm_mode = int(lm["node_count"]), "robdd_v1"
         lm_ok = (lm_nodes == (1 << (k_gates + 1)) - 1) and (lm["hash_hex"] == insp_d0["quotient_hash"])
     else:
-        try:
-            ba.leaf_matrix_info(pid_d0, limits=D0, resynth=False)
-            lm_ok = False
-        except ValueError:
-            lm_ok = True
+        lm = ba.leaf_matrix_info(pid_d0, limits=D0, resynth=False)
+        lm_nodes, lm_mode = int(lm["node_count"]), str(lm.get("mode", "edge_dd_v2"))
+        lm_ok = (
+            lm_mode == "edge_dd_v2"
+            and lm_nodes == k_gates + 1
+            and lm["hash_hex"] == insp_d0["quotient_hash"]
+        )
 
     ap_d0, full_m, d0_io_ok = pool.analyze(pid_d0, limits=D0), (1 << k_gates) - 1, True
     for mask in (0, 1, full_m, 0x555 & full_m, 0xAAA & full_m):
@@ -550,7 +552,8 @@ TREE_FRONTIER_ABS_DRIFT: tuple[Any, ...] = (
 
 def _run_frontier_case(
     pool: Pool, *, case_id: str, tree: tuple[Any, ...], init_orig: tuple[int, ...],
-    sv: int, horizon: int, rounds: int, note: str,
+    sv: int, horizon: int, rounds: int, note: str, expected_axiom: str | None = None,
+    use_z3: bool = False,
 ) -> CaseResult:
     pid, o2c, c2o = _encode_with_map(tree, L0)
     c_init, c_sv = _to_canon(init_orig, c2o), o2c[sv]
@@ -558,19 +561,37 @@ def _run_frontier_case(
 
     f_rounds = max(2, rounds // 2)
     pn, pn_us, _ = time_us(
-        lambda: ba.prove_never(pid, c_init, c_sv, limits=L0, lean4=False), rounds=f_rounds, warmup=1
+        lambda: ba.prove_never(pid, c_init, c_sv, limits=L0, lean4=(expected_axiom is not None), smt2=(expected_axiom is not None and use_z3)),
+        rounds=f_rounds, warmup=1,
     )
     fz, fz_p50_us, fz_p95_us = time_us(
         lambda: ap.first_zero_until(c_init, horizon, c_sv), rounds=f_rounds, warmup=1
     )
     _, _, _, o_term = oracle_evaluate(d_tree, c_init, steps=120, stop_variable=c_sv)
     sv_traj = [ap.apply(c_init, t)[c_sv] for t in range(8)]
+    ax = _axiom_name(pn)
+    if expected_axiom is not None:
+        lean_ok, lean_m = _audit_lean4(pn.get("lean4") if pn else None, c_sv)
+        smt2_src = pn.get("smt2") if pn else None
+        smt2_ok, smt2_vcs = _audit_smt2_z3(smt2_src) if (use_z3 and smt2_src) else (True, [])
+        verified = (ax == expected_axiom) and lean_ok and smt2_ok and (fz.kind != "found") and (not o_term) and all(v > 0 for v in sv_traj)
+        return CaseResult(
+            case_id, "relu_region_and_tropical_frontier", "ok" if verified else "error",
+            verified, pn_us, pid=pid,
+            metrics={
+                **lean_m, "axiom_name": ax, "expected_axiom": expected_axiom,
+                "smt2_z3_ok": smt2_ok if (use_z3 and smt2_src) else None, "smt2_z3_vcs": smt2_vcs,
+                "fz_kind": fz.kind, "horizon": horizon, "oracle_nonzero_steps": 120,
+                "sv_prefix_traj": sv_traj, "solver_recipe": info["solver_recipe"],
+                "blind_p95_us": fz_p95_us, "note": note,
+            },
+        )
     verified = (pn is None) and (fz.kind != "found") and (not o_term) and all(v > 0 for v in sv_traj)
     return CaseResult(
         case_id, "relu_region_and_tropical_frontier", "partial" if verified else "error",
         verified, fz_p50_us, pid=pid,
         metrics={
-            "prove_never_us": pn_us, "prove_never_axiom": _axiom_name(pn), "fz_kind": fz.kind,
+            "prove_never_us": pn_us, "prove_never_axiom": ax, "fz_kind": fz.kind,
             "horizon": horizon, "oracle_nonzero_steps": 120, "sv_prefix_traj": sv_traj,
             "solver_recipe": info["solver_recipe"], "blind_p95_us": fz_p95_us, "note": note,
         },
@@ -593,11 +614,11 @@ _INTERESTING_SPECS: tuple[tuple[str, str, str, str, str], ...] = (
     ("maxplus_2station_cycle", "l0", "tropical_maxplus_1e18", "2-Station Max-Plus Cycle-Time Loop",
      "Tropical max-plus scheduling loop (lambda=4) accelerated to T=10^18 by PeriodicBlockPhase."),
     ("relu_regions_12_edgedd", "d0", "edgedd_4096_regions", "12-Gate ReLU Layer (4096 Regions)",
-     "Outscales v1 ROBDD 8-guard cap via O(k) EdgeDd, proving commuting quotient_hash invariance."),
-    ("frontier_relu_abs_drift", "l0", "frontier_relu_polytope", "Aperiodic ReLU |2x0-x1|+1 Frontier",
-     "Provably >=1 forever yet aperiodically switches ReLU polytopes; prove_never returns None."),
-    ("frontier_maxplus_schedule_never", "l0", "frontier_maxplus_never", "Max-Plus Zero-and-Rebuild Frontier",
-     "Accelerated to 10^18 with x0(t)=4t+1>=1, yet mid-pass rebuild defeats prove_never."),
+     "Compiled to 13-node EdgeDd v2 via leaf_matrix_info (4096 linear regions, commuting qh invariance)."),
+    ("relu_abs_drift_axiom16", "l0", "vnn_axiom16_relu", "Aperiodic ReLU |2x0-x1|+1 (Axiom 16)",
+     "Aperiodically switches ReLU polytopes; formally certified >=1 via PassLinearInvariant + Lean 4 + z3."),
+    ("maxplus_schedule_never_oct36", "l0", "tropical_maxplus_oct36", "Max-Plus Zero-and-Rebuild (36-op Octagon)",
+     "Accelerated to 10^18 with x0(t)=4t+1>=1 and formally certified via 36-op OctagonInvariant + Lean 4."),
 )
 
 
@@ -616,15 +637,9 @@ def _collect_interesting_and_targets(
         if (c := by_id.get(cid)) is not None and c.pid is not None
     ]
     targets = [
-        {"target": "Symbolic ReLU Polytope Splitting & Pass-Level Post-Condition Invariants",
-         "case_id": "frontier_relu_abs_drift",
-         "reason": "Synthesize pass-summary lower bounds across delta-ReLU branches (|2x0-x1|+1 >= 1)."},
-        {"target": "Tropical Max-Plus / PeriodicBlockPhase Lifting to prove_never",
-         "case_id": "frontier_maxplus_schedule_never",
-         "reason": "Lift PeriodicBlockPhase drift (x(t+p)=x(t)+p*lambda>0) to prove_never + Lean 4."},
-        {"target": "Direct EdgeDd Exposure in leaf_matrix_info & Delta-ReLU Region Compression",
+        {"target": "Multi-Layer Quantized ONNX/INT8 ReLU Importer & L0 EdgeDd Compression",
          "case_id": "relu_regions_12_edgedd",
-         "reason": "Expose EdgeDd stats in leaf_matrix_info past 8 guards & extend to flat L0 ReLU."},
+         "reason": "Extend EdgeDd v2 compression from D0 guarded layers to flat L0 delta-ReLU networks."},
     ]
     return interesting, targets
 
@@ -698,15 +713,17 @@ def run_challenge(mode: str = "smoke", *, use_external: bool = True) -> Challeng
             cases.append(_run_relu_region_case(pool, k, rounds=rounds))
 
         cases.append(_run_frontier_case(
-            pool, case_id="frontier_relu_abs_drift", tree=TREE_FRONTIER_ABS_DRIFT,
+            pool, case_id="relu_abs_drift_axiom16", tree=TREE_FRONTIER_ABS_DRIFT,
             init_orig=(3, 5, 1, 0, 0, 0, 0), sv=0, horizon=2_000 if mode == "smoke" else 5_000,
-            rounds=rounds, note="Recurrent 2-neuron ReLU |2*x0-x1|+1 aperiodically switching polytopes",
+            rounds=rounds, expected_axiom="PassLinearInvariant", use_z3=use_z3,
+            note="Recurrent 2-neuron ReLU |2*x0-x1|+1 certified via Axiom 16 PassLinearInvariant",
         ))
         if "quick" in allowed:
             cases.append(_run_frontier_case(
-                pool, case_id="frontier_maxplus_schedule_never", tree=mp2_tree,
+                pool, case_id="maxplus_schedule_never_oct36", tree=mp2_tree,
                 init_orig=(1, 1, 1, 0, 0, 0, 0, 0, 0, 0), sv=0, horizon=5_000, rounds=rounds,
-                note="Max-plus loop x0(t)=4t+1>=1 defeating prove_never via mid-pass rebuild",
+                expected_axiom="OctagonInvariant", use_z3=use_z3,
+                note="Max-plus loop x0(t)=4t+1>=1 certified via 36-op OctagonInvariant",
             ))
 
     interesting, targets = _collect_interesting_and_targets(cases)

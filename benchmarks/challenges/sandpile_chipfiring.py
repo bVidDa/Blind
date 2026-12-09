@@ -706,10 +706,6 @@ def run_challenge(mode: str = "smoke", *, use_external: bool = True) -> Challeng
     all_cases = cases_1 + cases_2 + cases_3
     opt_targets = [
         {
-            "target": "GeneralL0 multi-node Laplacian ker-face caching (P3, P4, S3)",
-            "reason": "K3_sink solves 10^12-chip drops in <100us; P3/P4/S3 spend 7-30ms in GradedKerFace.",
-        },
-        {
             "target": "Width-10+ OctagonInvariant / PeriodicOrbit verification (C4 & 4-node amp digraphs)",
             "reason": "4-node C4 & amp digraphs require width 10 in L0, exceeding current verifier width cap.",
         },
