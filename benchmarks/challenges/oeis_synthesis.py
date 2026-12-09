@@ -88,14 +88,8 @@ OEIS_CATALOG: tuple[OeisEntry, ...] = (
     OeisEntry("A000930", "NarayanaCows", (1, 1, 1, 2, 3, 4, 6, 9, 13, 19, 28), (41, 60, 88), "c_finite", "full"),
     OeisEntry("A000078", "Tetranacci", (0, 0, 0, 1, 1, 2, 4, 8, 15, 29, 56), (108, 208, 401), "c_finite", "full"),
     OeisEntry("A006190", "BronzeFib", (0, 1, 3, 10, 33, 109, 360, 1189), (3927, 12970, 42837), "c_finite", "full"),
-    OeisEntry(
-        "A000225", "Mersenne", (0, 1, 3, 7, 15, 31, 63, 127), (255, 511, 1023), "c_finite_signed", "quick",
-        "Affine recurrence a_{n+1}=2*a_n+1 (signed order-2); realizable in D0 via constant-1 register [[2,1],[0,1]].",
-    ),
-    OeisEntry(
-        "A001906", "EvenFibonacci", (0, 1, 3, 8, 21, 55, 144, 377), (987, 2584, 6765), "c_finite_signed", "full",
-        "Signed C-finite recurrence a_n=3*a_{n-1}-a_{n-2}; realizable in D0 via squared Fibonacci matrix [[1,1],[1,2]].",
-    ),
+    OeisEntry("A000225", "Mersenne", (0, 1, 3, 7, 15, 31, 63, 127), (255, 511, 1023), "c_finite_signed", "quick"),
+    OeisEntry("A001906", "EvenFibonacci", (0, 1, 3, 8, 21, 55, 144, 377), (987, 2584, 6765), "c_finite_signed", "full"),
     # Periodic Cycles
     OeisEntry("A000035", "Period2", (0, 1, 0, 1, 0, 1, 0, 1), (0, 1, 0), "periodic", "smoke"),
     OeisEntry("A010872", "Period3", (0, 1, 2, 0, 1, 2, 0, 1, 2), (0, 1, 2), "periodic", "smoke"),
@@ -107,8 +101,7 @@ OEIS_CATALOG: tuple[OeisEntry, ...] = (
     ),
     OeisEntry(
         "A000142", "Factorials", (1, 1, 2, 6, 24, 120, 720, 5040), (40320, 362880, 3628800),
-        "stretch_non_c_finite", "smoke",
-        "Super-exponential P-recursive a_n=n*a_{n-1}; requires CALL multiplication loop synthesis.",
+        "p_recursive_call", "smoke",
     ),
     OeisEntry(
         "A000040", "Primes", (2, 3, 5, 7, 11, 13, 17, 19), (23, 29, 31), "stretch_non_c_finite", "quick",
@@ -247,23 +240,36 @@ def _run_family_a_oeis(
             )
         )
 
-    # Prioritize universal multi-sequence generators, then most compact PIDs (deduplicated).
+    # Prioritize universal multi-sequence generators, P-recursive CALL breakthroughs, then compact PIDs.
     seen_pids: set[int] = set()
     for entry, pid, ops_count, method_str, tree_str in sorted(
-        discovered, key=lambda r: (-len(pid_sharing[r[1]]), r[1].bit_length(), r[2], r[1])
+        discovered,
+        key=lambda r: (
+            -int("Call" in r[3]),
+            -len(pid_sharing[r[1]]),
+            r[1].bit_length(),
+            r[2],
+            r[1],
+        ),
     ):
-        if pid in seen_pids or len(seen_pids) >= 5:
+        if pid in seen_pids or len(seen_pids) >= 6:
             continue
         seen_pids.add(pid)
         shared = pid_sharing[pid]
+        is_call = "Call" in method_str
         why = (
             f"Universal D0 machine generating {', '.join(shared)} purely via initial_state."
             if len(shared) > 1
-            else f"Compact {pid.bit_length()}-bit D0 generator ({method_str}) with 100% blind tail prediction."
+            else (
+                f"Depth-1 P-recursive CALL generator ({method_str}, {pid.bit_length()}b) with 100% blind tail generalization."
+                if is_call
+                else f"Compact {pid.bit_length()}-bit D0 generator ({method_str}) with 100% blind tail prediction."
+            )
         )
         interesting.append(
             InterestingPid(
-                pid=pid, mode="d0", challenge=CHALLENGE_ID, category="oeis_generator",
+                pid=pid, mode="canonical" if is_call else "d0", challenge=CHALLENGE_ID,
+                category="oeis_p_recursive_call" if is_call else "oeis_generator",
                 title=f"{entry.oeis_id} {entry.name}" + (f" (+{len(shared) - 1} more)" if len(shared) > 1 else ""),
                 why_interesting=why,
                 metrics={"bit_len": pid.bit_length(), "ops_count": ops_count, "method": method_str, "shared": shared},

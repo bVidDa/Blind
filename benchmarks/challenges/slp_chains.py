@@ -512,7 +512,7 @@ def _build_optimization_targets(cases: list[CaseResult]) -> list[dict[str, Any]]
             "reason": (
                 f"[[{m['target_n']}]] synthesizes to {m['ops']} ops ({m['auxiliaries']} aux) vs A003313 "
                 f"l({m['target_n']})={m['a003313_opt']} (gap +{m['ops_gap_vs_opt']}, binary={m['binary_cost']}); "
-                "eliminate redundant aux-zero prefixes and use star-chain factoring."
+                "narrow remaining addition-chain gap with Brauer/non-star search."
             ),
         })
 
@@ -548,14 +548,15 @@ def _build_optimization_targets(cases: list[CaseResult]) -> list[dict[str, Any]]
     if rt_leaves:
         worst_leaf = max(rt_leaves, key=lambda c: c.metrics["ops_blowup"])
         m = worst_leaf.metrics
-        targets.append({
-            "target": f"d0/synthesis.rs: leaf_robdd_{worst_leaf.case_id}", "metric": "leaf_ops_blowup",
-            "current": m["ops"], "orig_ops": m["orig_ops"], "auxiliaries": m["auxiliaries"],
-            "reason": (
-                f"{worst_leaf.case_id} ({m['node_count']} ROBDD nodes) expands from {m['orig_ops']} original "
-                f"ops to {m['ops']} ops and +{m['auxiliaries']} aux ({m['ops_blowup']}x blowup); factor shared guards."
-            ),
-        })
+        if float(m["ops_blowup"]) > 1.0:
+            targets.append({
+                "target": f"d0/leaf_synth_opt.rs: leaf_robdd_{worst_leaf.case_id}", "metric": "leaf_ops_blowup",
+                "current": m["ops"], "orig_ops": m["orig_ops"], "auxiliaries": m["auxiliaries"],
+                "reason": (
+                    f"{worst_leaf.case_id} ({m['node_count']} ROBDD nodes) expands from {m['orig_ops']} original "
+                    f"ops to {m['ops']} ops and +{m['auxiliaries']} aux ({m['ops_blowup']}x blowup); factor shared guards."
+                ),
+            })
 
     unproved_sig = [c for c in cases if c.metrics.get("kind") == "signed_matrix" and not c.metrics["proved"]]
     if unproved_sig:

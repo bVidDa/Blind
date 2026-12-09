@@ -515,6 +515,7 @@ def _run_family_c(
 
     # 5. Tri-spectral ungraded frontier specimens (phi^t, 2^t, (1+sqrt(2))^t)
     frontier_h = {"smoke": 500, "quick": 2_000, "full": 5_000}[mode]
+    tri_gaps: list[dict[str, Any]] = []
     for sp_pid, tag, exp_rate in (
         (3342217, "phi_golden", math.log2((1.0 + math.sqrt(5.0)) / 2.0)),
         (3343513, "binary_2x", 1.0),
@@ -534,6 +535,8 @@ def _run_family_c(
         unproven = [v for v, f in enumerate(fzs) if f.kind == "up_to"]
         cert_gap = [v for v, (f, p) in enumerate(zip(fzs, pns)) if f.kind == "never" and p is None]
         decided = not unproven and not cert_gap
+        if not decided:
+            tri_gaps.append({"pid": sp_pid, "unproven": unproven, "cert_gap": cert_gap})
         cases.append(CaseResult(
             f"frontier_{sp_pid}_{tag}", "skolem_positivity_stop",
             "ok" if (rate_ok and decided) else ("partial" if rate_ok else "error"),
@@ -553,15 +556,12 @@ def _run_family_c(
             {"empirical_log2_rate": round(emp_rate, 6), "unproven_vars": unproven, "cert_gap_vars": cert_gap},
         )
 
-    opt_targets.append({
-        "target": "GeneralL0 ungraded exponential positivity (`PID 3342217`, `3343513`, `6686005`)",
-        "reason": (
-            "Var 2 of PID 3342217 (phi^t) and PID 6686005 ((1+sqrt(2))^t) returns `up_to(H)` "
-            "with `prove_never=None`; var 2 of PID 3343513 (2^t) returns `never` in "
-            "`first_zero_until` yet `prove_never` emits no certificate."
-        ),
-        "metric": {"pids": [3342217, 3343513, 6686005], "gap_var": 2},
-    })
+    if tri_gaps:
+        opt_targets.append({
+            "target": "GeneralL0 ungraded exponential positivity (`PID 3342217`, `3343513`, `6686005`)",
+            "reason": "Remaining ungraded exponential variables lacking formal prove_never certificates.",
+            "metric": {"gaps": tri_gaps},
+        })
 
     # 6. Signed-coefficient C-finite synthesis frontier (Mersenne 2^n - 1)
     t0 = time.perf_counter_ns()

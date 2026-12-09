@@ -58,7 +58,13 @@ _MODE_CONFIG: dict[str, dict[str, Any]] = {
     },
     "full": {
         "exact_max_bits": 15, "horizon": 5_000, "exp_steps": (100, 200), "mod_grid": (6, 6, 10, 24),
-        "lucas_h": 20_000, "windows": (("24b_2m", 1 << 23, 2_000_000), ("25b_2m", 1 << 24, 2_000_000)),
+        "lucas_h": 20_000,
+        "windows": (
+            ("24b_2m", 1 << 23, 2_000_000),
+            ("25b_2m", 1 << 24, 2_000_000),
+            ("26b_1m", 1 << 25, 1_000_000),
+            ("27b_1m", 1 << 26, 1_000_000),
+        ),
     },
 }
 
@@ -243,26 +249,26 @@ def _run_family_a(
             },
         ))
 
-    # A6: PID 7354737 (23b doubly-guarded torus oscillator)
+    # A6: PID 7354737 (23b doubly-guarded torus oscillator — closed by Axiom 10 PeriodicOrbit)
     inf737, ap737 = pool.inspect(7354737, limits=_L0), pool.analyze(7354737, limits=_L0)
     (tr737, per737), b_us, _ = time_us(lambda: _find_cycle(ap737, [2, 3, 5, 7], 100), rounds=5, warmup=1)
     fz_unp = ap737.first_zero_until([5, 1, 5, 1], 500, 0)
     ax_unp, _ = _safe_prove_never(7354737, [5, 1, 5, 1], 0, limits=_L0)
     ax_sym, _ = _safe_prove_never(7354737, [2, 2, 2, 2], 0, limits=_L0)
-    ok737 = per737 == 17 and fz_unp.kind == "never" and ax_unp is None and ax_sym == "OctagonInvariant"
+    ok737 = per737 == 17 and fz_unp.kind == "never" and ax_unp == "PeriodicOrbit" and ax_sym == "OctagonInvariant"
     cases.append(_case(
         "pid_7354737_torus_osc", fam, ok737, b_us, pid=7354737,
         metrics={
             "bit_len": 23, "engine_class": _classes(inf737), "transient": tr737, "period_2357": per737,
-            "unproven_never_probe": [5, 1, 5, 1], "unproven_never_kind": fz_unp.kind,
-            "unproven_prove_never": ax_unp, "sym_prove_never": ax_sym,
+            "torus_probe": [5, 1, 5, 1], "torus_kind": fz_unp.kind,
+            "torus_prove_never": ax_unp, "sym_prove_never": ax_sym,
         },
     ))
     _add_interesting(
-        interesting, seen_pids, pid=7354737, space="l0", category="unproven_torus_cryptid",
+        interesting, seen_pids, pid=7354737, space="l0", category="axiom10_torus_cryptid",
         title="23b Doubly-Guarded Torus Oscillator",
-        why="Exact period 17 on [2,3,5,7]; unproven Never on [5,1,5,1] (prove_never=None).",
-        info=inf737, extra={"period_2357": per737, "unproven_witness": [5, 1, 5, 1]},
+        why="Exact period 17 on [2,3,5,7]; [5,1,5,1] closed by Axiom 10 PeriodicOrbit.",
+        info=inf737, extra={"period_2357": per737, "torus_axiom": ax_unp},
     )
 
     # A7: PID 7354741 (23b Pisano modular epoch-doubler)
@@ -294,7 +300,7 @@ def _run_family_a(
         info=inf741, extra={"halt_3222": 24, "unproven_witness": [1, 6, 4, 1]},
     )
 
-    # A8: PID 7900273 (23b Canonical hardware MOD)
+    # A8: PID 7900273 (23b Canonical hardware MOD + depth-1 hierarchical prove_never)
     inf790, ap790 = pool.inspect(7900273), pool.analyze(7900273)
     out1, b_us, _ = time_us(lambda: list(ap790.apply([1, 1, 3, 7], 1)), rounds=5, warmup=1)
     out2 = list(ap790.apply([2, 1, 3, 7], 1))
@@ -304,22 +310,28 @@ def _run_family_a(
         list(ap790.apply([a, bv, c, d], 1)) == _pred_7900273(a, bv, c, d)
         for a in range(ga) for bv in range(gb) for c in range(gc) for d in range(gd)
     )
+    pn790 = ba.prove_never(7900273, [2, 1, 3, 7], 2, limits=_CANON, lean4=True)
+    ax790 = _axiom_name(pn790)
+    lean790 = (pn790 or {}).get("lean4") or ""
+    lean790_ok = ("theorem never_zero" in lean790) and ("sorry" not in lean790)
     ok790 = (
         out1 == [3, 0, 0, 1] and out2 == [1, 0, 2, 0] and grid_ok
         and "GeneralHierarchical" in _classes(inf790, "sub_class")
+        and ax790 == "PeriodicOrbit" and lean790_ok
     )
     cases.append(_case(
         "pid_7900273_canonical_mod", fam, ok790, b_us, pid=7900273,
         metrics={
             "bit_len": 23, "engine_class": _classes(inf790), "sub_class": _classes(inf790, "sub_class"),
             "out_1137": out1, "out_2137": out2, "grid_checked": grid_checked,
+            "hier_prove_never_axiom": ax790, "hier_lean4_ok": lean790_ok,
         },
     ))
     _add_interesting(
         interesting, seen_pids, pid=7900273, space="canonical", category="canonical_mod",
         title="23b Canonical Hardware MOD",
-        why="Exact 1-step divmod/MOD operator ([1,1,3,7]->[3,0,0,1], [2,1,3,7]->[1,0,2,0]).",
-        info=inf790, extra={"grid_checked": grid_checked, "out_1137": out1, "out_2137": out2},
+        why="Exact 1-step divmod/MOD operator; depth-1 prove_never + zero-axiom Lean 4 verified.",
+        info=inf790, extra={"grid_checked": grid_checked, "hier_axiom": ax790},
     )
     return cases
 
@@ -476,23 +488,31 @@ def _run_family_b(
         lambda: oracle_evaluate(dec_c, st_c7, 60, map_c[0]), rounds=3, warmup=1
     )
     fz_c27 = ap_c.first_zero_until(st_c27, 60, map_c[0])
-    ax_c7, err_c7 = _safe_prove_never(pid_c, st_c7, map_c[0], limits=_CANON)
-    c_ok = c_ok and fz_c7.kind == "never" and fz_c27.kind == "up_to" and o_fzc is None and ax_c7 is None
+    pn_c7 = ba.prove_never(pid_c, st_c7, map_c[0], limits=_CANON, lean4=True)
+    ax_c7 = _axiom_name(pn_c7)
+    lean_c7 = (pn_c7 or {}).get("lean4") or ""
+    lean_c7_ok = ("theorem never_zero" in lean_c7) and ("sorry" not in lean_c7)
+    ax_c27, _ = _safe_prove_never(pid_c, st_c27, map_c[0], limits=_CANON)
+    c_ok = (
+        c_ok and fz_c7.kind == "never" and fz_c27.kind == "up_to" and o_fzc is None
+        and ax_c7 == "PeriodicOrbit" and lean_c7_ok
+    )
     cases.append(_case(
         "collatz_3n1_nonhalting_call", fam, c_ok, b_us, pid=pid_c, base_us=o_us, base_name="py_oracle",
         metrics={
             "bit_len": pid_c.bit_length(), "engine_class": _classes(inf_c),
             "sub_class": _classes(inf_c, "sub_class"), "var_map": map_c,
             "first_zero_n7_60": fz_c7.kind, "first_zero_n27_60": fz_c27.kind,
-            "prove_never_note": err_c7 or "unproven", "traces_prefix": col_traces,
+            "prove_never_n7_axiom": ax_c7, "prove_never_n7_lean4_ok": lean_c7_ok,
+            "prove_never_n27_axiom": ax_c27, "traces_prefix": col_traces,
         },
     ))
     _add_interesting(
         interesting, seen_pids, pid=pid_c, space="canonical", category="encoded_collatz_nonhalting",
         title="Encoded Classical 3n+1 Collatz Loop",
-        why="Exact 3n+1/n/2 loop; runtime catches 1->4->2->1 cycle on n=7 (never), prove_never flat-only.",
+        why="Exact 3n+1/n/2 depth-1 Call loop; n=7 formally proved Never (PeriodicOrbit + Lean 4).",
         info=inf_c,
-        extra={"first_zero_n7": fz_c7.kind, "first_zero_n27_60": fz_c27.kind, "prove_never_note": err_c7},
+        extra={"first_zero_n7": fz_c7.kind, "prove_never_n7": ax_c7, "first_zero_n27_60": fz_c27.kind},
     )
     return cases
 
@@ -506,35 +526,21 @@ def _hunt_window(
     pool: ba.Pool, label: str, start: int, count: int, horizon: int,
     interesting: list[InterestingPid], seen_pids: set[tuple[int, str]],
 ) -> tuple[CaseResult, dict[str, Any]]:
+    probes = [
+        [2, 3, 5, 7, 11, 13, 17, 19],
+        [3, 2, 2, 2, 2, 2, 2, 2],
+        [1, 6, 4, 1, 2, 3, 5, 7],
+    ]
     t0 = time.perf_counter_ns()
-    census = ba.simd_census_l0(start, count, collect_frontier=True)
-    frontier: list[int] = list(census["frontier_pids"])
-
-    best_step, best_pid, best_probe = 0, None, None
-    unproven_up_to: list[dict[str, Any]] = []
-    unproven_never: list[dict[str, Any]] = []
-    gen_never_checked = 0
-
-    for pid in frontier:
-        ap = pool.analyze(pid, limits=_L0)
-        recorded = False
-        for tag, init in _standard_probes(ap.width):
-            fz = ap.first_zero_until(init, horizon, 0)
-            if fz.kind == "found" and int(fz.step) > best_step:
-                best_step, best_pid, best_probe = int(fz.step), pid, tag
-            elif fz.kind == "up_to" and not recorded:
-                if _safe_prove_never(pid, init, 0, limits=_L0)[0] is None:
-                    unproven_up_to.append({"pid": pid, "probe": tag, "init": init, "horizon": horizon})
-                    recorded = True
-            elif fz.kind == "never" and not recorded and gen_never_checked < 24:
-                if "GeneralL0" in _classes(pool.inspect(pid, limits=_L0)):
-                    gen_never_checked += 1
-                    if _safe_prove_never(pid, init, 0, limits=_L0)[0] is None:
-                        unproven_never.append({"pid": pid, "probe": tag, "init": init})
-                        recorded = True
-
+    res = ba.hunt_frontier_batch(start, count, probe_inputs=probes, max_steps=horizon, threads=0)
     elapsed_us = round((time.perf_counter_ns() - t0) / 1000.0, 2)
-    class_counts = dict(census["class_counts"])
+
+    best_step = int(res["best_steps"])
+    best_pid = int(res["best_pid"]) if res.get("best_pid") is not None else None
+    best_probe = list(res.get("best_probe") or [])
+    unproven = list(res.get("unproven_cryptids") or [])
+    unproven_up_to = [u for u in unproven if u.get("kind") == "up_to"]
+    unproven_never = [u for u in unproven if u.get("kind") == "never"]
 
     if best_pid is not None:
         _add_interesting(
@@ -546,23 +552,26 @@ def _hunt_window(
         )
     for item in (unproven_up_to + unproven_never)[:2]:
         upid = int(item["pid"])
-        kind_tag = "up_to" if "horizon" in item else "never"
+        kind_tag = str(item.get("kind", "unknown"))
         _add_interesting(
-            interesting, seen_pids, pid=upid, space="l0", category="discovered_unproven_cryptid",
-            title=f"{upid.bit_length()}b Unproven L0 Cryptid ({label})",
-            why=f"first_zero={kind_tag} on {item['probe']} with prove_never=None.",
+            interesting, seen_pids, pid=upid, space="l0", category="post_axiom12_cryptid",
+            title=f"{upid.bit_length()}b Post-Axiom-12 Cryptid ({label})",
+            why=f"first_zero={kind_tag} on {item.get('probe')} with prove_never=None.",
             info=pool.inspect(upid, limits=_L0),
-            extra={"unproven_kind": kind_tag, "witness_init": item["init"]},
+            extra={"unproven_kind": kind_tag, "witness_init": item.get("probe")},
         )
 
     case = _case(
-        f"simd_hunt_{label}", "bb_ladder_and_hunter", int(census["count"]) == count, elapsed_us,
+        f"simd_hunt_{label}", "bb_ladder_and_hunter", int(res["count"]) == count, elapsed_us,
         pid=best_pid,
         metrics={
-            "start": start, "count": count, "used_avx2": bool(census["used_avx2"]),
-            "simd_elapsed_ms": round(float(census["elapsed_ms"]), 3),
-            "simd_pids_per_sec": round(float(census["pids_per_sec"]), 1),
-            "frontier_count": len(frontier), "general_l0_count": int(class_counts.get("GeneralL0", 0)),
+            "start": start, "count": count, "used_avx2": bool(res["used_avx2"]),
+            "engine_elapsed_ms": round(float(res["elapsed_ms"]), 3),
+            "census_elapsed_ms": round(float(res["census_elapsed_ms"]), 3),
+            "simd_pids_per_sec": round(float(res["pids_per_sec"]), 1),
+            "frontier_count": int(res["frontier_count"]),
+            "parametric_closed_count": int(res["parametric_closed_count"]),
+            "general_l0_count": int(res["general_l0_count"]),
             "best_steps": best_step, "best_pid": best_pid, "best_probe": best_probe,
             "unproven_up_to": len(unproven_up_to), "unproven_never": len(unproven_never),
             "unproven_samples": (unproven_up_to + unproven_never)[:4],
@@ -570,7 +579,7 @@ def _hunt_window(
     )
     meta = {
         "scanned": count, "best_steps": best_step, "best_pid": best_pid,
-        "unproven_count": len(unproven_up_to) + len(unproven_never),
+        "unproven_count": len(unproven),
     }
     return case, meta
 
@@ -655,26 +664,24 @@ def run_challenge(mode: str = "smoke", *, use_external: bool = True) -> Challeng
     all_cases = cases_a + cases_b + cases_c
     opt_targets = [
         {
-            "target": "GeneralL0 modular & torus non-halting certificates",
+            "target": "Axiom 13 — NegativeRegimeLock / Transient FarkasDual (24-27b cryptids)",
             "reason": (
-                "PID 7354737 ([5,1,5,1], periodic torus), PID 7354741 ([1,6,4,1], Lucas-mod-5), "
-                "and 25b torus cryptids return prove_never=None; adding modular/torus invariants "
-                "closes these remaining L0 cryptids."
+                "Generalize Axiom 11 PositiveRegimeLock to guards locked FALSE (`g == 0`) after a "
+                "finite transient prefix (e.g. 24b PID 10061672), sealing >50% of post-Axiom-12 survivors."
             ),
         },
         {
-            "target": "Hierarchical depth-1 Call prove_never support",
+            "target": "Axiom 14 — MultiPhaseQuasiAffine macro-stride invariants",
             "reason": (
-                "Encoded classical Collatz 3n+1 (depth-1 Call) raises 'prove_never requires a flat "
-                "L0/D0 program'; lifting invariant synthesis over Call headers unlocks non-halting "
-                "proofs for hierarchical counter machines."
+                "Certify p-step macro-transitions T^p(x) = x + Delta with bounded core coordinates "
+                "(25b period-6 sawtooth PID 20598152, 26b 2-delta stride pump PID 34904462)."
             ),
         },
         {
-            "target": "Ungraded algebraic exponential spectral closure",
+            "target": "Axiom 15 — ModularEpochInvariant (Pisano & dyadic epoch-doublers)",
             "reason": (
-                "PIDs 3342217 (phi^t), 3343513 (2^t), and 6686005 ((1+sqrt(2))^t) remain ungraded "
-                "GeneralL0 and fall back to literal BigInt stepping instead of O(log t) matrix powering."
+                "Certify epoch-level return maps E(r, M) = (f(r), 2M + c(r)) over zero-free modular "
+                "residue cycles (PID 7354741 Lucas mod 5, 24b PID 12160868 mod 10, 27b PID 68090162)."
             ),
         },
     ]
