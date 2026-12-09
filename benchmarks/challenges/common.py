@@ -26,6 +26,13 @@ CHALLENGE_ORDER: tuple[str, ...] = (
     "skolem_lrs",
     "oeis_synthesis",
     "cryptid_beaver",
+    "petri_pop_protocols",
+    "matrix_mortality_jsr",
+    "sandpile_chipfiring",
+    "ehrhart_polytopes",
+    "quantized_relu_vnn",
+    "chc_svcomp_invariants",
+    "antihydra_tag_cryptids",
 )
 
 

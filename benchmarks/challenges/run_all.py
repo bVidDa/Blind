@@ -1,4 +1,4 @@
-"""Unified CLI runner for the 5-challenge Blind-A4 benchmark suite."""
+"""Unified CLI runner for the 12-challenge Blind-A4 benchmark suite."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Integration and parity tests for the 5-challenge Blind-A4 benchmark suite."""
+"""Integration and parity tests for the 12-challenge Blind-A4 benchmark suite."""
 
 from __future__ import annotations
 
@@ -67,6 +67,27 @@ class TestChallengeBenchmarks(unittest.TestCase):
 
     def test_cryptid_beaver_smoke(self) -> None:
         self._assert_challenge_smoke("cryptid_beaver")
+
+    def test_petri_pop_protocols_smoke(self) -> None:
+        self._assert_challenge_smoke("petri_pop_protocols")
+
+    def test_matrix_mortality_jsr_smoke(self) -> None:
+        self._assert_challenge_smoke("matrix_mortality_jsr")
+
+    def test_sandpile_chipfiring_smoke(self) -> None:
+        self._assert_challenge_smoke("sandpile_chipfiring")
+
+    def test_ehrhart_polytopes_smoke(self) -> None:
+        self._assert_challenge_smoke("ehrhart_polytopes")
+
+    def test_quantized_relu_vnn_smoke(self) -> None:
+        self._assert_challenge_smoke("quantized_relu_vnn")
+
+    def test_chc_svcomp_invariants_smoke(self) -> None:
+        self._assert_challenge_smoke("chc_svcomp_invariants")
+
+    def test_antihydra_tag_cryptids_smoke(self) -> None:
+        self._assert_challenge_smoke("antihydra_tag_cryptids")
 
     def test_run_all_smoke_consolidated_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
