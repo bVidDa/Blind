@@ -1,4 +1,4 @@
-"""Shared schema, timing, exact serialization, and CLI helpers for Blind-A4 challenge benchmarks."""
+"""Shared schema, timing, exact serialization, and CLI helpers for Blind (`blind_tipl`) challenge benchmarks."""
 
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ PYTHON_SRC = REPO_ROOT / "python"
 if str(PYTHON_SRC) not in sys.path:
     sys.path.insert(0, str(PYTHON_SRC))
 
-import blind_a4 as ba  # noqa: E402
-from blind_a4 import Call, Limits, decode  # noqa: E402
+import blind_tipl as ba  # noqa: E402
+from blind_tipl import Call, Limits, decode  # noqa: E402
 
 WAVE1_CHALLENGES: tuple[str, ...] = (
     "slp_chains",
@@ -137,7 +137,7 @@ def json_safe(obj: Any) -> Any:
 
 def backend_name() -> str:
     """Return active Blind-A4 native backend (`pyo3` or `ctypes`)."""
-    if os.environ.get("BLIND_A4_FORCE_CTYPES") == "1":
+    if os.environ.get("BLIND_FORCE_CTYPES") == "1":
         return "ctypes"
     return "pyo3" if getattr(ba, "_core_mod", None) is not None else "ctypes"
 
@@ -266,7 +266,7 @@ def render_markdown_summary(report: ChallengeReport, *, max_cases: int = 30) -> 
     """Render a compact Markdown report suitable for terminals, PRs, and agent logs."""
     lines: list[str] = [
         f"## [{report.challenge}] {report.title}",
-        f"- **Version:** `Blind-A4 v{report.blind_version}` (`{report.backend}`) | **Mode:** `{report.mode}` | **Elapsed:** `{report.elapsed_s:.2f}s`",
+        f"- **Version:** `Blind v{report.blind_version}` (`{report.backend}`) | **Mode:** `{report.mode}` | **Elapsed:** `{report.elapsed_s:.2f}s`",
     ]
     if report.summary:
         kv = " | ".join(f"`{k}`={json_safe(v)}" for k, v in report.summary.items())

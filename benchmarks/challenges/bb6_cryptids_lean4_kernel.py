@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import time
 
-import blind_a4 as ba
+import blind_tipl as ba
 from benchmarks.challenges.common import (
     CaseResult,
     ChallengeReport,
@@ -136,33 +136,45 @@ CRYPTID_KERNEL_CORPUS: tuple[CryptidKernelCase, ...] = (
         gap_tag="bb6_hydra_open_collatz_conjecture",
         tier="full",
     ),
-    # --- Our own 2 remaining 20M-PID 24-bit open frontier survivors ---
+    # --- Constructive Guardless L0 Turing-Complete Universal Machine (Blind v1.8.0 Wave 49A + Lean 4.36.0!) ---
+    CryptidKernelCase(
+        case_id="universal_l0_guardless_minsky",
+        family="universal_l0_turing_v180",
+        source_db="Blind/Universal-L0-Guardless",
+        kind="universal_l0",
+        pid=None,
+        mode_str="l0",
+        init_state=(),
+        stop_var=0,
+        expected_solved=True,
+        note="Constructive 53-state 7-reg guardless L0 Turing-complete PID + live Lean 4.36.0 BlindUniversal proof",
+        tier="smoke",
+    ),
+    # --- Former 20M-PID 24-bit survivors: NOW CLOSED (20M -> 0!) via Backward Sink-Slicing + Lean 4.36.0! ---
     CryptidKernelCase(
         case_id="frontier_20m_survivor_12315829",
-        family="blind_a4_open_frontier",
-        source_db="Blind-A4/20M-PID-Frontier",
-        kind="open_cryptid_probe",
+        family="blind_20m_closed_v180",
+        source_db="Blind/20M-PID-Frontier",
+        kind="prove_and_audit",
         pid=12_315_829,
         mode_str="l0",
-        init_state=(5, 4, 3, 2),
+        init_state=(1, 6, 4, 1, 2),
         stop_var=0,
-        expected_solved=False,
-        note="1 of 2 remaining open 24b survivors (sink-coupled mod-5 Lucas recurrence)",
-        gap_tag="sink_coupled_mod5_lucas_survivor",
+        expected_solved=True,
+        note="CLOSED in v1.7.0+ (20M->0): SinkProjected seals mod-5 Lucas survivor 1/2 + live Lean 4.36.0",
         tier="quick",
     ),
     CryptidKernelCase(
         case_id="frontier_20m_survivor_13015669",
-        family="blind_a4_open_frontier",
-        source_db="Blind-A4/20M-PID-Frontier",
-        kind="open_cryptid_probe",
+        family="blind_20m_closed_v180",
+        source_db="Blind/20M-PID-Frontier",
+        kind="prove_and_audit",
         pid=13_015_669,
         mode_str="l0",
-        init_state=(5, 4, 3, 2),
+        init_state=(1, 6, 4, 1, 2, 3),
         stop_var=0,
-        expected_solved=False,
-        note="2 of 2 remaining open 24b survivors (sink-coupled mod-5 Lucas cousin)",
-        gap_tag="sink_coupled_mod5_lucas_survivor",
+        expected_solved=True,
+        note="CLOSED in v1.7.0+ (20M->0): SinkProjected seals guarded mod-5 Lucas survivor 2/2 + live Lean 4.36.0",
         tier="full",
     ),
 )
@@ -210,6 +222,55 @@ def run_challenge(
 
     with ba.Pool() as pool:
         for item in selected:
+            if item.kind == "universal_l0":
+                uni, blind_us, p95_us = time_us(
+                    lambda: ba.build_universal_l0(),
+                    rounds=2,
+                    warmup=1,
+                )
+                add_lean = ba.build_universal_l0(lean4=True, preset="minsky_add")
+                lean_audit = audit_lean4_certificate(
+                    add_lean["lean4"],
+                    run_kernel=(mode == "full" and use_external),
+                )
+                kernel_ok = (not lean_audit.get("kernel_available")) or bool(lean_audit.get("kernel_checked"))
+                verified = (
+                    uni.get("guard_count") == 0
+                    and uni.get("minsky_states") == 53
+                    and uni.get("minsky_regs") == 7
+                    and bool(lean_audit["structural_ok"])
+                    and kernel_ok
+                )
+                cases.append(
+                    CaseResult(
+                        case_id=item.case_id,
+                        family=item.family,
+                        status="ok" if verified else "partial",
+                        verified=verified,
+                        blind_us=blind_us,
+                        metrics={
+                            "source_db": item.source_db,
+                            "format": "universal_l0",
+                            "guard_count": uni.get("guard_count"),
+                            "minsky_states": uni.get("minsky_states"),
+                            "minsky_regs": uni.get("minsky_regs"),
+                            "ops_count": uni.get("ops_count"),
+                            "pid_bits": uni.get("pid_bits"),
+                            "p95_us": p95_us,
+                            "lean4_structural_ok": lean_audit["structural_ok"],
+                            "lean4_kernel_available": lean_audit.get("kernel_available"),
+                            "lean4_kernel_checked": lean_audit.get("kernel_checked"),
+                            "lean4_kernel_status": lean_audit.get("kernel_status"),
+                            "record_status": "external_record_candidate",
+                            "record_note": (
+                                f"First guardless L0 Turing-complete PID ({uni.get('ops_count')} ops, "
+                                f"{uni.get('pid_bits')}b, 0 guards) | Lean4={lean_audit['kernel_status']}"
+                            ),
+                        },
+                    )
+                )
+                continue
+
             if item.kind == "bb6_counter_sim":
                 n_steps = 500 if mode == "smoke" else (2000 if mode == "quick" else 5000)
                 (halted, steps_done, a_bits, min_b), sim_us, _ = time_us(

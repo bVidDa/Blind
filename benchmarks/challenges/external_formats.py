@@ -25,8 +25,8 @@ import tempfile
 from typing import Any
 import xml.etree.ElementTree as ET
 
-import blind_a4 as ba
-from blind_a4 import Limits
+import blind_tipl as ba
+from blind_tipl import Limits
 
 
 # ---------------------------------------------------------------------------

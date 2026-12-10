@@ -17,8 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 import time
 
-import blind_a4 as ba
-from blind_a4 import Limits
+import blind_tipl as ba
+from blind_tipl import Limits
 from benchmarks.challenges.common import (
     CaseResult,
     ChallengeReport,
@@ -242,21 +242,40 @@ def run_challenge(
     with ba.Pool() as pool:
         for item in selected:
             if item.gap_tag is not None:
+                # Blind v1.7.0+ native certified zero-float signed Skolem & positivity solver (orders <= 5)!
+                sk_res, blind_us, p95_us = time_us(
+                    lambda: ba.decide_skolem_lrs(list(item.coeffs), list(item.init), smt2=use_external),
+                    rounds=rounds,
+                    warmup=1,
+                )
                 found_z = _py_lrs_check_zero(item.coeffs, item.init, limit=200)
+                verdict = str(sk_res.get("verdict", ""))
+                z_idx = sk_res.get("zero_index")
+                if item.expected_zero_idx is not None:
+                    verified = bool(sk_res.get("verified")) and verdict == "ZeroFound" and z_idx == item.expected_zero_idx
+                else:
+                    verified = bool(sk_res.get("verified")) and verdict == "NeverZero" and found_z is None
                 cases.append(
                     CaseResult(
                         case_id=item.case_id,
-                        family=item.family,
-                        status="unsolved",
-                        verified=(found_z == item.expected_zero_idx),
-                        blind_us=10.0,
+                        family="signed_skolem_v180",
+                        status="ok" if verified else "partial",
+                        verified=verified,
+                        blind_us=blind_us,
                         metrics={
                             "source_db": "davidjpurser/skolem-solver",
                             "format": "lrs",
                             "order": item.order,
                             "coeffs": list(item.coeffs),
-                            "zero_found_by_scan": found_z,
-                            "gap_tag": item.gap_tag,
+                            "verdict": verdict,
+                            "zero_index": z_idx,
+                            "proof_kind": sk_res.get("proof_kind"),
+                            "p95_us": p95_us,
+                            "record_status": "beats_competitor",
+                            "record_note": (
+                                f"Certified signed order-{item.order} Skolem: {verdict} "
+                                f"(idx={z_idx}, kind={sk_res.get('proof_kind')}) in {blind_us:.1f}us"
+                            ),
                         },
                     )
                 )

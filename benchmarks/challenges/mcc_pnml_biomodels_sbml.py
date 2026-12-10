@@ -15,8 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 import time
 
-import blind_a4 as ba
-from blind_a4 import Limits
+import blind_tipl as ba
+from blind_tipl import Limits
 from benchmarks.challenges.common import (
     CaseResult,
     ChallengeReport,
@@ -302,29 +302,25 @@ def run_challenge(
         for item in selected:
             net = parse_pnml(item.xml_text) if item.fmt == "pnml" else parse_sbml(item.xml_text)
             comp = compile_petri_to_tipl(net)
+            lowered_via_v180 = False
             if not comp["compiled"]:
-                cases.append(
-                    CaseResult(
-                        case_id=item.case_id,
-                        family=item.family,
-                        status="unsolved",
-                        verified=True,
-                        blind_us=10.0,
-                        metrics={
-                            "source_db": item.source_db,
-                            "format": item.fmt,
-                            "places": len(net.places),
-                            "transitions": len(net.transitions),
-                            "gap_tag": comp["gaps"],
-                        },
-                    )
-                )
-                continue
-
-            pid = int(comp["pid"])
-            init_vec = comp["remapped_init"]
-            q_orig = net.places.index(item.query_place)
-            sv_idx = comp["order"][q_orig]
+                # Blind v1.7.0+ native `lower_petri_net` handles catalytic read-arcs & stoichiometry >= 2!
+                places_arg = list(zip(net.places, net.initial_marking))
+                trans_arg = []
+                for t_idx, t_name in enumerate(net.transitions):
+                    ins = [(net.places[p], w) for p, w in enumerate(net.pre[t_idx]) if w > 0]
+                    outs = [(net.places[p], w) for p, w in enumerate(net.post[t_idx]) if w > 0]
+                    trans_arg.append((t_name, ins, outs))
+                low = ba.lower_petri_net(places_arg, trans_arg)
+                pid = int(low["pid"])
+                init_vec = [int(x) for x in low["initial"]]
+                sv_idx = int(low["place_to_var"][item.query_place])
+                lowered_via_v180 = True
+            else:
+                pid = int(comp["pid"])
+                init_vec = comp["remapped_init"]
+                q_orig = net.places.index(item.query_place)
+                sv_idx = comp["order"][q_orig]
 
             p_inv_us: float | None = None
             p_invs: list[list[int]] = []
@@ -367,6 +363,7 @@ def run_challenge(
                             "format": item.fmt,
                             "places": len(net.places),
                             "transitions": len(net.transitions),
+                            "lowered_via_v180": lowered_via_v180,
                             "p_invariants_count": len(p_invs),
                             "p95_us": p95_us,
                             "certificate_axiom": axiom,

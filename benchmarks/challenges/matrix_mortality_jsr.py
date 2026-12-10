@@ -31,7 +31,7 @@ for _entry in (REPO_ROOT, REPO_ROOT / "python"):
     if str(_entry) not in sys.path:
         sys.path.insert(0, str(_entry))
 
-import blind_a4 as ba  # noqa: E402
+import blind_tipl as ba  # noqa: E402
 from benchmarks.challenges.common import (  # noqa: E402
     CaseResult,
     ChallengeReport,

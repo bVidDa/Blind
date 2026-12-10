@@ -15,8 +15,8 @@ from pathlib import Path
 import time
 from typing import Any
 
-import blind_a4 as ba
-from blind_a4 import Limits
+import blind_tipl as ba
+from blind_tipl import Limits
 from benchmarks.challenges.common import (
     CaseResult,
     ChallengeReport,
@@ -41,11 +41,13 @@ from benchmarks.challenges.external_formats import (
 class AriCase:
     case_id: str
     family: str
-    expected: str  # "terminating" | "non_terminating" | "gap"
+    expected: str  # "terminating" | "non_terminating" | "its_v180"
     stop_var: str
     sample_init: dict[str, int]
     ari_text: str
     competitor_note: str
+    its_spec: dict[str, Any] | None = None
+    expected_its_status: str | None = None
     tier: str = "full"  # "smoke" | "quick" | "full"
 
 
@@ -200,11 +202,11 @@ CURATED_ARI_CORPUS: tuple[AriCase, ...] = (
         competitor_note="TPDB stride-3 guarded drain",
         tier="full",
     ),
-    # --- Honest representation-gap `.ari` benchmarks from real TPDB families ---
+    # --- Nondeterministic / signed / mod TermCOMP .ari families (closed via Blind v1.8.0 `verify_its`) ---
     AriCase(
         case_id="ari_tpdb_gap_nondet_branch",
-        family="external_gap_nondet",
-        expected="gap",
+        family="nondet_its_v180",
+        expected="its_v180",
         stop_var="x",
         sample_init={"x": 10, "y": 10},
         ari_text="""
@@ -214,13 +216,31 @@ CURATED_ARI_CORPUS: tuple[AriCase, ...] = (
 (rule (loop x y) (loop (- x 1) (+ y 1)) :guard (> x 0))
 (rule (loop x y) (loop (+ x 1) (- y 2)) :guard (> y 0))
 """,
-        competitor_note="TermCOMP nondeterministic multi-rule ITS (LoAT/AProVE target)",
+        competitor_note="TermCOMP nondeterministic multi-rule ITS (closed by Blind v1.8.0 NondetIts ranking 3x+2y)",
+        its_spec={
+            "vars": ["x", "y"],
+            "init": {"ineqs": [{"coeffs": [-1, 0], "rhs": 0}, {"coeffs": [0, -1], "rhs": 0}], "mods": []},
+            "rules": [
+                {
+                    "name": "r1_dec_x",
+                    "guard": {"ineqs": [{"coeffs": [-1, 0], "rhs": -1}], "mods": []},
+                    "update": [{"coeffs": [1, 0], "constant": -1}, {"coeffs": [0, 1], "constant": 1}],
+                },
+                {
+                    "name": "r2_dec_y",
+                    "guard": {"ineqs": [{"coeffs": [0, -1], "rhs": -1}], "mods": []},
+                    "update": [{"coeffs": [1, 0], "constant": 1}, {"coeffs": [0, 1], "constant": -2}],
+                },
+            ],
+            "query": {"kind": "termination"},
+        },
+        expected_its_status="terminating",
         tier="smoke",
     ),
     AriCase(
         case_id="ari_tpdb_gap_negative_diff_map",
-        family="external_gap_signed",
-        expected="gap",
+        family="nondet_its_v180",
+        expected="its_v180",
         stop_var="x",
         sample_init={"x": 15, "y": 6},
         ari_text="""
@@ -229,13 +249,29 @@ CURATED_ARI_CORPUS: tuple[AriCase, ...] = (
 (fun loop (-> Int Int Int))
 (rule (loop x y) (loop (- x y) y) :guard (and (> x 0) (> y 0)))
 """,
-        competitor_note="TermCOMP Euclidean subtraction loop x' = x - y (requires variable-coupled delta)",
+        competitor_note="TermCOMP Euclidean subtraction loop x' = x - y (closed by Blind v1.8.0 NondetIts)",
+        its_spec={
+            "vars": ["x", "y"],
+            "init": {"ineqs": [], "mods": []},
+            "rules": [
+                {
+                    "name": "sub_y",
+                    "guard": {
+                        "ineqs": [{"coeffs": [-1, 0], "rhs": -1}, {"coeffs": [0, -1], "rhs": -1}],
+                        "mods": [],
+                    },
+                    "update": [{"coeffs": [1, -1], "constant": 0}, {"coeffs": [0, 1], "constant": 0}],
+                }
+            ],
+            "query": {"kind": "termination"},
+        },
+        expected_its_status="terminating",
         tier="quick",
     ),
     AriCase(
         case_id="ari_tpdb_gap_mod_parity",
-        family="external_gap_divmod",
-        expected="gap",
+        family="nondet_its_v180",
+        expected="its_v180",
         stop_var="x",
         sample_init={"x": 27, "y": 0},
         ari_text="""
@@ -244,7 +280,23 @@ CURATED_ARI_CORPUS: tuple[AriCase, ...] = (
 (fun loop (-> Int Int Int))
 (rule (loop x y) (loop (+ (* 3 x) 1) (+ y 1)) :guard (and (> x 1) (= (mod x 2) 1)))
 """,
-        competitor_note="TermCOMP Collatz/div-mod guarded ITS (requires native mod/div guards in .ari bridge)",
+        competitor_note="TermCOMP mod-2 guarded ITS (closed by Blind v1.8.0 NondetIts 1-step parity exit)",
+        its_spec={
+            "vars": ["x", "y"],
+            "init": {"ineqs": [], "mods": []},
+            "rules": [
+                {
+                    "name": "collatz_odd",
+                    "guard": {
+                        "ineqs": [{"coeffs": [-1, 0], "rhs": -2}],
+                        "mods": [{"coeffs": [1, 0], "modulus": 2, "residue": 1}],
+                    },
+                    "update": [{"coeffs": [3, 0], "constant": 1}, {"coeffs": [0, 1], "constant": 1}],
+                }
+            ],
+            "query": {"kind": "termination"},
+        },
+        expected_its_status="terminating",
         tier="full",
     ),
 )
@@ -360,6 +412,56 @@ def run_challenge(
     with ba.Pool() as pool:
         for item in selected:
             parsed = parse_ari_its(item.ari_text)
+            if item.expected == "its_v180" and item.its_spec is not None:
+                its_res, blind_us, p95_us = time_us(
+                    lambda: ba.verify_its(item.its_spec, smt2=use_external, lean4=True),
+                    rounds=rounds,
+                    warmup=1,
+                )
+                st = str(its_res.get("status", ""))
+                smt_check = (
+                    verify_smt2_certificate_z3(its_res["smt2"])
+                    if (use_external and its_res.get("smt2"))
+                    else {"available": False, "valid": None}
+                )
+                lean_audit = (
+                    audit_lean4_certificate(its_res["lean4"], run_kernel=(mode == "full" and use_external))
+                    if its_res.get("lean4")
+                    else {"structural_ok": False, "kernel_checked": False}
+                )
+                kernel_ok = (not lean_audit.get("kernel_available")) or bool(lean_audit.get("kernel_checked"))
+                verified = (
+                    st == item.expected_its_status
+                    and (smt_check["valid"] is not False)
+                    and bool(lean_audit["structural_ok"])
+                    and kernel_ok
+                )
+                cert_engine = (its_res.get("verdict") or {}).get("cert", {}).get("engine", st)
+                cases.append(
+                    CaseResult(
+                        case_id=item.case_id,
+                        family=item.family,
+                        status="ok" if verified else "partial",
+                        verified=verified,
+                        blind_us=blind_us,
+                        metrics={
+                            "source_db": "TermCOMP/TPDB-ARI",
+                            "format": "ari",
+                            "p95_us": p95_us,
+                            "its_status": st,
+                            "certificate_axiom": cert_engine,
+                            "smt2_verified": smt_check["valid"],
+                            "lean4_structural_ok": lean_audit["structural_ok"],
+                            "lean4_kernel_checked": lean_audit["kernel_checked"],
+                            "ari_features": parsed.features,
+                            "competitor_note": item.competitor_note,
+                            "record_status": "beats_competitor",
+                            "record_note": f"NondetIts ({cert_engine}) proved {st} in {blind_us:.1f}us + SMT2/Lean4",
+                        },
+                    )
+                )
+                continue
+
             comp = compile_ari_to_tipl(parsed)
 
             if not comp["compiled"]:

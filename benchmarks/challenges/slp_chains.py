@@ -33,7 +33,7 @@ from benchmarks.challenges.common import (  # noqa: E402
     time_us,
 )
 
-import blind_a4 as ba  # noqa: E402
+import blind_tipl as ba  # noqa: E402
 
 # Exact shortest addition-chain lengths l(n) (OEIS A003313), including Scholz-Brauer (2^k - 1),
 # A003064 minimal hard targets, and Hansen's 12509 non-star Brauer counterexample.

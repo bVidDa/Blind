@@ -29,9 +29,9 @@ for _p in (str(REPO_ROOT), str(REPO_ROOT / "python")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import blind_a4 as ba  # noqa: E402
-from blind_a4 import Call, Pool  # noqa: E402
-from blind_a4.oracle import oracle_evaluate  # noqa: E402
+import blind_tipl as ba  # noqa: E402
+from blind_tipl import Call, Pool  # noqa: E402
+from blind_tipl.oracle import oracle_evaluate  # noqa: E402
 
 from benchmarks.challenges.common import (  # noqa: E402
     CaseResult,
@@ -140,7 +140,7 @@ def _audit_lean4(lean4_src: str | None, sv: int) -> tuple[bool, dict[str, Any]]:
     code_text = "\n".join(ln.split("--", 1)[0] for ln in lines)
     sig = f"theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0"
     has_thm = "theorem never_zero" in code_text and sig in code_text
-    has_ns = "namespace BlindA4Cert" in code_text and "end BlindA4Cert" in code_text
+    has_ns = "namespace BlindCert" in code_text and "end BlindCert" in code_text
     has_axiom = re.search(r"\baxiom\b", code_text) is not None
     has_sorry = re.search(r"\b(?:sorry|admit)\b", code_text) is not None
     ok = has_thm and has_ns and (not has_axiom) and (not has_sorry)

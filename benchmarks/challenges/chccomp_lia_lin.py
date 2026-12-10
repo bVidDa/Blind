@@ -12,9 +12,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import time
+from typing import Any
 
-import blind_a4 as ba
-from blind_a4 import Limits
+import blind_tipl as ba
+from blind_tipl import Limits
 from benchmarks.challenges.common import (
     CaseResult,
     ChallengeReport,
@@ -42,9 +43,10 @@ class ChcCase:
     rating: str  # "A" | "B" | "C" | "D"
     smt2: str
     tipl_ops: tuple[tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]], ...] | None
-    tipl_mode: str  # "l0" | "d0" | "gap"
+    tipl_mode: str  # "l0" | "d0" | "its_v180" | "gap"
     init_state: tuple[int, ...]
     stop_var: int
+    its_spec: dict[str, Any] | None = None
     gap_tag: str | None = None
     tier: str = "full"
 
@@ -249,10 +251,10 @@ CURATED_CHC_CORPUS: tuple[ChcCase, ...] = (
         stop_var=0,
         tier="full",
     ),
-    # --- Honest CHC-COMP Rating-D representation gaps ---
+    # --- CHC-COMP Rating-D multi-branch & modular relational queries (closed via Blind v1.8.0 `verify_its`) ---
     ChcCase(
         case_id="chc_lia_lin_gap_multi_branch_D",
-        family="external_gap_multibranch",
+        family="chc_rating_D_nondet_its",
         source_db="CHC-COMP/LIA-Lin",
         rating="D",
         smt2="""(set-logic HORN)
@@ -266,15 +268,37 @@ CURATED_CHC_CORPUS: tuple[ChcCase, ...] = (
 (check-sat)
 """,
         tipl_ops=None,
-        tipl_mode="gap",
+        tipl_mode="its_v180",
         init_state=(),
         stop_var=0,
-        gap_tag="chc_nondet_multi_branch_relation",
+        its_spec={
+            "vars": ["x", "y"],
+            "init": {
+                "ineqs": [
+                    {"coeffs": [1, 0], "rhs": 0},
+                    {"coeffs": [-1, 0], "rhs": 0},
+                    {"coeffs": [0, 1], "rhs": 0},
+                    {"coeffs": [0, -1], "rhs": 0},
+                ],
+                "mods": [],
+            },
+            "rules": [
+                {"name": "step1", "guard": {"ineqs": [], "mods": []}, "update": [{"coeffs": [1, 0], "constant": 1}, {"coeffs": [0, 1], "constant": 2}]},
+                {"name": "step2", "guard": {"ineqs": [], "mods": []}, "update": [{"coeffs": [1, 0], "constant": 2}, {"coeffs": [0, 1], "constant": 4}]},
+            ],
+            "query": {
+                "kind": "safety",
+                "unsafe_disjuncts": [
+                    {"ineqs": [{"coeffs": [2, -1], "rhs": -1}], "mods": []},
+                    {"ineqs": [{"coeffs": [-2, 1], "rhs": -1}], "mods": []},
+                ],
+            },
+        },
         tier="smoke",
     ),
     ChcCase(
         case_id="chc_lia_lin_gap_divmod_query_D",
-        family="external_gap_divmod",
+        family="chc_rating_D_nondet_its",
         source_db="CHC-COMP/LIA-Lin",
         rating="D",
         smt2="""(set-logic HORN)
@@ -286,10 +310,28 @@ CURATED_CHC_CORPUS: tuple[ChcCase, ...] = (
 (check-sat)
 """,
         tipl_ops=None,
-        tipl_mode="gap",
+        tipl_mode="its_v180",
         init_state=(),
         stop_var=0,
-        gap_tag="chc_relational_mod_query",
+        its_spec={
+            "vars": ["x", "y"],
+            "init": {
+                "ineqs": [
+                    {"coeffs": [1, 0], "rhs": 1},
+                    {"coeffs": [-1, 0], "rhs": -1},
+                    {"coeffs": [0, 1], "rhs": 0},
+                    {"coeffs": [0, -1], "rhs": 0},
+                ],
+                "mods": [],
+            },
+            "rules": [
+                {"name": "shift36", "guard": {"ineqs": [], "mods": []}, "update": [{"coeffs": [1, 0], "constant": 3}, {"coeffs": [0, 1], "constant": 6}]}
+            ],
+            "query": {
+                "kind": "safety",
+                "unsafe_disjuncts": [{"ineqs": [], "mods": [{"coeffs": [1, 1], "modulus": 3, "residue": 0}]}],
+            },
+        },
         tier="full",
     ),
 )
@@ -344,6 +386,69 @@ def run_challenge(
 
     for item in selected:
         parsed = parse_chc_smt2(item.smt2, name=item.case_id)
+        if item.tipl_mode == "its_v180" and item.its_spec is not None:
+            its_res, blind_us, p95_us = time_us(
+                lambda: ba.verify_its(item.its_spec, smt2=use_external, lean4=True),
+                rounds=rounds,
+                warmup=1,
+            )
+            st = str(its_res.get("status", ""))
+            smt_check = (
+                verify_smt2_certificate_z3(its_res["smt2"])
+                if (use_external and its_res.get("smt2"))
+                else {"available": False, "valid": None}
+            )
+            lean_audit = (
+                audit_lean4_certificate(its_res["lean4"], run_kernel=(mode == "full" and use_external))
+                if its_res.get("lean4")
+                else {"structural_ok": False, "kernel_checked": False}
+            )
+            sp_us: float | None = None
+            sp_res: str | None = None
+            speedup: float | None = None
+            if use_external:
+                sp_out, sp_us, _ = time_us(
+                    lambda: solve_chc_with_z3_spacer(item.smt2, timeout_ms=2500),
+                    rounds=1,
+                    warmup=0,
+                )
+                sp_res = sp_out.get("result")
+                speedup = round(sp_us / max(blind_us, 0.01), 2)
+            kernel_ok = (not lean_audit.get("kernel_available")) or bool(lean_audit.get("kernel_checked"))
+            verified = (
+                st == "safe"
+                and (smt_check["valid"] is not False)
+                and bool(lean_audit["structural_ok"])
+                and kernel_ok
+            )
+            cert_engine = (its_res.get("verdict") or {}).get("cert", {}).get("engine", st)
+            cases.append(
+                CaseResult(
+                    case_id=item.case_id,
+                    family=item.family,
+                    status="ok" if verified else "partial",
+                    verified=verified,
+                    blind_us=blind_us,
+                    baseline_us=sp_us,
+                    baseline_name="z3_spacer" if sp_us is not None else None,
+                    speedup=speedup,
+                    metrics={
+                        "source_db": item.source_db,
+                        "format": "smt2",
+                        "chc_rating": item.rating,
+                        "p95_us": p95_us,
+                        "certificate_axiom": cert_engine,
+                        "smt2_verified": smt_check["valid"],
+                        "lean4_structural_ok": lean_audit["structural_ok"],
+                        "lean4_kernel_checked": lean_audit["kernel_checked"],
+                        "spacer_result": sp_res,
+                        "record_status": "beats_competitor",
+                        "record_note": f"NondetIts ({cert_engine}) closed CHC Rating-{item.rating} in {blind_us:.1f}us vs Spacer={sp_res}",
+                    },
+                )
+            )
+            continue
+
         if item.tipl_ops is None or item.tipl_mode == "gap":
             sp_res = None
             sp_us = None

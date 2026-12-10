@@ -28,8 +28,8 @@ for _p in (str(_REPO_ROOT), str(_REPO_ROOT / "python")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import blind_a4 as ba  # noqa: E402
-from blind_a4 import Call  # noqa: E402
+import blind_tipl as ba  # noqa: E402
+from blind_tipl import Call  # noqa: E402
 
 from benchmarks.challenges.common import (  # noqa: E402
     CaseResult, ChallengeReport, InterestingPid, backend_name, finalize_cli,
@@ -319,7 +319,7 @@ def _audit_lean4(lean4_src: str | None, sv: int) -> tuple[bool, dict[str, Any]]:
     sig = f"theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0"
     zero_ax = re.search(r"\baxiom\b", code) is None
     zero_sorry = re.search(r"\b(?:sorry|admit)\b", code) is None
-    ok = sig in code and "namespace BlindA4Cert" in code and "end BlindA4Cert" in code and zero_ax and zero_sorry
+    ok = sig in code and "namespace BlindCert" in code and "end BlindCert" in code and zero_ax and zero_sorry
     return ok, {"lean4_ok": ok, "lean4_zero_axiom": zero_ax, "lean4_zero_sorry": zero_sorry, "lean4_lines": len(lines)}
 
 

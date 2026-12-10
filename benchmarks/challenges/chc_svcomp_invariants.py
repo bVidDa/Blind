@@ -36,11 +36,11 @@ PYTHON_SRC = REPO_ROOT / "python"
 if str(PYTHON_SRC) not in sys.path:
     sys.path.insert(0, str(PYTHON_SRC))
 
-import blind_a4 as ba  # noqa: E402
-from blind_a4 import Pool  # noqa: E402
-from blind_a4.chemistry import synthesize_nonlinear  # noqa: E402
-from blind_a4.compiler import compile_program, run_script  # noqa: E402
-from blind_a4.oracle import oracle_evaluate  # noqa: E402
+import blind_tipl as ba  # noqa: E402
+from blind_tipl import Pool  # noqa: E402
+from blind_tipl.chemistry import synthesize_nonlinear  # noqa: E402
+from blind_tipl.compiler import compile_program, run_script  # noqa: E402
+from blind_tipl.oracle import oracle_evaluate  # noqa: E402
 
 from benchmarks.challenges.common import (  # noqa: E402
     CaseResult,
@@ -138,7 +138,7 @@ def _audit_lean4(lean4_src: str | None, sv: int) -> tuple[bool, dict[str, Any]]:
     lines = lean4_src.splitlines()
     code = "\n".join(ln.split("--", 1)[0] for ln in lines)
     sig = f"theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0"
-    has_thm = sig in code and "namespace BlindA4Cert" in code and "end BlindA4Cert" in code
+    has_thm = sig in code and "namespace BlindCert" in code and "end BlindCert" in code
     no_ax = re.search(r"\baxiom\b", code) is None
     no_sorry = re.search(r"\b(?:sorry|admit)\b", code) is None
     ok = has_thm and no_ax and no_sorry
@@ -345,12 +345,12 @@ def _build_safety_corpus() -> list[SafetyCase]:
         c("chc_2delta_34904462", chc, "proven", "full", 0, (2, 3, 5, 7, 11), 5_000,
           pid=34_904_462, expected_axiom="OctagonInvariant", oracle_steps=120,
           note="Closed in v1.6.0: 36-op Octagon proves 2-delta stride pump vs Spacer timeout"),
-        c("chc_frontier_sink_lucas_12315829", chc, "frontier", "smoke", 0, (1, 6, 4, 1, 2), 5_000,
-          pid=12_315_829, oracle_steps=150,
-          note="Post-v1.6.0 survivor 1/2: sink-coupled mod-5 Lucas doubler (both Blind-A4 & Spacer fail)"),
-        c("chc_frontier_sink_lucas_13015669", chc, "frontier", "full", 0, (1, 6, 4, 1, 2, 3), 5_000,
-          pid=13_015_669, oracle_steps=150,
-          note="Post-v1.6.0 survivor 2/2: guarded sink-coupled mod-5 Lucas doubler"),
+        c("chc_frontier_sink_lucas_12315829", chc, "proven", "smoke", 0, (1, 6, 4, 1, 2), 5_000,
+          pid=12_315_829, expected_axiom="SinkProjected", oracle_steps=150,
+          note="Closed in v1.7.0+: Backward Sink-Slicing seals survivor 1/2 vs Spacer timeout"),
+        c("chc_frontier_sink_lucas_13015669", chc, "proven", "full", 0, (1, 6, 4, 1, 2, 3), 5_000,
+          pid=13_015_669, expected_axiom="SinkProjected", oracle_steps=150,
+          note="Closed in v1.7.0+: Backward Sink-Slicing seals survivor 2/2 vs Spacer timeout"),
     ]
 
 

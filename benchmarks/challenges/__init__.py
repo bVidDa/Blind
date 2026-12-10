@@ -1,4 +1,4 @@
-"""Twenty-challenge benchmark suite for Blind-A4 v1.6.0+.
+"""Twenty-challenge benchmark suite for Blind (`blind_tipl`) v1.8.0+.
 
 Wave 1 Challenges (1–5):
  1. ``slp_chains``                 — Shortest Addition Chains & Linear SLP Matrix Synthesis over N.

@@ -20,9 +20,9 @@ for _p in (str(_REPO_ROOT), str(_REPO_ROOT / "python")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import blind_a4 as ba  # noqa: E402
-from blind_a4 import Call, Limits  # noqa: E402
-from blind_a4.oracle import oracle_evaluate  # noqa: E402
+import blind_tipl as ba  # noqa: E402
+from blind_tipl import Call, Limits  # noqa: E402
+from blind_tipl.oracle import oracle_evaluate  # noqa: E402
 
 from benchmarks.challenges.common import (  # noqa: E402
     CaseResult,

@@ -33,9 +33,9 @@ PYTHON_SRC = REPO_ROOT / "python"
 if str(PYTHON_SRC) not in sys.path:
     sys.path.insert(0, str(PYTHON_SRC))
 
-import blind_a4 as ba  # noqa: E402
-from blind_a4 import Pool  # noqa: E402
-from blind_a4.oracle import oracle_evaluate  # noqa: E402
+import blind_tipl as ba  # noqa: E402
+from blind_tipl import Pool  # noqa: E402
+from blind_tipl.oracle import oracle_evaluate  # noqa: E402
 
 from benchmarks.challenges.common import (  # noqa: E402
     CaseResult,
@@ -128,7 +128,7 @@ def _audit_lean4(lean4_src: str | None, sv: int) -> tuple[bool, dict[str, Any]]:
     code_text = "\n".join(ln.split("--", 1)[0] for ln in lines)
     sig = f"theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0"
     has_thm = "theorem never_zero" in code_text and sig in code_text
-    has_ns = "namespace BlindA4Cert" in code_text and "end BlindA4Cert" in code_text
+    has_ns = "namespace BlindCert" in code_text and "end BlindCert" in code_text
     has_axiom = re.search(r"\baxiom\b", code_text) is not None
     has_sorry = re.search(r"\b(?:sorry|admit)\b", code_text) is not None
     ok = has_thm and has_ns and (not has_axiom) and (not has_sorry)
@@ -425,13 +425,13 @@ def _build_corpus() -> list[LoopCase]:
         c("never_dyadic_68090162", "never_axioms_13_16", "never", "full", 0, (3, 2, 2, 2, 2),
           5_000, pid=68_090_162, expected_axiom="PassLinearInvariant", oracle_steps=150,
           note="Axiom 16 PassLinearInvariant: 27b self-synchronizing dyadic-lock epoch-doubler"),
-        # 9. Post-v1.6.0 surviving 20M-PID L0 frontier (only 2 / 20,000,000 remain open!)
-        c("frontier_sink_lucas_12315829", "frontier_unproven", "frontier", "smoke", 0, (1, 6, 4, 1, 2),
-          5_000, pid=12_315_829, oracle_steps=150,
-          note="Post-v1.6.0 L0 survivor 1/2: sink-coupled mod-5 Lucas epoch-doubler (x4 write-only sink)"),
-        c("frontier_sink_lucas_13015669", "frontier_unproven", "frontier", "full", 0, (1, 6, 4, 1, 2, 3),
-          5_000, pid=13_015_669, oracle_steps=150,
-          note="Post-v1.6.0 L0 survivor 2/2: guarded sink-coupled mod-5 Lucas epoch-doubler (x5 sink)"),
+        # 9. Closed in v1.7.0+: Backward Sink-Slicing seals the final 2 / 20,000,000 L0 survivors (20M -> 0!)
+        c("frontier_sink_lucas_12315829", "never_axioms_13_16", "never", "smoke", 0, (1, 6, 4, 1, 2),
+          5_000, pid=12_315_829, expected_axiom="SinkProjected", oracle_steps=150,
+          note="Closed in v1.7.0+: Backward Sink-Slicing seals 20M-PID survivor 1/2 (mod-5 Lucas + x4 sink)"),
+        c("frontier_sink_lucas_13015669", "never_axioms_13_16", "never", "full", 0, (1, 6, 4, 1, 2, 3),
+          5_000, pid=13_015_669, expected_axiom="SinkProjected", oracle_steps=150,
+          note="Closed in v1.7.0+: Backward Sink-Slicing seals 20M-PID survivor 2/2 (guarded mod-5 Lucas + x5 sink)"),
     ]
 
 

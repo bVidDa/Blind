@@ -1,4 +1,4 @@
-"""Unified CLI runner for the 20-challenge Blind-A4 benchmark suite."""
+"""Unified CLI runner for the 20-challenge Blind (`blind_tipl`) benchmark suite."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ for _p in (str(REPO_ROOT), str(PYTHON_SRC)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import blind_a4 as ba  # noqa: E402
+import blind_tipl as ba  # noqa: E402
 from benchmarks.challenges.common import (  # noqa: E402
     CHALLENGE_ORDER,
     WAVE1_CHALLENGES,
@@ -139,7 +139,7 @@ def build_consolidated_payload(
 
     return json_safe(
         {
-            "suite": "blind_a4_challenges",
+            "suite": "blind_challenges",
             "mode": mode,
             "blind_version": getattr(ba, "__version__", "unknown"),
             "backend": backend_name(),
@@ -168,8 +168,8 @@ def render_executive_markdown(reports: list[ChallengeReport], *, mode: str, elap
     """Render the cross-challenge executive Markdown summary tables."""
     ver = getattr(ba, "__version__", "unknown")
     lines: list[str] = [
-        f"# Blind-A4 Challenge Benchmark Suite (`mode={mode}`)",
-        f"- **Version:** `Blind-A4 v{ver}` (`{backend_name()}`) | **Challenges:** `{len(reports)}` | **Total Elapsed:** `{elapsed_s:.2f}s`",
+        f"# Blind Challenge Benchmark Suite (`mode={mode}`)",
+        f"- **Version:** `Blind v{ver}` (`{backend_name()}`) | **Challenges:** `{len(reports)}` | **Total Elapsed:** `{elapsed_s:.2f}s`",
         "",
         "| Challenge | Cases | Verified | Solved/Total | Elapsed (s) | Interesting PIDs | Targets |",
         "|---|---:|---:|---:|---:|---:|---:|",
@@ -229,7 +229,7 @@ def render_executive_markdown(reports: list[ChallengeReport], *, mode: str, elap
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="benchmarks/challenges/run_all.py",
-        description="Run the 20-challenge Blind-A4 benchmark suite and emit consolidated reports.",
+        description="Run the 20-challenge Blind benchmark suite and emit consolidated reports.",
     )
     parser.add_argument("--mode", choices=("smoke", "quick", "full"), default="smoke")
     parser.add_argument("--wave", choices=("1", "2", "3", "all"), default="all", help="Select Wave 1 (1-5), 2 (6-12), 3 (13-20), or all.")

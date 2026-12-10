@@ -17,8 +17,8 @@ import math
 from pathlib import Path
 import time
 
-import blind_a4 as ba
-from blind_a4 import Limits
+import blind_tipl as ba
+from blind_tipl import Limits
 from benchmarks.challenges.common import (
     CaseResult,
     ChallengeReport,
@@ -257,15 +257,14 @@ CURATED_NORMALIZ_CORPUS: tuple[NormalizCase, ...] = (
         expected_values=tuple(_birkhoff_b3(t) for t in range(12)),
         tier="full",
     ),
-    # --- Honest high-dimensional non-order Ehrhart gap (requires Brion / Barvinok) ---
+    # --- High-dimensional non-order Ehrhart H-rep (closed via Blind v1.8.0 `ehrhart_hrep` Brion-Barvinok!) ---
     NormalizCase(
         case_id="normaliz_birkhoff_B4_gap_d9",
-        family="external_gap_barvinok",
+        family="ehrhart_hrep_barvinok_v180",
         source_db="Normaliz/Birkhoff_B4",
         normaliz_in=_BIRKHOFF_B4_IN,
-        kind="gap_barvinok",
+        kind="hrep_birkhoff4",
         dim=9,
-        gap_tag="ehrhart_general_hrep_barvinok_triangulation",
         tier="smoke",
     ),
 )
@@ -305,6 +304,45 @@ def run_challenge(
     with ba.Pool() as pool:
         for item in selected:
             parsed = parse_normaliz_in(item.normaliz_in, name=item.case_id)
+
+            if item.kind == "hrep_birkhoff4":
+                res_b4, blind_us, p95_us = time_us(
+                    lambda: ba.ehrhart_hrep(birkhoff_n=4, eval_r=10),
+                    rounds=1 if mode == "smoke" else 2,
+                    warmup=0,
+                )
+                verified = (
+                    res_b4.get("dim") == 9
+                    and res_b4.get("volume") == "11/11340"
+                    and res_b4.get("eval_value") == "5045326"
+                    and bool(res_b4.get("reciprocity_ok"))
+                )
+                cases.append(
+                    CaseResult(
+                        case_id=item.case_id,
+                        family=item.family,
+                        status="ok" if verified else "partial",
+                        verified=verified,
+                        blind_us=blind_us,
+                        metrics={
+                            "source_db": item.source_db,
+                            "format": "normaliz_in",
+                            "amb_space": parsed.amb_space,
+                            "dim": res_b4.get("dim"),
+                            "volume": res_b4.get("volume"),
+                            "eval_r10": res_b4.get("eval_value"),
+                            "unimodular_cones": res_b4.get("unimodular_cones"),
+                            "orbits": res_b4.get("orbits"),
+                            "reciprocity_ok": res_b4.get("reciprocity_ok"),
+                            "p95_us": p95_us,
+                            "record_status": "beats_competitor",
+                            "record_note": (
+                                f"Brion-Barvinok H-rep Birkhoff B_4 (d=9, vol=11/11340, H4(10)=5045326) in {blind_us/1000:.2f}ms"
+                            ),
+                        },
+                    )
+                )
+                continue
 
             if item.kind == "gap_barvinok":
                 cases.append(

@@ -1,4 +1,4 @@
-"""Diagnostic analysis, diffing, gap-ranking, and experiment-design CLI for Blind-A4 benchmarks.
+"""Diagnostic analysis, diffing, gap-ranking, and experiment-design CLI for Blind (`blind_tipl`) benchmarks.
 
 Subcommands:
 - `summarize <report.json>`          : Deep cross-challenge summary, latency hotspots, speedups, and failure taxonomy.
@@ -25,7 +25,7 @@ def _load_report(path: Path) -> dict[str, Any]:
     # Single-challenge report wrapped into consolidated shape
     ch = data.get("challenge", path.stem)
     return {
-        "suite": "blind_a4_challenges",
+        "suite": "blind_challenges",
         "mode": data.get("mode", "unknown"),
         "blind_version": data.get("blind_version", "unknown"),
         "backend": data.get("backend", "unknown"),
@@ -161,7 +161,7 @@ def analyze_payload(payload: dict[str, Any]) -> dict[str, Any]:
 
 def render_summary_markdown(analysis: dict[str, Any]) -> str:
     lines: list[str] = [
-        f"# Blind-A4 Benchmark Diagnostic Report (`v{analysis['blind_version']}`, `mode={analysis['mode']}`)",
+        f"# Blind Benchmark Diagnostic Report (`v{analysis['blind_version']}`, `mode={analysis['mode']}`)",
         (
             f"- **Cases:** `{analysis['total_cases']}` | **Verified:** `{analysis['verified_cases']}/{analysis['total_cases']}` | "
             f"**Statuses:** `{analysis['status_counts']}`"
@@ -275,7 +275,7 @@ def diff_payloads(base: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
 def propose_experiments_markdown(analysis: dict[str, Any]) -> str:
     """Turn a benchmark diagnostic analysis into a concrete next-experiment & engine roadmap."""
     lines = [
-        f"# Next-Experiment & Engine Upgrade Proposal (from `Blind-A4 v{analysis['blind_version']}`)",
+        f"# Next-Experiment & Engine Upgrade Proposal (from `Blind v{analysis['blind_version']}`)",
         "",
         "## 1. Highest-Leverage Engine Upgrades (Ordered by Unblocked External Cases)",
     ]
@@ -316,7 +316,7 @@ from pathlib import Path
 import time
 from typing import Any
 
-import blind_a4 as ba
+import blind_tipl as ba
 from benchmarks.challenges.common import (
     CaseResult,
     ChallengeReport,
@@ -394,7 +394,7 @@ if __name__ == "__main__":
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="benchmarks/challenges/analyze_results.py",
-        description="Interpret Blind-A4 benchmark reports, diff versions, rank capability gaps, and scaffold tests.",
+        description="Interpret Blind benchmark reports, diff versions, rank capability gaps, and scaffold tests.",
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 

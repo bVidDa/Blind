@@ -39,10 +39,10 @@ from benchmarks.challenges.common import (  # noqa: E402
     time_us,
 )
 
-import blind_a4 as ba  # noqa: E402
-from blind_a4 import Pool, SequenceAtlas, SuccinctStore, behavioral_hash, build_succinct_store  # noqa: E402
-from blind_a4.active_lab import ActiveScientist  # noqa: E402
-from blind_a4.chemistry import NONLINEAR_TARGETS, compute_behavioral_hash, synthesize_nonlinear  # noqa: E402
+import blind_tipl as ba  # noqa: E402
+from blind_tipl import Pool, SequenceAtlas, SuccinctStore, behavioral_hash, build_succinct_store  # noqa: E402
+from blind_tipl.active_lab import ActiveScientist  # noqa: E402
+from blind_tipl.chemistry import NONLINEAR_TARGETS, compute_behavioral_hash, synthesize_nonlinear  # noqa: E402
 
 CHALLENGE_ID = "oeis_synthesis"
 CHALLENGE_TITLE = "OEIS Inverse Problem, Nonlinear Chemistry & Solomonoff Induction"
