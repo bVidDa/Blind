@@ -316,7 +316,7 @@ def run_challenge(
                 proved = res is not None and isinstance(res, dict) and "certificate" in res
                 sr = prog.first_zero_until(init_vec, 2000, item.stop_var)
                 if proved:
-                    # If a future version of Blind-A4 cracks one of our 2 survivors, celebrate & verify!
+                    # If a future version of Blind cracks one of our 2 survivors, celebrate & verify!
                     smt_check = (
                         verify_smt2_certificate_z3(res["smt2"])
                         if (use_external and res.get("smt2"))

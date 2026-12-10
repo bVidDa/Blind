@@ -1,6 +1,6 @@
 """Real standard-format parsers, TIPL compilers, and certificate auditors for external benchmarks.
 
-Bridges official external competition and research formats directly into Blind-A4:
+Bridges official external competition and research formats directly into Blind:
 - TermCOMP 2025 ``.ari`` (Integer Transition Systems / LCTRS S-expressions)
 - CHC-COMP / SyGuS ``.smt2`` (Linear Integer Arithmetic Horn clauses & live Z3 verification)
 - Model Checking Contest ``.pnml`` & BioModels ``.sbml`` (ISO Petri nets & biochemical CRNs)
@@ -272,7 +272,7 @@ def compile_ari_to_tipl(
     *,
     limits: Limits | None = None,
 ) -> dict[str, Any]:
-    """Compile a single-location deterministic integer `.ari` rule into exact Blind-A4 TIPL if representable.
+    """Compile a single-location deterministic integer `.ari` rule into exact Blind TIPL if representable.
 
     Returns a dictionary with `compiled: bool`, `pid`, `var_map`, `mode`, `ops`, `gaps`, and `deltas`.
     """
@@ -354,7 +354,7 @@ def compile_ari_to_tipl(
 
     # Check if this is a non-negative linear map x' = M x (with zero constants and no negative entries)
     if all(c == 0 for c in consts) and all(val >= 0 for row in matrix for val in row) and not gaps:
-        # Try synthesizing an exact D0 linear map via Blind-A4 or direct transfer ops
+        # Try synthesizing an exact D0 linear map via Blind or direct transfer ops
         if not pos_guards:
             syn = ba.synthesize_matrix(matrix)
             if syn is not None and syn.get("pid") is not None:
@@ -453,7 +453,7 @@ def parse_chc_smt2(text: str, name: str = "chc") -> ChcSystem:
 
 
 def verify_smt2_certificate_z3(smt2: str, *, timeout_ms: int = 4000) -> dict[str, Any]:
-    """Verify a Blind-A4 exported SMT-LIB2 certificate in live Z3 (header SAT + all VCs UNSAT)."""
+    """Verify a Blind exported SMT-LIB2 certificate in live Z3 (header SAT + all VCs UNSAT)."""
     try:
         import z3
     except ImportError:
@@ -783,7 +783,7 @@ def verify_linear_slp_matrix(
     limits: Limits | None = None,
     signed: bool = False,
 ) -> bool:
-    """Verify exact matrix-vector output parity of a synthesized Blind-A4 SLP PID."""
+    """Verify exact matrix-vector output parity of a synthesized Blind SLP PID."""
     lim = (Limits(max_depth=0) if signed else Limits(max_deltas=0)) if limits is None else limits
     rows = len(target_matrix)
     cols = len(target_matrix[0]) if rows else 0
@@ -926,7 +926,7 @@ def audit_lean4_certificate(
     run_kernel: bool = True,
     timeout_s: int = 15,
 ) -> dict[str, Any]:
-    """Audit a Blind-A4 Lean 4 proof structurally and (if `lean` is installed) via the real Lean 4 kernel."""
+    """Audit a Blind Lean 4 proof structurally and (if `lean` is installed) via the real Lean 4 kernel."""
     has_sorry = bool(re.search(r"\bsorry\b", lean_code))
     has_axiom = bool(re.search(r"^\s*axiom\b", lean_code, re.MULTILINE))
     has_theorem = bool(re.search(r"\btheorem\s+\w+", lean_code))

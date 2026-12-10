@@ -1,6 +1,6 @@
 """Challenge 9 (`ehrhart_polytopes`): Ehrhart Polynomials, Exact Cone Densities & Frobenius Coin Problem.
 
-Benchmarks Blind-A4 v1.5.0 across three exact polyhedral & algebraic-combinatorics families:
+Benchmarks Blind v1.5.0 across three exact polyhedral & algebraic-combinatorics families:
   1. `cone_densities_exact_audit`: Exact `Fraction` audit of `ba.cone_densities` (`l0/ehrhart.rs`)
      across 2D..5D L0 PIDs (`2`, `2761`, `1988`, `2402`, `1100`, `2960`, `1016`, `2630`, `4250`),
      custom multi-cone delta partitions via `ba.encode`, and cyclic-feedback L0 frontier PIDs

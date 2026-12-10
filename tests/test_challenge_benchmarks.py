@@ -1,4 +1,4 @@
-"""Integration and parity tests for the 20-challenge Blind-A4 benchmark suite & tools."""
+"""Integration and parity tests for the 20-challenge Blind benchmark suite & tools."""
 
 from __future__ import annotations
 

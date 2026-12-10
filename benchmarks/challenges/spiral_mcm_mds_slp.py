@@ -1,6 +1,6 @@
 """Challenge 15: SPIRAL MCM/CMM + Cryptographic MDS Matrices + OEIS A003313 Addition Chains.
 
-Evaluates Blind-A4's exact linear Straight-Line Program (SLP) synthesis (`synthesize_matrix`,
+Evaluates Blind's exact linear Straight-Line Program (SLP) synthesis (`synthesize_matrix`,
 `synthesize_signed_matrix`) against real published hardware & cryptography targets:
 - OEIS A003313 shortest addition chains (including Scholz-Brauer stress integers)
 - SPIRAL Multiple Constant Multiplication (MCM) / Constant Matrix Multiplication (CMM) DSP blocks
@@ -175,7 +175,7 @@ SLP_CORPUS: tuple[SlpTarget, ...] = (
         competitor="SPIRAL_CMM_Sobel",
         tier="full",
     ),
-    # --- Cryptographic Diffusion Matrices (integer lift in Blind-A4 vs published GF(2) XOR records) ---
+    # --- Cryptographic Diffusion Matrices (integer lift in Blind vs published GF(2) XOR records) ---
     SlpTarget(
         case_id="crypto_midori_m4_int_lift",
         family="crypto_mds_int_lift",

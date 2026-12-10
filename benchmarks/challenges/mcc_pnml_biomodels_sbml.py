@@ -3,7 +3,7 @@
 Parses genuine ISO/IEC 15909 `.pnml` Petri nets (Model Checking Contest standard: Token Ring,
 Producer-Consumer, Dining Philosophers, Kanban, Mutual Exclusion) and genuine `.sbml`
 biochemical networks (BioModels standard: Michaelis-Menten, MAPK phosphorylation cascade,
-Futile cycle, Enzyme conservation, Branched signaling), compiles them into Blind-A4 L0 TIPL,
+Futile cycle, Enzyme conservation, Branched signaling), compiles them into Blind L0 TIPL,
 computes exact P-invariants via SymPy, and proves token-conservation / non-extinction
 properties via `prove_never` + live Z3 SMT-LIB2 + Lean 4 audit. Supports `--external-dir`
 to sweep local MCC `.pnml` or BioModels `.sbml` directories.

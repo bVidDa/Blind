@@ -1,6 +1,6 @@
 """Challenge 18: Skolem & Positivity LRS Suite (Ouaknine-Worrell-Purser `skolem-solver` Corpus).
 
-Tests Blind-A4 against classical and frontier Linear Recurrence Sequence (LRS) instances
+Tests Blind against classical and frontier Linear Recurrence Sequence (LRS) instances
 from the Skolem / Positivity literature (`davidjpurser/skolem-solver`):
 - Positive & non-negative LRS of orders 2, 3, 4, 5 (Fibonacci, Padovan, Perrin, Tribonacci,
   order-4 Tetranacci, order-5 Pentanacci) with O(W^3 log N) exact evaluation at n = 10^15
@@ -8,7 +8,7 @@ from the Skolem / Positivity literature (`davidjpurser/skolem-solver`):
 - Signed / complex-root order-4 and order-5 Skolem & Positivity stress cases (late zeros,
   equal-modulus conjugate roots, Pisot-type recurrences) cleanly diagnosing the exact
   engine gap (`skolem_signed_complex_roots`) where an algebraic Baker/Leapfrogging solver
-  is needed on top of Blind-A4's exact matrix kernel.
+  is needed on top of Blind's exact matrix kernel.
 """
 
 from __future__ import annotations

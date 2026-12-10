@@ -1,6 +1,6 @@
 """Challenge 2 (`tpdb_loops`): Termination & Non-Termination of Integer Counter Loops.
 
-Benchmarks Blind-A4 v1.5.0+ on a curated `termCOMP` / `TPDB` / `LoAT`-style corpus of
+Benchmarks Blind v1.5.0+ on a curated `termCOMP` / `TPDB` / `LoAT`-style corpus of
 canonical TIPL counter loops spanning:
 - Terminating lexicographic / subtractive GCD / resource / Euclidean draining loops
   (verified against `oracle.py` and exact closed-form bounds up to `T = 2^140`),
@@ -656,7 +656,7 @@ def _collect_interesting_and_targets(
             "target": "SMT-LIB2 z3 latency on period-35 SawtoothCycle (PID 1908943)",
             "pid": 1_908_943,
             "reason": (
-                "Blind-A4 proves PID 1908943 in ~170us, while z3 takes ~9.7s to discharge its "
+                "Blind proves PID 1908943 in ~170us, while z3 takes ~9.7s to discharge its "
                 "v1.6.0 SMT-LIB2 VCs; simplify SawtoothCycle LIA auxiliary encoding in smt2_export/flat.rs."
             ),
         },

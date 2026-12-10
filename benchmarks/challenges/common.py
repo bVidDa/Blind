@@ -136,7 +136,7 @@ def json_safe(obj: Any) -> Any:
 
 
 def backend_name() -> str:
-    """Return active Blind-A4 native backend (`pyo3` or `ctypes`)."""
+    """Return active Blind native backend (`pyo3` or `ctypes`)."""
     if os.environ.get("BLIND_FORCE_CTYPES") == "1":
         return "ctypes"
     return "pyo3" if getattr(ba, "_core_mod", None) is not None else "ctypes"
@@ -247,7 +247,7 @@ def _fmt_opt_float(val: float | None, suffix: str = "") -> str:
 
 
 def axiom_short_name(axiom: Any) -> str:
-    """Extract a concise axiom name from a Blind-A4 certificate `axiom` string or tagged dict."""
+    """Extract a concise axiom name from a Blind certificate `axiom` string or tagged dict."""
     if axiom is None:
         return "None"
     if isinstance(axiom, dict) and axiom:

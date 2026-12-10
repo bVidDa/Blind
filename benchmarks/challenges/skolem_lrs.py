@@ -1,6 +1,6 @@
 """Challenge 3 (`skolem_lrs`): Skolem Problem, Order <= 5 LRS Positivity & Huge-Horizon Powering.
 
-Benchmarks Blind-A4 across three exact linear-recurrence & stopping-problem families:
+Benchmarks Blind across three exact linear-recurrence & stopping-problem families:
   A. `cfinite_order2_to_5`: Classical order 2..5 C-finite recurrences synthesized via
      `synthesize_sequence`, evaluated at large horizons with exact BigInt verification
      against pure-Python matrix binary exponentiation and optional SymPy `Matrix ** T`.

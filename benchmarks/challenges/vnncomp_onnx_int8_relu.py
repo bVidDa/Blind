@@ -3,7 +3,7 @@
 Parses genuine VNN-COMP `.vnnlib` S-expression safety properties (ACAS-Xu advisory bounds,
 NN4Sys monotonic controller properties, and INT8 quantized ReLU fanin/cascade/layer graphs
 with k = 8, 12, 16, 24, 32 active ReLU gates -> up to 2^32 linear regions), compiles them
-into Blind-A4 v1.6.0 `EdgeDd` v2 (`leaf_matrix_info` + `leaf_matrix(..., synthesize=True)`),
+into Blind v1.6.0 `EdgeDd` v2 (`leaf_matrix_info` + `leaf_matrix(..., synthesize=True)`),
 verifies exact I/O equivalence across guard regimes, benchmarks against exact Z3 LIA/MILP
 INT8 verification, and honestly diagnoses non-monotone negative-weight deep INT8 rounding
 gaps (`edgedd_signed_deep_int8_relu`). Supports `--external-dir` for local VNN-COMP repos.

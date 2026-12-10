@@ -3,6 +3,15 @@
 All notable changes to **Blind** are documented in this file.
 Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
+## [1.8.1] - 2026-12-10
+
+Maintenance release (no new wave): integrated the 20-challenge external benchmark suite from `blind_bench` directly into `master`.
+
+- **20-Challenge External Benchmark Suite (`benchmarks/challenges/` + `tests/test_challenge_benchmarks.py`):**
+  - Merged Waves 1–3 external competition & research benchmarks (20 challenges covering `SV-COMP`, `CHC-COMP`, `TermCOMP/TPDB-ARI`, `MCC PNML`, `BioModels SBML`, `Normaliz/LattE`, `SPIRAL/MDS`, `Skolem/Purser`, `VNN-COMP ONNX INT8`, `bbchallenge`/Lean 4, OEIS, Sandpile, Petri/CRN, Matrix Mortality/JSR, and SLP chains) plus `run_all.py`, `analyze_results.py`, and `external_formats.py`.
+  - Standardized all remaining documentation/comment references in `benchmarks/challenges/` and `tests/test_challenge_benchmarks.py` to `Blind`, `blind_tipl`, and `BLIND_FORCE_CTYPES`.
+  - Synchronized `blind_bench` (`Blind-A4-bench`) with `master` at `v1.8.1` for isolated development of future benchmark waves.
+
 ## [1.8.0] - 2026-12-10
 
 Waves 49–52: Constructive Guardless `L0` Universality, Fast-Path `RelayFusion` & `MonotoneSubTuring`, Compositional `depth >= 1` `CALL -> blind-its` Proofs, `blind-circuit` v2 (`u128` `cols <= 128` + `BlindCircuit` Lean 4.36.0), `blind-ehrhart` Exact H-Rep Barvinok Engine, `BlindQdq` Lean 4.36.0, Hankel `F_p` `seq_synth` deg `<= 10`, Universal `blind_discover`, `bb_bridge` v2, 22 MCP Tools & `61/61` Live Lean 4.36.0 Kernel Verification.

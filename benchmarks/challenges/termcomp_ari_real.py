@@ -1,7 +1,7 @@
 """Challenge 13: TermCOMP 2025 (TPDB-ARI) Real Integer Transition Systems (.ari).
 
 Parses real TermCOMP 2025 `.ari` S-expression Integer Transition Systems, compiles
-representable loops into exact Blind-A4 TIPL, proves termination (`first_zero_until`) or
+representable loops into exact Blind TIPL, proves termination (`first_zero_until`) or
 non-termination (`prove_never` with live Z3 SMT-LIB2 + Lean 4 audit), compares against
 Z3 Horn/Spacer, and honestly diagnoses representation gaps (`nondet_multi_rule`, `div_mod`,
 `negative_matrix_coeffs`) on harder `.ari` families. Supports `--external-dir` to sweep
@@ -659,7 +659,7 @@ def run_challenge(
             },
             {
                 "target": "Variable-coupled subtraction (x' = x - y) & mod guards",
-                "reason": "Unlocks Euclidean/Collatz-style TermCOMP .ari instances directly in Blind-A4.",
+                "reason": "Unlocks Euclidean/Collatz-style TermCOMP .ari instances directly in Blind.",
             },
         ],
     )

@@ -1,7 +1,7 @@
 """Challenge 14: CHC-COMP 2024/2025 (LIA-Lin) + SyGuS INV + SV-COMP loop-invgen (.smt2).
 
 Ingests real SMT-LIB2 Horn clauses (`(set-logic HORN)`), parses Init / Trans / Query
-structure, maps representable counter-loop invariants into Blind-A4 `prove_never` with
+structure, maps representable counter-loop invariants into Blind `prove_never` with
 full SMT-LIB2 + Lean 4 certificate export, verifies every VC live in Z3, benchmarks
 head-to-head against Z3 Spacer (`SolverFor("HORN")`), and honestly tags CHC-COMP Rating-D
 multi-branch / modulo instances that expose concrete engine gaps.

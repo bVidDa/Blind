@@ -308,7 +308,7 @@ def propose_experiments_markdown(analysis: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-_SCAFFOLD_TEMPLATE = '''"""Custom Blind-A4 external benchmark: {name} (format: {fmt})."""
+_SCAFFOLD_TEMPLATE = '''"""Custom Blind external benchmark: {name} (format: {fmt})."""
 
 from __future__ import annotations
 
@@ -379,7 +379,7 @@ def run_challenge(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = make_arg_parser("{name}", "Custom {fmt} benchmark for Blind-A4.")
+    parser = make_arg_parser("{name}", "Custom {fmt} benchmark for Blind.")
     parser.add_argument("--external-dir", type=Path, default=None, help="Optional directory with .{fmt} files.")
     args = parser.parse_args(argv)
     rep = run_challenge(mode=args.mode, use_external=not args.no_external, external_dir=args.external_dir)

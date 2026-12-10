@@ -1,6 +1,6 @@
 """Challenge 12: Antihydra (BB(6)), Conway FRACTRAN / Minsky Machines, Post Tag Systems & 24-27b Cryptids.
 
-Three benchmark families exercising Blind-A4 v1.5.0 across canonical depth-1 CALL encodings,
+Three benchmark families exercising Blind v1.5.0 across canonical depth-1 CALL encodings,
 pure-L0 counter machines, and the post-Axiom-12 24-27 bit cryptid frontier:
 - Family 1 (``bbchallenge_antihydra_collatz``): June 2024 BB(6) Antihydra cryptid + 5n+1 Hydra.
 - Family 2 (``fractran_primegame_minsky``): Conway FRACTRAN, Minsky 2^k machine & Trial-Div Primality.

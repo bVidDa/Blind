@@ -1,6 +1,6 @@
 """Challenge 11 (`chc_svcomp_invariants`): SV-COMP Loops, NLA-Digbench & CHC-COMP vs z3 Spacer.
 
-Benchmarks Blind-A4 v1.5.0 across three verification & nonlinear arithmetic families:
+Benchmarks Blind v1.5.0 across three verification & nonlinear arithmetic families:
 1. `svcomp_loops_safety`: Classic SV-COMP (`ReachSafety-Loops` / `loop-invgen` / `loop-crafted`)
    integer safety verification problems compiled to canonical TIPL `L0` (conservation, coupled
    difference, parity-preserving Axiom 12 `PassModularInvariant`, multi-phase guard lockout,
@@ -10,12 +10,12 @@ Benchmarks Blind-A4 v1.5.0 across three verification & nonlinear arithmetic fami
 2. `nla_digbench_algorithms`: Classic SV-COMP `nla-digbench` nonlinear integer arithmetic
    programs (`divmod`, `gcd`, `isqrt` / `sqrt1.c`, `mul` / `prodbin.c`, `cohencu.c` cubic
    finite differences, `pow2_scale`, and multi-program `.xd` pipelines) compiled via
-   `blind_a4.compiler` and `blind_a4.chemistry` `depth=1` `CALL` PIDs, verified for exact
+   `blind_tipl.compiler` and `blind_tipl.chemistry` `depth=1` `CALL` PIDs, verified for exact
    nonlinear postconditions across large-integer grids.
 3. `chc_lia_lin_frontier`: Hard `CHC-COMP` (`LIA-Lin`) relational safety benchmarks contrasting
-   cases where Blind-A4 beats `z3` Spacer by 100x+ (or Spacer times out at 500ms) against
+   cases where Blind beats `z3` Spacer by 100x+ (or Spacer times out at 500ms) against
    genuine post-Axiom-12 frontier specimens (`status="partial"`, `verified=True`), including
-   relational CHC instances where Spacer succeeds while Blind-A4 `prove_never` returns `None`.
+   relational CHC instances where Spacer succeeds while Blind `prove_never` returns `None`.
 """
 
 from __future__ import annotations
@@ -606,7 +606,7 @@ _INTERESTING_SPECS: tuple[tuple[str, str, str, str, str], ...] = (
      "Closed in v1.6.0 by Axiom 15 ModularEpochReturn while z3 Spacer times out at 500ms."),
     ("chc_frontier_sink_lucas_12315829", "l0", "chc_frontier_post_v160",
      "Post-v1.6.0 Sink-Coupled Lucas Survivor (PID 12315829)",
-     "1 of only 2 flat L0 survivors out of 20M PIDs (24-27b); defeats both Blind-A4 and Spacer."),
+     "1 of only 2 flat L0 survivors out of 20M PIDs (24-27b); defeats both Blind and Spacer."),
 )
 
 

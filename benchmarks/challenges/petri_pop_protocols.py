@@ -1,6 +1,6 @@
 """Challenge 6 (`petri_pop_protocols`): Petri Nets (MCC), Population Protocols & CRNs.
 
-Benchmarks Blind-A4 v1.5.0 on three canonical reaction-system families compiled to
+Benchmarks Blind v1.5.0 on three canonical reaction-system families compiled to
 L0 / Canonical TIPL PIDs via `ba.encode(..., limits=...)` (with exact `order` remapping):
 1. `population_protocols`: Angluin / Esparza-Blondin Exact Majority (bulk & rate-paced
    up to `N = 10^18` agents), Pairwise Leader Election (`L >= 1` safety & excess halting),

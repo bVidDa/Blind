@@ -1,10 +1,10 @@
 """Challenge 4: OEIS Inverse Problem, Program-from-Sequence, Molecular Chemistry & Solomonoff Induction.
 
-Benchmarks Blind-A4 across three complementary inverse-problem families:
+Benchmarks Blind across three complementary inverse-problem families:
   A. `oeis_sequences`: Real OEIS catalog synthesis (`ba.synthesize_sequence`) with full prefix
      execution verification, blind unseen-term generalization (`a_k, a_{k+1}, a_{k+2}`), and an
      honest frontier of signed/affine & non-C-finite stretch sequences.
-  B. `nonlinear_chemistry`: Verified 2-arg nonlinear TIPL synthesis (`blind_a4.chemistry`) across
+  B. `nonlinear_chemistry`: Verified 2-arg nonlinear TIPL synthesis (`blind_tipl.chemistry`) across
      `min`, `abs_diff`, `max`, `divmod`, `mod`, `gcd`, and `pow2_scale`, with exhaustive I/O oracle
      checks and bit-for-bit Python vs Rust 128-bit FNV-1a behavioral hash parity.
   C. `solomonoff_blndsucc_active`: Ephemeral `BLNDSUCC` mmap store (O(1) lookup + bytes/cluster),

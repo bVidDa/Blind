@@ -1,6 +1,6 @@
 """Challenge 1 (`slp_chains`): Shortest Addition Chains & Linear SLP Matrix Synthesis over N.
 
-Benchmarks Blind-A4's zero-delta (`d0`) linear straight-line program (SLP) matrix synthesizer,
+Benchmarks Blind's zero-delta (`d0`) linear straight-line program (SLP) matrix synthesizer,
 canonical search (`canonical=True` / `blind.exe synth-matrix --canonical`), signed `l0` delta
 matrix synthesis, and guarded `LeafMatrix` ROBDD synthesis with 100% mathematical verification.
 """

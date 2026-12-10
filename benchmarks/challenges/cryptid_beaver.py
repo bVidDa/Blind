@@ -1,6 +1,6 @@
 """Challenge 5: Busy Beaver Ladder BB_TIPL(b) & Collatz / FRACTRAN Counter Cryptids.
 
-Three benchmark families exercising Blind-A4's frontier analyzer, verifier, and SIMD census:
+Three benchmark families exercising Blind's frontier analyzer, verifier, and SIMD census:
 - Family A (``known_tipl_cryptids``): Exact verification of landmark L0 & Canonical specimens.
 - Family B (``encoded_collatz_fractran``): Canonically encoded FRACTRAN 3/2 & Collatz/Syracuse PIDs.
 - Family C (``bb_ladder_and_hunter``): Exact tiny BB_TIPL(b) ladder + AVX2 SIMD frontier hunter.

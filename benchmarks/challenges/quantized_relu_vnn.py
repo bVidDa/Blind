@@ -1,6 +1,6 @@
 """Challenge 10 (`quantized_relu_vnn`): Exact Quantized ReLU Verification & Tropical BBS Solitons.
 
-Benchmarks Blind-A4 v1.5.0 on two mathematically unified piecewise-linear integer domains:
+Benchmarks Blind v1.5.0 on two mathematically unified piecewise-linear integer domains:
 - `ReLU(a - b) = a - min(a, b)` compiles to a single flat TIPL `L0` delta op `(a, b) -> sink`,
   verifying quantized ReLU networks (margin classifiers, INT8 `clamp(a-b, 0, M)`, 2-layer ACAS
   barriers, residual skip-ReLU, ramp-disturbance controllers) via integer grid parity, zero-`axiom`

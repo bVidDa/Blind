@@ -1,6 +1,6 @@
 """Challenge 7 (`matrix_mortality_jsr`): Matrix Mortality, Orbit Problem, JSR & EdgeDd Systems.
 
-Benchmarks Blind-A4 v1.5.0 across three exact matrix-semigroup & switching-system families:
+Benchmarks Blind v1.5.0 across three exact matrix-semigroup & switching-system families:
   1. `semigroup_growth_trichotomy`: Audits `d0/semigroup_growth.rs` (`pool.inspect` `growth_law`)
      across `ba.synthesize_matrix(...)` unguarded D0 matrices and `GuardFlowD0` switching systems
      spanning the Mandel-Simon / Weber-Seidl / Jungers-Protasov-Blondel trichotomy (`Zero`,

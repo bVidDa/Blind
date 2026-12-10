@@ -2,7 +2,7 @@
 
 Parses genuine `Normaliz` `.in` H-representation polytopes (Birkhoff B_3 / B_4,
 Magic Squares M_3, Contingency / Transportation tables, Order Polytopes up to d=12,
-and rational Ehrhart quasi-polynomial cones), benchmarks Blind-A4 v1.6.0's Ehrhart 2.0
+and rational Ehrhart quasi-polynomial cones), benchmarks Blind v1.6.0's Ehrhart 2.0
 (`cone_densities` for d <= 12 + exact `synthesize_sequence` for Ehrhart polynomials and
 quasi-polynomials + huge-dilation evaluation at t = 10^12), compares against exact
 SymPy / rational generating function baselines, and honestly tags high-dimensional
