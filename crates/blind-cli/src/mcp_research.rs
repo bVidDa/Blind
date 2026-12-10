@@ -5,6 +5,7 @@ use blind_bigint::Nat;
 use blind_codec::{decode, encode, Limits, Node, Row};
 use blind_core::census::classify_region_engine;
 use blind_core::hierarchy::hier_prove::region_ops_count;
+use blind_core::its::{verify_its_report, ItsSpec};
 use blind_core::l0::simd_census::hunt_frontier_batch;
 use blind_core::proof_cert::{
     export_lean4_parametric_theorem, export_lean4_region_theorem, export_lean4_split_bundle,
@@ -75,6 +76,19 @@ pub(crate) fn research_tools_schema() -> Vec<Value> {
                 "l0": { "type": "boolean" }, "d0": { "type": "boolean" },
                 "depth": { "type": "integer", "minimum": 0 }, "deltas": { "type": "integer", "minimum": 0 }
             }, "required": ["pid", "input", "stop"] }
+        }),
+        json!({
+            "name": "blind_verify_its",
+            "description": "Zero-float exact verification of Nondeterministic Integer Transition Systems (NondetIts) for Safety (Octagon, FarkasPolyhedron, ModularInvariant, bounded BFS Counterexample) and Termination (RankingTermination, FiniteStepTermination), with optional pure-LIA SMT-LIB2 and zero-axiom Lean 4.36.0 proof export.",
+            "inputSchema": { "type": "object", "properties": {
+                "vars": { "type": "array", "items": { "type": "string" } },
+                "init": { "type": "object" },
+                "rules": { "type": "array", "items": { "type": "object" } },
+                "query": { "type": "object" },
+                "spec": { "type": "object", "description": "Optional nested {vars, init, rules, query} specification object" },
+                "smt2": { "type": "boolean", "default": false },
+                "lean4": { "type": "boolean", "default": false }
+            }}
         }),
     ]
 }
@@ -363,6 +377,8 @@ fn axiom_name(axiom: &ProofAxiom) -> &'static str {
         ProofAxiom::PeriodicAffineStride(_) => "PeriodicAffineStride",
         ProofAxiom::PassLinearInvariant(_) => "PassLinearInvariant",
         ProofAxiom::ModularEpochReturn(_) => "ModularEpochReturn",
+        ProofAxiom::SinkProjected { .. } => "SinkProjected",
+        ProofAxiom::HierarchicalItsSummary(_) => "HierarchicalItsSummary",
         ProofAxiom::SemigroupGrowthWitness { .. } => "SemigroupGrowthWitness",
     }
 }
@@ -567,4 +583,14 @@ pub(crate) fn handle_export_formal(state: &mut McpState, args: &Value) -> Result
         }
     }
     Ok(resp)
+}
+
+pub(crate) fn handle_verify_its(args: &Value) -> Result<Value, String> {
+    let emit_smt2 = args.get("smt2").and_then(Value::as_bool).unwrap_or(false);
+    let emit_lean4 = args.get("lean4").and_then(Value::as_bool).unwrap_or(false);
+    let spec_val = args.get("spec").unwrap_or(args);
+    let spec: ItsSpec = serde_json::from_value(spec_val.clone())
+        .map_err(|e| format!("invalid ITS spec: {e}"))?;
+    let report = verify_its_report(&spec, emit_smt2, emit_lean4)?;
+    serde_json::to_value(report).map_err(|e| format!("serialize error: {e}"))
 }

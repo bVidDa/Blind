@@ -21,7 +21,9 @@ use crate::l0::cone_algebra::{
 use crate::l0::cone_unroll::{compile_cone_branch_plan, CertifiedLeaf, ConeLeafKind};
 use crate::l0::cvass_never::{try_prove_never_cvass_mod, NeverCertificate};
 use crate::l0::ehrhart_decomp::{
-    polytope_volume_and_witness_decomp, rational_witness_to_nat, MAX_DECOMP_DIM, MAX_KUHN_COMP_DIM,
+    build_wide_cone_partition, polytope_volume_and_witness_decomp, rational_witness_to_nat,
+    split_core_and_sinks_wide, step_wide_unbranched, WideCone, WideExpr, WideSign, MAX_DECOMP_DIM,
+    MAX_KUHN_COMP_DIM,
 };
 use crate::l0::pass_polyhedron::{
     parse_signed_dec, try_prove_never_pass_linear, PassLinearInvariantCert,
@@ -761,13 +763,99 @@ fn compute_cyclic_fallback_densities(ops: &[CompactOp], width: usize, stop_var: 
     })
 }
 
+fn ineq_holds_wide(
+    coeffs: &[i64], rhs_pos: bool, core_t: &[WideExpr], sinks_t: &[WideExpr],
+    core_idx: &[Option<usize>], sink_idx: &[Option<usize>], cone: &WideCone,
+) -> bool {
+    let (k, mut acc, mut has_pos_nc) = (cone.k, [0i64; MAX_DECOMP_DIM], false);
+    for (v, &c) in coeffs.iter().enumerate() {
+        if c == 0 { continue; }
+        let row = if let Some(ci) = core_idx[v] { Some(&core_t[ci].c[..k]) } else {
+            if c < 0 { return false; }
+            has_pos_nc = true;
+            sink_idx[v].map(|si| &sinks_t[si].c[..k])
+        };
+        if let Some(r) = row {
+            for (slot, &sv) in acc[..k].iter_mut().zip(r) {
+                let Some(sum) = c.checked_mul(sv).and_then(|p| slot.checked_add(p)) else { return false };
+                *slot = sum;
+            }
+        }
+    }
+    let s = cone.classify_sign(&WideExpr { c: acc });
+    if rhs_pos { matches!(s, WideSign::Pos) || (has_pos_nc && matches!(s, WideSign::Zero)) }
+    else { matches!(s, WideSign::Zero | WideSign::Pos) }
+}
+
+/// Exact 1-pass open-cone density partition for `1 <= core_vars <= 12` (unlocks `d = 9..12`).
+fn compute_wide_cone_densities(ops: &[CompactOp], width: usize, stop_var: Option<usize>) -> Option<ConeDensityReport> {
+    if ops.is_empty() || width == 0 || stop_var.is_some_and(|sv| sv >= width) { return None; }
+    let (core_vars, sink_vars, _) = split_core_and_sinks_wide(ops, width);
+    let k = core_vars.len();
+    if k == 0 || k > MAX_DECOMP_DIM { return None; }
+    let stepped = build_wide_cone_partition(ops, width, &core_vars, &sink_vars)?;
+    let (mut core_idx, mut sink_idx) = (vec![None; width], vec![None; width]);
+    for (ci, &gv) in core_vars.iter().enumerate() { core_idx[gv] = Some(ci); }
+    for (si, &sv) in sink_vars.iter().enumerate() { sink_idx[sv] = Some(si); }
+    let (id_core, zero_sinks) = ((0..k).map(WideExpr::unit).collect::<Vec<_>>(), vec![WideExpr::ZERO; sink_vars.len()]);
+    let (mut leaf_densities, mut total, mut never_total) = (Vec::with_capacity(stepped.len()), Rat::zero(), Rat::zero());
+    let mut farkas_cache: Vec<Vec<i64>> = Vec::new();
+    for out in &stepped {
+        let sv_c_opt = stop_var.and_then(|sv| core_idx[sv]);
+        let cached = sv_c_opt.is_some_and(|c| !out.core[c].is_zero(k) && farkas_cache.iter().any(|y| ineq_holds_wide(y, true, &id_core, &zero_sinks, &core_idx, &sink_idx, &out.cone)));
+        let need_wit = sv_c_opt.is_some_and(|c| !out.core[c].is_zero(k) && !cached);
+        let (vol, opt_wit) = polytope_volume_and_witness_decomp(k, &out.cone.halfspaces(), need_wit)?;
+        if vol.is_zero() { continue; }
+        total = total.add(&vol);
+        leaf_densities.push(("OrderCone".to_string(), ExactRatio::from_rat(&vol)));
+        let Some(sv) = stop_var else { continue };
+        let Some(sv_c) = sv_c_opt else { never_total = never_total.add(&vol); continue; };
+        if out.core[sv_c].is_zero(k) { continue; }
+        if cached { never_total = never_total.add(&vol); continue; }
+        let Some(w) = opt_wit.as_deref().and_then(|wr| rational_witness_to_nat(wr, width, &core_vars)) else { continue };
+        let proved = match try_prove_never_cvass_mod(ops, width, &w, sv) {
+            Some(NeverCertificate::NoReachableConsumer) => true,
+            Some(NeverCertificate::FarkasDual(y)) if ineq_holds_wide(&y, true, &id_core, &zero_sinks, &core_idx, &sink_idx, &out.cone) => {
+                farkas_cache.push(y);
+                true
+            }
+            _ => try_prove_never_octagon(ops, width, &w, sv).is_some_and(|c| {
+                step_wide_unbranched(ops, &core_idx, &sink_idx, sink_vars.len(), &out.cone, c.transient_steps as usize, sv_c).is_some_and(|(ct, st)| {
+                    let mut coeffs = vec![0i64; width];
+                    c.invariants.iter().all(|b| {
+                        if b.lhs_var >= width || b.rhs_var >= width { return false; }
+                        coeffs.fill(0);
+                        coeffs[b.lhs_var] += if b.lhs_neg { 1 } else { -1 };
+                        coeffs[b.rhs_var] += if b.rhs_neg { 1 } else { -1 };
+                        ineq_holds_wide(&coeffs, b.rhs_const < 0, &ct, &st, &core_idx, &sink_idx, &out.cone)
+                    })
+                })
+            }) || try_prove_never_pass_linear(ops, width, &w, sv).is_some_and(|c| {
+                step_wide_unbranched(ops, &core_idx, &sink_idx, sink_vars.len(), &out.cone, c.prefix_steps, sv_c).is_some_and(|(ct, st)| {
+                    c.inequalities.iter().all(|iq| {
+                        iq.coeffs.len() == width && parse_signed_dec(&iq.rhs).is_some_and(|r| ineq_holds_wide(&iq.coeffs, r.is_positive(), &ct, &st, &core_idx, &sink_idx, &out.cone))
+                    })
+                })
+            }),
+        };
+        if proved { never_total = never_total.add(&vol); }
+    }
+    (total == Rat::one()).then(|| ConeDensityReport {
+        dim: k,
+        leaf_densities,
+        total_density: ExactRatio::from_rat(&total),
+        never_stop_density: stop_var.map(|_| ExactRatio::from_rat(&never_total)),
+    })
+}
+
 /// Compute exact rational asymptotic leaf densities for any flat L0 program covered by
 /// `ConeUnroll` (`d <= 12` via Cartesian/order-polytope decomposition, with step-2 `TransientMatrix`
-/// refinement) or via sound 1-pass delta-branch fallback for cyclic-feedback L0 PIDs (`d <= 8`).
+/// refinement) or via sound 1-pass delta-branch fallback (`d <= 12`, `<= 512` feasible cones).
 #[must_use]
 pub fn compute_cone_densities(ops: &[CompactOp], width: usize, stop_var: Option<usize>) -> Option<ConeDensityReport> {
     let Some(plan) = compile_cone_branch_plan(ops, width) else {
-        return compute_cyclic_fallback_densities(ops, width, stop_var);
+        return compute_cyclic_fallback_densities(ops, width, stop_var)
+            .or_else(|| compute_wide_cone_densities(ops, width, stop_var));
     };
     let d = plan.core_vars.len();
     if d == 0 || d > MAX_DECOMP_DIM { return None; }

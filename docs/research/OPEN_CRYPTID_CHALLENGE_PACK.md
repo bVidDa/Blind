@@ -1,6 +1,6 @@
-# Blind-A4 Open Cryptid Challenge Pack (`v1.6.0`)
+# Blind Open Cryptid Challenge Pack (`v1.6.0`)
 
-**Engine:** Blind-A4 `v1.6.0` (`pid-tree-v1`, Axioms 1–16: Wave 41 `PeriodicAffineStride` & `PassLinearInvariant` + 36-op `OctagonInvariant`, Wave 42 `ModularEpochReturn` + Hierarchical SMT-LIB2 + Comparator-Split Lean 4)  
+**Engine:** Blind `v1.6.0` (`pid-tree-v1`, Axioms 1–16: Wave 41 `PeriodicAffineStride` & `PassLinearInvariant` + 36-op `OctagonInvariant`, Wave 42 `ModularEpochReturn` + Hierarchical SMT-LIB2 + Comparator-Split Lean 4)  
 **Formal Verifiers:** Zero-`axiom`/zero-`sorry`/zero-Mathlib Lean 4 core proof compiler + live **Z3 `4.16.0`** (`(set-logic LIA)`)  
 **Machine-Readable Manifest:** [`docs/research/formalization.yaml`](formalization.yaml)  
 **MCP Resource URI:** `blind://cryptids/open_pack`  
@@ -45,7 +45,7 @@ All five `v1.5.0` Top-5 dissected cryptids (`10061672`, `20598152`, `34904462`, 
 
 ## 2. Curated Open Challenge Dossier (`6` Remaining Frontiers)
 
-Only **2** flat `L0` programs survive out of 20,000,000 `24–27b` PIDs, joined by **4** classical depth-1 hierarchical `CALL` mathematical frontiers. Every entry below ships with its exact `pid-tree-v1` PID, decoded TIPL source, initial state, empirical dynamical law, and an immutable `Comparator`-style Lean 4 `BlindA4Spec` template ready for mathematicians and autonomous theorem-proving agents.
+Only **2** flat `L0` programs survive out of 20,000,000 `24–27b` PIDs, joined by **4** classical depth-1 hierarchical `CALL` mathematical frontiers. Every entry below ships with its exact `pid-tree-v1` PID, decoded TIPL source, initial state, empirical dynamical law, and an immutable `Comparator`-style Lean 4 `BlindSpec` template ready for mathematicians and autonomous theorem-proving agents.
 
 ---
 
@@ -61,9 +61,9 @@ Only **2** flat `L0` programs survive out of 20,000,000 `24–27b` PIDs, joined 
 - **Why Still Open:** `ModularEpochReturn` (Axiom 15) currently tracks a single counter `M` and does not yet project out monotone write-only sink registers (`x4`) during epoch return synthesis.
 - **Comparator-Style Immutable Lean 4 `Spec` Template:**
 ```lean
--- Blind-A4 Open Cryptid Challenge 1: Comparator Spec (immutable, zero tactics)
+-- Blind Open Cryptid Challenge 1: Comparator Spec (immutable, zero tactics)
 -- PID: 12315829 (L0, 24b) | width: 5 | stop_var: 0
-namespace BlindA4Spec
+namespace BlindSpec
 
 structure State where
   x0 : Nat; x1 : Nat; x2 : Nat; x3 : Nat; x4 : Nat
@@ -91,7 +91,7 @@ def runSteps : Nat → State → State
 
 def TargetProp : Prop := ∀ (t : Nat), (runSteps t initState).x0 > 0
 
-end BlindA4Spec
+end BlindSpec
 ```
 
 ---
@@ -106,9 +106,9 @@ end BlindA4Spec
 - **Why Still Open:** Combines a read-only positive guard `x4 > 0` with an accumulating write-only sink `x5` outside the 4-variable modular epoch core. Closing Challenges 1 & 2 via sink-projected `ModularEpochReturn` will bring the entire 20,000,000-PID (`24–27b`) L0 frontier to **`0 / 20,000,000` unproven cryptids**!
 - **Comparator-Style Immutable Lean 4 `Spec` Template:**
 ```lean
--- Blind-A4 Open Cryptid Challenge 2: Comparator Spec (immutable, zero tactics)
+-- Blind Open Cryptid Challenge 2: Comparator Spec (immutable, zero tactics)
 -- PID: 13015669 (L0, 24b) | width: 6 | stop_var: 0
-namespace BlindA4Spec
+namespace BlindSpec
 
 structure State where
   x0 : Nat; x1 : Nat; x2 : Nat; x3 : Nat; x4 : Nat; x5 : Nat
@@ -136,7 +136,7 @@ def runSteps : Nat → State → State
 
 def TargetProp : Prop := ∀ (t : Nat), (runSteps t initState).x0 > 0
 
-end BlindA4Spec
+end BlindSpec
 ```
 
 ---
@@ -153,9 +153,9 @@ end BlindA4Spec
   - Verified halting witnesses on the exact same PID: `n0=16` halts at `t=22`! Open conjecture: starting at `(8, 1)`, $B(t) > 0$ for all $t \ge 0$ (random-walk drift $+1/2$ per step, analogous to Collatz-type 2-adic equidistribution).
 - **Comparator-Style Immutable Lean 4 `Spec` Template:**
 ```lean
--- Blind-A4 Open Cryptid Challenge 3: Antihydra BB(6) Comparator Spec (immutable)
+-- Blind Open Cryptid Challenge 3: Antihydra BB(6) Comparator Spec (immutable)
 -- Canonical PID: 303934434990895781206196329848261191293 (depth=1 CALL, 128b) | stop_var: 7 (B)
-namespace BlindA4Spec
+namespace BlindSpec
 
 structure State where
   n : Nat; B : Nat
@@ -173,7 +173,7 @@ def runSteps : Nat → State → State
 
 def TargetProp : Prop := ∀ (t : Nat), (runSteps t initState).B > 0
 
-end BlindA4Spec
+end BlindSpec
 ```
 
 ---
@@ -185,12 +185,12 @@ end BlindA4Spec
   `x0 -> x1, x2; CALL (x1 [if x2>0] -> 0) { (x2, x3) -> x4; x4 [if x2>0] -> x3, x5; (x2, x5) -> x6 }; x1 [if x3>0] -> 0; x6 -> x0; x1 -> x0, x2; x2 -> x1, x5; x1 -> x2, x6; x5 -> x2, x6; x2 -> x0, x5; x5 -> x0, x6; x6 -> x0; x4 -> x2, x3; x2 -> x5, x6; x5 -> x2, x6; x2 -> x6; x6 -> x0, x2; x2 -> x0`
 - **Initial State & Stop Variable:** `init = [7, 0, 0, 1, 0, 0, 0]` (`n0 = 7, one = 1`), `stop_var = 0`
 - **Empirical Trace Law:**
-  - `T(n) = n/2` if $2 \mid n$, else `5n + 1`. Blind-A4 already formally proves `n0 = 1` (period-7 cycle) and `n0 = 13` (period-10 cycle) via depth-1 `PeriodicOrbit` + Lean 4 + SMT-LIB2; **`n0 = 7`** (`7 -> 36 -> 18 -> 9 -> 46 -> 23 -> 116 -> 58 -> 29 -> 146 -> 73 -> 366 -> 183 -> ...`) is conjectured to diverge to $+\infty$ without entering any cycle or zero!
+  - `T(n) = n/2` if $2 \mid n$, else `5n + 1`. Blind already formally proves `n0 = 1` (period-7 cycle) and `n0 = 13` (period-10 cycle) via depth-1 `PeriodicOrbit` + Lean 4 + SMT-LIB2; **`n0 = 7`** (`7 -> 36 -> 18 -> 9 -> 46 -> 23 -> 116 -> 58 -> 29 -> 146 -> 73 -> 366 -> 183 -> ...`) is conjectured to diverge to $+\infty$ without entering any cycle or zero!
 - **Comparator-Style Immutable Lean 4 `Spec` Template:**
 ```lean
--- Blind-A4 Open Cryptid Challenge 4: 5n+1 Hydra Comparator Spec (immutable)
+-- Blind Open Cryptid Challenge 4: 5n+1 Hydra Comparator Spec (immutable)
 -- Canonical PID: 1031270974948529537510845749138645779277424444002131481518971217533 (220b)
-namespace BlindA4Spec
+namespace BlindSpec
 
 def initN : Nat := 7
 def step5n1 (n : Nat) : Nat := if n % 2 = 0 then n / 2 else 5 * n + 1
@@ -201,7 +201,7 @@ def runSteps : Nat → Nat → Nat
 def TargetProp : Prop := ∀ (t : Nat), runSteps t initN > 0
 def DivergenceConjecture : Prop := ∀ (M : Nat), ∃ (t : Nat), runSteps t initN > M
 
-end BlindA4Spec
+end BlindSpec
 ```
 
 ---
@@ -216,9 +216,9 @@ end BlindA4Spec
   - Exact Mahler recurrence $x_{t+1} = \lfloor 3 x_t / 2 \rfloor$: `2, 3, 4, 6, 9, 13, 19, 28, 42, 63, 94, ...` (`OEIS A061419`, linked to Mahler's 1968 $Z$-number problem on fractional parts $\{(3/2)^t\}$). While $x_t \ge 2 \implies \lfloor 3x_t/2 \rfloor \ge 3$ is trivially inductive at the semantic level, proving it *automatically* through the nested depth-1 `CALL` division-by-2 loop requires **hierarchical inductive lower-bound invariants** beyond `PeriodicOrbit`!
 - **Comparator-Style Immutable Lean 4 `Spec` Template:**
 ```lean
--- Blind-A4 Open Cryptid Challenge 5: Mahler floor(3x/2) Bulk Digraph Spec (immutable)
+-- Blind Open Cryptid Challenge 5: Mahler floor(3x/2) Bulk Digraph Spec (immutable)
 -- Canonical PID: 332928860665334621590524282446633119765319176219741755070372340440820972333290116438236779765869004655 (338b)
-namespace BlindA4Spec
+namespace BlindSpec
 
 def initX : Nat := 2
 def stepMahler (x : Nat) : Nat := (3 * x) / 2
@@ -230,7 +230,7 @@ def runSteps : Nat → Nat → Nat
 -- `(runSteps t initState).x0 > 0` directly across the depth-1 CALL bulk-firing loops!
 def TargetProp : Prop := ∀ (t : Nat), runSteps t initX ≥ 2
 
-end BlindA4Spec
+end BlindSpec
 ```
 
 ---
@@ -241,12 +241,12 @@ end BlindA4Spec
 - **Decoded TIPL Tree:** Four depth-1 `CALL` parity/div2 loops implementing exact `(W, Q = 2^(L-3))` binary queue arithmetic (`v = 3`, `0 -> 00`, `1 -> 1101`).
 - **Initial State & Stop Variable:** Open seed `"(100)^11"` (`L = 33`): `init = [1227133513, 0, 0, 1, 0, 0, 0, 0, 1073741824, 0]` (`W = 1227133513, one = 1, Q = 2^30 = 1073741824`), `stop_var = 8` (`Q == 0` iff word length `< 3`!).
 - **Empirical Trace Law:**
-  - Exact Emil Post (1921) open problem! Blind-A4 already verifies halting on `"0100"` (`t = 2`) and formally proves `"110"` non-halting via depth-1 `PeriodicOrbit` + Lean 4; the classic open seed `(100)^11` (`W = 0x49249249, Q = 2^30`) remains undecided after over a century of mathematics.
+  - Exact Emil Post (1921) open problem! Blind already verifies halting on `"0100"` (`t = 2`) and formally proves `"110"` non-halting via depth-1 `PeriodicOrbit` + Lean 4; the classic open seed `(100)^11` (`W = 0x49249249, Q = 2^30`) remains undecided after over a century of mathematics.
 - **Comparator-Style Immutable Lean 4 `Spec` Template:**
 ```lean
--- Blind-A4 Open Cryptid Challenge 6: Post 1921 3-Tag (0->00, 1->1101) Spec (immutable)
+-- Blind Open Cryptid Challenge 6: Post 1921 3-Tag (0->00, 1->1101) Spec (immutable)
 -- Canonical PID: 62998431687158967123214187881025284885573113066504386682612580030737891078865984524868242056605194794757427155133906188654244657007280815343379100075714173 (515b)
-namespace BlindA4Spec
+namespace BlindSpec
 
 def stepTag3 (w : List Bool) : Option (List Bool) :=
   match w with
@@ -265,5 +265,5 @@ def aliveAfter : Nat → List Bool → Bool
 
 def TargetProp : Prop := ∀ (t : Nat), aliveAfter t seed100_11 = true
 
-end BlindA4Spec
+end BlindSpec
 ```

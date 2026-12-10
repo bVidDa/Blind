@@ -25,7 +25,7 @@ program $add(x, y) {
 - `<decimal>=[a, b]` initializes constants for variables in the tree.
 - Scripts support `import "relative/path.xd"` strictly sandboxed to the importing file's directory (no `..`, no symlinks escaping directory, no reserved Windows device names).
 - **Direct PID-backed interpretation (`run_script`, `evaluate_expression`, `evaluate_parsed_expression`)**:
-  - In `python/blind_a4/compiler/expressions.py` and `script.py`, expressions such as `$add($dup(7).1, 9)` and global references (`$var.1`) parse into an RPN action tuple (`read_expression`) and execute directly on a value stack by invoking `Program.evaluate(pool, args)` (**one root pass**, `T = 1`) for each constituent `Program` PID.
+  - In `python/blind_tipl/compiler/expressions.py` and `script.py`, expressions such as `$add($dup(7).1, 9)` and global references (`$var.1`) parse into an RPN action tuple (`read_expression`) and execute directly on a value stack by invoking `Program.evaluate(pool, args)` (**one root pass**, `T = 1`) for each constituent `Program` PID.
   - `Program._analyzed` (`programs.py`) caches native `AnalyzedProgram` handles per `(Pool, pid, max_instructions)` in a `WeakKeyDictionary`, keeping per-program `RegionIr` entries hot in `Pool` without inlining nested calls into monolithic expression PIDs.
 - **Explicit monolithic compilation (`compile_expression`, `compile_parsed_expression`)**:
   - When a single standalone PID representing an entire closed expression is explicitly needed, `compile_expression` / `compile_parsed_expression` inline the expression into one `Program` (optionally running `optimize.minimize`).

@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-import blind_a4 as ba
+import blind_tipl as ba
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -107,7 +107,7 @@ class CliUiTests(unittest.TestCase):
             code, ct, html = _http_req(f"{base}/")
             self.assertEqual(code, 200)
             self.assertIn("text/html", ct)
-            self.assertIn("Blind-A4", html)
+            self.assertIn("Blind", html)
             self.assertIn("/api/synth-matrix", html)
             self.assertIn("/api/synth-leaf", html)
 

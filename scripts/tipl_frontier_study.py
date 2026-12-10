@@ -1,4 +1,4 @@
-"""Empirical computational science study on TIPL / Blind-A4 v1.3.0.
+"""Empirical computational science study on TIPL / Blind v1.3.0.
 
 Runs three reproducible experiments against the compiled Rust/PyO3 core:
 1. Periodic Table of Irreducible Atoms (L0 1..50,000 & D0 1..50,000).
@@ -17,7 +17,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-import blind_a4 as b
+import blind_tipl as b
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 OUT_JSON = REPO_ROOT / "docs" / "research" / "tipl_frontier_data.json"
@@ -434,7 +434,7 @@ def main() -> None:
         "elapsed_sec": round(time.perf_counter() - t_om, 3),
     }
     payload = {
-        "meta": {"engine": f"Blind-A4 v{b.__version__}", "format_id": b.FORMAT_ID,
+        "meta": {"engine": f"Blind v{b.__version__}", "format_id": b.FORMAT_ID,
                  "total_elapsed_sec": round(time.perf_counter() - t0, 3)},
         "periodic_table": periodic_table, "atoms": atoms, "frontier_census": frontier_census,
         "minimal_general_l0": minimal_general_l0, "simplicity_bias": simplicity_bias,

@@ -23,6 +23,7 @@ use crate::census::{classify_region_engine, EngineClass};
 use crate::l0::fast_census::{
     classify_decoded_l0_stack, decode_roles_stack, try_classify_l0_u64_fast, StackOp, MAX_STACK_OPS,
 };
+use crate::l0::relay_fusion::{classify_pid_l0_monotonicity, classify_stack_ops_monotonicity};
 use crate::pool::Pool;
 use crate::proof_cert::prove_never_certificate;
 use crate::types::StopResult;
@@ -42,6 +43,8 @@ pub struct SimdCensusSummary {
     pub pids_per_sec: f64,
     pub class_counts: Vec<(String, u64)>,
     pub frontier_pids: Vec<u64>,
+    pub monotone_count: u64,
+    pub zero_test_count: u64,
 }
 
 const fn class_slot(cls: EngineClass) -> usize {
@@ -287,8 +290,9 @@ fn sweep_q_blocks(
     q_end: u64,
     use_avx2: bool,
     collect_frontier: bool,
-) -> ([u64; NUM_CLASSES], Vec<(u64, EngineClass)>) {
+) -> ([u64; NUM_CLASSES], u64, Vec<(u64, EngineClass)>) {
     let mut counts = [0u64; NUM_CLASSES];
+    let mut mono_count = 0u64;
     let mut frontier = Vec::new();
     let mut record = |pid: u64, cls: EngineClass| {
         counts[class_slot(cls)] += 1;
@@ -304,6 +308,9 @@ fn sweep_q_blocks(
             let Some(mut tail) = decode_tail_for_q(q, w0) else {
                 for &sid in group {
                     let pid = base_pid + (sid as u64);
+                    if classify_pid_l0_monotonicity(pid).is_monotone() {
+                        mono_count += 1;
+                    }
                     let cls = try_classify_l0_u64_fast(pid, None, None)
                         .unwrap_or_else(|| classify_slow_exact(pid));
                     record(pid, cls);
@@ -317,18 +324,26 @@ fn sweep_q_blocks(
                     let (op0, _) = FIRST_OPS[sid];
                     if op0.nsrc < 2 {
                         let cls = if tail.has_guards || op0.nguard > 0 {
+                            tail.ops[0] = op0;
+                            if classify_stack_ops_monotonicity(&tail.ops[..tail.len]).is_monotone() {
+                                mono_count += 1;
+                            }
                             EngineClass::GuardFlowD0
                         } else {
+                            mono_count += 1;
                             EngineClass::PureD0Unguarded
                         };
                         record(0, cls);
                         continue;
                     }
+                    tail.ops[0] = op0;
+                    if classify_stack_ops_monotonicity(&tail.ops[..tail.len]).is_monotone() {
+                        mono_count += 1;
+                    }
                     if (op0.src_mask & (op0.dst_mask | tail.tail_dst_mask)) == 0 {
                         record(0, EngineClass::NonrenewableL0);
                         continue;
                     }
-                    tail.ops[0] = op0;
                     let pid = base_pid + (sid as u64);
                     let cls = classify_decoded_l0_stack(
                         &tail.ops[..tail.len],
@@ -376,6 +391,10 @@ fn sweep_q_blocks(
 
             for (gi, &sid) in group.iter().enumerate() {
                 let (op0, _) = FIRST_OPS[sid];
+                tail.ops[0] = op0;
+                if classify_stack_ops_monotonicity(&tail.ops[..tail.len]).is_monotone() {
+                    mono_count += 1;
+                }
                 let disjoint = if avx_active && gi < 4 {
                     ((avx_mask >> gi) & 1) != 0
                 } else {
@@ -391,7 +410,6 @@ fn sweep_q_blocks(
                     record(0, EngineClass::NonrenewableL0);
                     continue;
                 }
-                tail.ops[0] = op0;
                 let pid = base_pid + (sid as u64);
                 let cls = classify_decoded_l0_stack(
                     &tail.ops[..tail.len],
@@ -404,17 +422,21 @@ fn sweep_q_blocks(
             }
         }
     }
-    (counts, frontier)
+    (counts, mono_count, frontier)
 }
 
 fn sweep_scalar_slice(
     start: u64,
     end: u64,
     collect_frontier: bool,
-) -> ([u64; NUM_CLASSES], Vec<(u64, EngineClass)>) {
+) -> ([u64; NUM_CLASSES], u64, Vec<(u64, EngineClass)>) {
     let mut counts = [0u64; NUM_CLASSES];
+    let mut mono_count = 0u64;
     let mut frontier = Vec::new();
     for pid in start..end {
+        if classify_pid_l0_monotonicity(pid).is_monotone() {
+            mono_count += 1;
+        }
         let cls =
             try_classify_l0_u64_fast(pid, None, None).unwrap_or_else(|| classify_slow_exact(pid));
         counts[class_slot(cls)] += 1;
@@ -422,7 +444,7 @@ fn sweep_scalar_slice(
             frontier.push((pid, cls));
         }
     }
-    (counts, frontier)
+    (counts, mono_count, frontier)
 }
 
 fn run_l0_simd_census_internal(
@@ -452,6 +474,8 @@ fn run_l0_simd_census_internal(
                 pids_per_sec: 0.0,
                 class_counts: Vec::new(),
                 frontier_pids: Vec::new(),
+                monotone_count: 0,
+                zero_test_count: 0,
             },
             Vec::new(),
         );
@@ -470,7 +494,7 @@ fn run_l0_simd_census_internal(
         .saturating_add(1)
         .max(aligned_start);
 
-    let (mut total_counts, mut total_frontier) =
+    let (mut total_counts, mut total_mono, mut total_frontier) =
         sweep_scalar_slice(start, aligned_start, collect_frontier);
 
     let merge_counts = |dst: &mut [u64; NUM_CLASSES], src: &[u64; NUM_CLASSES]| {
@@ -486,8 +510,9 @@ fn run_l0_simd_census_internal(
             .min(total_q.max(1) as usize);
 
         if n_threads == 1 || total_q < 256 {
-            let (c, f) = sweep_q_blocks(first_q, last_q, use_avx2, collect_frontier);
+            let (c, m, f) = sweep_q_blocks(first_q, last_q, use_avx2, collect_frontier);
             merge_counts(&mut total_counts, &c);
+            total_mono += m;
             total_frontier.extend(f);
         } else {
             let chunk = total_q.div_ceil(n_threads as u64);
@@ -506,16 +531,18 @@ fn run_l0_simd_census_internal(
                     partials.push(h.join().expect("simd census worker panicked"));
                 }
             });
-            for (c, f) in partials {
+            for (c, m, f) in partials {
                 merge_counts(&mut total_counts, &c);
+                total_mono += m;
                 total_frontier.extend(f);
             }
         }
     }
 
     if aligned_end < end {
-        let (c, f) = sweep_scalar_slice(aligned_end, end, collect_frontier);
+        let (c, m, f) = sweep_scalar_slice(aligned_end, end, collect_frontier);
         merge_counts(&mut total_counts, &c);
+        total_mono += m;
         total_frontier.extend(f);
     }
 
@@ -544,6 +571,8 @@ fn run_l0_simd_census_internal(
             pids_per_sec,
             class_counts,
             frontier_pids,
+            monotone_count: total_mono,
+            zero_test_count: count.saturating_sub(total_mono),
         },
         total_frontier,
     )

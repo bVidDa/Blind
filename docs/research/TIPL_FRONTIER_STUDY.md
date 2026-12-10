@@ -1,6 +1,6 @@
-# Empirical Frontier Study of TIPL (`pid-tree-v1`) on Blind-A4 v1.3.0
+# Empirical Frontier Study of TIPL (`pid-tree-v1`) on Blind v1.3.0
 
-**Engine:** Blind-A4 v1.3.0 (`pid-tree-v1`, PyO3 `_core` + AVX2 SIMD census)  
+**Engine:** Blind v1.3.0 (`pid-tree-v1`, PyO3 `_core` + AVX2 SIMD census)  
 **Reproducibility:** `PYTHONPATH=python python scripts/tipl_frontier_study.py` (~13.5 s end-to-end)  
 **Machine-Readable Dataset:** [`docs/research/tipl_frontier_data.json`](tipl_frontier_data.json)  
 **Generator Script:** [`scripts/tipl_frontier_study.py`](../../scripts/tipl_frontier_study.py)
@@ -9,7 +9,7 @@
 
 ## Executive Summary
 
-Four concrete, falsifiable empirical and mathematical findings emerge from scanning up to $10^7$ flat TIPL programs on Blind-A4 v1.3.0:
+Four concrete, falsifiable empirical and mathematical findings emerge from scanning up to $10^7$ flat TIPL programs on Blind v1.3.0:
 
 1. **Periodic Table of Irreducible Atoms (`1..=50,000` in L0 and D0):** Across 100,000 inspected programs (`50,000` L0 + `50,000` D0), `Pool.inspect` deduplicates the entire connected single-component non-trivial universe (`width <= 5`, excluding `Zero`/`TrivialNoOp`) to exactly **487** distinct irreducible quotient classes (**408** in L0, **121** in D0, **42** shared across L0 ∩ D0). Exact Ehrhart `cone_densities` reveals non-trivial rational phase volumes including `1/2 + 1/2`, `1/6 + 5/6`, and `1/4 + 1/4 + 1/4 + 1/4`.
 2. **The TIPL Independence Frontier (`1..=10,000,000` L0):** An AVX2 SIMD sweep of $10^7$ L0 programs (217.4 ms multi-threaded at 46.0M PIDs/s; 1,624.1 ms single-threaded) isolates **56,966** frontier PIDs and **368** exact `GeneralL0` residual programs (every one quotient-distinct). The smallest residual specimen in the entire $1..10^7$ universe is **PID `1223239`** (`width=3, ops=3`, unguarded):
@@ -121,7 +121,7 @@ $$T(a, b, c) = \bigl((c - b)^+,\; (b - c)^+,\; a + \min(b, c)\bigr).$$
 
 *Empirical Verification:* Exhaustively checked on all $6 \times 6 \times 16 = 576$ states $(a, b, c) \in [1..6] \times [c..c+15] \times [1..6]$: **576 / 576 = 100.0%** exact match on both halting truth value and exact step $t^*$.
 
-**Why PID `1223239` defeats all 7 current Blind-A4 axiom families:**
+**Why PID `1223239` defeats all 7 current Blind axiom families:**
 
 | Axiom Family | Why It Fails on PID `1223239` (e.g., `init = [1, 3, 2]`, `sv = 2`) |
 | :--- | :--- |
@@ -174,5 +174,5 @@ Using the Kraft-equality Elias-gamma prior ($\sum_{p=1}^{\infty} 2^{-\ell_\gamma
 | **All variables `[2,2,...]`** | 17,830 | 1,137 / 9,954 / 6,739 | **6,758** (37.90%) | **11,072** (9,954 + 1,118) | **0** | **100.00%** | *(multi-var ensemble)* |
 
 **Key Findings:**
-1. **Zero Proof Gap on `1..=3,000`:** Across all 3,000 programs (and all 17,830 `(pid, var)` queries), Blind-A4 achieves **0 undecided** and **0 uncertified solver-only `never`** outcomes. Every halting program on `[2, 2, ...]` halts in $\le 2$ steps (`2,850` at step 1, `58` at step 2; `max_halt_step = 2` at PID `775`).
+1. **Zero Proof Gap on `1..=3,000`:** Across all 3,000 programs (and all 17,830 `(pid, var)` queries), Blind achieves **0 undecided** and **0 uncertified solver-only `never`** outcomes. Every halting program on `[2, 2, ...]` halts in $\le 2$ steps (`2,850` at step 1, `58` at step 2; `max_halt_step = 2` at PID `775`).
 2. **Proof Axiom Breakdown:** On `[2, 2, ...]` (`sv=0`), non-static `never` proofs come from **74 `RecurrentGuardLock`** + **4 `OctagonInvariant`** (PIDs `2761`, `2797`, `2869`, `2905`). On `[3, 2, ...]` (`sv=0`), breaking the diagonal tie `x0 == x1` on 2-source deltas activates **1,215 `FarkasDual`** certificates (+88 `RecurrentGuardLock` + 4 `OctagonInvariant`), cutting $\Omega_{\text{TIPL}}^{\text{L0}}$ by **0.2490** (driven by `PID 2`: `(x0,x1) -> 0` carrying $1/8 = 0.125$ of total Elias-gamma weight, plus its 2-op descendants!).

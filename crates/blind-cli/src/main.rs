@@ -2,6 +2,8 @@ mod inspect_cmd;
 mod mcp;
 mod mcp_research;
 mod mcp_resources;
+mod mcp_v170;
+mod mcp_v180;
 mod prove_cmd;
 mod repl;
 mod search_cmd;
@@ -26,7 +28,7 @@ use std::path::PathBuf;
 #[derive(Parser)]
 #[command(
     name = "blind",
-    about = "Blind-A4: The Integer Programming Language (TIPL)"
+    about = "Blind: The Integer Programming Language (TIPL)"
 )]
 struct Cli {
     #[command(subcommand)]

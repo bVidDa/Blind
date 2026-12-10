@@ -12,7 +12,7 @@ import time
 import unittest
 from pathlib import Path
 
-from blind_a4 import BlindError, Limits, Pool, SuccinctStore, behavioral_hash, build_succinct_store
+from blind_tipl import BlindError, Limits, Pool, SuccinctStore, behavioral_hash, build_succinct_store
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 _FNV1A_128_OFFSET = 0x6C62272E07BB014262B821756295C58D
@@ -113,13 +113,13 @@ class SuccinctStoreTests(unittest.TestCase):
                 n_clusters, fbytes = len(store), store.file_bytes()
 
             code = (
-                "import json, blind_a4 as ba\n"
+                "import json, blind_tipl as ba\n"
                 f"with ba.SuccinctStore.open({str(path)!r}) as st:\n"
                 "    print(json.dumps({'h7': ba.behavioral_hash(7), "
                 "'hbig': ba.behavioral_hash(1223239), 'len': len(st), 'bytes': st.file_bytes(), "
                 "'c0': st.get(0), 'c7': st.lookup_hash(ba.behavioral_hash(7))}))\n"
             )
-            env = {**os.environ, "BLIND_A4_FORCE_CTYPES": "1", "PYTHONPATH": str(REPO_ROOT / "python")}
+            env = {**os.environ, "BLIND_FORCE_CTYPES": "1", "PYTHONPATH": str(REPO_ROOT / "python")}
             cp = subprocess.run(
                 [sys.executable, "-c", code], check=True, capture_output=True, text=True, env=env
             )

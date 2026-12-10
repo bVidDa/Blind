@@ -28,7 +28,7 @@ In `classify_l0_topology`, construct the full directed flow graph `full_adj` (`s
   - **Guarded flat children & period-2 induction**: `eval_guarded_d0_const_timer` accelerates guarded `PureD0` children under constant timers via mask-cycle detection; `eval_region_inductive` adds stride-2 (`try_period2_induction`, deg `1..=2` with odd-phase `stop_variable` soundness) and `run_brent_core_probe` (Brent cycle detection on core variables + linear scaling of `write_only` observers).
 
 ### 4. Orthogonal Coverage Census & Incremental Mnemotechnics
-- **`blind census` (`crates/blind-core/src/census.rs`)**: `classify_region_engine` and `run_census` classify PID ranges across all engine tiers without matrix compilation (exposed via `blind census` CLI, `blind_census_json` FFI, and `blind_a4.census`), scanning 100,000 PIDs in ~173–184 ms (>540k PIDs/s).
+- **`blind census` (`crates/blind-core/src/census.rs`)**: `classify_region_engine` and `run_census` classify PID ranges across all engine tiers without matrix compilation (exposed via `blind census` CLI, `blind_census_json` FFI, and `blind_tipl.census`), scanning 100,000 PIDs in ~173–184 ms (>540k PIDs/s).
 - **Incremental SQLite WAL & LRU Pruning (`Pool` & `blind-store`)**: `Pool` caches `RegionDecomposition` in `decomp_cache` under `max_ram_bytes` LRU eviction and tracks dirty hashes (`dirty_irs`, `dirty_matrices`, `dirty_supports`, `dirty_summaries`, `dirty_d0_links`). `DiskStore` (`crates/blind-store/src/lib.rs`) adds `save_pool_delta`, `prune_lru` (evicting oldest `updated_at` rows across payload tables down to `max_payload_bytes` plus orphaned `d0_links`), and `checkpoint_truncate` (`PRAGMA wal_checkpoint(TRUNCATE)`), wired to `Pool.save` and `Pool.prune_disk`.
 
 ## Consequences

@@ -27,7 +27,7 @@ fn cluster_to_py(py: Python<'_>, c: &SuccinctCluster) -> PyResult<Py<PyAny>> {
     Ok(d.into_any().unbind())
 }
 
-#[pyclass(module = "blind_a4._core")]
+#[pyclass(module = "blind_tipl._core")]
 pub struct SuccinctStore {
     inner: Option<SuccinctQuotientStore>,
     path: String,

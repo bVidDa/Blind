@@ -1,11 +1,16 @@
 pub(crate) mod evict;
 pub mod l0_cache;
 mod persist;
+pub mod quotient_cache;
 pub(crate) mod stop_fast;
 
 pub use evict::{
     CachedCalendar, CachedChildOrbit, ChildOrbit, ChildPayment, CompiledCalendar, HierEntry,
     PayItem, PayOp, PaymentCacheEntry, PaymentShape,
+};
+pub use quotient_cache::{
+    compute_quotient_hash, compute_quotient_hash_from_ops, QuotientCache, QuotientCacheEntry,
+    QuotientCacheStats, QuotientDuality, QuotientLookupResult,
 };
 
 use blind_bigint::Nat;
@@ -70,6 +75,7 @@ pub struct Pool {
     clean_hier_fps: FxHashMap<IrHash, u64>,
     first_zero_hits: u64,
     first_zero_misses: u64,
+    quotient_cache: QuotientCache,
 }
 
 impl Default for Pool {
@@ -123,7 +129,17 @@ impl Pool {
             clean_hier_fps: FxHashMap::default(),
             first_zero_hits: 0,
             first_zero_misses: 0,
+            quotient_cache: QuotientCache::new(),
         }
+    }
+
+    #[must_use]
+    pub const fn quotient_cache(&self) -> &QuotientCache {
+        &self.quotient_cache
+    }
+
+    pub fn quotient_cache_mut(&mut self) -> &mut QuotientCache {
+        &mut self.quotient_cache
     }
 
     #[must_use]

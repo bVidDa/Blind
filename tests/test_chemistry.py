@@ -8,10 +8,10 @@ import math
 import unittest
 from pathlib import Path
 
-import blind_a4 as ba
-from blind_a4 import Call, Limits, Pool, SequenceAtlas
-from blind_a4.active_lab import ActiveScientist
-from blind_a4.chemistry import (
+import blind_tipl as ba
+from blind_tipl import Call, Limits, Pool, SequenceAtlas
+from blind_tipl.active_lab import ActiveScientist
+from blind_tipl.chemistry import (
     NONLINEAR_TARGETS,
     BidirectionalSynthesizer,
     Molecule,
@@ -25,11 +25,11 @@ from blind_a4.chemistry import (
     compute_behavioral_hash,
     synthesize_nonlinear,
 )
-from blind_a4.oracle import oracle_evaluate
+from blind_tipl.oracle import oracle_evaluate
 
 ROOT = Path(__file__).resolve().parents[1]
-CHEMISTRY_PATH = ROOT / "python" / "blind_a4" / "chemistry.py"
-ACTIVE_LAB_PATH = ROOT / "python" / "blind_a4" / "active_lab.py"
+CHEMISTRY_PATH = ROOT / "python" / "blind_tipl" / "chemistry.py"
+ACTIVE_LAB_PATH = ROOT / "python" / "blind_tipl" / "active_lab.py"
 
 
 class _MockSuccinctStore:

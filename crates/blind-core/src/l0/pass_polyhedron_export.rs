@@ -94,7 +94,7 @@ fn emit_lean4_step_branch(
     if gp == 0 { let _ = writeln!(s, "{ind}unfold stepOp{idx} at h{idx}"); }
     let finish = |s: &mut String, pad: &str, br: OpBranch, nx: &[Vec<SignedInt>], ni: usize| {
         let eqs = op_branch_eq_prop(op, width, &prev, &next, br);
-        let _ = writeln!(s, "{pad}have h{idx}_eq : {eqs} := by rw [← h{idx}]; dsimp only; {}\n{pad}clear h{idx}", and_tac(width, "rfl", "rfl"));
+        let _ = writeln!(s, "{pad}have h{idx}_eq : {eqs} := by rw [← h{idx}]; (try dsimp only); {}\n{pad}clear h{idx}", and_tac(width, "rfl", "rfl"));
         emit_lean4_step_branch(s, ops, width, idx + 1, 0, nx, n_ineqs, ni);
     };
     if gp < guards.len() {

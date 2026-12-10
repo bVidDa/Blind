@@ -10,8 +10,8 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-import blind_a4 as ba
-from blind_a4.oracle import oracle_decode, oracle_evaluate, tree_width
+import blind_tipl as ba
+from blind_tipl.oracle import oracle_decode, oracle_evaluate, tree_width
 
 PID_L0_18446744073689374622 = 18446744073689374622
 PID_TANDA4_ALT = 3444076349770118074715967255015836845401740578851

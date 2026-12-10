@@ -299,7 +299,7 @@ fn disk_save_ex_and_load_selected_roundtrip() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let path = std::env::temp_dir().join(format!("blind_a4_fast_sel_{stamp}.sqlite"));
+    let path = std::env::temp_dir().join(format!("blind_fast_sel_{stamp}.sqlite"));
     let c_path = CString::new(path.to_str().unwrap()).unwrap();
 
     unsafe {
@@ -437,7 +437,7 @@ fn attach_disk_ex_respects_sync_mode_and_validates_args() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let path = std::env::temp_dir().join(format!("blind_a4_fast_att_ex_{stamp}.sqlite"));
+    let path = std::env::temp_dir().join(format!("blind_fast_att_ex_{stamp}.sqlite"));
     let c_path = CString::new(path.to_str().unwrap()).unwrap();
 
     unsafe {

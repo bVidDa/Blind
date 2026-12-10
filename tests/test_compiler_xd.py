@@ -8,8 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import blind_a4 as ba
-from blind_a4.compiler import (
+import blind_tipl as ba
+from blind_tipl.compiler import (
     CompileError,
     compile_expression,
     compile_programs,
@@ -21,10 +21,10 @@ from blind_a4.compiler import (
     format_tree,
     run_script,
 )
-from blind_a4.compiler.expressions import compile_parsed_expression
-from blind_a4.compiler.imports import read_source
-from blind_a4.compiler.programs import _ANALYZED_CACHE
-from blind_a4.compiler.script import _validate
+from blind_tipl.compiler.expressions import compile_parsed_expression
+from blind_tipl.compiler.imports import read_source
+from blind_tipl.compiler.programs import _ANALYZED_CACHE
+from blind_tipl.compiler.script import _validate
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -245,8 +245,8 @@ class CompilerXdTests(unittest.TestCase):
 
             # Root script source character limit rejects before tokenizing oversized input.
             with (
-                patch("blind_a4.compiler.script.DEFAULT_MAX_INSTRUCTIONS", 2),
-                patch("blind_a4.compiler.script._SOURCE_CHARS_PER_STATEMENT", 10),
+                patch("blind_tipl.compiler.script.DEFAULT_MAX_INSTRUCTIONS", 2),
+                patch("blind_tipl.compiler.script._SOURCE_CHARS_PER_STATEMENT", 10),
                 ba.Pool() as pool,
             ):
                 with self.assertRaisesRegex(CompileError, "expanded script source character limit"):
@@ -255,8 +255,8 @@ class CompilerXdTests(unittest.TestCase):
             # Import expansion shares remaining_chars across root + imported files.
             import_src = 'import "big_lib.xd"\n'
             with (
-                patch("blind_a4.compiler.script.DEFAULT_MAX_INSTRUCTIONS", 4),
-                patch("blind_a4.compiler.script._SOURCE_CHARS_PER_STATEMENT", 20),
+                patch("blind_tipl.compiler.script.DEFAULT_MAX_INSTRUCTIONS", 4),
+                patch("blind_tipl.compiler.script._SOURCE_CHARS_PER_STATEMENT", 20),
                 ba.Pool() as pool,
             ):
                 with self.assertRaisesRegex(CompileError, "expanded script source character limit"):
@@ -334,7 +334,7 @@ class CompilerXdTests(unittest.TestCase):
             self.assertEqual(list(run_script(nested_src, pool, optimize=True, max_instructions=6)), [(5,)])
             with (
                 patch(
-                    "blind_a4.compiler.script.compile_parsed_expression",
+                    "blind_tipl.compiler.script.compile_parsed_expression",
                     side_effect=AssertionError("AST expansion must be blocked by preflight"),
                 ),
                 self.assertRaisesRegex(CompileError, "expanded expression instruction limit"),

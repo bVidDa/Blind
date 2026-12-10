@@ -6,11 +6,11 @@ This repository is engineered to stay clean, mathematically exact, and auditable
 
 ## 1. Sacred Invariants (Never Break)
 
-1. **`pid-tree-v1` is immutable.** The bijection between $\mathbb{N}^+$ and ASTs in `docs/FORMAT.md` must never be altered. Any codec optimization must preserve bit-for-bit parity with `python/blind_a4/oracle.py` and every vector in `docs/FORMAT.md`.
+1. **`pid-tree-v1` is immutable.** The bijection between $\mathbb{N}^+$ and ASTs in `docs/FORMAT.md` must never be altered. Any codec optimization must preserve bit-for-bit parity with `python/blind_tipl/oracle.py` and every vector in `docs/FORMAT.md`.
 2. **`.xd` language compatibility is preserved.** Textual trees, `program $f(...)`, expressions, scripts, and sandboxed `import` semantics in `docs/XD_LANGUAGE.md` must remain compatible.
 3. **Exactness over $\mathbb{N}^W$ is non-negotiable.** Never use floats for state arithmetic or root-finding. Every fast path must produce bit-identical states and `StopResult` (`Found(t)` / `UpTo(t)` / `Never`) to the literal step-by-step interpreter.
 4. **Never promote a heuristic to `Never`.** `StopResult::Never` may only be returned with a sound mathematical proof (e.g., closed D0 support orbit without zeros, write-only / unconsumed variable starting $> 0$, proven invariant lower bound). When unsure, return `UpTo(horizon)`.
-5. **Single native engine.** All production execution, analysis, and caching live in Rust (`crates/`). Python (`python/blind_a4/`) is **only** a thin FFI wrapper, the `.xd` compiler frontend, the benchmark harness, and a minimal (<300 LOC) literal reference oracle. Never build a second production solver in Python.
+5. **Single native engine.** All production execution, analysis, and caching live in Rust (`crates/`). Python (`python/blind_tipl/`) is **only** a thin FFI wrapper, the `.xd` compiler frontend, the benchmark harness, and a minimal (<300 LOC) literal reference oracle. Never build a second production solver in Python.
 
 ---
 

@@ -1,6 +1,6 @@
-# Blind-A4 Master Execution Plan: Waves 13–16 (`v0.6.0` → `v1.0.0`)
+# Blind Master Execution Plan: Waves 13–16 (`v0.6.0` → `v1.0.0`)
 
-This document synthesizes the empirical runtime/persistence audit (`plan-w13-16-runtime`) and mathematical/census clustering audit (`plan-w13-16-math`) into a single, conflict-free execution plan taking **Blind-A4** from **`v0.6.0`** (post-Wave 12) to **`v1.0.0`**.
+This document synthesizes the empirical runtime/persistence audit (`plan-w13-16-runtime`) and mathematical/census clustering audit (`plan-w13-16-math`) into a single, conflict-free execution plan taking **Blind** from **`v0.6.0`** (post-Wave 12) to **`v1.0.0`**.
 
 Every wave adheres to [`AGENTS.md`](../AGENTS.md): immutable `pid-tree-v1` bijection, exact $\mathbb{N}^W$ semantics, single Rust production engine (`crates/`), strict `<= 950 LOC` per source file, 0 compiler/linter warnings, and quantitative ROI verification.
 
@@ -10,7 +10,7 @@ Every wave adheres to [`AGENTS.md`](../AGENTS.md): immutable `pid-tree-v1` bijec
 
 ### 1.1 Runtime, FFI & Persistence Baseline (Pre-Wave 13)
 
-| Benchmark / Metric | Blind-A4 Baseline | Blind-A3 Comparison | Root Cause / Opportunity |
+| Benchmark / Metric | Blind Baseline | Blind-A3 Comparison | Root Cause / Opportunity |
 |---|---:|---:|---|
 | `pid7_hot_stop` (`ctypes` `u64`) | `2.30 us` p50 | `0.2–0.3 us` (GMP console), `2.90 us` (Py) | `libffi` 10-arg trampoline + `catch_unwind` + Python `tuple`/`StopResult` allocation floor (`~2.0–2.5 us`) |
 | `fib_2x2_T200_bigint` | `3.90 us` p50 | — | Single-pass binary BigInt FFI still pays `to_bytes`/`string_at`/`blind_free_bytes` |
@@ -99,10 +99,10 @@ Each wave runs **3 conflict-free parallel workers** with strict file ownership a
 ## 3. Wave 13 — Native Speed Bridge, SQLite v5 Persistence & Persistent `blind repl` (`v0.7.0`)
 
 ### 3.1 Technical Scope
-1. **PyO3 Native Extension (`crates/blind-py`, `blind_a4._core`):**
+1. **PyO3 Native Extension (`crates/blind-py`, `blind_tipl._core`):**
    - Replace `ctypes`/`libffi` per-call overhead (`2.30 us` `u64`, `29.50 us` BigInt) with `pyo3` (`abi3-py310` + `maturin`): `METH_FASTCALL`, `PyLong_AsUnsignedLongLong`, direct `PyTuple_New` + frozen `#[pyclass]` results, and direct `_PyLong_AsByteArray` / limb conversion (eliminating `b"".join`, `ctypes.string_at`, `blind_free_bytes`, and the 2nd FFI crossing).
    - Support both Python sequence iteration (GIL-free inner eval via `py.allow_threads` for batch workloads) and buffer-protocol (`memoryview`/NumPy) batching.
-   - Keep `crates/blind-ffi` intact for C/non-Python embedders and `python/blind_a4/_native.py` as an automatic fallback when `_core` is absent.
+   - Keep `crates/blind-ffi` intact for C/non-Python embedders and `python/blind_tipl/_native.py` as an automatic fallback when `_core` is absent.
 2. **Full Mnemotechnics Persistence (`Pool` + SQLite `SCHEMA_VERSION = 5`):**
    - Clean break to `SCHEMA_VERSION = 5` (`AGENTS.md` §3.4 — no perpetual v1→v2→v3→v4 migrator chains; stale caches report version mismatch and re-cook).
    - Extend `d0_entries (owner, slot, entry_key, value, updated_at) WITHOUT ROWID`:
@@ -124,7 +124,7 @@ Each wave runs **3 conflict-free parallel workers** with strict file ownership a
 
 | Worker | Branch / Role | Owned Files (New / Edited) | LOC Budget |
 |---|---|---|---|
-| **W13-1** | `feat/w13-pyo3-bridge` (PyO3 `blind-py`) | `Cargo.toml`, `pyproject.toml`, `crates/blind-py/Cargo.toml` (NEW), `crates/blind-py/src/{lib,pool,synth}.rs` (NEW), `python/blind_a4/__init__.py` (`_core` → `_native` selector), `tests/test_py_bridge_parity.py` (NEW) | Each `<= 550`; `__init__.py <= 920` |
+| **W13-1** | `feat/w13-pyo3-bridge` (PyO3 `blind-py`) | `Cargo.toml`, `pyproject.toml`, `crates/blind-py/Cargo.toml` (NEW), `crates/blind-py/src/{lib,pool,synth}.rs` (NEW), `python/blind_tipl/__init__.py` (`_core` → `_native` selector), `tests/test_py_bridge_parity.py` (NEW) | Each `<= 550`; `__init__.py <= 920` |
 | **W13-2** | `feat/w13-store-v5` (Pool + SQLite v5 + `DiskWindow`) | `crates/blind-core/src/d0/support.rs`, `crates/blind-core/src/pool/mod.rs` (`<= 900`), `crates/blind-core/src/pool/persist.rs` (NEW), `crates/blind-store/src/{schema,codec_bin,entries,select,lib}.rs`, `crates/blind-store/src/{power_hier,window}.rs` (NEW), `crates/blind-store/tests/wal_v5_roundtrip.rs` (NEW) | All `<= 930`; `window.rs <= 400` |
 | **W13-3** | `feat/w13-repl-window` (`blind repl` + batch) | `crates/blind-cli/src/repl.rs` (NEW), `crates/blind-cli/src/main.rs` (delegate `Repl` to `repl.rs`), `crates/blind-ffi/src/fast.rs` (optional `attach_disk_with_sync`), `benchmarks/console_session.py` (NEW: `16 / 128 / 1,024 / 100,000` PID harness) | `repl.rs <= 480`, `main.rs <= 650` |
 
@@ -220,7 +220,7 @@ Wave 15 builds directly on Wave 11's `l0/bounds.rs` (`TotalFlow`/`CoreBounded` +
 ### 6.3 `v1.0.0` Release Gates
 1. `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo check -p blind-core --target wasm32-unknown-unknown`, `ruff check`, `python -m unittest discover -s tests -v`.
 2. 100k SQLite DB audit: `load_selected` p95 `< 2 ms`, `0` misses on cold restart across all v5 caches, `PRAGMA quick_check = ok`, `0.0000 KB` on hot repeat.
-3. Wheel smoke test in clean venvs (`pip install blind_a4-*.whl` → `python benchmarks/run.py --mode smoke`) on Windows x64, Linux `manylinux_2_28_x86_64`, and macOS `arm64`/`x86_64`.
+3. Wheel smoke test in clean venvs (`pip install blind_tipl-*.whl` → `python benchmarks/run.py --mode smoke`) on Windows x64, Linux `manylinux_2_28_x86_64`, and macOS `arm64`/`x86_64`.
 
 ---
 
@@ -228,7 +228,7 @@ Wave 15 builds directly on Wave 11's `l0/bounds.rs` (`TotalFlow`/`CoreBounded` +
 
 To preserve `AGENTS.md` invariants, the following `Blind-A3` patterns and low-ROI detours are **explicitly rejected**:
 
-| Rejected Component | Reason for Rejection | Blind-A4 Replacement |
+| Rejected Component | Reason for Rejection | Blind Replacement |
 |---|---|---|
 | **`Blind-A3/pid_service` (`4,230 LOC`, 15 files)** | MariaDB backend, MCP JSON-RPC server, HTTPS job queue/auth, and result pagination violate zero-daemon self-contained architecture | Loopback-only `blind ui` (`ui.rs` + `ui.html`, `<= 850 LOC` total, zero external crates/services) |
 | **Emscripten C++/GMP Wasm toolchain (`build_console_emsdk.py`, `console_opfs.c`)** | Heavy external SDK + OPFS C shim maintenance | Pure-Rust `cargo check -p blind-core --target wasm32-unknown-unknown` in CI |

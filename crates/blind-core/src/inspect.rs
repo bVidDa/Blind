@@ -18,6 +18,7 @@ use crate::hierarchy::partial_auto::{
 use crate::hierarchy::summary::quotient::quotient_key;
 use crate::l0::bounds::{classify_bounds, lower_diagonal_mask, BoundKind};
 use crate::l0::grading::{compile_grading_plan, KerFaceKind};
+use crate::l0::relay_fusion::{classify_ops_monotonicity, MonotonicityClass};
 use crate::pool::Pool;
 use crate::types::EvalError;
 
@@ -106,6 +107,7 @@ pub struct ProgramCertificate {
     pub finite_mortal_vars: Vec<usize>,
     pub conditional_stop_vars: Vec<usize>,
     pub solver_recipe: Vec<String>,
+    pub monotonicity: String,
 }
 
 fn hex16(bytes: &[u8; 16]) -> String {
@@ -896,6 +898,14 @@ impl Pool {
             })
             .collect();
 
+        let monotonicity = pruned_flat
+            .as_deref()
+            .map_or(MonotonicityClass::ZeroTestCapable, |ops| {
+                classify_ops_monotonicity(ops, w)
+            })
+            .as_str()
+            .to_owned();
+
         Ok(ProgramCertificate {
             canonical_pid: canonical_pid
                 .map(Nat::to_decimal_string)
@@ -921,6 +931,7 @@ impl Pool {
                 grading_plan.is_some(),
                 macro_flat,
             ),
+            monotonicity,
         })
     }
 }

@@ -5,8 +5,8 @@ from __future__ import annotations
 import random
 import unittest
 
-import blind_a4 as ba
-from blind_a4.oracle import oracle_decode
+import blind_tipl as ba
+from blind_tipl.oracle import oracle_decode
 
 
 class CodecDifferentialTests(unittest.TestCase):

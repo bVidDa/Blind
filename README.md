@@ -1,19 +1,28 @@
-# Blind-A4
+# Blind
 
 > **The Integer Programming Language (TIPL) — Speed, with Memory as the final word.**
 
-Blind-A4 (`v1.6.0`) is a high-performance `MIT OR Apache-2.0` Rust + Python engine for compiling, analyzing, accelerating, proving, synthesizing, and caching programs encoded under the immutable `pid-tree-v1` bijection and the `.xd` textual language.
+Blind (`v1.8.0`) is a high-performance `MIT OR Apache-2.0` Rust + Python (`blind-tipl`) engine for compiling, analyzing, accelerating, proving, synthesizing, and caching programs encoded under the immutable `pid-tree-v1` bijection and the `.xd` textual language.
 
-Every positive integer $n \in \mathbb{N}^+$ decodes uniquely to an exact counter-machine tree operating on $\mathbb{N}^W$. Blind-A4 executes those programs at astronomical horizons ($T = 10^{12}$ and beyond) without losing exactness, certifies non-termination with standalone zero-`axiom` Lean 4 proofs and pure-`LIA` SMT-LIB2 (`z3`) verification scripts, bounds RAM via content-addressed structural interning, and persists durable mathematical facts to SQLite WAL v5 and zero-copy `BLNDSUCC` mmap snapshots.
+Every positive integer $n \in \mathbb{N}^+$ decodes uniquely to an exact counter-machine tree operating on $\mathbb{N}^W$. Blind executes those programs at astronomical horizons ($T = 10^{12}$ and beyond) without losing exactness, certifies non-termination with standalone zero-`axiom` Lean 4 proofs and pure-`LIA` SMT-LIB2 (`z3`) verification scripts, bounds RAM via content-addressed structural interning, and persists durable mathematical facts to SQLite WAL v5 and zero-copy `BLNDSUCC` mmap snapshots.
 
 ---
 
-## Highlights in `v1.6.0`
+## Highlights in `v1.8.0`
 
-- **Axioms 13–16 & `98 -> 2` Cryptid Collapse ([`docs/research/OPEN_CRYPTID_CHALLENGE_PACK.md`](docs/research/OPEN_CRYPTID_CHALLENGE_PACK.md), [`docs/research/formalization.yaml`](docs/research/formalization.yaml)):** Added `PeriodicAffineStride` (Axioms 13–14), `ModularEpochReturn` (Axiom 15, $O(\log T)$ epoch evaluation), `PassLinearInvariant` (Axiom 16), and 36-op `OctagonInvariant` — formally closing **100% (`28/28`) of all 12 historical landmark cryptids** (`136/136` live `z3 4.16.0` VCs `unsat`) and **`96/98` (`97.96%`)** of the `v1.5.0` 20,000,000-PID (`24–27b`) surviving cryptids in `0.91 s` (`96/96` zero-`axiom` Lean 4, `366/366` live `z3` VCs `unsat`), leaving only **`2 / 20,000,000` (`0.00001%`)** open L0 survivors (`PID 12,315,829` & `13,015,669`).
-- **Hierarchical SMT-LIB2 (`depth >= 1`) & `Comparator`-Split Lean 4:** Extended pure-`LIA` SMT-LIB2 proof export to hierarchical `CALL` programs (`PID 7,900,273`: `3/3` Z3 VCs `unsat`), added immutable `BlindA4Spec` / `BlindA4Proof` split Lean 4 bundles + parametric quantified proofs, and added a 5th MCP v2 resource **`blind://cryptids/open_pack`** (`13` tools + `5` resources) serving the 6 remaining open challenges (`12315829`, `13015669`, `Antihydra BB(6)`, `5n+1 Hydra`, `Mahler floor(3x/2)`, `Post 1921 3-Tag 0100`).
-- **Sub-4 µs `10^12`-Chip Sandpile Stabilization, `seq_synth` v3 & Algebraic Engine Upgrades (Waves 43–44):** Cached `GuardFlowPlan` per `GradingLayer`, extended zero-alloc `probe_fast_deg12` to strides `1..=4`, and added zero-alloc fast-probe gating in `stop_fast.rs` — accelerating `10^12 + 5`-chip sandpile drops to **`2.2–3.6 µs`** (`P3` `4,663x`, `P4` `7,171x`, `S3` `12,561x`, `K3_sink` `4,936x`). Added `seq_synth` v3 (quasi-polynomial cyclotomic-Pascal D0 blocks, universal canonical `depth=1` `CALL` for `A000108` Catalan / `A000984` Central Binomials / `A001700` / `A002487` Stern diatomic), Ehrhart 2.0 (`d <= 12` order-polytope DP, `PID 1100 = 5/6`), `EdgeDd` v2 public API (`rel <= 64`), SCC Berkowitz (`rows <= 24`), and sound canonical synthesis pruning (`n = 6..8` proved, signed `3x3` `6.7x` faster).
-- **Previous `v1.5.0` / `v1.4.0` Foundations:** O(1) zero-float `BitBudget` pre-check (`3,018x` on Fibonacci `PID 299,189`), `13.33M–15.50M PIDs/s` deterministic AVX2 SIMD census & `hunt_frontier_batch`, `seq_synth` v2 (`27/30` OEIS incl. P-recursive `CALL` Factorials), ROBDD leaf peeling (`leaf_ring_5`: `186 -> 4` ops), `<0.3 ms` zero-copy mmap `BLNDSUCC` `SuccinctStore`, `blind_a4.chemistry`, and modular loopback Observatory v2.1.
+- **Constructive Guardless `L0` Universality & Fast-Path L0 Architecture (Wave 49):** Added `build_universal_l0` (53-state, 7-register Universal FRACTRAN Minsky compiler to one fixed guardless `L0` PID with zero-`axiom` Lean 4.36.0 `BlindUniversal` soundness proofs), sound $O(\text{ops})$ `MonotoneSubTuring` vs `ZeroTestCapable` classification, `fuse_relays` internal IR reduction, `QuotientCache`, and 4-stage `MacroStep` screening.
+- **Compositional `depth >= 1` Hierarchical Verification (`CALL -> blind-its`, Wave 50):** Added `ProofAxiom::HierarchicalItsSummary` (`DeadCall`, `SingleStepCall`, `AffineDrainCall`, `DivModCall`) with live Lean 4.36.0 + pure-`LIA` SMT-LIB2 proofs and deterministic `census_depth1_frontier`.
+- **`blind-circuit` v2 & `blind-ehrhart` Exact H-Rep Engine (Wave 51):** Upgraded `synthesize_gf2_xor` to `u128` (`cols <= 128`, Whirlpool `64x64`, Tellegen transposition, XZL lookahead, exact Kraft `max_depth`, and `BlindCircuit` Lean 4.36.0 equivalence proofs for both `GF(2)` XOR and MCM/SHL); added standalone `crates/blind-ehrhart` (`ehrhart_hrep`: exact zero-float Barvinok H-rep Ehrhart polynomials/quasi-polynomials, Normaliz `.in` parser, Birkhoff `B_4` in `< 50 ms`, Magic Squares `M_3`, and Ehrhart-Macdonald reciprocity).
+- **Zero-Axiom `BlindQdq` Lean 4.36.0, Hankel `F_p` `seq_synth` deg `<= 10`, `blind_discover`, `bb_bridge` v2 & 22 MCP Tools (Wave 52):** Added `verify_qdq_int8(..., lean4=True)` (`BlindQdq` IBP + BaB Lean 4.36.0 proofs), Hankel `F_p` fast screening + deg `<= 10` `seq_synth`, universal auto-detecting `blind_discover` across 7 formats, `bb_bridge.infer_inductive_tape_rules`, **22 MCP tools + 5 resources**, and **61/61 live Lean 4.36.0 kernel-verified theorems** with 100% PyO3 == `BLIND_FORCE_CTYPES=1` parity.
+
+### Previous `v1.7.x` Highlights
+
+- **Build & Tooling Infrastructure (`v1.7.1`):** Extracted `blind-its` and `blind-circuit` into independent workspace crates (`blind_core::{its, circuit}` re-exports preserved), consolidated 59 integration test executables into 3 unified `tests/suite.rs` link targets, added `[profile.fast-test]` (`opt-level=1`, `sccache`-friendly), and tuned `scripts/verify_lean4_kernel.py` parallel workers (`min(12, cpu_count)`).
+
+- **20M-PID L0 Complete Closure (`2 -> 0` Open Survivors) & Real Lean 4.36.0 Kernel (`45/45`):** Backward Sink-Slicing (`SinkProjected`) closed the final 2 surviving 24-bit L0 cryptids (`PID 12,315,829` & `13,015,669`), achieving **100% (`20M -> 0`)** closure across all 20,000,000 scanned L0 PIDs, while all Axioms 1–16 + `SinkProjected` + parametric Lean 4 proofs pass live **`lean 4.36.0` kernel checking (`45/45`)** with zero `axiom`/zero `sorry`. Also unlocked 12D Ehrhart 2.0 (`0.58–1.97 ms`), `lower_petri_net`, and phased `SawtoothCycle` SMT2 (`9,700 ms -> 4.55 ms`).
+- **`NondetIts`, Signed `INT8 QDQ` Neural Verifier & Certified Signed Skolem LRS (Waves 46–47):** Added exact `NondetIts` safety/termination verification (`verify_its`, closing 5/5 ARI/CHC gaps with live Z3 + Lean 4.36.0), `EdgeDd` v3 (`Mask256`, `rel <= 256` guards), zero-float signed `INT8 QDQ` multi-layer neural network verification (`verify_qdq_int8`, pure `QF_LIA` SMT2), and certified zero-float signed Skolem & positivity decision procedure for orders `<= 5` (`decide_skolem_lrs`).
+- **Non-Destructive Circuit SLP Synthesizers, `seq_synth` deg `<= 8`, `BB(6)` Bridge & 18 MCP Tools (Wave 48):** Added exact-verified, zero-float `synthesize_mcm_shl` (MCM shift-add/sub: `[713, 1245, 2039]` exact optimal `6` ops, `[713, 1435, 2039]` exact optimal `5` ops) and `synthesize_gf2_xor` (`GF(2)` XOR SLPs: `SKINNY 4x4` `3`, `Midori 4x4` `6`, Challenge-15 `8x8` `<= 16`, full `32x32` FIPS 197 AES MixColumns `<= 97` XORs vs `152` naive), upgraded `seq_synth` to deg `<= 8` / quasi period `<= 6`, added `blind_tipl.bb_bridge`, and expanded the stdio MCP v2 server to **18 tools + 5 resources** with 100% PyO3 == `ctypes` parity.
+- **Previous `v1.6.0` / `v1.5.0` Foundations:** Axioms 13–16 (`PeriodicAffineStride`, `ModularEpochReturn`, `PassLinearInvariant`, 36-op `OctagonInvariant`), hierarchical `depth >= 1` SMT-LIB2 & `Comparator`-split Lean 4, sub-4 µs `10^12`-chip sandpile stabilization (`2.2–3.6 µs`), O(1) `BitBudget` pre-check (`3,018x`), `13.33M–15.50M PIDs/s` AVX2 SIMD census, `<0.3 ms` mmap `BLNDSUCC` `SuccinctStore`, `blind_tipl.chemistry`, and modular loopback Observatory v2.1.
 
 ---
 
@@ -24,15 +33,16 @@ Every positive integer $n \in \mathbb{N}^+$ decodes uniquely to an exact counter
                        │  PyO3 `abi3-py310` (`blind-py`) + C ABI (`blind-ffi`)
                        ▼
   [6] blind-py & blind-ffi    ── GIL-free PyO3 `_core` (`memoryview`/NumPy batches, `SuccinctStore`, `hunt_frontier_batch`, BigInt),
-                                 panic-safe C ABI (`cdylib`) fallback (`BLIND_A4_FORCE_CTYPES=1`)
+                                 panic-safe C ABI (`cdylib`) fallback (`BLIND_FORCE_CTYPES=1`)
   [5] blind-cli               ── `decode`, `translate`, `eval`, `inspect`, `prove` (`--lean4`/`--smt2`), `search-seq`, `store`,
-                                 `mcp` (13 tools + 5 resources), lazy `DiskWindow` `repl`, parallel/SIMD `census`, `synth-matrix`, `leaf-matrix`, `ui`
+                                 `mcp` (22 tools + 5 resources), lazy `DiskWindow` `repl`, parallel/SIMD `census`, `synth-matrix`, `leaf-matrix`, `ui`
   [4] blind-store             ── Versioned SQLite WAL v5 (`pid_index`, `reverse_pids`, `d0_entries`, `hier_entries`, `DiskWindow`),
                                  `SequenceAtlas`, zero-copy mmap `BLNDSUCC` `SuccinctStore` + 128-bit `behavioral_hash`
-  [3] blind-core              ── L0 phase/bounds/cone-unroll/Axioms 8–16/octagons/Ehrhart 2.0/AVX2 SIMD census & frontier hunter,
-                                 zero-`axiom` Lean 4 (flat + `depth>=1` + Comparator split) & pure-`LIA` SMT-LIB2 exporters, `seq_synth`,
-                                 D0 Jordan/CH-16/BitBudget pre-check/GuardFlow/CRT/ROBDD leaf peeling/`EdgeDd` v2,
-                                 Hierarchy alpha-quotient/WCC-split/k-idempotent/L2+ replay/date-only `STOP`, `Pool::inspect`
+  [3] blind-core + satellites ── L0 universal/relay-fusion/Axioms 8–16/SinkProjected/Ehrhart 2.0/AVX2 SIMD/signed Skolem LRS,
+                                 `blind-ehrhart` (Barvinok H-rep/Normaliz `.in`), `blind-its` (`NondetIts`), `blind-circuit` v2 (`cols<=128`),
+                                 zero-`axiom` Lean 4.36.0 (`61/61`: `BlindCert`, `BlindIts`, `BlindUniversal`, `BlindCircuit`, `BlindQdq`),
+                                 `seq_synth` (Hankel `F_p` deg `<= 10`), `d0/` (`EdgeDd` v3 `rel<=256`, signed `INT8 QDQ`),
+                                 Hierarchy compositional `CALL -> blind-its` (`HierarchicalItsSummary`) + `Pool::inspect`
   [2] blind-ir                ── Canonical `RegionIr` + `IrHash`, rank-4 coexistence pruning, dead-at-cut, reservoir closure
   [1] blind-codec + bigint    ── Immutable `pid-tree-v1` bijection + `SmallNat` (`u64` inline -> `BigUint`) + `BitBudget`
 ```
@@ -46,12 +56,12 @@ Every positive integer $n \in \mathbb{N}^+$ decodes uniquely to an exact counter
 cargo build --release
 cargo test --workspace
 
-# Optional: build and install the PyO3 `abi3-py310` native extension (`blind_a4._core`)
+# Optional: build and install the PyO3 `abi3-py310` native extension (`blind_tipl._core`)
 python -m pip install maturin numpy
 maturin develop --release
 ```
 
-When `blind_a4._core` is not built (or when `BLIND_A4_FORCE_CTYPES=1` is set), `blind_a4` automatically falls back to `blind_a4._bridge` (`ctypes` over `blind-ffi`).
+When `blind_tipl._core` is not built (or when `BLIND_FORCE_CTYPES=1` is set), `blind_tipl` automatically falls back to `blind_tipl._bridge` (`ctypes` over `blind-ffi`).
 
 ### 2. Run the CLI & Local `blind ui` Workbench
 
@@ -90,16 +100,16 @@ cargo run --release -p blind-cli -- mcp --db cache.sqlite --max-ram-mb 256
 ```powershell
 $env:PYTHONPATH = "python"
 python -m unittest discover -s tests -v
-python -m blind_a4.observatory --port 8788
-python -m blind_a4.compiler examples/binomial_inverse.xd
+python -m blind_tipl.observatory --port 8788
+python -m blind_tipl.compiler examples/binomial_inverse.xd
 python benchmarks/run.py --mode quick --save benchmarks/results/latest.json
 python benchmarks/run.py --mode quick --compare benchmarks/results/latest.json
 ```
 
-In Python, `blind_a4.simd_census_l0` / `blind_a4.hunt_frontier_batch` / `blind_a4.census` run deterministic AVX2 SIMD censuses and multithreaded frontier hunts, `blind_a4.prove_never` emits verified non-termination certificates alongside zero-`axiom` Lean 4 (`lean4=True`, `parametric=True`, `split_spec=True`, flat & hierarchical `depth >= 1`) and pure-`LIA` SMT-LIB2 (`smt2=True`, flat & hierarchical `depth >= 1`) proofs, `blind_a4.SuccinctStore` / `build_succinct_store` / `behavioral_hash` provide `<0.3 ms` mmap behavioral indexing, `blind_a4.chemistry` exposes 5 sound AST combinators and 7 verified nonlinear synthesis targets (`BidirectionalSynthesizer`), `blind_a4.SequenceAtlas` / `search_sequence` / `synthesize_sequence` / `cone_densities` provide exact zero-float sequence search, `seq_synth` v3 synthesis, and Ehrhart 2.0 densities, `Pool.inspect(pid)` / `AnalyzedProgram.inspect()` emit `ProgramCertificate` radiographs, and `Pool.attach_disk` / `load_selected_disk` / `flush_disk` / `prune_disk` manage persistent SQLite v5 WAL sessions across `_core` (PyO3) and `_bridge` (`ctypes`) with 100% parity.
+In Python, `blind_tipl.simd_census_l0` / `blind_tipl.hunt_frontier_batch` / `blind_tipl.census` run deterministic AVX2 SIMD censuses and multithreaded frontier hunts, `blind_tipl.prove_never` emits verified non-termination certificates alongside zero-`axiom` Lean 4.36.0 (`lean4=True`, `parametric=True`, `split_spec=True`, flat & hierarchical `depth >= 1`) and pure-`LIA` SMT-LIB2 (`smt2=True`, flat & hierarchical `depth >= 1`) proofs, `blind_tipl.verify_its` / `verify_qdq_int8` / `decide_skolem_lrs` / `lower_petri_net` / `bb_bridge` expose exact ITS, signed INT8 QDQ, signed Skolem, Petri-net, and BB(6) verification, `blind_tipl.synthesize_mcm_shl` / `synthesize_gf2_xor` synthesize verified MCM shift-add/sub and `GF(2)` XOR hardware/crypto SLPs, `blind_tipl.SuccinctStore` / `build_succinct_store` / `behavioral_hash` provide `<0.3 ms` mmap behavioral indexing, `blind_tipl.chemistry` exposes 5 sound AST combinators and 7 verified nonlinear synthesis targets (`BidirectionalSynthesizer`), `blind_tipl.SequenceAtlas` / `search_sequence` / `synthesize_sequence` / `cone_densities` provide exact zero-float sequence search, `seq_synth` (deg `<= 8` / quasi period `<= 6`), and 12D Ehrhart 2.0 densities, `Pool.inspect(pid)` / `AnalyzedProgram.inspect()` emit `ProgramCertificate` radiographs, and `Pool.attach_disk` / `load_selected_disk` / `flush_disk` / `prune_disk` manage persistent SQLite v5 WAL sessions across `_core` (PyO3) and `_bridge` (`ctypes`) with 100% parity.
 
 ## Contributing & AI Benchmark Rules
 
-Blind-A4 is designed as a **rigorous engineering benchmark for both human contributors and AI models**.
+Blind is designed as a **rigorous engineering benchmark for both human contributors and AI models**.
 Before writing a single line of code, read [`AGENTS.md`](AGENTS.md), [`ROADMAP.md`](ROADMAP.md), [`CHANGELOG.md`](CHANGELOG.md), [`docs/adr/0012-engine-composition-structural-inspect-never-and-sequence-search.md`](docs/adr/0012-engine-composition-structural-inspect-never-and-sequence-search.md), [`docs/adr/0011-l0-plan-cache-symbolic-add-and-frontier-engines.md`](docs/adr/0011-l0-plan-cache-symbolic-add-and-frontier-engines.md), and [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 Every optimization must pass 100% differential oracle verification and clear the quantitative ROI gate on real workloads.

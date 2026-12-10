@@ -1,7 +1,64 @@
 # Changelog
 
-All notable changes to **Blind-A4** are documented in this file.
+All notable changes to **Blind** are documented in this file.
 Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+
+## [1.8.0] - 2026-12-10
+
+Waves 49–52: Constructive Guardless `L0` Universality, Fast-Path `RelayFusion` & `MonotoneSubTuring`, Compositional `depth >= 1` `CALL -> blind-its` Proofs, `blind-circuit` v2 (`u128` `cols <= 128` + `BlindCircuit` Lean 4.36.0), `blind-ehrhart` Exact H-Rep Barvinok Engine, `BlindQdq` Lean 4.36.0, Hankel `F_p` `seq_synth` deg `<= 10`, Universal `blind_discover`, `bb_bridge` v2, 22 MCP Tools & `61/61` Live Lean 4.36.0 Kernel Verification.
+
+- **Wave 49 — Constructive Guardless `L0` Universality & Fast-Path L0 Architecture:**
+  - Added `blind_core::l0::universal_l0` (`build_universal_l0`, `compile_minsky_to_l0`, `export_lean4_jzdec_soundness`) compiling a 53-state, 7-register Universal FRACTRAN Minsky machine into a single guardless `L0` PID with zero-`axiom` Lean 4.36.0 (`namespace BlindUniversal`) soundness proofs.
+  - Added `blind_core::l0::{relay_fusion, macro_step}` and `blind_core::pool::quotient_cache`: sound $O(\text{ops})$ `MonotoneSubTuring` vs `ZeroTestCapable` classification, `fuse_relays` internal IR reduction + conserved ping-pong pair detection, `QuotientCache`, and 4-stage `MacroStep` screening.
+- **Wave 50 — Compositional `depth >= 1` Hierarchical Verification (`CALL -> blind-its`):**
+  - Added `blind_core::hierarchy::compositional_prove` (`ProofAxiom::HierarchicalItsSummary` with `DeadCall`, `SingleStepCall`, `AffineDrainCall`, and `DivModCall` exact summaries), live Lean 4.36.0 + pure-`LIA` SMT-LIB2 proof export, and deterministic `census_depth1_frontier`.
+- **Wave 51 — `blind-circuit` v2 (`cols <= 128`) & `crates/blind-ehrhart` Exact H-Rep Engine:**
+  - Upgraded `blind-circuit` (`synthesize_gf2_xor_v2`, `Gf2SynthOptions`, `u128` `cols <= 128` supporting Whirlpool `64x64`, Tellegen transposition duality, XZL 4-dual lookahead, exact Kraft `max_depth`, and `BlindCircuit` Lean 4.36.0 equivalence proofs for both `GF(2)` XOR and MCM/SHL).
+  - Added standalone workspace crate `crates/blind-ehrhart` (`compute_ehrhart_hrep`, `parse_normaliz`, `birkhoff_polytope`, `magic_square_polytope`, `eval_ehrhart_at`) with zero-float HNF lattice projection, symmetry-orbit Barvinok decomposition (`B_4` in `< 50 ms`), and Ehrhart-Macdonald reciprocity verification.
+- **Wave 52 — `BlindQdq` Lean 4.36.0, Hankel `F_p` `seq_synth` deg `<= 10`, Full-Stack `v1.8.0` Parity, `blind_discover` & 22 MCP Tools:**
+  - Added zero-`axiom` Lean 4.36.0 exporter for signed `INT8 QDQ` networks (`blind_core::d0::qdq_lean4::export_qdq_lean4`, `namespace BlindQdq`) covering both IBP and mixed-sign cancellation BaB proofs, plus Hankel `F_p` fast screening (`l0/seq_hankel.rs`) and `seq_synth` degree `<= 10`.
+  - Exposed `build_universal_l0`, `fuse_relays`, `census_depth1_frontier`, `ehrhart_hrep`, upgraded `synthesize_gf2_xor` (`cols <= 128`, `max_depth`, `num_trials`, `lean4`), `synthesize_mcm_shl(..., lean4)`, and `verify_qdq_int8(..., lean4)` across PyO3 (`blind-py`), C ABI (`blind-ffi`), and Python (`blind_tipl`) with 100% PyO3 == `BLIND_FORCE_CTYPES=1` parity.
+  - Added universal auto-detecting entry point `blind_tipl.blind_discover` (7 formats: Normaliz `.in`, integer sequence, `bbchallenge` TM, `NondetIts`, `QdqInt8`, Petri net, PID), `blind_tipl.bb_bridge.infer_inductive_tape_rules`, **22 MCP tools + 5 resources** (`blind_build_universal_l0`, `blind_ehrhart_hrep`, `blind_census_depth1`, `blind_fuse_relays` + `lean4` options), and expanded `scripts/verify_lean4_kernel.py` to **61/61 live Lean 4.36.0 kernel-verified theorems**.
+  - **Version Bump:** Bumped workspace crates (`Cargo.toml`), `pyproject.toml`, `blind_tipl.__version__`, and MCP server version to **`1.8.0`**.
+
+## [1.7.2] - 2026-12-10
+
+Naming Cleanup & Packaging Standardization (non-wave maintenance; from `v1.8.0` onward changelog entries will use `Blind` / `blind-tipl` exclusively):
+
+- **Project & Library Naming:** Standardized project name to **Blind** across CLI, MCP (`serverInfo.name = "blind"`), docs, CI, and comments; renamed the Python PyPI package to **`blind-tipl`** (`pyproject.toml`, wheel `dist/blind_tipl-*.whl`) and Python import module to **`blind_tipl`** (`python/blind_tipl/`, native extension `blind_tipl._core`).
+- **Short Environment Variables:** Renamed `BLIND_A4_FORCE_CTYPES` → **`BLIND_FORCE_CTYPES`** and `BLIND_A4_LIB` → **`BLIND_LIB`**.
+- **Lean 4 Proof Namespaces:** Renamed generated Lean 4 namespaces `BlindA4Cert` → **`BlindCert`**, `BlindA4Spec` → **`BlindSpec`**, `BlindA4Proof` → **`BlindProof`**, and `BlindA4Its` → **`BlindIts`** (`45/45` live Lean 4.36.0 kernel verified).
+
+## [1.7.1] - 2026-12-10
+
+Build & Verification Infrastructure Release (non-wave maintenance preparing for `v1.8.0`):
+
+- **Independent Workspace Satellite Crates (`blind-its` & `blind-circuit`):** Extracted `NondetIts` (`crates/blind-its`) and non-destructive circuit SLP synthesizers (`crates/blind-circuit`) out of monolithic `blind-core` with 100% backwards-compatible `pub use` re-exports in `blind_core::{its, circuit}` (`~6,500` LOC decoupled; isolated crate builds finish in seconds without recompiling `blind-core`/`blind-store`).
+- **Unified Integration Test Binaries (`61 -> 5` Link Targets):** Consolidated 49 `blind-core`, 8 `blind-store`, and 2 `blind-cli` integration test files into 3 single-binary suites (`tests/suite.rs`), eliminating ~56 redundant ThinLTO link invocations on Windows.
+- **Fast-Iteration Build Profile (`[profile.fast-test]`):** Added `opt-level = 1`, `debug = 0`, `lto = false`, `codegen-units = 16`, `incremental = false` for rapid `sccache`-cached multi-worktree development.
+- **High-Parallelism Lean 4 Kernel Script (`scripts/verify_lean4_kernel.py`):** Default `--jobs` raised to `min(12, cpu_count)` with explicit wall-clock + cumulative kernel reporting.
+
+## [1.7.0] - 2026-12-10
+
+Waves 45–48: 12D Ehrhart 2.0, `EdgeDd` v3 (`rel<=256`), Backward Sink-Slicing (`20M -> 0` Open L0 Survivors), Real Lean 4.36.0 `45/45` Kernel Verification, `NondetIts` (5/5 ARI/CHC Gaps Closed), Signed `INT8 QDQ` Verifier, Certified Signed Skolem LRS, Non-Destructive MCM/SHL & `GF(2)` XOR Circuit Synthesis, `seq_synth` deg `<= 8` + `BB(6)` Bridge & 18 MCP Tools.
+
+- **Wave 45 — QW1–QW4, Backward Sink-Slicing (`20M -> 0`) & Real Lean 4.36.0 Kernel (`73609d9`, `ac0995a`, `f5f8524`):**
+  - **QW1 (12D Ehrhart 2.0) & QW2 (`EdgeDd` v2 `k <= 8`):** Unlocked 12-dimensional Ehrhart 2.0 cone density evaluation (`0.58–1.97 ms`) and eliminated the `k = 5..8` `LeafMatrix` synthesis cliff (`170 ms -> 9.8 µs` `edge_dd_v2` / `4 ms` auto).
+  - **Backward Sink-Slicing (`20M -> 0`):** Added sink-projected `ModularEpochReturn` / `SinkProjected` reduction closing the final 2 surviving 24-bit L0 cryptids (`PID 12,315,829` & `PID 13,015,669`), reducing open 20,000,000-PID L0 survivors from **`2 -> 0` (`100%` closure)**.
+  - **QW3 (`lower_petri_net`) & QW4 (`SawtoothCycle` SMT2):** Exposed exact Petri-net / SBML lowering (`lower_petri_net`) across Rust, PyO3, FFI, and Python, and added phased `SawtoothCycle` SMT-LIB2 emission slashing Z3 solve time **`9,700 ms -> 4.55 ms`**.
+  - **Real Lean 4.36.0 Verification (`scripts/verify_lean4_kernel.py`):** Fixed all Axioms 1–16, `SinkProjected`, and parametric exporters to pass live `lean 4.36.0` kernel type-checking **`45/45`** with zero `axiom` and zero `sorry`.
+- **Wave 46 — `NondetIts` Relational/Modular Verifier (`a080693`, `3efa5df`):**
+  - Added `crates/blind-core/src/its/` (`NondetIts` exact safety & termination solver with pure-`LIA` SMT-LIB2 and Lean 4.36.0 proof export), closing all **5/5** ARI/CHC benchmark gaps, wired across PyO3, FFI (`ctypes`), Python (`verify_its`), and MCP (`blind_verify_its`).
+- **Wave 47 — `EdgeDd` v3 (`rel <= 256`), Signed `INT8 QDQ` & Certified Signed Skolem LRS (`d6a719e`, `104c9af`, `63bf2ef`):**
+  - Added `EdgeDd` v3 (`Mask256`, `rel <= 256` guards with exact `k = 64..128` auto-dispatch and sacred `k <= 8` v1 hash invariance).
+  - Added zero-float signed `INT8 QDQ` multi-layer neural network verifier (`d0/qdq_int8.rs`; IBP + symbolic linear relaxation + FBBT + branch-and-bound + pure `QF_LIA` SMT2 export; `verify_qdq_int8` / `blind_verify_qdq_int8`).
+  - Added certified zero-float signed Skolem & positivity solver for Linear Recurrence Sequences of orders `<= 5` (`l0/skolem_signed.rs`; independent micro-verifier + optional `QF_LIA` SMT2; `decide_skolem_lrs` / `blind_decide_skolem`).
+- **Wave 48 — Non-Destructive Circuit SLP Synthesizers, `seq_synth` deg `<= 8`, `BB(6)` Bridge & `v1.7.0` Release Gate (`a4a1f38`, `4c9c0fa`):**
+  - Added `crates/blind-core/src/circuit/` with two independently verified, zero-float Straight-Line Program synthesizers:
+    - **MCM/SHL (`synthesize_mcm_shl`):** 0-cost `SHL` + 1-cost signed `ADD`/`SUB` exact branch-and-bound + `Hcub`/CSD synthesizer (`[713, 1245, 2039]` exact optimal `6` ops, `[713, 1435, 2039]` exact optimal `5` ops, `[15]` `1`, `[77]` `3`).
+    - **`GF(2)` XOR (`synthesize_gf2_xor`):** Exact branch-and-bound + incremental bitmask Boyar-Peralta/RNBP (`cols <= 64`: `SKINNY 4x4` exact `3`, `Midori 4x4` exact `6`, Challenge-15 `8x8` circulant `<= 16`, full `32x32` FIPS 197 AES MixColumns `<= 97` XORs vs `152` naive).
+  - Upgraded `seq_synth` to degree `<= 8` / quasi-polynomial period `<= 6`, added `blind_a4.bb_bridge` (`bbchallenge` TM parser, exact simulator & `NondetIts` `BB(6)` holdout bridge), and wired `synthesize_mcm_shl` & `synthesize_gf2_xor` across PyO3, C ABI (`blind-ffi`), Python (`ctypes` 100% parity), and MCP (`blind_synthesize_mcm_shl`, `blind_synthesize_gf2_xor` — **18 MCP tools + 5 resources**).
+  - **Version Bump:** Bumped workspace crates (`Cargo.toml`), `pyproject.toml`, `blind_a4.__version__`, and MCP server version to **`1.7.0`**.
 
 ## [1.6.0] — Waves 41–44: Axioms 13–16 (`98 -> 2` Cryptid Collapse), Hierarchical SMT-LIB2 & Comparator Lean 4, Ehrhart 2.0 & `EdgeDd` v2, Sound Canonical Synthesis, Sub-4 µs Sandpile `10^12` Stabilization & Open Cryptid Challenge Pack
 

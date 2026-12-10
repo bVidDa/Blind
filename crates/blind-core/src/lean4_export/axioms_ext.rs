@@ -51,7 +51,7 @@ fn emit_guard_zero_proof(
         let ind = " ".repeat(ind_n);
         let _ = writeln!(s, "{ind}split");
         if gp == z_pos {
-            let _ = writeln!(s, "{ind}· dsimp only at *; omega");
+            let _ = writeln!(s, "{ind}· (try dsimp only at *) <;> omega");
             let _ = writeln!(s, "{ind}· {unchanged_leaf}");
         } else {
             let _ = writeln!(s, "{ind}·");
@@ -81,17 +81,17 @@ fn emit_fire_proof(
             let _ = writeln!(s, "{ind}split");
             let _ = writeln!(s, "{ind}·");
             rec(s, rg - 1, delta, ind_n + 2, eq_leaf);
-            let _ = writeln!(s, "{ind}· dsimp only at *; omega");
+            let _ = writeln!(s, "{ind}· (try dsimp only at *) <;> omega");
         } else if let Some((br, strict_gt)) = delta {
             let _ = writeln!(s, "{ind}split");
             match br {
                 DeltaBranch::LeftLeRight => {
                     let _ = writeln!(s, "{ind}· {eq_leaf}");
-                    let _ = writeln!(s, "{ind}· dsimp only at *; omega");
+                    let _ = writeln!(s, "{ind}· (try dsimp only at *) <;> omega");
                 }
                 DeltaBranch::RightLeLeft => {
                     if strict_gt {
-                        let _ = writeln!(s, "{ind}· dsimp only at *; omega");
+                        let _ = writeln!(s, "{ind}· (try dsimp only at *) <;> omega");
                     } else {
                         let _ = writeln!(s, "{ind}· {eq_leaf}");
                     }
@@ -223,7 +223,7 @@ pub(super) fn emit_periodic_stride(
     // 3. Per-pass affine transition lemmas `stride_pass_0 .. stride_pass_{p-1}`.
     let eq_leaf = format!(
         "exact State.eq_of_fields {}",
-        vec!["(by dsimp only at *; omega)"; w].join(" ")
+        vec!["(by (try dsimp only at *) <;> omega)"; w].join(" ")
     );
     for r in 0..per {
         let (src_expr, src_def) = if r == 0 {

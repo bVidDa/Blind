@@ -14,27 +14,27 @@ from weakref import WeakKeyDictionary
 
 import numpy as np
 
-import blind_a4 as ba
-from blind_a4 import _bridge
+import blind_tipl as ba
+from blind_tipl import _bridge
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class PyBridgeParityTests(unittest.TestCase):
     def test_default_selects_core_and_force_ctypes_falls_back(self) -> None:
-        if os.environ.get("BLIND_A4_FORCE_CTYPES") != "1":
-            self.assertEqual(ba.Pool.__module__, "blind_a4._core")
-            self.assertEqual(ba.AnalyzedProgram.__module__, "blind_a4._core")
-            self.assertEqual(ba.Limits.__module__, "blind_a4._core")
+        if os.environ.get("BLIND_FORCE_CTYPES") != "1":
+            self.assertEqual(ba.Pool.__module__, "blind_tipl._core")
+            self.assertEqual(ba.AnalyzedProgram.__module__, "blind_tipl._core")
+            self.assertEqual(ba.Limits.__module__, "blind_tipl._core")
 
         env = os.environ.copy()
-        env["BLIND_A4_FORCE_CTYPES"] = "1"
+        env["BLIND_FORCE_CTYPES"] = "1"
         env["PYTHONPATH"] = str(REPO_ROOT / "python")
         out = subprocess.check_output(
             [
                 sys.executable,
                 "-c",
-                "import json, blind_a4 as ba; p = ba.Pool(); "
+                "import json, blind_tipl as ba; p = ba.Pool(); "
                 "r = p.analyze(7).evaluate((3, 4), 2, 0); "
                 "print(json.dumps([ba.Pool.__module__, list(r.values), r.steps, r.first_zero.kind, r.first_zero.step, r.terminated]))",
             ],
@@ -42,7 +42,7 @@ class PyBridgeParityTests(unittest.TestCase):
             text=True,
         )
         mod, vals, steps, kind, step, term = json.loads(out)
-        self.assertEqual(mod, "blind_a4._bridge")
+        self.assertEqual(mod, "blind_tipl._bridge")
         self.assertEqual(vals, [0, 7])
         self.assertEqual(steps, 1)
         self.assertEqual((kind, step, term), ("found", 1, True))
@@ -97,7 +97,7 @@ class PyBridgeParityTests(unittest.TestCase):
 
     def test_batch_apply_sequences_memoryview_numpy_and_bigint(self) -> None:
         with ba.Pool(max_value_bits=1 << 20) as pool:
-            # WeakKeyDictionary compatibility (used by blind_a4.compiler.programs)
+            # WeakKeyDictionary compatibility (used by blind_tipl.compiler.programs)
             wk: WeakKeyDictionary = WeakKeyDictionary()
             wk[pool] = "ok"
             self.assertEqual(wk[pool], "ok")

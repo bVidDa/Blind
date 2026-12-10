@@ -1,4 +1,4 @@
-//! Independently verifiable proof certificates and self-contained Lean 4 export for `Blind-A4`.
+//! Independently verifiable proof certificates and self-contained Lean 4 export for `Blind`.
 //!
 //! Unifies exact non-termination (`StopResult::Never`) and growth witnesses from:
 //! - `NoReachableConsumer` (monotone Boolean support closure)
@@ -19,6 +19,7 @@ use core::fmt;
 use serde::Serialize;
 
 use crate::d0::classify_guarded_d0_ops_growth;
+pub use crate::hierarchy::compositional_prove::HierItsSummaryCert;
 pub use crate::hierarchy::hier_prove::{
     prove_never_region_certificate, verify_proof_region_certificate,
 };
@@ -48,6 +49,7 @@ use crate::l0::modular_epoch::{
 use crate::l0::pass_polyhedron::{
     try_prove_never_pass_linear, verify_pass_linear_cert, PassLinearInvariantCert,
 };
+use crate::l0::sink_slice::{try_prove_never_sink_sliced, verify_sink_slice_cert};
 use crate::l0::tropical_octagon::{
     try_prove_never_octagon, verify_octagon_never_cert, OctagonNeverCert,
 };
@@ -70,6 +72,8 @@ pub enum ProofError {
     InvalidPeriodicStrideCertificate,
     InvalidPassLinearCertificate,
     InvalidModularEpochCertificate,
+    InvalidSinkSliceCertificate,
+    InvalidHierarchicalItsCertificate,
     InvalidGrowthWitness,
     ConsumerReachable,
 }
@@ -102,6 +106,11 @@ pub enum ProofAxiom {
     PeriodicAffineStride(PeriodicAffineStrideCert),
     PassLinearInvariant(PassLinearInvariantCert),
     ModularEpochReturn(ModularEpochCert),
+    SinkProjected {
+        kept_vars: Vec<usize>,
+        inner: Box<ProofAxiom>,
+    },
+    HierarchicalItsSummary(HierItsSummaryCert),
     SemigroupGrowthWitness { growth: String },
 }
 
@@ -211,10 +220,10 @@ pub fn prove_never_certificate(
         ProofAxiom::PeriodicAffineStride(ps)
     } else if let Some(pl) = try_prove_never_pass_linear(ops, width, initial, stop_var) {
         ProofAxiom::PassLinearInvariant(pl)
+    } else if let Some(me) = try_prove_never_modular_epoch(ops, width, initial, stop_var) {
+        ProofAxiom::ModularEpochReturn(me)
     } else {
-        ProofAxiom::ModularEpochReturn(try_prove_never_modular_epoch(
-            ops, width, initial, stop_var,
-        )?)
+        try_prove_never_sink_sliced(ops, width, initial, stop_var)?
     };
 
     make_verified(axiom)
@@ -403,6 +412,10 @@ pub fn verify_proof_certificate(
         ProofAxiom::ModularEpochReturn(me) => {
             verify_modular_epoch_cert(ops, width, initial, sv, me)
         }
+        ProofAxiom::SinkProjected { kept_vars, inner } => {
+            verify_sink_slice_cert(ops, width, initial, sv, kept_vars, inner)
+        }
+        ProofAxiom::HierarchicalItsSummary(_) => Err(ProofError::InvalidHierarchicalItsCertificate),
         ProofAxiom::SemigroupGrowthWitness { .. } => unreachable!(),
     }
 }

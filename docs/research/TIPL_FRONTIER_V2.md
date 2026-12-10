@@ -1,6 +1,6 @@
-# Experimental Frontier Science v2 on TIPL (`pid-tree-v1`) — Blind-A4 Wave 33 Release Engine
+# Experimental Frontier Science v2 on TIPL (`pid-tree-v1`) — Blind Wave 33 Release Engine
 
-**Engine:** Blind-A4 v1.3.0 (`pid-tree-v1`, Wave 33 release PyO3 `_core.pyd` + `target/release/blind.exe`)  
+**Engine:** Blind v1.3.0 (`pid-tree-v1`, Wave 33 release PyO3 `_core.pyd` + `target/release/blind.exe`)  
 **Reproducibility:** `$env:PYTHONPATH="python"; python scripts/tipl_frontier_v2.py` (`22.773 s` end-to-end; `exp1=14.953s`, `exp2=0.504s`, `exp3=7.315s`)  
 **Generator Script:** [`scripts/tipl_frontier_v2.py`](../../scripts/tipl_frontier_v2.py) (`469` LOC, `ruff check` clean, AST-verified zero floats in exact `Fraction` $\Omega_{\text{TIPL}}$ math)  
 **Structured Dataset:** [`docs/research/tipl_frontier_v2_data.json`](tipl_frontier_v2_data.json)  
@@ -10,7 +10,7 @@
 
 ## Executive Summary
 
-Three reproducible empirical and mathematical experiments on the Wave 33 Blind-A4 release engine map the post-axiom-leap frontier of TIPL across $10^7$ flat `L0` programs, $2 \times 10^7$ Canonical hierarchical programs, $184{,}000$ exact-rational halting queries, and the 1–23 bit Busy Beaver ladder:
+Three reproducible empirical and mathematical experiments on the Wave 33 Blind release engine map the post-axiom-leap frontier of TIPL across $10^7$ flat `L0` programs, $2 \times 10^7$ Canonical hierarchical programs, $184{,}000$ exact-rational halting queries, and the 1–23 bit Busy Beaver ladder:
 
 1. **Post-Axiom-Leap Frontier Map (`L0 1..10M` & `Canonical 1..20M`):**
    - **Exact ST == MT Bit-Identity:** `simd_census_l0(1, 10_000_000)` at `threads=1` (`1,809.29 ms`) and `threads=4` (`645.00 ms`, `15.50M PIDs/s`, AVX2) produce **100% bit-identical** class counts and all `56,966` frontier PIDs (`ConeClosedL0 = 2,003`, `ParametricClosedL0 = 275`, `GeneralL0 = 85`) — eliminating the 8-PID thread-parity discrepancy from Wave 32 and cutting `GeneralL0` by **76.39%** (`360 -> 85`).
@@ -243,7 +243,7 @@ Define $BB_{\text{TIPL}}(b; x_0)$ as the maximum finite halting step (`first_zer
 ## 4. Reproducibility & Verification Checklist
 
 ```powershell
-Set-Location C:\Users\bvidd\Documents\Claude\Source\Blind-A4
+Set-Location C:\Users\bvidd\Documents\Claude\Source\Blind
 $env:PYTHONPATH = "python"
 ruff check scripts\tipl_frontier_v2.py
 python scripts\tipl_frontier_v2.py

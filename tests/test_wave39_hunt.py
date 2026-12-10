@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import unittest
 
-import blind_a4 as ba
-from blind_a4 import _bridge, _v130
+import blind_tipl as ba
+from blind_tipl import _bridge, _v130
 
 _NON_TIMING_KEYS = (
     "start",

@@ -1,6 +1,6 @@
-# Wave 40 Deep Frontier Expedition (24–27 Bits) & Post-Axiom-12 Cryptid Audit — Blind-A4 v1.5.0
+# Wave 40 Deep Frontier Expedition (24–27 Bits) & Post-Axiom-12 Cryptid Audit — Blind v1.5.0
 
-**Engine:** Blind-A4 v1.5.0 (`pid-tree-v1`, Wave 39 release PyO3 `_core.pyd` + AVX2 `hunt_frontier_batch` + Axioms 1–12 incl. Axiom 11 `PositiveRegimeLock` & Axiom 12 `PassModularInvariant`)  
+**Engine:** Blind v1.5.0 (`pid-tree-v1`, Wave 39 release PyO3 `_core.pyd` + AVX2 `hunt_frontier_batch` + Axioms 1–12 incl. Axiom 11 `PositiveRegimeLock` & Axiom 12 `PassModularInvariant`)  
 **Formal Verifiers:** Lean 4 zero-`axiom`/zero-`sorry` proof compiler + live **Z3 `4.16.0`** (`import z3`) pure-LIA SMT-LIB2 verification  
 **Reproducibility:** `$env:PYTHONPATH="python"; python scripts/tipl_expedition_26b.py` (`1.94 s` end-to-end: `exp1 = 0.1624 s`, `exp2 = 1.7235 s`, `exp3 = 0.0454 s`)  
 **Generator Script:** [`scripts/tipl_expedition_26b.py`](../../scripts/tipl_expedition_26b.py) (`398` LOC, `ruff check` + `--select E,F,W` clean, AST-verified zero floats in exact math)  
@@ -91,7 +91,7 @@ All 12 landmark cryptids were audited in `L0` mode (`Limits(max_depth=0)`) again
 
 ## 2. 20,000,000-PID Deep AVX2 Frontier Expedition (`24–27` Bits)
 
-Using Wave 39's `blind_a4.hunt_frontier_batch(start, 5_000_000, probe_inputs=..., max_steps=5000, threads=0)` with canonical multi-width probes `[[2,3,5,7,11,13,17,19], [3,2,2,2,2,2,2,2], [1,6,4,1,2,3,5,7]]`, we scanned four `5,000,000`-PID windows starting at $2^{23}, 2^{24}, 2^{25}, 2^{26}$ (`20,000,000` PIDs total).
+Using Wave 39's `blind_tipl.hunt_frontier_batch(start, 5_000_000, probe_inputs=..., max_steps=5000, threads=0)` with canonical multi-width probes `[[2,3,5,7,11,13,17,19], [3,2,2,2,2,2,2,2], [1,6,4,1,2,3,5,7]]`, we scanned four `5,000,000`-PID windows starting at $2^{23}, 2^{24}, 2^{25}, 2^{26}$ (`20,000,000` PIDs total).
 
 ### 2.1 Per-Bit-Width AVX2 Census, Frontier, and Unproven Cryptid Scaling
 

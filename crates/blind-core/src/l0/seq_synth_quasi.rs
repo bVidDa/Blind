@@ -1,6 +1,6 @@
 //! Exact degree `>= 2` Ehrhart quasi-polynomial synthesis via cyclotomic-Pascal `D0` matrices.
 //!
-//! For candidate periods `p in [2, 3, 4, 6]` and degrees `2 <= d <= 4`, partitions an observed
+//! For candidate periods `p in [2, 3, 4, 5, 6]` and degrees `2 <= d <= 6`, partitions an observed
 //! sequence `seq` into `p` residue slices `s^{(r)}_k = seq[p * k + r]` (`r = 0..p`).
 //! When every residue slice has non-negative forward finite differences up to degree `<= d`
 //! (with `Delta^{d+1} s^{(r)} == 0` and at least one slice of exact degree `d >= 2`), compiles
@@ -8,7 +8,7 @@
 //! `p * (d + 1)` such that:
 //! - `(M^t x_0)[0] == seq[t]` for all `t >= 0`,
 //! - `M^p = block_diag(U_{d+1}, ..., U_{d+1})` is strictly unipotent, so `try_eval_cyclotomic_power`
-//!   evaluates huge horizons (`r = 10^12`) in `O(W^3)` time with zero floating-point arithmetic.
+//!   (and `O(log T)` D0 powering) evaluates huge horizons (`r = 10^12`) with zero floats.
 
 use blind_bigint::{BitBudget, Nat};
 use blind_codec::{decode, Limits};
@@ -20,11 +20,12 @@ use crate::l0::seq_synth::{SeqSynthMethod, SynthesizedSequenceProgram};
 use crate::literal::{eval_region_literal, step_ops_nat};
 
 /// Supported quasi-polynomial periods (ordered smallest-first to guarantee minimal period).
-pub const QUASI_PERIODS: [usize; 4] = [2, 3, 4, 6];
+pub const QUASI_PERIODS: [usize; 5] = [2, 3, 4, 5, 6];
 /// Minimum quasi-polynomial degree handled by this synthesizer (`deg 0, 1` use simpler D0 forms).
 pub const MIN_QUASI_DEGREE: usize = 2;
 /// Maximum quasi-polynomial degree handled by this synthesizer.
-pub const MAX_QUASI_DEGREE: usize = 4;
+pub const MAX_QUASI_DEGREE: usize = 6;
+const NUM_QUASI_DEGREES: usize = MAX_QUASI_DEGREE - MIN_QUASI_DEGREE + 1;
 
 struct CachedQuasiTemplate {
     pid: String,
@@ -34,11 +35,42 @@ struct CachedQuasiTemplate {
     out_enc: usize,
 }
 
-static QUASI_TEMPLATES: [[OnceLock<Option<CachedQuasiTemplate>>; 3]; 4] = [
-    [OnceLock::new(), OnceLock::new(), OnceLock::new()],
-    [OnceLock::new(), OnceLock::new(), OnceLock::new()],
-    [OnceLock::new(), OnceLock::new(), OnceLock::new()],
-    [OnceLock::new(), OnceLock::new(), OnceLock::new()],
+static QUASI_TEMPLATES: [[OnceLock<Option<CachedQuasiTemplate>>; NUM_QUASI_DEGREES]; 5] = [
+    [
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+    ],
+    [
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+    ],
+    [
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+    ],
+    [
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+    ],
+    [
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+    ],
 ];
 
 /// Compute minimal non-negative forward-difference polynomial degree `deg <= max_deg` for a single
@@ -78,7 +110,7 @@ fn infer_nonneg_slice_diffs(slice: &[Nat], max_deg: usize) -> Option<(usize, Vec
 }
 
 /// Infer the minimal `(period, degree, padded_slice_init_diffs)` for a non-negative Ehrhart
-/// quasi-polynomial (`period in [2, 3, 4, 6]`, `2 <= degree <= 4`), requiring
+/// quasi-polynomial (`period in [2, 3, 4, 5, 6]`, `2 <= degree <= 6`), requiring
 /// `seq.len() >= period * (degree + 2)` to prevent overfitting short prefixes.
 #[must_use]
 pub fn infer_quasi_polynomial_diffs(seq: &[Nat]) -> Option<(usize, usize, Vec<Vec<Nat>>)> {
@@ -175,7 +207,7 @@ fn get_quasi_template(period: usize, degree: usize) -> Option<&'static CachedQua
     .as_ref()
 }
 
-/// Synthesize a verified `D0` cyclotomic-Pascal PID for a degree `2..=4`, period `p in [2,3,4,6]`
+/// Synthesize a verified `D0` cyclotomic-Pascal PID for a degree `2..=6`, period `p in [2,3,4,5,6]`
 /// non-negative Ehrhart quasi-polynomial sequence.
 #[must_use]
 pub fn try_synthesize_quasi_polynomial_pascal(

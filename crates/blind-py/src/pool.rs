@@ -52,7 +52,7 @@ fn disk_rt_err(ctx: &str, err: impl core::fmt::Display) -> PyErr {
     PyRuntimeError::new_err(format!("{ctx}: {err}"))
 }
 
-#[pyclass(dict, weakref, module = "blind_a4._core")]
+#[pyclass(dict, weakref, module = "blind_tipl._core")]
 pub struct Pool {
     inner: Arc<Mutex<PoolInner>>,
     is_open: AtomicBool,
@@ -386,7 +386,7 @@ impl Pool {
     #[getter]
     fn _nat(slf: Py<Self>, py: Python<'_>) -> PyResult<Py<PyAny>> {
         Ok(py
-            .import("blind_a4._bridge")?
+            .import("blind_tipl._bridge")?
             .getattr("_CoreCompatNative")?
             .call1((slf,))?
             .unbind())
@@ -432,7 +432,7 @@ impl Pool {
     }
 }
 
-#[pyclass(frozen, module = "blind_a4._core")]
+#[pyclass(frozen, module = "blind_tipl._core")]
 pub struct AnalyzedProgram {
     inner: Arc<Mutex<PoolInner>>,
     ir: Arc<RegionIr>,

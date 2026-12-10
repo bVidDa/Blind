@@ -1,7 +1,10 @@
-use blind_bigint::Nat;
+use blind_bigint::{BitBudget, Nat};
 use blind_codec::{decode, Limits};
 use blind_core::d0::edge_dd::{
     compile_edge_dd, count_relevant_guard_vars, format_edge_dd, parse_edge_dd, resynthesize_edge_dd,
+};
+use blind_core::d0::edge_dd_v3::{
+    leaf_matrix_v3, synthesize_v3, EdgeDdV3, MAX_EDGE_DD_V3_GUARDS,
 };
 use blind_core::d0::{
     canonical_search_matrix, canonical_search_signed, compile_leaf_matrix, format_leaf_matrix,
@@ -19,8 +22,15 @@ pub type PoolHandle = BlindPool;
 
 const MAX_FFI_LEAF_REL_VARS: usize = 12;
 const MAX_FFI_EDGE_DD_REL_VARS: usize = 64;
+const MAX_FFI_EDGE_DD_V3_REL_VARS: usize = MAX_EDGE_DD_V3_GUARDS;
 const SHORTEST_MAX_STATES: usize = 200_000;
 const CANONICAL_MAX_BRANCHES: usize = 200_000;
+
+fn pow2_decimal(exp: usize) -> String {
+    Nat::from_u64(2)
+        .pow_u64_budget(exp as u64, &BitBudget::unbounded())
+        .map_or_else(|_| "0".to_string(), |n| n.to_decimal_string())
+}
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -314,7 +324,109 @@ pub unsafe extern "C" fn blind_synth_matrix_json(
     })
 }
 
-/// Compile the canonical `LeafMatrix` ROBDD for a flat D0 PID and optionally resynthesize it.
+fn resynth_leaf_fast_ffi(
+    lm: &blind_core::d0::LeafMatrix,
+    ops: &[CompactOp],
+    width: usize,
+) -> Result<MatrixSynthesis, String> {
+    if lm.nodes.len() > 32 {
+        if let Some(ed) = compile_edge_dd(ops, width, None) {
+            if let Ok(syn) = resynthesize_edge_dd(&ed, None) {
+                return Ok(syn);
+            }
+        }
+    }
+    synthesize_leaf_matrix(lm, None).map_err(|e| e.to_string())
+}
+
+fn leaf_v1_json_resp(
+    lm: &blind_core::d0::LeafMatrix,
+    ops: &[CompactOp],
+    do_resynth: bool,
+) -> Result<serde_json::Value, String> {
+    let mut resp = serde_json::json!({
+        "ok": true,
+        "width": lm.width,
+        "hash_hex": hex16(&lm.hash.0),
+        "node_count": lm.nodes.len(),
+        "root": lm.root,
+        "formatted": format_leaf_matrix(lm),
+    });
+    if do_resynth {
+        resp["synthesis"] = synthesis_json_fields(&resynth_leaf_fast_ffi(lm, ops, lm.width)?);
+    }
+    Ok(resp)
+}
+
+fn edge_v2_json_resp(
+    ed: &blind_core::d0::edge_dd::EdgeDd,
+    op_count: usize,
+    rel_vars: usize,
+    do_resynth: bool,
+) -> Result<serde_json::Value, String> {
+    let qhash = hex16(&ed.hash.0);
+    let regions_bound = (1u128 << rel_vars).to_string();
+    let mut resp = serde_json::json!({
+        "ok": true,
+        "mode": "edge_dd_v2",
+        "width": ed.width,
+        "op_count": op_count,
+        "relevant_vars": rel_vars,
+        "edge_dd_nodes": ed.node_count(),
+        "edge_dd_edges": ed.edge_count(),
+        "edge_dd_terminals": 1usize,
+        "node_count": ed.node_count(),
+        "quotient_hash": qhash,
+        "hash_hex": qhash,
+        "linear_regions_bound": regions_bound,
+        "formatted": format_edge_dd(ed),
+    });
+    if do_resynth {
+        let syn = resynthesize_edge_dd(ed, None).map_err(|e| e.to_string())?;
+        resp["synthesis"] = synthesis_json_fields(&syn);
+    }
+    Ok(resp)
+}
+
+fn edge_v3_json_resp(
+    ed: &EdgeDdV3,
+    op_count: usize,
+    rel_vars: usize,
+    do_resynth: bool,
+) -> Result<serde_json::Value, String> {
+    let qhash = ed.quotient_hash();
+    let rel_guards = ed.relevant_guards();
+    let mut resp = serde_json::json!({
+        "ok": true,
+        "mode": "edge_dd_v3",
+        "width": ed.width,
+        "op_count": op_count,
+        "relevant_guards": rel_guards,
+        "relevant_vars": rel_vars,
+        "edge_dd_nodes": ed.node_count(),
+        "edge_dd_edges": ed.edge_count(),
+        "edge_dd_terminals": 1usize,
+        "node_count": ed.node_count(),
+        "quotient_hash": qhash,
+        "hash_hex": qhash,
+        "supports_256": true,
+        "linear_regions_bound": pow2_decimal(rel_guards),
+    });
+    if do_resynth {
+        let syn = synthesize_v3(ed, None).map_err(|e| e.to_string())?;
+        let mut syn_val = synthesis_json_fields(&syn);
+        syn_val["ops_count"] = serde_json::json!(syn.ops.len());
+        resp["synthesis"] = syn_val;
+    }
+    Ok(resp)
+}
+
+/// Compile the canonical `LeafMatrix` ROBDD (or `EdgeDd` v2 / `EdgeDd` v3) for a flat D0 PID and
+/// optionally resynthesize it.
+///
+/// `resynth` bitflags (ABI-compatible with `0`/`1`):
+/// - bit 0 (`0x01`): resynthesize
+/// - bits 1..2 (`(resynth >> 1) & 3`): `0` = `"auto"`, `1` = `"edge_dd_v2"`, `2` = `"leaf_matrix_v1"`, `3` = `"edge_dd_v3"`
 ///
 /// # Safety
 /// `pid_dec` must be a valid null-terminated UTF-8 C string, `limits_ptr` must be null or a valid
@@ -327,154 +439,82 @@ pub unsafe extern "C" fn blind_leaf_matrix_json(
     resynth: u8,
     out_json: *mut *mut c_char,
 ) -> c_int {
-    if out_json.is_null() {
-        return -1;
-    }
-    *out_json = core::ptr::null_mut();
-    catch_unwind(AssertUnwindSafe(|| {
-        let pid_str = match read_cstr(pid_dec) {
-            Ok(v) => v,
-            Err(e) => {
-                *out_json = err_json(e);
-                return -1;
-            }
-        };
-        let pid = match Nat::from_decimal_str(pid_str) {
-            Ok(n) => n,
-            Err(e) => {
-                *out_json = err_json(e);
-                return -1;
-            }
-        };
+    run_matrix_ffi(out_json, "panic in blind_leaf_matrix_json", || {
+        let do_resynth = (resynth & 1) != 0;
+        let mode_bits = (resynth >> 1) & 0x03;
+        if (resynth >> 3) != 0 {
+            return Err(
+                "mode must be 'auto', 'edge_dd_v2', 'edge_dd_v3', or 'leaf_matrix_v1'".to_string(),
+            );
+        }
+        let pid_str = read_cstr(pid_dec)?;
+        let pid = Nat::from_decimal_str(pid_str)?;
         let limits = if limits_ptr.is_null() {
             Limits::default()
         } else {
-            match (*limits_ptr).to_limits() {
-                Ok(l) => l,
-                Err(e) => {
-                    *out_json = err_json(e);
-                    return -1;
-                }
-            }
+            (*limits_ptr).to_limits()?
         };
-        let nodes = match decode(&pid, &limits, None) {
-            Ok(n) => n,
-            Err(e) => {
-                *out_json = err_json(e);
-                return -1;
-            }
-        };
-        let ir = match lower_tree(&nodes) {
-            Ok(i) => i,
-            Err(e) => {
-                *out_json = err_json(e);
-                return -1;
-            }
-        };
+        let nodes = decode(&pid, &limits, None).map_err(|e| e.to_string())?;
+        let ir = lower_tree(&nodes).map_err(|e| e.to_string())?;
         if ir.depth > 0 || ir.has_calls {
-            *out_json = err_json("leaf_matrix requires a flat depth-0 program without calls");
-            return -1;
+            return Err("leaf_matrix requires a flat depth-0 program without calls".to_string());
         }
         let raw_ops = ir.flat_ops().unwrap_or(&[]);
         let pruned;
         let ops = if ir.has_deltas {
             pruned = prune_dead_at_cut(raw_ops, ir.width);
             if pruned.iter().any(CompactOp::is_delta) {
-                *out_json = err_json("leaf_matrix does not support programs with live deltas");
-                return -1;
+                return Err("leaf_matrix does not support programs with live deltas".to_string());
             }
             &pruned[..]
         } else {
             raw_ops
         };
         let rel_vars = count_relevant_guard_vars(ops, ir.width);
-        let lm_opt = if rel_vars <= 8 {
-            compile_leaf_matrix(ops, ir.width, 8)
-        } else {
-            None
-        };
-        if let Some(lm) = lm_opt {
-            let mut resp = serde_json::json!({
-                "ok": true,
-                "width": lm.width,
-                "hash_hex": hex16(&lm.hash.0),
-                "node_count": lm.nodes.len(),
-                "root": lm.root,
-                "formatted": format_leaf_matrix(&lm),
-            });
-            if resynth != 0 {
-                match synthesize_leaf_matrix(&lm, None) {
-                    Ok(syn) => resp["synthesis"] = synthesis_json_fields(&syn),
-                    Err(e) => {
-                        *out_json = err_json(e);
-                        return -1;
-                    }
+        if mode_bits == 3 {
+            if rel_vars <= MAX_FFI_EDGE_DD_V3_REL_VARS {
+                if let Some(ed) = leaf_matrix_v3(ops, ir.width, None) {
+                    return edge_v3_json_resp(&ed, ops.len(), rel_vars, do_resynth);
                 }
             }
-            *out_json = to_c_string(resp.to_string());
-            return 0;
+            return Err(
+                "failed to compile EdgeDd v3 (too many guard variables or nodes)".to_string(),
+            );
+        }
+        if mode_bits == 1 {
+            if rel_vars <= MAX_FFI_EDGE_DD_REL_VARS {
+                if let Some(ed) = compile_edge_dd(ops, ir.width, None) {
+                    return edge_v2_json_resp(&ed, ops.len(), rel_vars, do_resynth);
+                }
+            }
+            return Err("failed to compile EdgeDd (too many guard variables or nodes)".to_string());
+        }
+        if mode_bits == 2 || (mode_bits == 0 && rel_vars <= 8) {
+            let cap = if mode_bits == 2 {
+                MAX_FFI_LEAF_REL_VARS
+            } else {
+                8
+            };
+            let lm = compile_leaf_matrix(ops, ir.width, cap).ok_or_else(|| {
+                "failed to compile LeafMatrix (too many guard variables)".to_string()
+            })?;
+            return leaf_v1_json_resp(&lm, ops, do_resynth);
         }
         if rel_vars <= MAX_FFI_EDGE_DD_REL_VARS {
             if let Some(ed) = compile_edge_dd(ops, ir.width, None) {
-                let qhash = hex16(&ed.hash.0);
-                let regions_bound = (1u128 << rel_vars).to_string();
-                let mut resp = serde_json::json!({
-                    "ok": true,
-                    "mode": "edge_dd_v2",
-                    "width": ed.width,
-                    "op_count": ops.len(),
-                    "relevant_vars": rel_vars,
-                    "edge_dd_nodes": ed.node_count(),
-                    "edge_dd_edges": ed.edge_count(),
-                    "edge_dd_terminals": 1usize,
-                    "node_count": ed.node_count(),
-                    "quotient_hash": qhash,
-                    "hash_hex": qhash,
-                    "linear_regions_bound": regions_bound,
-                    "formatted": format_edge_dd(&ed),
-                });
-                if resynth != 0 {
-                    match resynthesize_edge_dd(&ed, None) {
-                        Ok(syn) => resp["synthesis"] = synthesis_json_fields(&syn),
-                        Err(e) => {
-                            *out_json = err_json(e);
-                            return -1;
-                        }
-                    }
-                }
-                *out_json = to_c_string(resp.to_string());
-                return 0;
+                return edge_v2_json_resp(&ed, ops.len(), rel_vars, do_resynth);
             }
             if rel_vars <= MAX_FFI_LEAF_REL_VARS {
                 if let Some(lm) = compile_leaf_matrix(ops, ir.width, MAX_FFI_LEAF_REL_VARS) {
-                    let mut resp = serde_json::json!({
-                        "ok": true,
-                        "width": lm.width,
-                        "hash_hex": hex16(&lm.hash.0),
-                        "node_count": lm.nodes.len(),
-                        "root": lm.root,
-                        "formatted": format_leaf_matrix(&lm),
-                    });
-                    if resynth != 0 {
-                        match synthesize_leaf_matrix(&lm, None) {
-                            Ok(syn) => resp["synthesis"] = synthesis_json_fields(&syn),
-                            Err(e) => {
-                                *out_json = err_json(e);
-                                return -1;
-                            }
-                        }
-                    }
-                    *out_json = to_c_string(resp.to_string());
-                    return 0;
+                    return leaf_v1_json_resp(&lm, ops, do_resynth);
                 }
             }
+        } else if rel_vars <= MAX_FFI_EDGE_DD_V3_REL_VARS {
+            if let Some(ed) = leaf_matrix_v3(ops, ir.width, None) {
+                return edge_v3_json_resp(&ed, ops.len(), rel_vars, do_resynth);
+            }
         }
-        *out_json = err_json("failed to compile LeafMatrix/EdgeDd (too many guard variables)");
-        -1
-    }))
-    .unwrap_or_else(|_| {
-        *out_json = err_json("panic in blind_leaf_matrix_json");
-        -1
+        Err("failed to compile LeafMatrix/EdgeDd (too many guard variables)".to_string())
     })
 }
 

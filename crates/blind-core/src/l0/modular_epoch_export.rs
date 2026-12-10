@@ -102,7 +102,7 @@ fn emit_lean4_pass_proof(
     for i in 0..ops.len() { let _ = writeln!(s, "  generalize h{i} : stepOp{i} s{i} = s{}", i + 1); }
     for (i, (op, &choice)) in ops.iter().zip(choices).enumerate() {
         let (prev, next, h, guards) = (format!("s{i}"), format!("s{}", i + 1), format!("h{i}"), dedup_guards(op));
-        let (rfl_leaf, omega_leaf) = (format!("rw [← {h}]; dsimp only; {rfl_tac}"), format!("rw [← {h}]; dsimp only; {omega_tac}"));
+        let (rfl_leaf, omega_leaf) = (format!("rw [← {h}]; (try dsimp only); {rfl_tac}"), format!("rw [← {h}]; (try dsimp only); {omega_tac}"));
         match choice {
             StrideOpChoice::GuardZero { guard_idx } => {
                 let eqs = op_branch_eq_prop(op, width, &prev, &next, OpBranch::Unchanged);
@@ -131,7 +131,7 @@ fn emit_lean4_pass_proof(
         }
         let _ = writeln!(s, "  clear {h}");
     }
-    let _ = writeln!(s, "  exact State.eq_of_fields {}\n", vec![format!("(by dsimp only [{dst_def}]; omega)"); width].join(" "));
+    let _ = writeln!(s, "  exact State.eq_of_fields {}\n", vec![format!("(by (try dsimp only [{dst_def}]) <;> omega)"); width].join(" "));
 }
 
 /// Emit a complete zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4 proof body matching
@@ -199,8 +199,8 @@ pub fn emit_lean4_modular_epoch_body(
     let _ = writeln!(s, "  | _ => initState\n\ntheorem epoch_init : {init_lhs} = epochEntry {} {init_m_dec} := by\n  decide\n", cert.init_mode);
 
     for (rho, mode) in cert.modes.iter().enumerate() {
-        let eq_e = vec![format!("(by dsimp only [epochEntry_{rho}, sweepState_{rho}, sweepLen_{rho}]; omega)"); width].join(" ");
-        let eq_b = vec![format!("(by dsimp only [sweepState_{rho}, bounceState_{rho}, sweepLen_{rho}]; omega)"); width].join(" ");
+        let eq_e = vec![format!("(by (try dsimp only [epochEntry_{rho}, sweepState_{rho}, sweepLen_{rho}]) <;> omega)"); width].join(" ");
+        let eq_b = vec![format!("(by (try dsimp only [sweepState_{rho}, bounceState_{rho}, sweepLen_{rho}]) <;> omega)"); width].join(" ");
         let _ = writeln!(
             s,
             "theorem entry_eq_sweep_{rho} (q : Nat) : epochEntry_{rho} q = sweepState_{rho} q 0 (sweepLen_{rho} q) := by\n  exact State.eq_of_fields {eq_e}\n\n\
@@ -216,7 +216,7 @@ pub fn emit_lean4_modular_epoch_body(
                    induction j generalizing j0 with\n  | zero => simp only [runSteps, Nat.zero_add, Nat.add_zero]\n  | succ k ih =>\n    \
                    have h1 : k + 1 + r = (k + r) + 1 := by omega\n    rw [h1]; simp only [runSteps]\n    rw [sweep_step_{rho} q j0 (k + r) (by omega)]\n    \
                    have h2 := ih (j0 + 1) (by omega)\n    have h3 : j0 + 1 + k = j0 + (k + 1) := by omega\n    rw [h3] at h2; exact h2\n\n\
-                 theorem sweep_pos_{rho} (q j r : Nat) (h_sum : j + (r + 1) = sweepLen_{rho} q) : (sweepState_{rho} q j (r + 1)).x{sv} > 0 := by\n  dsimp only [sweepState_{rho}, sweepLen_{rho}] at *; omega\n\n\
+                 theorem sweep_pos_{rho} (q j r : Nat) (h_sum : j + (r + 1) = sweepLen_{rho} q) : (sweepState_{rho} q j (r + 1)).x{sv} > 0 := by\n  (try dsimp only [sweepState_{rho}, sweepLen_{rho}] at *) <;> omega\n\n\
                  theorem sweep_full_{rho} (q : Nat) : runSteps (sweepLen_{rho} q) (epochEntry_{rho} q) = bounceState_{rho} q := by\n  \
                    rw [entry_eq_sweep_{rho} q]\n  have h := sweep_run_{rho} q 0 (sweepLen_{rho} q) 0 (by omega)\n  simp only [Nat.add_zero, Nat.zero_add] at h\n  rw [h, sweep_end_eq_bounce_{rho} q]\n"
             );
@@ -245,11 +245,11 @@ pub fn emit_lean4_modular_epoch_body(
     }
 
     let _ = writeln!(s, "theorem epoch_never_zero_aux (bound : Nat) :\n    ∀ (dt rho q : Nat), dt ≤ bound → rho < {n_modes} → (runSteps dt (epochEntry rho q)).x{sv} > 0 := by\n  induction bound with\n  | zero =>\n    intro dt rho q hle hrho\n    have hdt : dt = 0 := by omega\n    subst hdt; simp only [runSteps]\n    match rho, hrho with");
-    for rho in 0..n_modes { let _ = writeln!(s, "    | {rho}, _ => dsimp only [epochEntry, epochEntry_{rho}]; omega"); }
+    for rho in 0..n_modes { let _ = writeln!(s, "    | {rho}, _ => simp only [epochEntry, epochEntry_{rho}]; omega"); }
     let _ = writeln!(s, "    | _ + {n_modes}, hrho => omega\n  | succ lim ih =>\n    intro dt rho q hle hrho\n    match rho, hrho with");
     for (rho, mode) in cert.modes.iter().enumerate() {
         let (blen, nm) = (mode.bounce_len, mode.next_mode);
-        let _ = writeln!(s, "    | {rho}, _ =>\n      dsimp only [epochEntry]\n      by_cases h1 : dt < sweepLen_{rho} q");
+        let _ = writeln!(s, "    | {rho}, _ =>\n      simp only [epochEntry]\n      by_cases h1 : dt < sweepLen_{rho} q");
         if mode.sweep_a > 0 || mode.sweep_b > 0 {
             let _ = writeln!(s, "      · have h := sweep_run_{rho} q 0 dt ((sweepLen_{rho} q - dt - 1) + 1) (by omega)\n        have heq : dt + ((sweepLen_{rho} q - dt - 1) + 1) = sweepLen_{rho} q := by omega\n        rw [heq] at h; rw [entry_eq_sweep_{rho} q, h]\n        exact sweep_pos_{rho} q (0 + dt) (sweepLen_{rho} q - dt - 1) (by omega)");
         } else {
@@ -345,7 +345,7 @@ pub fn emit_smt2_modular_epoch_module(
     let parsed: Vec<ParsedMode> = cert.modes.iter().map(|m| parse_mode(m, width, EXPORT_BIT_CAP).expect("verified mode")).collect();
     let _ = writeln!(
         s,
-        "; Auto-generated by Blind-A4 SMT-LIB2 Formal Proof Exporter (zero-float, pure LIA)\n\
+        "; Auto-generated by Blind SMT-LIB2 Formal Proof Exporter (zero-float, pure LIA)\n\
          ; PID: {} | width: {width} | stop_var: {sv} | axiom: ModularEpochReturn(prefix={}, modes={}, q_min={})\n(set-logic LIA)\n",
         pid.unwrap_or("custom"), cert.prefix_steps, cert.modes.len(), cert.q_min
     );

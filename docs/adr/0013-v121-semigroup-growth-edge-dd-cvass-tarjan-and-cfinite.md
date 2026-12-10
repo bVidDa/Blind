@@ -1,6 +1,6 @@
 # ADR 0013 — `v1.2.1`: Semigroup Growth, Hybrid-WCC Path Peeling, `CVASS` Never Prover, `EFMDD`, Rational Spectrum & Order-5 C-Finite Positivity
 
-- **Status:** Accepted (`Blind-A4 v1.2.1`)
+- **Status:** Accepted (`Blind v1.2.1`)
 - **Date:** 2026-12-08
 - **Supersedes / Extends:** [ADR 0012](0012-engine-composition-structural-inspect-never-and-sequence-search.md)
 
@@ -8,7 +8,7 @@
 
 ## 1. Context & Empirical Motivation
 
-Following the `v1.2.0` release (Waves 21–26), an empirical falsification study of the external bibliography (`Informe_papers.md`) directly against `Blind-A4 v1.2.0` identified six high-ROI exact algebraic upgrades across two blocks — strictly preserving all sacred invariants (immutable `pid-tree-v1`, zero floats in exact arithmetic, never promoting heuristics to `StopResult::Never`, bit-identical `LeafMatrixHash` for `rel <= 8`, `SCHEMA_VERSION = 5`, `< 1,000` LOC per file):
+Following the `v1.2.0` release (Waves 21–26), an empirical falsification study of the external bibliography (`Informe_papers.md`) directly against `Blind v1.2.0` identified six high-ROI exact algebraic upgrades across two blocks — strictly preserving all sacred invariants (immutable `pid-tree-v1`, zero floats in exact arithmetic, never promoting heuristics to `StopResult::Never`, bit-identical `LeafMatrixHash` for `rel <= 8`, `SCHEMA_VERSION = 5`, `< 1,000` LOC per file):
 
 1. **L6 — Matrix Semigroup Growth Classification (`d0/semigroup_growth.rs`)**:
    - Empirically, `54.6%` of `GuardFlowD0` PIDs in `1..5,000` and `84.8%` in 32-bit violate `is_sum_non_increasing`, yet `99.8%–100%` of them are bounded or polynomial-growth.
@@ -41,5 +41,5 @@ Following the `v1.2.0` release (Waves 21–26), an empirical falsification study
 ## 2. Verification Summary (`v1.2.1`)
 
 - All six engines verified via `crates/blind-core/tests/wave27_v121_blocks12.rs` with literal differential parity and zero false `StopResult::Never`.
-- Full Rust workspace (`--release`), `wasm32-unknown-unknown`, `ruff`, `cargo fmt`, `clippy -D warnings`, Python PyO3 + `BLIND_A4_FORCE_CTYPES=1` parity, and `< 1,000` LOC ceiling verified.
+- Full Rust workspace (`--release`), `wasm32-unknown-unknown`, `ruff`, `cargo fmt`, `clippy -D warnings`, Python PyO3 + `BLIND_FORCE_CTYPES=1` parity, and `< 1,000` LOC ceiling verified.
 - Updated 32-bit / 64-bit census and benchmark deltas recorded in [`docs/BENCHMARKS.md`](../BENCHMARKS.md).

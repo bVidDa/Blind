@@ -1,6 +1,6 @@
 # Architecture (`ARCHITECTURE.md`)
 
-Blind-A4 (`v1.0.0`) separates **Syntax & Encoding** from **Canonical IR**, **Exact Execution & Algebraic Acceleration**, and **Tiered Mnemotechnics (RAM + Disk)**.
+Blind (`v1.0.0`) separates **Syntax & Encoding** from **Canonical IR**, **Exact Execution & Algebraic Acceleration**, and **Tiered Mnemotechnics (RAM + Disk)**.
 
 ## 1. Crate & Module Layout
 
@@ -22,8 +22,8 @@ No source file exceeds 1,000 LOC; no cyclic dependencies exist; `blind-core` com
   - `hierarchy/` (`mod.rs`, `summary.rs`, `quotient.rs`, `inductive.rs`, `feedback.rs`, `l2_compose.rs`, `lift.rs`, `lower.rs`, `clocks.rs`, `siblings.rs`, `stop.rs`): `eval_region_with_pool`, `try_eval_autonomous_calls`, alpha-normalized `QuotientKey` / `QuotientSummary` + `HierEntry` reuse (`quotient.rs`), degree `1..=4` `NewtonPoly` L2+ symbolic replay & `period = 2..=8` multi-phase `STOP` (`l2_compose.rs`), `HierarchyClass` + L1 `(M, B)` semigroup lifting (`lift.rs`), interacting non-identical ordered siblings (`siblings.rs`), coupled feedback projection, $O(1)$ `SignedInt::div_floor` linear clock jumps (`clocks.rs`), date-only `STOP` slicing (`stop.rs`), and adaptive-backoff Brent core probing with `write_only` linear scaling.
   - `pool/` (`mod.rs`, `evict.rs`, `persist.rs`), `census.rs`, `literal.rs`, `types.rs`: $O(\log N)$ `EvictHeap`-governed `Pool` (`decomp_cache`, `pid_index`, `leaf_matrices`, `GuardKey::Leaf(LeafMatrixHash)` sharing, `MatrixPowerCache`, `child_summaries`, `hier_cache`, `reverse_matrix_pids`/`reverse_leaf_pids`) with dirty-tracked `persist.rs` hydration/flush hooks, parallel orthogonal `run_census_with_options` / `classify_region_engine` (with `BoundedMacroL0` and coexistence coverage), and exact literal fallback.
 - **`blind-store`** (`lib.rs`, `schema.rs`, `entries.rs`, `power_hier.rs`, `select.rs`, `codec_bin.rs`, `window.rs`): versioned SQLite WAL `DiskStore` (`SCHEMA_VERSION = 5` with `pid_index`, `reverse_pids`, `d0_entries` slots `1..=4, 5, 6, 80`, `hier_entries` slots `100..=103`, transitive-closure `load_selected`, delta-only `save_pool_delta_stats`, `SyncMode::Full`/`Normal`, `prune_lru`, `checkpoint_truncate`, and `64`-PID `DiskWindow` auto-truncation), verified up to 100,000 PIDs in `tests/scale_100k.rs`.
-- **`blind-py`** (`lib.rs`, `pool.rs`, `synth.rs`): PyO3 `abi3-py310` native extension (`blind_a4._core`, built by `maturin`) with GIL-free (`py.allow_threads`) execution, direct `num-bigint` conversion, `WeakKeyDictionary` compatibility, and 2D `uint64` `memoryview`/NumPy buffer-protocol batching.
-- **`blind-ffi`** (`lib.rs`, `fast.rs`, `synth.rs`): panic-safe C ABI `cdylib` (`blind_pool_attach_disk_ex`, `blind_pool_load_selected_disk`, `blind_pool_save_disk_ex`, `blind_pool_evaluate_bin`, `blind_pool_evaluate_batch_u64`, matrix/ROBDD synthesis, and `blind_census_json_ext`), powering the automatic `BLIND_A4_FORCE_CTYPES=1` fallback (`blind_a4._bridge`).
+- **`blind-py`** (`lib.rs`, `pool.rs`, `synth.rs`): PyO3 `abi3-py310` native extension (`blind_tipl._core`, built by `maturin`) with GIL-free (`py.allow_threads`) execution, direct `num-bigint` conversion, `WeakKeyDictionary` compatibility, and 2D `uint64` `memoryview`/NumPy buffer-protocol batching.
+- **`blind-ffi`** (`lib.rs`, `fast.rs`, `synth.rs`): panic-safe C ABI `cdylib` (`blind_pool_attach_disk_ex`, `blind_pool_load_selected_disk`, `blind_pool_save_disk_ex`, `blind_pool_evaluate_bin`, `blind_pool_evaluate_batch_u64`, matrix/ROBDD synthesis, and `blind_census_json_ext`), powering the automatic `BLIND_FORCE_CTYPES=1` fallback (`blind_tipl._bridge`).
 - **`blind-cli`** (`main.rs`, `repl.rs`, `ui.rs`, `ui.html`): single binary (`decode`, `translate`, `eval`, lazy `DiskWindow` `repl` with `--batch`/`--preload-first`/`--sync`, parallel `census`, `synth-matrix`, `leaf-matrix`, and loopback `127.0.0.1` `ui` over `std::net::TcpListener`).
 
 ## 2. Key Architectural Decisions
@@ -43,8 +43,8 @@ No source file exceeds 1,000 LOC; no cyclic dependencies exist; `blind-core` com
 4. **Compositional L2+ Hierarchy, Ordered Siblings & Date-Only `STOP` (`hierarchy/`):**
    - Combines alpha-quotient `ChildSummary`/`HierEntry` reuse (`quotient.rs`), degree `1..=4` `NewtonPoly` L2+ replay + `period = 2..=8` multi-phase `STOP` (`l2_compose.rs`), L1 `(M, B)` semigroup lifting (`lift.rs`), interacting non-identical ordered siblings (`siblings.rs`), $O(1)$ `SignedInt::div_floor` linear clocks (`clocks.rs`), backward `date_slice` isolation (`stop.rs`), and adaptive-backoff Brent core probing.
 5. **Zero-Copy Python `_core`, Hardened `.xd` RPN & Loopback `blind ui`:**
-   - `blind-py` (`_core`) removes `ctypes`/`libffi` and BigInt marshaling overhead via PyO3 `abi3-py310` (`maturin`), while `blind-ffi` + `_bridge.py` preserve full C ABI and `BLIND_A4_FORCE_CTYPES=1` fallback parity.
-   - `python/blind_a4/compiler/` evaluates `.xd` scripts via PID-backed RPN (`_ANALYZED_CACHE`) with `_SOURCE_CHARS_PER_STATEMENT`, `remaining_chars`, `remaining_statements`, `read_program`, and `_preflight_lowering` anti-DoS bounds.
+   - `blind-py` (`_core`) removes `ctypes`/`libffi` and BigInt marshaling overhead via PyO3 `abi3-py310` (`maturin`), while `blind-ffi` + `_bridge.py` preserve full C ABI and `BLIND_FORCE_CTYPES=1` fallback parity.
+   - `python/blind_tipl/compiler/` evaluates `.xd` scripts via PID-backed RPN (`_ANALYZED_CACHE`) with `_SOURCE_CHARS_PER_STATEMENT`, `remaining_chars`, `remaining_statements`, `read_program`, and `_preflight_lowering` anti-DoS bounds.
    - `blind ui` embeds single-file `ui.html` over loopback `127.0.0.1` `std::net::TcpListener` with zero external HTTP crates or services.
 6. **Tiered Mnemotechnics (`Pool` $O(\log N)$ LRU + SQLite WAL v5 + `DiskWindow`):**
    - `Pool` governs RAM tables under `max_ram_bytes` via $O(\log N)$ `EvictHeap` and dirty-tracks mathematical facts (`persist.rs`).

@@ -139,15 +139,40 @@ pub fn verify_leaf_candidate_exact(lm: &LeafMatrix, ops: &[CompactOp], width: us
         let leaf_opt = if let Some(&cached) = sig_cache.get(&sig) {
             cached
         } else {
-            let full = NatMatrix::from_d0_ops(&active, width);
-            let aux_clean = (0..width).all(|rr| {
-                (0..width).all(|cc| (rr < n && cc < n) || full.get(rr, cc).is_zero())
-            });
+            // `aux_dirty_safe` already proved every aux `>= n` is cleared before use, so only
+            // columns `0..n` can ever be non-zero; sparse row tracking skips inactive banks in O(1).
+            let mut rows: Vec<Option<Vec<Nat>>> = vec![None; width];
+            for (v, slot) in rows.iter_mut().enumerate().take(n) {
+                let mut r = vec![Nat::ZERO; n];
+                r[v] = Nat::ONE;
+                *slot = Some(r);
+            }
+            for op in &active {
+                if let Some(src_row) = rows[op.sources[0] as usize].take() {
+                    for &t in op.target_slice() {
+                        match &mut rows[t as usize] {
+                            None => rows[t as usize] = Some(src_row.clone()),
+                            Some(dst) => {
+                                for (d, v) in dst.iter_mut().zip(&src_row) {
+                                    if !v.is_zero() {
+                                        d.add_assign_ref(v);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let aux_clean = rows[n..]
+                .iter()
+                .all(|r| r.as_ref().is_none_or(|v| v.iter().all(Nat::is_zero)));
             let res = aux_clean.then(|| {
                 let mut proj_data = Vec::with_capacity(n * n);
-                for rr in 0..n {
-                    for cc in 0..n {
-                        proj_data.push(full.get(rr, cc).clone());
+                for row_opt in rows.into_iter().take(n) {
+                    if let Some(r) = row_opt {
+                        proj_data.extend(r);
+                    } else {
+                        proj_data.extend(core::iter::repeat_n(Nat::ZERO, n));
                     }
                 }
                 builder.mk_leaf(NatMatrix::from_dense(n, n, proj_data))

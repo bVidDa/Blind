@@ -4,6 +4,9 @@ members = [
     "crates/blind-bigint",
     "crates/blind-codec",
     "crates/blind-ir",
+    "crates/blind-its",
+    "crates/blind-circuit",
+    "crates/blind-ehrhart",
     "crates/blind-core",
     "crates/blind-store",
     "crates/blind-ffi",
@@ -12,7 +15,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.6.0"
+version = "1.8.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
@@ -26,6 +29,14 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 clap = { version = "4.5", features = ["derive"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
+
+[profile.fast-test]
+inherits = "dev"
+opt-level = 1
+debug = 0
+lto = false
+codegen-units = 16
+incremental = false
 
 [profile.release]
 opt-level = 3

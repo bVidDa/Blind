@@ -1,4 +1,4 @@
-"""Head-to-head benchmark and differential parity harness: Blind-A4 v0.4.0 vs Blind-V3."""
+"""Head-to-head benchmark and differential parity harness: Blind v0.4.0 vs Blind-V3."""
 
 from __future__ import annotations
 
@@ -21,9 +21,9 @@ DEFAULT_V3_ROOT = Path(
 )
 sys.path.insert(0, str(REPO_ROOT / "python"))
 
-import blind_a4 as ba  # noqa: E402
-from blind_a4.compiler.programs import read_definitions as a4_read_definitions  # noqa: E402
-from blind_a4.compiler.syntax import Tokens as A4Tokens  # noqa: E402
+import blind_tipl as ba  # noqa: E402
+from blind_tipl.compiler.programs import read_definitions as a4_read_definitions  # noqa: E402
+from blind_tipl.compiler.syntax import Tokens as A4Tokens  # noqa: E402
 
 
 def _bench_fn(fn: Callable[[], Any], rounds: int, warmup: int = 2) -> dict[str, float | int]:
@@ -486,7 +486,7 @@ def _run_throughput_mnemo(v3: dict[str, Any], mode: str, rounds: int) -> list[di
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Benchmark Blind-A4 v0.4.0 vs Blind-V3")
+    parser = argparse.ArgumentParser(description="Benchmark Blind v0.4.0 vs Blind-V3")
     parser.add_argument("--mode", choices=("quick", "full"), default="quick")
     parser.add_argument("--json-out", type=Path, default=None)
     parser.add_argument("--v3-root", type=Path, default=Path(os.environ.get("BLIND_V3_ROOT", str(DEFAULT_V3_ROOT))))
@@ -503,7 +503,7 @@ def main() -> int:
     backend_info = _detect_v3_backends(args.v3_root)
     v3 = _import_v3(args.v3_root)
     rounds = 9 if args.mode == "quick" else 25
-    print(f"Blind-A4: v0.4.0 (Rust native via {ba._native.find_library().name})")
+    print(f"Blind: v0.4.0 (Rust native via {ba._native.find_library().name})")
     print(f"Blind-V3: {backend_info['description']} @ {args.v3_root}")
     print(f"Mode: {args.mode} (rounds={rounds}, v3_timeout={args.v3_timeout:.1f}s)\n")
 
@@ -516,7 +516,7 @@ def main() -> int:
         rows.extend(_run_hierarchy_l1(a4_pool, v3_pool, v3, rounds))
     rows.extend(_run_throughput_mnemo(v3, args.mode, rounds))
 
-    print("| Case | Blind-A4 p50 (us) | Blind-V3 p50 (us) | Speedup A4/V3 | RAM/Notes |")
+    print("| Case | Blind p50 (us) | Blind-V3 p50 (us) | Speedup A4/V3 | RAM/Notes |")
     print("|---|---:|---:|---:|---|")
     speedups: list[float] = []
     for r in rows:

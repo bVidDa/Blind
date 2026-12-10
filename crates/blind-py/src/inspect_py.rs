@@ -197,3 +197,112 @@ pub(crate) fn simd_census_l0(
         .map_err(|e| PyRuntimeError::new_err(format!("serialize error: {e}")))?;
     parse_json_exact(py, &s)
 }
+
+fn extract_arc_pairs(obj: &Bound<'_, PyAny>) -> PyResult<Vec<(String, u64)>> {
+    let mut out = Vec::new();
+    if let Ok(d) = obj.downcast::<PyDict>() {
+        for (k, v) in d.iter() {
+            let name: String = k.extract()?;
+            let w = crate::py_to_nonneg_u64(&v, "arc weight")?;
+            out.push((name, w));
+        }
+        return Ok(out);
+    }
+    for item in obj.try_iter()? {
+        let pair = item?;
+        let mut it = pair.try_iter()?;
+        let name: String = it
+            .next()
+            .ok_or_else(|| PyValueError::new_err("arc entry must be (place, weight)"))??
+            .extract()?;
+        let w_obj = it
+            .next()
+            .ok_or_else(|| PyValueError::new_err("arc entry must be (place, weight)"))??;
+        if it.next().is_some() {
+            return Err(PyValueError::new_err("arc entry must be (place, weight)"));
+        }
+        out.push((name, crate::py_to_nonneg_u64(&w_obj, "arc weight")?));
+    }
+    Ok(out)
+}
+
+#[pyfunction]
+#[pyo3(signature = (places, transitions))]
+pub(crate) fn lower_petri_net(
+    py: Python<'_>,
+    places: &Bound<'_, PyAny>,
+    transitions: &Bound<'_, PyAny>,
+) -> PyResult<Py<PyAny>> {
+    let mut parsed_places: Vec<(String, blind_bigint::Nat)> = Vec::new();
+    if let Ok(d) = places.downcast::<PyDict>() {
+        for (k, v) in d.iter() {
+            let name: String = k.extract()?;
+            let mark = crate::py_to_nat(&v, true, "place marking must be >= 0")?;
+            parsed_places.push((name, mark));
+        }
+    } else {
+        for item in places.try_iter()? {
+            let pair = item?;
+            let mut it = pair.try_iter()?;
+            let name: String = it
+                .next()
+                .ok_or_else(|| PyValueError::new_err("place entry must be (name, marking)"))??
+                .extract()?;
+            let mark_obj = it
+                .next()
+                .ok_or_else(|| PyValueError::new_err("place entry must be (name, marking)"))??;
+            if it.next().is_some() {
+                return Err(PyValueError::new_err("place entry must be (name, marking)"));
+            }
+            let mark = crate::py_to_nat(&mark_obj, true, "place marking must be >= 0")?;
+            parsed_places.push((name, mark));
+        }
+    }
+
+    let mut parsed_tr: Vec<blind_core::l0::PetriTransition> = Vec::new();
+    for (idx, item) in transitions.try_iter()?.enumerate() {
+        let obj = item?;
+        if let Ok(d) = obj.downcast::<PyDict>() {
+            let name: String = match d.get_item("name")? {
+                Some(n) if !n.is_none() => n.extract()?,
+                _ => format!("T{idx}"),
+            };
+            let ins = match d.get_item("inputs")? {
+                Some(v) => extract_arc_pairs(&v)?,
+                None => Vec::new(),
+            };
+            let outs = match d.get_item("outputs")? {
+                Some(v) => extract_arc_pairs(&v)?,
+                None => Vec::new(),
+            };
+            parsed_tr.push(blind_core::l0::PetriTransition { name, inputs: ins, outputs: outs });
+        } else {
+            let mut it = obj.try_iter()?;
+            let name: String = it
+                .next()
+                .ok_or_else(|| PyValueError::new_err("transition must be (name, inputs, outputs) or dict"))??
+                .extract()?;
+            let ins_obj = it
+                .next()
+                .ok_or_else(|| PyValueError::new_err("transition must be (name, inputs, outputs) or dict"))??;
+            let outs_obj = it
+                .next()
+                .ok_or_else(|| PyValueError::new_err("transition must be (name, inputs, outputs) or dict"))??;
+            if it.next().is_some() {
+                return Err(PyValueError::new_err("transition must be (name, inputs, outputs) or dict"));
+            }
+            parsed_tr.push(blind_core::l0::PetriTransition {
+                name,
+                inputs: extract_arc_pairs(&ins_obj)?,
+                outputs: extract_arc_pairs(&outs_obj)?,
+            });
+        }
+    }
+
+    let lowered = py
+        .allow_threads(|| blind_core::l0::lower_petri_net_to_tipl(&parsed_places, &parsed_tr))
+        .map_err(PyValueError::new_err)?;
+    let s = serde_json::to_string(&lowered)
+        .map_err(|e| PyRuntimeError::new_err(format!("serialize error: {e}")))?;
+    parse_json_exact(py, &s)
+}

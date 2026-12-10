@@ -1,6 +1,6 @@
 //! Exact 128-bit behavioral fingerprinting (`FNV-1a`) and `BLNDSUCC` v1 snapshot builder.
 //!
-//! Shared bit-for-bit contract with `blind_a4.chemistry`: 6 canonical probes (`p=0..6`),
+//! Shared bit-for-bit contract with `blind_tipl.chemistry`: 6 canonical probes (`p=0..6`),
 //! evaluated at `t=1, 2` (`stop_var=None`), framed as
 //! `"B1|w={w}|"` + `"p={p}|t={t}|{v0},...,{v_{w-1}};"`, hashed with standard 128-bit FNV-1a
 //! over UTF-8 bytes and serialized big-endian (`[u8; 16]`, 32 lowercase hex chars).

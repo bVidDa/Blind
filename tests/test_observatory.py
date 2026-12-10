@@ -1,4 +1,4 @@
-"""End-to-end tests for Blind-A4 TIPL Observatory v1 + v2 across PyO3 and ctypes."""
+"""End-to-end tests for Blind TIPL Observatory v1 + v2 across PyO3 and ctypes."""
 
 from __future__ import annotations
 
@@ -12,10 +12,10 @@ from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-import blind_a4 as ba
-from blind_a4 import observatory
-from blind_a4.chemistry import compute_behavioral_hash
-from blind_a4.observatory import create_server, load_frontier_data
+import blind_tipl as ba
+from blind_tipl import observatory
+from blind_tipl.chemistry import compute_behavioral_hash
+from blind_tipl.observatory import create_server, load_frontier_data
 
 
 class ObservatoryServerTests(unittest.TestCase):
@@ -72,7 +72,7 @@ class ObservatoryServerTests(unittest.TestCase):
         self.assertIn("text/html", headers.get("Content-Type", ""))
         self.assertEqual(headers.get("Cache-Control"), "no-store")
         html = raw.decode("utf-8")
-        self.assertIn("Blind-A4 TIPL Observatory", html)
+        self.assertIn("Blind TIPL Observatory", html)
         self.assertIn("expSmt2Btn", html)
         self.assertIn("Export SMT-LIB2 (z3)", html)
         self.assertNotIn("innerHTML", html)
@@ -169,7 +169,7 @@ class ObservatoryServerTests(unittest.TestCase):
         )
         self.assertEqual(st, 200)
         self.assertTrue(d["proven"])
-        self.assertIn("namespace BlindA4Cert", d["lean4"])
+        self.assertIn("namespace BlindCert", d["lean4"])
         self.assertIn("FarkasDual", d["certificate"]["axiom"])
 
         st_neg, d_neg = self._post_json(

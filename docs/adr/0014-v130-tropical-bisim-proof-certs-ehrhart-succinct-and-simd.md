@@ -1,6 +1,6 @@
 # ADR 0014 — `v1.3.0` (Waves 28–31): Tropical Octagons, DAG Synthesis, Behavioral Bisimulation, Proof Certificates + Lean 4, `Program-from-Sequence`, Exact Ehrhart Densities, `SuccinctQuotientStore` & SIMD `AVX2` Census
 
-- **Status:** Accepted (`Blind-A4 v1.3.0`)
+- **Status:** Accepted (`Blind v1.3.0`)
 - **Date:** 2026-12-08
 - **Supersedes / Extends:** [ADR 0013](0013-v121-semigroup-growth-edge-dd-cvass-tarjan-and-cfinite.md)
 
@@ -32,4 +32,4 @@
 - Zero floats in all exact arithmetic, certificates, bisimulation, synthesis, and Ehrhart volume/counting.
 - `pid-tree-v1` immutable, `SCHEMA_VERSION = 5` intact, `LeafMatrixHash` bit-identical for `rel <= 8`.
 - Every `.rs`/`.py`/`.html` file strictly `< 1,000` raw lines (`OVER_1000=0`).
-- 100% pass across Rust workspace `--release`, `wasm32`, `clippy -D warnings`, `ruff`, PyO3 and `BLIND_A4_FORCE_CTYPES=1` Python test suites, and North Star benchmarks.
+- 100% pass across Rust workspace `--release`, `wasm32`, `clippy -D warnings`, `ruff`, PyO3 and `BLIND_FORCE_CTYPES=1` Python test suites, and North Star benchmarks.

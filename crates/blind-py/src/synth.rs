@@ -1,9 +1,12 @@
-use blind_bigint::Nat;
+use blind_bigint::{BitBudget, Nat};
 use blind_codec::{decode, Limits as RustLimits};
 use blind_core::census::{run_census_with_options, QuotientClass};
 use blind_core::d0::edge_dd::{
     compile_edge_dd, count_relevant_guard_vars, format_edge_dd, parse_edge_dd,
     resynthesize_edge_dd, EdgeDd,
+};
+use blind_core::d0::edge_dd_v3::{
+    leaf_matrix_v3, synthesize_v3, EdgeDdV3, MAX_EDGE_DD_V3_GUARDS,
 };
 use blind_core::d0::{
     canonical_search_matrix, canonical_search_signed, compile_leaf_matrix, format_leaf_matrix,
@@ -28,6 +31,7 @@ use crate::{
 
 const MAX_FFI_LEAF_REL_VARS: usize = 12;
 const MAX_FFI_EDGE_DD_REL_VARS: usize = 64;
+const MAX_FFI_EDGE_DD_V3_REL_VARS: usize = MAX_EDGE_DD_V3_GUARDS;
 const SHORTEST_MAX_STATES: usize = 200_000;
 const CANONICAL_MAX_BRANCHES: usize = 200_000;
 
@@ -38,6 +42,17 @@ enum CompiledLeafOrEdgeDd {
         relevant_vars: usize,
         op_count: usize,
     },
+    EdgeV3 {
+        ed: EdgeDdV3,
+        relevant_vars: usize,
+        op_count: usize,
+    },
+}
+
+fn pow2_decimal(exp: usize) -> String {
+    Nat::from_u64(2)
+        .pow_u64_budget(exp as u64, &BitBudget::unbounded())
+        .map_or_else(|_| "0".to_string(), |n| n.to_decimal_string())
 }
 
 pub(crate) type ParsedBatchInputs = (Vec<SmallVec<[Nat; 16]>>, Vec<Nat>, Option<Nat>);
@@ -193,15 +208,50 @@ pub(crate) fn synthesize_signed_matrix(
     Ok(d.unbind())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LeafCompileMode {
+    Auto,
+    EdgeDdV2,
+    EdgeDdV3,
+    LeafMatrixV1,
+}
+
+fn resynth_leaf_fast(
+    lm: &LeafMatrix,
+    ops: &[CompactOp],
+    width: usize,
+) -> PyResult<MatrixSynthesis> {
+    if lm.nodes.len() > 32 {
+        if let Some(ed) = compile_edge_dd(ops, width, None) {
+            if let Ok(syn) = resynthesize_edge_dd(&ed, None) {
+                return Ok(syn);
+            }
+        }
+    }
+    core_synth_leaf(lm, None).map_err(eval_err_to_py)
+}
+
 #[pyfunction]
-#[pyo3(signature = (pid, limits=None, resynth=false, synthesize=false))]
+#[pyo3(signature = (pid, limits=None, resynth=false, synthesize=false, mode="auto"))]
 pub(crate) fn leaf_matrix_info(
     py: Python<'_>,
     pid: &Bound<'_, PyAny>,
     limits: Option<&Bound<'_, PyAny>>,
     resynth: bool,
     synthesize: bool,
+    mode: &str,
 ) -> PyResult<Py<PyDict>> {
+    let compile_mode = match mode {
+        "auto" => LeafCompileMode::Auto,
+        "edge_dd_v2" => LeafCompileMode::EdgeDdV2,
+        "edge_dd_v3" => LeafCompileMode::EdgeDdV3,
+        "leaf_matrix_v1" => LeafCompileMode::LeafMatrixV1,
+        _ => {
+            return Err(PyValueError::new_err(
+                "mode must be 'auto', 'edge_dd_v2', 'edge_dd_v3', or 'leaf_matrix_v1'",
+            ))
+        }
+    };
     let pid_nat = py_to_nat(pid, true, "pid must be >= 1")?;
     if pid_nat.is_zero() {
         return Err(PyValueError::new_err("pid must be >= 1"));
@@ -237,12 +287,63 @@ pub(crate) fn leaf_matrix_info(
             raw_ops
         };
         let rel_vars = count_relevant_guard_vars(ops, ir.width);
-        if rel_vars <= 8 {
-            let lm = compile_leaf_matrix(ops, ir.width, 8).ok_or_else(|| {
+        if compile_mode == LeafCompileMode::EdgeDdV3 {
+            if rel_vars <= MAX_FFI_EDGE_DD_V3_REL_VARS {
+                if let Some(ed) = leaf_matrix_v3(ops, ir.width, None) {
+                    let syn = if do_resynth {
+                        Some(synthesize_v3(&ed, None).map_err(eval_err_to_py)?)
+                    } else {
+                        None
+                    };
+                    return Ok((
+                        CompiledLeafOrEdgeDd::EdgeV3 {
+                            ed,
+                            relevant_vars: rel_vars,
+                            op_count: ops.len(),
+                        },
+                        syn,
+                    ));
+                }
+            }
+            return Err(PyValueError::new_err(
+                "failed to compile EdgeDd v3 (too many guard variables or nodes)",
+            ));
+        }
+        if compile_mode == LeafCompileMode::EdgeDdV2 {
+            if rel_vars <= MAX_FFI_EDGE_DD_REL_VARS {
+                if let Some(ed) = compile_edge_dd(ops, ir.width, None) {
+                    let syn = if do_resynth {
+                        Some(resynthesize_edge_dd(&ed, None).map_err(eval_err_to_py)?)
+                    } else {
+                        None
+                    };
+                    return Ok((
+                        CompiledLeafOrEdgeDd::EdgeV2 {
+                            ed,
+                            relevant_vars: rel_vars,
+                            op_count: ops.len(),
+                        },
+                        syn,
+                    ));
+                }
+            }
+            return Err(PyValueError::new_err(
+                "failed to compile EdgeDd (too many guard variables or nodes)",
+            ));
+        }
+        if compile_mode == LeafCompileMode::LeafMatrixV1
+            || (compile_mode == LeafCompileMode::Auto && rel_vars <= 8)
+        {
+            let cap = if compile_mode == LeafCompileMode::LeafMatrixV1 {
+                MAX_FFI_LEAF_REL_VARS
+            } else {
+                8
+            };
+            let lm = compile_leaf_matrix(ops, ir.width, cap).ok_or_else(|| {
                 PyValueError::new_err("failed to compile LeafMatrix (too many guard variables)")
             })?;
             let syn = if do_resynth {
-                Some(core_synth_leaf(&lm, None).map_err(eval_err_to_py)?)
+                Some(resynth_leaf_fast(&lm, ops, ir.width)?)
             } else {
                 None
             };
@@ -267,12 +368,28 @@ pub(crate) fn leaf_matrix_info(
             if rel_vars <= MAX_FFI_LEAF_REL_VARS {
                 if let Some(lm) = compile_leaf_matrix(ops, ir.width, MAX_FFI_LEAF_REL_VARS) {
                     let syn = if do_resynth {
-                        Some(core_synth_leaf(&lm, None).map_err(eval_err_to_py)?)
+                        Some(resynth_leaf_fast(&lm, ops, ir.width)?)
                     } else {
                         None
                     };
                     return Ok((CompiledLeafOrEdgeDd::LeafV1(lm), syn));
                 }
+            }
+        } else if rel_vars <= MAX_FFI_EDGE_DD_V3_REL_VARS {
+            if let Some(ed) = leaf_matrix_v3(ops, ir.width, None) {
+                let syn = if do_resynth {
+                    Some(synthesize_v3(&ed, None).map_err(eval_err_to_py)?)
+                } else {
+                    None
+                };
+                return Ok((
+                    CompiledLeafOrEdgeDd::EdgeV3 {
+                        ed,
+                        relevant_vars: rel_vars,
+                        op_count: ops.len(),
+                    },
+                    syn,
+                ));
             }
         }
         Err(PyValueError::new_err(
@@ -280,6 +397,7 @@ pub(crate) fn leaf_matrix_info(
         ))
     })?;
     let d = PyDict::new(py);
+    let mut is_edge_v3 = false;
     match compiled {
         CompiledLeafOrEdgeDd::LeafV1(lm) => {
             d.set_item("width", lm.width)?;
@@ -308,23 +426,50 @@ pub(crate) fn leaf_matrix_info(
             d.set_item("linear_regions_bound", regions_bound)?;
             d.set_item("formatted", format_edge_dd(&ed))?;
         }
+        CompiledLeafOrEdgeDd::EdgeV3 {
+            ed,
+            relevant_vars,
+            op_count,
+        } => {
+            is_edge_v3 = true;
+            let qhash = ed.quotient_hash();
+            let rel_guards = ed.relevant_guards();
+            d.set_item("mode", "edge_dd_v3")?;
+            d.set_item("width", ed.width)?;
+            d.set_item("op_count", op_count)?;
+            d.set_item("relevant_guards", rel_guards)?;
+            d.set_item("relevant_vars", relevant_vars)?;
+            d.set_item("edge_dd_nodes", ed.node_count())?;
+            d.set_item("edge_dd_edges", ed.edge_count())?;
+            d.set_item("edge_dd_terminals", 1usize)?;
+            d.set_item("node_count", ed.node_count())?;
+            d.set_item("quotient_hash", &qhash)?;
+            d.set_item("hash_hex", &qhash)?;
+            d.set_item("supports_256", true)?;
+            d.set_item("linear_regions_bound", pow2_decimal(rel_guards))?;
+        }
     }
     if let Some(syn) = syn_opt {
-        d.set_item("synthesis", synthesis_to_dict(py, &syn)?)?;
+        let syn_d = synthesis_to_dict(py, &syn)?;
+        if is_edge_v3 {
+            syn_d.set_item("ops_count", syn.ops.len())?;
+        }
+        d.set_item("synthesis", syn_d)?;
     }
     Ok(d.unbind())
 }
 
 #[pyfunction]
-#[pyo3(signature = (pid, limits=None, resynth=false, synthesize=false))]
+#[pyo3(signature = (pid, limits=None, resynth=false, synthesize=false, mode="auto"))]
 pub(crate) fn leaf_matrix(
     py: Python<'_>,
     pid: &Bound<'_, PyAny>,
     limits: Option<&Bound<'_, PyAny>>,
     resynth: bool,
     synthesize: bool,
+    mode: &str,
 ) -> PyResult<Py<PyDict>> {
-    leaf_matrix_info(py, pid, limits, resynth, synthesize)
+    leaf_matrix_info(py, pid, limits, resynth, synthesize, mode)
 }
 
 #[pyfunction]

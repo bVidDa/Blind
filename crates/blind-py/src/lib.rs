@@ -14,9 +14,12 @@ use smallvec::SmallVec;
 use std::sync::OnceLock;
 
 mod inspect_py;
+mod its;
 mod pool;
 mod succinct_py;
 mod synth;
+mod v170;
+mod v180;
 
 pyo3::create_exception!(_core, BlindError, PyValueError);
 pyo3::create_exception!(_core, BudgetError, BlindError);
@@ -144,7 +147,7 @@ pub(crate) fn parse_hex16(s: &str) -> PyResult<[u8; 16]> {
     Ok(out)
 }
 
-#[pyclass(frozen, eq, hash, module = "blind_a4._core")]
+#[pyclass(frozen, eq, hash, module = "blind_tipl._core")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Limits {
     pub(crate) inner: RustLimits,
@@ -251,7 +254,7 @@ pub(crate) fn resolve_limits(
     Ok(Limits::new(max_depth, max_deltas, max_variables, max_children)?.inner)
 }
 
-#[pyclass(frozen, eq, hash, module = "blind_a4._core")]
+#[pyclass(frozen, eq, hash, module = "blind_tipl._core")]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct StopResult {
     pub(crate) kind_code: u8,
@@ -325,7 +328,7 @@ impl StopResult {
     }
 }
 
-#[pyclass(frozen, module = "blind_a4._core")]
+#[pyclass(frozen, module = "blind_tipl._core")]
 pub struct EvalResult {
     pub(crate) values: Vec<Nat>,
     pub(crate) steps: Nat,
@@ -432,7 +435,7 @@ fn call_class(py: Python<'_>) -> PyResult<&Py<PyAny>> {
     if let Some(cls) = CALL_CLS.get() {
         return Ok(cls);
     }
-    let cls = py.import("blind_a4")?.getattr("Call")?.unbind();
+    let cls = py.import("blind_tipl")?.getattr("Call")?.unbind();
     let _ = CALL_CLS.set(cls);
     Ok(CALL_CLS.get().unwrap())
 }
@@ -618,6 +621,16 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(inspect_py::synthesize_sequence, m)?)?;
     m.add_function(wrap_pyfunction!(inspect_py::cone_densities, m)?)?;
     m.add_function(wrap_pyfunction!(inspect_py::simd_census_l0, m)?)?;
+    m.add_function(wrap_pyfunction!(inspect_py::lower_petri_net, m)?)?;
+    m.add_function(wrap_pyfunction!(its::verify_its, m)?)?;
+    m.add_function(wrap_pyfunction!(v170::verify_qdq_int8, m)?)?;
+    m.add_function(wrap_pyfunction!(v170::decide_skolem_lrs, m)?)?;
+    m.add_function(wrap_pyfunction!(v170::synthesize_mcm_shl, m)?)?;
+    m.add_function(wrap_pyfunction!(v170::synthesize_gf2_xor, m)?)?;
+    m.add_function(wrap_pyfunction!(v180::build_universal_l0, m)?)?;
+    m.add_function(wrap_pyfunction!(v180::fuse_relays, m)?)?;
+    m.add_function(wrap_pyfunction!(v180::census_depth1_frontier, m)?)?;
+    m.add_function(wrap_pyfunction!(v180::ehrhart_hrep, m)?)?;
     m.add_function(wrap_pyfunction!(synth::hunt_frontier_batch, m)?)?;
     m.add_function(wrap_pyfunction!(succinct_py::build_succinct_store, m)?)?;
     m.add_function(wrap_pyfunction!(succinct_py::behavioral_hash, m)?)?;

@@ -1,6 +1,6 @@
 """Wave 40 Track B: 24-27 Bit Deep Frontier Expedition & Post-Axiom-12 Cryptid Audit.
 
-Three reproducible experiments against Blind-A4 Wave 39 release core (`blind_a4._core`):
+Three reproducible experiments against Blind Wave 39 release core (`blind_tipl._core`):
 1. Post-Axiom-12 re-audit of 12 landmark 22-25b cryptids (Lean 4 clean + live z3 4.16.0 unsat).
 2. 20,000,000-PID AVX2 deep frontier expedition across 24, 25, 26, and 27 bits (4 x 5M windows).
 3. Mathematical dissection of the top 5 truly surviving post-Axiom-12 cryptids.
@@ -19,7 +19,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-import blind_a4 as b
+import blind_tipl as b
 import z3
 
 REPO_ROOT = Path(__file__).resolve().parents[1]

@@ -36,7 +36,7 @@ Following `v0.5.0` (ADR 0008), differential benchmarking against `Blind-A3`, 1M 
   - Exposes `blind_synthesize_matrix` and `blind_synthesize_signed_matrix` over C ABI and `--signed` / `--canonical` flags on `blind synth-matrix`.
 
 ### 4. Selective Hydration, `SyncMode::Full` WAL Audit & Expanded A3 Parity (Wave 12)
-- **`crates/blind-ffi/src/fast.rs` & `python/blind_a4/{_native.py, __init__.py}`:**
+- **`crates/blind-ffi/src/fast.rs` & `python/blind_tipl/{_native.py, __init__.py}`:**
   - Exports `blind_pool_load_selected_disk` and `blind_pool_save_disk_ex` (`SyncMode::Full` / `SyncMode::Normal`), wiring `Pool.load_selected_disk(path, requests)` and `full_sync=False` onto `Pool.save`, `Pool.save_disk`, and `Pool.flush_disk`.
 - **`crates/blind-store/tests/wal_crash_audit.rs` & `tests/test_mnemotechnics_disk.py`:**
   - Audits `SyncMode::Full` WAL durability + uncommitted transaction rollback (`PRAGMA quick_check = ok`), 0-miss closure reload via `load_selected` (`ir_misses=0, matrix_misses=0, support_misses=0, summary_misses=0`) leaving unrelated DB PIDs unhydrated, `0` rows/`0` bytes on hot repeats, and `<= 32` logical bytes for a 1-orbit-mask growth, plus `Never` vs `UpTo` negative controls.

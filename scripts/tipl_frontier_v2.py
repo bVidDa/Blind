@@ -1,6 +1,6 @@
-"""Experimental Frontier Science v2 on TIPL / Blind-A4 (Wave 33 Release Engine).
+"""Experimental Frontier Science v2 on TIPL / Blind (Wave 33 Release Engine).
 
-Three reproducible experiments against `blind_a4._core` and `target/release/blind.exe`:
+Three reproducible experiments against `blind_tipl._core` and `target/release/blind.exe`:
 1. Post-Axiom-Leap Frontier Map (L0 1..10M ST==MT, all 85 GeneralL0, Canonical 1..20M, PID 7900273 MOD proof).
 2. Exact Fraction Omega_TIPL(x0) Phase Surface Atlas (L0 1..2,000, 0 undecided, ZERO floats in Omega math).
 3. TIPL Busy Beaver Frontier BB_TIPL(b) for b = 1..23 bits (L0 1..15 exact + 16..23 frontier + Canonical 1..14 & 23).
@@ -20,7 +20,7 @@ from itertools import product
 from pathlib import Path
 from typing import Any
 
-import blind_a4 as b
+import blind_tipl as b
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 OUT_JSON = REPO_ROOT / "docs" / "research" / "tipl_frontier_v2_data.json"
@@ -454,7 +454,7 @@ def main() -> None:
     exp3 = run_experiment_3(pool, frontier_pids)
     e3_sec = round(time.perf_counter() - t3, 3)
     payload = {
-        "meta": {"engine": f"Blind-A4 v{b.__version__}", "format_id": b.FORMAT_ID,
+        "meta": {"engine": f"Blind v{b.__version__}", "format_id": b.FORMAT_ID,
                  "exp1_elapsed_sec": e1_sec, "exp2_elapsed_sec": e2_sec, "exp3_elapsed_sec": e3_sec,
                  "total_elapsed_sec": round(time.perf_counter() - t0, 3)},
         "experiment_1_frontier_map": exp1, "experiment_2_omega_phase_atlas": exp2,

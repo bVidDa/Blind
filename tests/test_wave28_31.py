@@ -1,4 +1,4 @@
-"""End-to-end tests for Blind-A4 v1.3.0 (Waves 28-31) across PyO3, ctypes, CLI, and MCP."""
+"""End-to-end tests for Blind v1.3.0 (Waves 28-31) across PyO3, ctypes, CLI, and MCP."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import blind_a4 as ba
-from blind_a4 import Limits, Pool, cone_densities, prove_never, simd_census_l0, synthesize_sequence
+import blind_tipl as ba
+from blind_tipl import Limits, Pool, cone_densities, prove_never, simd_census_l0, synthesize_sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -31,7 +31,7 @@ class Wave28To31Tests(unittest.TestCase):
         self.assertIsNotNone(res)
         assert res is not None
         self.assertEqual(res["certificate"]["stop_var"], inv[0])
-        self.assertIn("namespace BlindA4Cert", res["lean4"])
+        self.assertIn("namespace BlindCert", res["lean4"])
         self.assertIn("theorem dot_pos_all", res["lean4"])
 
         # Negative control: x0=2 < x1=10 hits zero at step 1 -> must NOT return a Never proof!

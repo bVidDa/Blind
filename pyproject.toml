@@ -3,9 +3,9 @@ requires = ["maturin>=1.7,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "blind-a4"
-version = "1.6.0"
-description = "Blind-A4: High-speed, memory-governed execution and mnemotechnics engine for Integer Programming (TIPL)."
+name = "blind-tipl"
+version = "1.8.0"
+description = "Blind: High-speed, memory-governed execution and mnemotechnics engine for Integer Programming (TIPL)."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT OR Apache-2.0" }
@@ -17,7 +17,7 @@ dev = ["ruff>=0.6"]
 [tool.maturin]
 manifest-path = "crates/blind-py/Cargo.toml"
 python-source = "python"
-module-name = "blind_a4._core"
+module-name = "blind_tipl._core"
 features = ["extension-module"]
 
 [tool.ruff]

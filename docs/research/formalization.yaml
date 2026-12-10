@@ -1,5 +1,5 @@
 schema_version: "0.4"
-engine: "Blind-A4"
+engine: "Blind"
 engine_version: "1.6.0"
 bijection: "pid-tree-v1"
 verifiers:

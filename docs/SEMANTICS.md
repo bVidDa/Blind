@@ -1,6 +1,6 @@
 # Operational Semantics (`SEMANTICS.md`)
 
-This document is the single normative specification of program execution in Blind-A4.
+This document is the single normative specification of program execution in Blind.
 
 ---
 

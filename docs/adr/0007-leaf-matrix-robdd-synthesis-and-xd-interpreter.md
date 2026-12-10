@@ -9,7 +9,7 @@ In v0.3.0:
 
 ## Decision
 
-### 1. Direct PID-Backed `.xd` RPN Expression Interpreter (`python/blind_a4/compiler/`)
+### 1. Direct PID-Backed `.xd` RPN Expression Interpreter (`python/blind_tipl/compiler/`)
 - **`expressions.py` (`read_expression`, `evaluate_parsed_expression`, `evaluate_expression`)**: parses `.xd` expressions into an RPN action tuple (`int` literals, `_Global`, `_Invoke`) and evaluates them directly on a value stack by invoking `Program.evaluate(pool, args, max_instructions=...)` on each constituent `Program` PID.
 - **`script.py` (`run_script`)**: validates scripts into `_Expression` action tuples and executes statements via `evaluate_parsed_expression(..., all_outputs=True)`.
 - **`programs.py` (`Program._analyzed`, `_ANALYZED_CACHE`)**: caches native `AnalyzedProgram` handles in a `WeakKeyDictionary` keyed by `Pool` instance and `(pid, max_instructions)`, avoiding repeated FFI `analyze` calls across expressions.
@@ -30,7 +30,7 @@ In v0.3.0:
 - **FFI, CLI & Python API**:
   - `crates/blind-ffi/src/synth.rs`: exports `blind_synth_matrix_json`, `blind_leaf_matrix_json`, `blind_synth_leaf_matrix_json`, and `blind_pool_lookup_reverse_pid`.
   - `crates/blind-cli/src/main.rs`: adds `synth-matrix` (`--matrix`, `--shortest`, `--max-ops`, `--json`) and `leaf-matrix` (`<pid>`, `--l0`, `--d0`, `--depth`, `--resynth`, `--json`).
-  - `python/blind_a4/__init__.py`: exposes `synthesize_matrix`, `leaf_matrix`, `synthesize_leaf_matrix`, `Pool.lookup_matrix_pid`, and `Pool.lookup_leaf_matrix_pid`.
+  - `python/blind_tipl/__init__.py`: exposes `synthesize_matrix`, `leaf_matrix`, `synthesize_leaf_matrix`, `Pool.lookup_matrix_pid`, and `Pool.lookup_leaf_matrix_pid`.
 
 ### 4. L0 Cross-Pass Pruning, Frontier Linear Resolve, Guarded Hierarchy Dispatch & CRT `RelayStack`
 - **Cross-Pass & Frontier L0 (`blind-ir/src/decompose.rs`, `blind-core/src/l0/phase.rs`, `l0/resources.rs`)**:

@@ -8,8 +8,8 @@ import random
 import unittest
 from unittest.mock import patch
 
-import blind_a4 as ba
-from blind_a4.oracle import oracle_decode, oracle_evaluate, tree_width
+import blind_tipl as ba
+from blind_tipl.oracle import oracle_decode, oracle_evaluate, tree_width
 
 
 class EngineDifferentialTests(unittest.TestCase):

@@ -10,8 +10,8 @@ import sys
 import unittest
 from pathlib import Path
 
-import blind_a4 as ba
-from blind_a4 import Call, Limits, prove_never
+import blind_tipl as ba
+from blind_tipl import Call, Limits, prove_never
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -135,11 +135,11 @@ class Wave42FormalV2Tests(unittest.TestCase):
         self.assertIn("def Precondition (s : State) : Prop :=", res_f["lean4"])
         self.assertIn("theorem init_satisfies_precondition", res_f["lean4"])
         self.assertIn("theorem never_zero_parametric", res_f["lean4"])
-        self.assertIn("namespace BlindA4Spec", res_f["lean4_spec"])
+        self.assertIn("namespace BlindSpec", res_f["lean4_spec"])
         self.assertIn("def TargetProp : Prop :=", res_f["lean4_spec"])
         self.assertNotIn("theorem ", res_f["lean4_spec"])
         self.assertNotIn(":= by", res_f["lean4_spec"])
-        self.assertIn("namespace BlindA4Proof", res_f["lean4_proof"])
+        self.assertIn("namespace BlindProof", res_f["lean4_proof"])
         self.assertIn("theorem target_holds : TargetProp :=", res_f["lean4_proof"])
 
         # OctagonInvariant PID 2761
@@ -182,7 +182,7 @@ class Wave42FormalV2Tests(unittest.TestCase):
         assert res_pl is not None
         self.assertTrue(res_pl["parametric"])
         self.assertIn("theorem never_zero_parametric", res_pl["lean4"])
-        self.assertIn("namespace BlindA4Spec", res_pl["lean4_spec"])
+        self.assertIn("namespace BlindSpec", res_pl["lean4_spec"])
 
         # Hierarchical PID 7900273: parametric falls back cleanly (parametric=False), split_spec works!
         res_h = prove_never(7_900_273, [2, 1, 3, 7], 2, lean4=True, parametric=True, split_spec=True)
@@ -194,10 +194,10 @@ class Wave42FormalV2Tests(unittest.TestCase):
         self.assertIn("theorem target_holds : TargetProp :=", res_h["lean4_proof"])
 
     def test_pyo3_and_ctypes_exact_parity(self) -> None:
-        if os.environ.get("BLIND_A4_FORCE_CTYPES") == "1":
+        if os.environ.get("BLIND_FORCE_CTYPES") == "1":
             return
         script = r"""
-import json, blind_a4 as ba
+import json, blind_tipl as ba
 out = {
     "default": ba.prove_never(2, [10, 4], 0, limits=ba.Limits(max_depth=0), lean4=True, smt2=True),
     "param_split": ba.prove_never(2, [10, 4], 0, limits=ba.Limits(max_depth=0), lean4=True, smt2=True, parametric=True, split_spec=True),
@@ -206,7 +206,7 @@ out = {
 print(json.dumps(out, sort_keys=True))
 """
         env_base = dict(os.environ, PYTHONPATH=str(REPO_ROOT / "python"))
-        env_base.pop("BLIND_A4_FORCE_CTYPES", None)
+        env_base.pop("BLIND_FORCE_CTYPES", None)
         p_pyo3 = subprocess.run(
             [sys.executable, "-B", "-c", script],
             env=env_base,
@@ -214,7 +214,7 @@ print(json.dumps(out, sort_keys=True))
             capture_output=True,
             check=True,
         )
-        env_ct = dict(env_base, BLIND_A4_FORCE_CTYPES="1")
+        env_ct = dict(env_base, BLIND_FORCE_CTYPES="1")
         p_ct = subprocess.run(
             [sys.executable, "-B", "-c", script],
             env=env_ct,
@@ -298,8 +298,8 @@ print(json.dumps(out, sort_keys=True))
         self.assertIsNone(p3["smt2_note"])
         hdr_st, vcs = _check_z3_all_unsat(p3["smt2"])
         self.assertEqual((hdr_st, vcs), ("sat", ["unsat", "unsat", "unsat"]))
-        self.assertIn("namespace BlindA4Spec", p3["lean4_spec"])
-        self.assertIn("namespace BlindA4Proof", p3["lean4_proof"])
+        self.assertIn("namespace BlindSpec", p3["lean4_spec"])
+        self.assertIn("namespace BlindProof", p3["lean4_proof"])
 
         p4 = json.loads(lines[3]["result"]["content"][0]["text"])
         self.assertTrue(p4["verified"])

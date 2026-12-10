@@ -1,4 +1,4 @@
-"""Definitions of the 5 North Star benchmark suites for Blind-A4."""
+"""Definitions of the 5 North Star benchmark suites for Blind."""
 
 from __future__ import annotations
 
@@ -11,11 +11,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 
-import blind_a4 as ba
-from blind_a4.compiler import run_script
-from blind_a4.compiler.programs import read_definitions
-from blind_a4.compiler.syntax import Tokens
-from blind_a4.oracle import oracle_decode, oracle_evaluate
+import blind_tipl as ba
+from blind_tipl.compiler import run_script
+from blind_tipl.compiler.programs import read_definitions
+from blind_tipl.compiler.syntax import Tokens
+from blind_tipl.oracle import oracle_decode, oracle_evaluate
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 

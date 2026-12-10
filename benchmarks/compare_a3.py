@@ -1,4 +1,4 @@
-"""Head-to-head read-only benchmark & parity suite: Blind-A4 vs Blind-A3."""
+"""Head-to-head read-only benchmark & parity suite: Blind vs Blind-A3."""
 
 from __future__ import annotations
 
@@ -20,9 +20,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_A3_ROOT = Path(r"C:\Users\bvidd\Documents\Claude\Source\Blind-A3")
 sys.path.insert(0, str(REPO_ROOT / "python"))
 
-import blind_a4 as ba  # noqa: E402
-from blind_a4.compiler.programs import read_definitions as a4_read_definitions  # noqa: E402
-from blind_a4.compiler.syntax import Tokens as A4Tokens  # noqa: E402
+import blind_tipl as ba  # noqa: E402
+from blind_tipl.compiler.programs import read_definitions as a4_read_definitions  # noqa: E402
+from blind_tipl.compiler.syntax import Tokens as A4Tokens  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -552,7 +552,7 @@ def _check_parity(case_name: str, a4_res: dict[str, Any], a3_res: dict[str, Any]
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Head-to-head Blind-A4 vs Blind-A3 benchmark")
+    parser = argparse.ArgumentParser(description="Head-to-head Blind vs Blind-A3 benchmark")
     parser.add_argument("--mode", choices=("quick", "full"), default="quick")
     parser.add_argument(
         "--a3-root",
@@ -576,7 +576,7 @@ def main() -> int:
 
     rounds = 9 if args.mode == "quick" else 25
     selected = [c for c in CASES if args.mode == "full" or c.quick]
-    print(f"Blind-A4: Python FFI ({ba._native.find_library().name})")
+    print(f"Blind: Python FFI ({ba._native.find_library().name})")
     print(f"Blind-A3: Python engine @ {args.a3_root} (read-only, dont_write_bytecode=True)")
     print(f"Mode: {args.mode} (cases={len(selected)}, rounds={rounds}, timeout={args.timeout:.2f}s)\n")
 
@@ -611,7 +611,7 @@ def main() -> int:
             }
         )
 
-    print("| Suite | Case | Blind-A4 p50 (us) | Blind-A3 p50 (us) | Speedup A4/A3 | Status / Parity |")
+    print("| Suite | Case | Blind p50 (us) | Blind-A3 p50 (us) | Speedup A4/A3 | Status / Parity |")
     print("|---|---|---:|---:|---:|---|")
     speedups: list[float] = []
     both_ok = 0

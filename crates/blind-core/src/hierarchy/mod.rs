@@ -1,5 +1,6 @@
 pub mod call_split;
 pub mod clocks;
+pub mod compositional_prove;
 pub mod hier_prove;
 pub mod inductive;
 pub mod lift;
@@ -10,6 +11,11 @@ pub mod siblings;
 pub mod stop;
 pub mod summary;
 
+pub use compositional_prove::{
+    census_depth1_frontier, try_prove_compositional_hier, verify_hier_its_cert,
+    AffineDrainSummary, CallSummaryEntry, CallSummaryKind, DeadCallReason, Depth1CensusSummary,
+    DivModSummary, HierItsSummaryCert, SingleStepMode,
+};
 pub use hier_prove::{
     prove_never_region_certificate, region_has_reachable_consumer, region_ops_count,
     region_support_closure, verify_proof_region_certificate,

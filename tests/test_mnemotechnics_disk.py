@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import blind_a4 as ba
+import blind_tipl as ba
 
 
 class MnemotechnicsAndDiskTests(unittest.TestCase):

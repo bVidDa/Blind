@@ -476,7 +476,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("blind_a4_{tag}_{stamp}.sqlite"))
+        std::env::temp_dir().join(format!("blind_{tag}_{stamp}.sqlite"))
     }
 
     fn rm_db(path: &Path) {

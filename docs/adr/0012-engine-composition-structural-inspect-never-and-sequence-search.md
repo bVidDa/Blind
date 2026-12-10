@@ -7,7 +7,7 @@ Following `v1.1.0` (ADR 0011), six architectural opportunities remained across W
 3. **Universal Date-Only `first_zero_until` & Sound `StopResult::Never` Composition (Wave 23):** Wide or exponentially growing D0/GuardFlowD0 programs could hit `BitBudget` on `first_zero_until` at $T = 2^{96}$ despite boolean support orbits deciding the stop date without materializing $M^T v$, L0 stop solvers were not universally wired into `Pool::first_zero_until`, proven `StopResult::Never` certificates were dropped at `pair_phases`/`resources`/`lift`/`feedback_clock`/`feedback_split` boundaries, and `clocks.rs` aborted autonomous call peeling on child `UpTo(rem)`.
 4. **Instant `.xd` Scripts, Turbo Incremental WAL v5, Zero-Heap Stack L0 Census & RAM Compaction (Wave 24):** Whole `.xd` scripts spent `165–200 us` resolving paths and re-parsing import-free scripts, incremental `SyncMode::Normal` WAL flushes spent `~11–13 ms` in close auto-checkpointing, L0 census allocated heap structures per PID, and `PortSignature` / `EvictHeap` / `NatMatrix` carried avoidable per-entry RAM overhead.
 5. **Deterministic Quotient Sequence Search & Algorithmic Probability Atlas (Wave 25):** Searching PID space by observed orbits or I/O pairs required a deterministic quotient index that collapses provably equivalent syntactic clones and ranks candidates and divergence predictions using exact zero-float dyadic Solomonoff prior weights $\sum 2^{-\text{bit\_len}(p)}$.
-6. **Exact Quadratic Algebraic Ring, `PositiveFirClock` Companion Ladder & Zero-Dep Stdio MCP Server (Wave 26):** Degree-2 linear recurrences and `PositiveFirClock` (`pos_fir_h4_T100` `115.8 us`) needed exact zero-float algebraic powering / companion ladders, and AI/IDE clients needed a zero-extra-dependency newline-delimited JSON-RPC 2.0 stdio MCP server (`blind mcp`) exposing bounded, paginated Blind-A4 tools over a persistent warm `Pool` + WAL v5 cache.
+6. **Exact Quadratic Algebraic Ring, `PositiveFirClock` Companion Ladder & Zero-Dep Stdio MCP Server (Wave 26):** Degree-2 linear recurrences and `PositiveFirClock` (`pos_fir_h4_T100` `115.8 us`) needed exact zero-float algebraic powering / companion ladders, and AI/IDE clients needed a zero-extra-dependency newline-delimited JSON-RPC 2.0 stdio MCP server (`blind mcp`) exposing bounded, paginated Blind tools over a persistent warm `Pool` + WAL v5 cache.
 
 ## Decision
 
@@ -24,9 +24,9 @@ Following `v1.1.0` (ADR 0011), six architectural opportunities remained across W
 ### 2. Symbolic Piecewise-Affine Cone Unrolling & Structural PID Radiograph `Pool::inspect` (Wave 22)
 - **Piecewise-Affine Cone Unrolling (`crates/blind-core/src/l0/cone_unroll.rs` + helpers, `census.rs`):**
   - Performs read-only guard cofactoring ($\le 5$ guards), `write_only` sink linear projection, and exact zero-float `i128` `1..=3`-pass cone unrolling certifying both $k$-step core idempotence with constant sink velocity and 1-Euclidean modulo reduction + period-2 reflection ($c \bmod A$, $r \leftrightarrow A - r$, closing `PID 656899` and eliminating remaining `1..1M` `GeneralL0` cases).
-- **Simulation-Free Structural PID Radiograph (`crates/blind-core/src/inspect.rs`, `blind-cli/src/inspect_cmd.rs`, `blind-ffi/src/inspect_ffi.rs`, `blind-py/src/inspect_py.rs`, `python/blind_a4/{_native,_bridge}.py`):**
+- **Simulation-Free Structural PID Radiograph (`crates/blind-core/src/inspect.rs`, `blind-cli/src/inspect_cmd.rs`, `blind-ffi/src/inspect_ffi.rs`, `blind-py/src/inspect_py.rs`, `python/blind_tipl/{_native,_bridge}.py`):**
   - Adds `Pool::inspect` / `Pool::inspect_ir` returning a `serde::Serialize` `ProgramCertificate` (`canonical_pid`, `is_canonical`, `minimal_sublanguage`, `ir_hash`, `quotient_hash`, `min_known_pid`, `width`, `depth`, `op_count`, `var_roles`, `components` SCC DAG with algebraic `growth_law` / `lyapunov_grading` / `essential_guards`, zero-heuristic `immortal_never_vars` / `finite_mortal_vars` / `conditional_stop_vars`, and `solver_recipe`) in `< 0.5 ms` (`~66.5 us` avg across 200 PIDs).
-  - Exposed via `blind inspect <pid> [--l0|--d0|--depth N|--json]`, C ABI `blind_pool_inspect_json` / `blind_pool_inspect_program_json`, and Python `Pool.inspect(...)` / `AnalyzedProgram.inspect()` with 100% PyO3 and `BLIND_A4_FORCE_CTYPES=1` parity.
+  - Exposed via `blind inspect <pid> [--l0|--d0|--depth N|--json]`, C ABI `blind_pool_inspect_json` / `blind_pool_inspect_program_json`, and Python `Pool.inspect(...)` / `AnalyzedProgram.inspect()` with 100% PyO3 and `BLIND_FORCE_CTYPES=1` parity.
 
 ### 3. Universal Date-Only `first_zero_until` & Proven `StopResult::Never` Composition (Wave 23)
 - **Date-Only Zero-Materialization & Backward Cone-CRT (`crates/blind-core/src/pool/stop_fast.rs`, `d0/support.rs`, `hierarchy/stop.rs`):**
@@ -36,7 +36,7 @@ Following `v1.1.0` (ADR 0011), six architectural opportunities remained across W
   - Propagates strictly mathematically proven `StopResult::Never` across all five composition boundaries (never promoting `BitBudget`, timeouts, or horizon cutoffs), upgrades `ClockQuery::sample_orbit` to distinguish proven `Never` from bounded `UpTo(horizon)`, and maps child `UpTo(rem)` cleanly in `resolve_autonomous_child_stop`.
 
 ### 4. Instant `.xd` Scripts, Turbo Incremental WAL v5, Zero-Heap L0 Fast Census & Codec/D0/RAM Polish (Wave 24)
-- **Instant `.xd` Whole-Script Execution (`python/blind_a4/compiler/script.py`, `crates/blind-py/src/pool.rs`):**
+- **Instant `.xd` Whole-Script Execution (`python/blind_tipl/compiler/script.py`, `crates/blind-py/src/pool.rs`):**
   - Defers `Path(path).resolve()` until scanned tokens actually contain `import`, caches validated import-free `(source, work_limit)` ASTs via `@lru_cache(maxsize=128)` preserving identical `CompileError`, anti-DoS `work_limit`, and `optimize=True/False` semantics, and adds lock-free `AtomicBool` `is_open` check for `PyPool._ptr`.
 - **Turbo Incremental SQLite WAL v5 Flush (`crates/blind-store/src/{fast_io,lib}.rs`, `tests/wave24_incremental_wal.rs`):**
   - Under `SyncMode::Normal` when `<path>-wal` `< 4 MiB`, enables `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE` (leaving `SyncMode::Full` full close-checkpoint durability untouched), makes `open_readonly_fast` WAL-read-safe (`READ_WRITE | NO_MUTEX` + `NO_CKPT_ON_CLOSE` + `PRAGMA query_only = ON` when `-wal` exists, with `READ_ONLY` OS-permission fallback), and skips redundant 6-table scans on incremental delta saves while keeping `payload_bytes` exact.
@@ -49,8 +49,8 @@ Following `v1.1.0` (ADR 0011), six architectural opportunities remained across W
 - **Rust Core (`crates/blind-store/src/seq_search.rs`, `tests/wave25_seq_search.rs`):**
   - Implements `SequenceAtlas`, `QuotientCluster`, and exact zero-float `DyadicWeight` (`weight_mantissa: u128`, `weight_exp_shift: u32`) with exact integer addition, MSB-aligned `Ord`, reduced ratio formatting, and exact integer-scaled decimal/posterior formatting.
   - Collapses provably equivalent syntactic clones (identical `NatMatrix`, `LeafMatrix`, pruned `IrHash`, or `IrHash`) and supports both `query_orbit` (orbit prefix matching + ranked next-step divergence predictions) and `query_io` (multi-step I/O pair matching + ranked `probe_input` divergence predictions) without altering `SCHEMA_VERSION = 5`.
-- **CLI & Python Surfaces (`crates/blind-cli/src/search_cmd.rs`, `python/blind_a4/search.py`, `python/blind_a4/__init__.py`):**
-  - Exposes `blind search-seq` (human table + `--json`) and Python `SequenceAtlas` / `search_sequence` using exact `int`/`fractions.Fraction` dyadic weights with 100% PyO3 and `BLIND_A4_FORCE_CTYPES=1` parity.
+- **CLI & Python Surfaces (`crates/blind-cli/src/search_cmd.rs`, `python/blind_tipl/search.py`, `python/blind_tipl/__init__.py`):**
+  - Exposes `blind search-seq` (human table + `--json`) and Python `SequenceAtlas` / `search_sequence` using exact `int`/`fractions.Fraction` dyadic weights with 100% PyO3 and `BLIND_FORCE_CTYPES=1` parity.
 
 ### 6. Exact Quadratic Algebraic Ring, `PositiveFirClock` Ladder & Zero-Dep Stdio MCP Server (Wave 26)
 - **Quadratic Algebraic Ring & `PositiveFirClock` Companion Ladder (`crates/blind-core/src/l0/{algebraic_ring,positive_fir}.rs`, `tests/wave26_algebraic_ring.rs`):**
@@ -63,7 +63,7 @@ Following `v1.1.0` (ADR 0011), six architectural opportunities remained across W
 1. **Immutable `pid-tree-v1` & `SCHEMA_VERSION = 5`:** Zero wire-format or schema breaks; `SyncMode::Full` retains full close-checkpoint durability; derived/ephemeral IRs never pollute SQLite v5 persistence or `load_selected` miss counters.
 2. **Zero Floats in Exact Arithmetic & Probability Weights:** All cone unrolling, quadratic ring arithmetic, minimal polynomials, `DyadicWeight` / `Fraction` Solomonoff weights, and mortality proofs use pure exact integer/rational arithmetic.
 3. **Zero Heuristic `StopResult::Never`:** Every `Never` result across `d0`, `l0`, `hierarchy`, and `Pool::inspect` is backed by a verified inductive invariant; `BitBudget` and horizon cutoffs emit `UpTo` or `BudgetExceeded`.
-4. **Zero-Bloat & `< 1,000` LOC Discipline:** Zero new external crate dependencies; every tracked `.rs`, `.py`, and `.html` file remains strictly `< 1,000` raw lines, `wasm32-unknown-unknown` builds clean, and PyO3 + `BLIND_A4_FORCE_CTYPES=1` maintain 100% parity.
+4. **Zero-Bloat & `< 1,000` LOC Discipline:** Zero new external crate dependencies; every tracked `.rs`, `.py`, and `.html` file remains strictly `< 1,000` raw lines, `wasm32-unknown-unknown` builds clean, and PyO3 + `BLIND_FORCE_CTYPES=1` maintain 100% parity.
 
 ## Consequences & Final `v1.2.0` Gate Metrics
 - **Final `v1.2.0` Full Benchmarks (`benchmarks/run.py --mode full` vs `v1.1.0`, `2.077x` overall geomean, `0` suite regressions `> 2%`):**
@@ -78,5 +78,5 @@ Following `v1.1.0` (ADR 0011), six architectural opportunities remained across W
   - **Canonical `1..1M` `--quotient`:** **`300.00 ms` (`3.33M PIDs/s`, `1.56x` vs `v1.1.0`)**, **`0 GeneralHierarchical` & `0 GeneralL0` (`100.0000%` closed)**.
   - **Canonical 32-bit `--quotient`:** **`494.03 ms` (`2.02M PIDs/s`, `1.36x` vs `v1.1.0`)**, `GeneralHierarchical` **`850 -> 441` (`-48.12%`)**, `GeneralL0` **`201 -> 49` (`-75.62%`)**.
   - **Canonical 64-bit `--quotient`:** **`1,500.95 ms` (`666k PIDs/s`)**, `GeneralHierarchical` **`7,875 -> 3,354` (`-57.41%`)**, `GeneralL0` **`1,365 -> 428` (`-68.64%`)**.
-- **Test & Static Verification:** `0` tracked `.rs`/`.py`/`.html` files `>= 1,000` LOC (max `998`), `ruff check .`, `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `wasm32-unknown-unknown`, `cargo test --workspace --release -- --test-threads=1` (100% PASS), Python `unittest` **56/56 PASS (0 skips)** under both PyO3 and `BLIND_A4_FORCE_CTYPES=1`.
+- **Test & Static Verification:** `0` tracked `.rs`/`.py`/`.html` files `>= 1,000` LOC (max `998`), `ruff check .`, `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `wasm32-unknown-unknown`, `cargo test --workspace --release -- --test-threads=1` (100% PASS), Python `unittest` **56/56 PASS (0 skips)** under both PyO3 and `BLIND_FORCE_CTYPES=1`.
 - Complete measured tables are recorded in [`docs/BENCHMARKS.md`](../BENCHMARKS.md).

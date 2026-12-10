@@ -1,7 +1,7 @@
-"""Cross-wave integration tests for Blind-A4 v1.2.1 (Waves 21–27).
+"""Cross-wave integration tests for Blind v1.2.1 (Waves 21–27).
 
 Exercises:
-- Version check (`blind_a4.__version__ == "1.2.1"`)
+- Version check (`blind_tipl.__version__ == "1.2.1"`)
 - Wave 22: `Pool.inspect` / `AnalyzedProgram.inspect` (`ProgramCertificate` schema + parity)
 - Wave 23: `first_zero_until` exact date-only `T = 2^96` & proven `never` / `found` / `up_to`
 - Wave 24: cached `.xd` script compilation/execution & turbo incremental WAL v5 save/load
@@ -19,9 +19,9 @@ import unittest
 from fractions import Fraction
 from pathlib import Path
 
-import blind_a4 as ba
-from blind_a4 import Limits, Pool, SequenceAtlas, search_sequence
-from blind_a4.compiler import CompileError, run_script
+import blind_tipl as ba
+from blind_tipl import Limits, Pool, SequenceAtlas, search_sequence
+from blind_tipl.compiler import CompileError, run_script
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -50,8 +50,8 @@ def _extract_tool_json(resp: dict) -> dict:
 
 
 class Wave21To26Tests(unittest.TestCase):
-    def test_version_is_1_6_0(self) -> None:
-        self.assertEqual(ba.__version__, "1.6.0")
+    def test_version_is_1_7_0(self) -> None:
+        self.assertEqual(ba.__version__, "1.8.0")
 
     def test_wave24_cached_xd_scripts_and_compile_errors(self) -> None:
         arith = REPO_ROOT / "examples" / "arithmetic.xd"
@@ -269,12 +269,12 @@ class Wave21To26Tests(unittest.TestCase):
                         "params": {
                             "protocolVersion": "2024-11-05",
                             "capabilities": {},
-                            "clientInfo": {"name": "py-test", "version": "1.6.0"},
+                            "clientInfo": {"name": "py-test", "version": "1.8.0"},
                         },
                     },
                 )
-                self.assertEqual(init["result"]["serverInfo"]["name"], "blind-a4")
-                self.assertEqual(init["result"]["serverInfo"]["version"], "1.6.0")
+                self.assertEqual(init["result"]["serverInfo"]["name"], "blind")
+                self.assertEqual(init["result"]["serverInfo"]["version"], "1.8.0")
 
                 # Notification produces no response
                 assert proc.stdin is not None
@@ -304,6 +304,15 @@ class Wave21To26Tests(unittest.TestCase):
                         "blind_conjecture_check",
                         "blind_hunt_frontier",
                         "blind_export_formal",
+                        "blind_verify_its",
+                        "blind_verify_qdq_int8",
+                        "blind_decide_skolem",
+                        "blind_synthesize_mcm_shl",
+                        "blind_synthesize_gf2_xor",
+                        "blind_build_universal_l0",
+                        "blind_ehrhart_hrep",
+                        "blind_census_depth1",
+                        "blind_fuse_relays",
                     },
                 )
 

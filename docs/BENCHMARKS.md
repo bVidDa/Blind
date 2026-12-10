@@ -1,6 +1,6 @@
 # North Star Benchmarks (`BENCHMARKS.md`)
 
-Blind-A4 replaces synthetic 64-bit PID censuses as an optimization target with **5 reproducible North Star suites** measured on real wall-clock time, throughput, RAM footprint, and SQLite disk roundtrip. Orthogonal engine coverage is tracked separately via `blind census`.
+Blind replaces synthetic 64-bit PID censuses as an optimization target with **5 reproducible North Star suites** measured on real wall-clock time, throughput, RAM footprint, and SQLite disk roundtrip. Orthogonal engine coverage is tracked separately via `blind census`.
 
 ## Suites
 
@@ -31,7 +31,7 @@ python benchmarks/run.py --mode quick --compare benchmarks/results/baseline.json
 
 ## Verified v1.3.0 Release Gate (Waves 28–31)
 
-Measured on `v1.3.0` release build (`blind.exe`, `blind_a4._core` PyO3 `abi3-py310` + `blind_ffi.dll` ctypes parity, `cargo test --workspace --release -- --test-threads=1` 100% PASS including `wave28_tropical_dag_bisim`, `wave29_proof_certs_and_seq_synth`, `wave30_ehrhart_densities`, `wave30_succinct_store`, `wave31_simd_census`, **61/61 PyO3** (`2.70 s`) + **61/61 `BLIND_A4_FORCE_CTYPES=1`** (`3.03 s`), `clippy -D warnings`, `wasm32` zero-warning, `ruff`, `OVER_1000=0`):
+Measured on `v1.3.0` release build (`blind.exe`, `blind_tipl._core` PyO3 `abi3-py310` + `blind_ffi.dll` ctypes parity, `cargo test --workspace --release -- --test-threads=1` 100% PASS including `wave28_tropical_dag_bisim`, `wave29_proof_certs_and_seq_synth`, `wave30_ehrhart_densities`, `wave30_succinct_store`, `wave31_simd_census`, **61/61 PyO3** (`2.70 s`) + **61/61 `BLIND_FORCE_CTYPES=1`** (`3.03 s`), `clippy -D warnings`, `wasm32` zero-warning, `ruff`, `OVER_1000=0`):
 
 - **SIMD `AVX2` L0 Census `1..1,000,000` (`--l0 --simd`):** **`14.00 ms` (`71,408,679 PIDs/s`, `1.46x` vs scalar `fast_census` `20.48 ms`)**, **`100.0000%` exact class-count parity**, **`0 GeneralL0`**.
 - **SIMD `AVX2` L0 Census `1..10,000,000` (`--l0 --simd`):** **`215.33 ms` (`46,440,477 PIDs/s`)**, **`99.9964%` covered** (`360 GeneralL0` across 10M PIDs, `2,003 ConeClosedL0`, `9,285 GradedKerFaceL0`).
@@ -40,7 +40,7 @@ Measured on `v1.3.0` release build (`blind.exe`, `blind_a4._core` PyO3 `abi3-py3
 
 ## Verified v1.2.1 Block 1 & 2 Verification (`L6`, `L7a`, `L3`, `L5`, `L1`, `L4`)
 
-Measured on `v1.2.1` release build (`blind.exe`, `blind_a4._core` PyO3 `abi3-py310` + `blind_ffi.dll` ctypes parity, `cargo test --workspace --release -- --test-threads=1` 100% PASS including `wave27_v121_blocks12` 7/7, 56/56 PyO3 + 56/56 `BLIND_A4_FORCE_CTYPES=1` Python `unittest` PASS including the 15,000-PID differential fuzz campaign, `clippy -D warnings`, `wasm32`, `ruff`, `OVER_1000=0`):
+Measured on `v1.2.1` release build (`blind.exe`, `blind_tipl._core` PyO3 `abi3-py310` + `blind_ffi.dll` ctypes parity, `cargo test --workspace --release -- --test-threads=1` 100% PASS including `wave27_v121_blocks12` 7/7, 56/56 PyO3 + 56/56 `BLIND_FORCE_CTYPES=1` Python `unittest` PASS including the 15,000-PID differential fuzz campaign, `clippy -D warnings`, `wasm32`, `ruff`, `OVER_1000=0`):
 
 - **Census L0 `1..1,000,000`:** `18.04 ms` (**`55,430,529 PIDs/s`**), **`100.0000%` covered** (`0 GeneralL0`).
 - **Census Canonical `1..1,000,000`:** `230.70 ms` (**`4,334,632 PIDs/s`**), **`100.0000%` covered** (`0 GeneralL0`, `0 GeneralHierarchical`).
@@ -50,7 +50,7 @@ Measured on `v1.2.1` release build (`blind.exe`, `blind_a4._core` PyO3 `abi3-py3
 
 ## Verified v1.2.0 Final Gate Census, Full Benchmarks & Blind-A3 v8 Comparison
 
-Measured on merged `master` (`blind.exe` v1.2.0 release build + `blind_a4._core` PyO3 `abi3-py310` native extension + `python -B benchmarks/run.py --mode full` + `python -B benchmarks/compare_a3.py --mode full` + 6×1M censuses + `cargo test --workspace --release` + 56/56 PyO3 & 56/56 `BLIND_A4_FORCE_CTYPES=1` Python tests) across Waves 21–26:
+Measured on merged `master` (`blind.exe` v1.2.0 release build + `blind_tipl._core` PyO3 `abi3-py310` native extension + `python -B benchmarks/run.py --mode full` + `python -B benchmarks/compare_a3.py --mode full` + 6×1M censuses + `cargo test --workspace --release` + 56/56 PyO3 & 56/56 `BLIND_FORCE_CTYPES=1` Python tests) across Waves 21–26:
 
 ### 6×1M Censuses (`v1.2.0`, Zero Decode Errors)
 
@@ -94,7 +94,7 @@ Measured on merged `master` (`blind.exe` v1.2.0 release build + `blind_a4._core`
 
 ### Full `Blind-A3 v8` Head-to-Head (`compare_a3.py --mode full`, **`9.65x` Geomean, `27/27` Parity OK, `0` Timeouts**)
 
-| Suite | Case | Blind-A4 p50 (us) | Blind-A3 p50 (us) | Speedup A4/A3 | Status |
+| Suite | Case | Blind p50 (us) | Blind-A3 p50 (us) | Speedup A4/A3 | Status |
 |---|---|---:|---:|---:|---|
 | core | pid7_T2_stop0 | 0.40 | 2.90 | 7.25x | parity OK |
 | core | v6_12var_T1_ones | 0.50 | 4.30 | 8.60x | parity OK |
@@ -126,7 +126,7 @@ Measured on merged `master` (`blind.exe` v1.2.0 release build + `blind_a4._core`
 
 ## Verified v1.1.0 Gate 20 Census, Full Benchmarks & Blind-A3 v8 Comparison
 
-Measured on merged `master` (`blind.exe` v1.1.0 release build + `blind_a4._core` PyO3 `abi3-py310` native extension + `python -B benchmarks/run.py --mode full` + `python -B benchmarks/compare_a3.py --mode full` + 6×1M censuses + 180-PID `GeneralL0` parity audit) across Waves 17–20:
+Measured on merged `master` (`blind.exe` v1.1.0 release build + `blind_tipl._core` PyO3 `abi3-py310` native extension + `python -B benchmarks/run.py --mode full` + `python -B benchmarks/compare_a3.py --mode full` + 6×1M censuses + 180-PID `GeneralL0` parity audit) across Waves 17–20:
 
 ### 6×1M Censuses (`v1.1.0`, Zero Decode Errors)
 
@@ -170,7 +170,7 @@ Measured on merged `master` (`blind.exe` v1.1.0 release build + `blind_a4._core`
 
 ### Full `Blind-A3 v8` Head-to-Head (`compare_a3.py --mode full`, **`5.92x` Geomean, `27/27` Parity OK, `27/27` Wins, `0` Timeouts**)
 
-| Suite | Case | Blind-A4 p50 (us) | Blind-A3 p50 (us) | Speedup A4/A3 | Status |
+| Suite | Case | Blind p50 (us) | Blind-A3 p50 (us) | Speedup A4/A3 | Status |
 |---|---|---:|---:|---:|---|
 | core | pid7_T2_stop0 | 0.50 | 2.80 | 5.60x | parity OK |
 | core | v6_12var_T1_ones | 0.50 | 4.40 | 8.80x | parity OK |
@@ -202,7 +202,7 @@ Measured on merged `master` (`blind.exe` v1.1.0 release build + `blind_a4._core`
 
 ## Verified v1.0.0 Gate 16 Census, Full Benchmarks & Blind-A3 v8 Comparison
 
-Measured on merged `master` (`blind.exe` release build + `blind_a4._core` PyO3 `abi3-py310` native extension + `python benchmarks/run.py --mode full` + `python benchmarks/compare_a3.py --mode full` + `scale_100k` `--release --ignored`) across Waves 13–16:
+Measured on merged `master` (`blind.exe` release build + `blind_tipl._core` PyO3 `abi3-py310` native extension + `python benchmarks/run.py --mode full` + `python benchmarks/compare_a3.py --mode full` + `scale_100k` `--release --ignored`) across Waves 13–16:
 
 ### 1M Censuses & 100k SQLite v5 WAL Audit (`v1.0.0`)
 
@@ -242,7 +242,7 @@ Measured on merged `master` (`blind.exe` release build + `blind_a4._core` PyO3 `
 
 ### Full `Blind-A3 v8` Head-to-Head (`compare_a3.py --mode full`, `2.32x` Geomean, `26/26` Completed Parity OK)
 
-| Suite | Case | Blind-A4 p50 (us) | Blind-A3 p50 (us) | Speedup A4/A3 | Status |
+| Suite | Case | Blind p50 (us) | Blind-A3 p50 (us) | Speedup A4/A3 | Status |
 |---|---|---:|---:|---:|---|
 | core | pid7_T2_stop0 | 0.40 | 2.80 | 7.00x | parity OK |
 | core | v6_12var_T1_ones | 0.60 | 4.30 | 7.17x | parity OK |
@@ -312,7 +312,7 @@ Measured on merged `master` (`blind.exe` release build + `python benchmarks/run.
 
 ### Full `Blind-A3 v8` Head-to-Head (`compare_a3.py --mode full`, `1.60x` Geomean, `26/26` Completed Parity OK)
 
-| Suite | Case | Blind-A4 p50 (us) | Blind-A3 p50 (us) | Speedup A4/A3 | Status |
+| Suite | Case | Blind p50 (us) | Blind-A3 p50 (us) | Speedup A4/A3 | Status |
 |---|---|---:|---:|---:|---|
 | core | pid7_T2_stop0 | 2.30 | 2.90 | 1.26x | parity OK |
 | core | v6_12var_T1_ones | 2.20 | 4.40 | 2.00x | parity OK |
@@ -380,11 +380,11 @@ Measured on merged `master` (`blind.exe` release build + `python benchmarks/run.
 | mnemotechnics | attached_wal_incremental_flush_10 | 9997.80 | 11122.00 | 1.00x | RAM=53.6 KiB, Disk=2.3 KiB |
 | throughput_corpus | 200_mixed_pids_analyze_eval_T5 | 665.20 | 1119.20 | 0.97x | RAM=224.8 KiB, **300,661 PIDs/s**, dRAM=-2.8 KiB |
 
-### Head-to-Head: Blind-A4 v0.5.0 vs Blind-A3 v8 (`compare_a3.py --mode full`, 22/22 Parity OK)
+### Head-to-Head: Blind v0.5.0 vs Blind-A3 v8 (`compare_a3.py --mode full`, 22/22 Parity OK)
 
 Executed read-only against `C:\Users\bvidd\Documents\Claude\Source\Blind-A3` (`22/22` matched cases with `100%` exact parity; **Geometric mean speedup A4/A3: `1.82x`**):
 
-| Suite | Case | Blind-A4 p50 (us) | Blind-A3 p50 (us) | Speedup A4/A3 | Status |
+| Suite | Case | Blind p50 (us) | Blind-A3 p50 (us) | Speedup A4/A3 | Status |
 |---|---|---:|---:|---:|---|
 | core | pid7_T2_stop0 | 2.30 | 2.90 | 1.26x | parity OK |
 | core | v6_12var_T1_ones | 2.10 | 4.40 | 2.10x | parity OK |
@@ -497,11 +497,11 @@ Measured on merged `master` (`blind.exe` release build + `python benchmarks/run.
 | mnemotechnics | attached_wal_incremental_flush_10 | 9992.20 | 11717.10 | 1.00x | RAM=50.6 KiB, Disk=2.3 KiB |
 | throughput_corpus | 200_mixed_pids_analyze_eval_T5 | 644.00 | 773.60 | 0.99x | RAM=227.7 KiB, **310,559 PIDs/s** |
 
-### Head-to-Head: Blind-A4 v0.4.0 (`blind_ffi.dll`) vs Blind-V3 (Python Engine, `compare_v3.py --mode quick`)
+### Head-to-Head: Blind v0.4.0 (`blind_ffi.dll`) vs Blind-V3 (Python Engine, `compare_v3.py --mode quick`)
 
 Executed read-only against `3_PID_system` (`23/24` matched cases with 100% parity; **Geometric mean speedup A4/V3: `2.65x`**; `dormant_delta_crt_1M_steps` timed out in Blind-V3 at `>3.0s`):
 
-| Case | Blind-A4 p50 (us) | Blind-V3 p50 (us) | Speedup A4/V3 | Parity / RAM / Notes |
+| Case | Blind p50 (us) | Blind-V3 p50 (us) | Speedup A4/V3 | Parity / RAM / Notes |
 |---|---:|---:|---:|---|
 | pid7_T2_stop0 | 2.60 | 4.80 | 1.85x | parity OK |
 | fib_2x2_T200 | 17.70 | 5.00 | 0.28x | BigInt parity OK (FFI ctypes marshaling overhead on single small call) |

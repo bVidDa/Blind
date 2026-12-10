@@ -354,3 +354,51 @@ pub unsafe extern "C" fn blind_simd_census_l0_json(
     }))
     .unwrap_or_else(|_| err_json("internal panic in blind_simd_census_l0_json"))
 }
+
+#[derive(Serialize)]
+struct LoweredPetriResp {
+    ok: bool,
+    lowered: blind_core::l0::LoweredPetri,
+}
+
+/// Lower a Petri net / SBML reaction network JSON spec into a canonical role-disjoint TIPL `L0` PID.
+///
+/// # Safety
+/// `places_json` (`[[name, decimal_str], ...]`) and `transitions_json` (`[{name, inputs, outputs}, ...]`)
+/// must be valid NUL-terminated UTF-8 C strings. Caller must free the result with `blind_free_cstr`.
+#[no_mangle]
+pub unsafe extern "C" fn blind_lower_petri_net_json(
+    places_json: *const c_char,
+    transitions_json: *const c_char,
+) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        let p_str = match read_cstr(places_json) {
+            Ok(s) => s,
+            Err(e) => return err_json(&e),
+        };
+        let t_str = match read_cstr(transitions_json) {
+            Ok(s) => s,
+            Err(e) => return err_json(&e),
+        };
+        let raw_places: Vec<(String, String)> = match serde_json::from_str(p_str) {
+            Ok(v) => v,
+            Err(e) => return err_json(format!("invalid places_json: {e}")),
+        };
+        let mut places = Vec::with_capacity(raw_places.len());
+        for (name, dec) in raw_places {
+            match Nat::from_decimal_str(&dec) {
+                Ok(n) => places.push((name, n)),
+                Err(e) => return err_json(format!("invalid place marking for '{name}': {e}")),
+            }
+        }
+        let transitions: Vec<blind_core::l0::PetriTransition> = match serde_json::from_str(t_str) {
+            Ok(v) => v,
+            Err(e) => return err_json(format!("invalid transitions_json: {e}")),
+        };
+        match blind_core::l0::lower_petri_net_to_tipl(&places, &transitions) {
+            Ok(lowered) => serialize_c_json(&LoweredPetriResp { ok: true, lowered }),
+            Err(e) => err_json(e),
+        }
+    }))
+    .unwrap_or_else(|_| err_json("internal panic in blind_lower_petri_net_json"))
+}

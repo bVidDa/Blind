@@ -1,4 +1,4 @@
-//! MCP 2024-11-05 Read-Only Resources (`resources/list`, `resources/read`) for Blind-A4.
+//! MCP 2024-11-05 Read-Only Resources (`resources/list`, `resources/read`) for Blind.
 //!
 //! Exposes 5 high-signal AI-researcher resources:
 //! - `blind://guide/ai_researcher` (`text/markdown`)
@@ -15,9 +15,9 @@ pub(crate) const URI_ATOMS: &str = "blind://catalog/atoms_top15";
 pub(crate) const URI_CRYPTIDS: &str = "blind://catalog/open_cryptids";
 pub(crate) const URI_OPEN_PACK: &str = "blind://cryptids/open_pack";
 
-const GUIDE_AI_RESEARCHER_MD: &str = r#"# Blind-A4 Autonomous AI Researcher Guide (MCP v2)
+const GUIDE_AI_RESEARCHER_MD: &str = r#"# Blind Autonomous AI Researcher Guide (MCP v2)
 
-Blind-A4 executes, analyzes, synthesizes, and formally proves properties of programs in TIPL (`pid-tree-v1`), where every positive integer `PID >= 1` bijectively encodes a canonical program tree.
+Blind executes, analyzes, synthesizes, and formally proves properties of programs in TIPL (`pid-tree-v1`), where every positive integer `PID >= 1` bijectively encodes a canonical program tree.
 
 ## Recommended Research Loop
 
@@ -183,7 +183,7 @@ fn open_cryptids_json() -> Value {
 
 fn open_pack_json() -> Value {
     json!({
-        "pack": "blind_a4_open_cryptid_challenge_pack",
+        "pack": "blind_open_cryptid_challenge_pack",
         "engine_version": "1.6.0",
         "schema_version": "0.4",
         "docs_path": "docs/research/OPEN_CRYPTID_CHALLENGE_PACK.md",

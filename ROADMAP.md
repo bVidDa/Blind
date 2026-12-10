@@ -1,4 +1,4 @@
-# Blind-A4 Roadmap
+# Blind Roadmap
 
 Each phase is gated on 100% differential oracle verification and `docs/BENCHMARKS.md` measurements.
 
@@ -6,7 +6,7 @@ Each phase is gated on 100% differential oracle verification and `docs/BENCHMARK
 - Normative specs: `FORMAT.md`, `SEMANTICS.md`, `XD_LANGUAGE.md`, `ARCHITECTURE.md`, `BENCHMARKS.md`.
 - `blind-bigint`: `SmallNat` (`u64` inline SVO + `Box<BigUint>` overflow) & preventive `BitBudget`.
 - `blind-codec`: immutable `pid-tree-v1` (`decode`, `encode`, `translate`) with 100% parity.
-- Minimal pure-Python differential oracle (`python/blind_a4/oracle.py`).
+- Minimal pure-Python differential oracle (`python/blind_tipl/oracle.py`).
 
 ## Phase 1 — Canonical IR & Core L0-D0 Engine (Completed in v0.1.0)
 - `blind-ir`: `RegionIr` decoupled from `(PID, Limits)` via structural `IrHash`, port signatures, and Union-Find component partitioning with write-only accumulators.
@@ -25,7 +25,7 @@ Each phase is gated on 100% differential oracle verification and `docs/BENCHMARK
 ## Phase 4 — Tiered Mnemotechnics (RAM LRU + SQLite WAL) & Interfaces (Completed in v0.1.0)
 - `Pool` memory accounting (`tracked_bytes`) with configurable `max_ram_bytes` LRU eviction.
 - `blind-store`: versioned relational SQLite WAL store for IR, matrices, support orbits, and regional summaries.
-- `blind-ffi` (C ABI `cdylib`), `blind-cli` (single REPL + batch/eval), `blind_a4.compiler` (`.xd`), and 5 North Star benchmark suites.
+- `blind-ffi` (C ABI `cdylib`), `blind-cli` (single REPL + batch/eval), `blind_tipl.compiler` (`.xd`), and 5 North Star benchmark suites.
 
 ## Phase 5 — Collaborative Phase Engines, Sparse D0 & Incremental Mnemotechnics (Completed in v0.2.0)
 - **Collaborative L0 Phase Handoff (`l0/phase.rs` & `GuardFlowPlan`)**: monotone positivity dead-op pruning, bitwise `u64` same-face run-length batching in `GuardFlowPlan`, dormant-delta D0 dormancy jumping (`evaluate_until_predicate`), and bidirectional handoff with `Nonrenewable`/`FiniteSupply`/`ResourceLoop` (`O(1)` stationary + doubling `(M, B)`) and unified `GeneralL0` dynamic induction.
@@ -39,21 +39,21 @@ Each phase is gated on 100% differential oracle verification and `docs/BENCHMARK
 - **Dead-at-Cut Pruning, Reservoir Closure & Iterative Synchronized Pair Contraction (`blind-ir`, `l0/pair.rs`)**: `prune_dead_at_cut` eliminates statically unreachable intra-pass ops, monotone reservoir fixed-point closure classifies finite-cut cyclic reservoirs, and `try_eval_synchronized_pair` contracts $u - v$ invariant delta pairs iteratively to D0 — achieving **100.00% static/pair L0 coverage (`0 GeneralL0`) across `1..100,000`**.
 - **Component-Factored Orbit & CRT Dormancy (`d0/crt.rs`, `d0/guard_flow.rs`)**: `ComponentOrbitPlan` solves multi-component non-coprime CRT alignments in $O(1)$ (`earliest_any_event_u128`), wired into `GuardFlowPlan::try_crt_face_step` alongside active-op face matrix deduplication (`active_matrices`).
 - **Hierarchical Sub-Classification, Read-Only Guard Stripping & L1 `(M, B)` Lifting (`hierarchy/lift.rs`, `mod.rs`, `inductive.rs`)**: `HierarchyClass` sub-classification, static elimination/stripping of read-only guarded calls, $O(\log T)$ `(M, debit_rows)` semigroup lifting for L1 `ConstantTimerLinear` loops, and adaptive stall backoff (`1..256`) for Brent core probing.
-- **Persistent SQLite v2 `pid_index` & Attached Sessions (`blind-store`, `blind-ffi`, `blind_a4`)**: `SCHEMA_VERSION = 2` adds `pid_index` for zero-decode cold reloads (`ir_hits > 0, ir_misses == 0`) with orphan cleanup in `prune_lru`, plus `Pool.attach_disk` / `Pool.flush_disk` FFI session caching.
+- **Persistent SQLite v2 `pid_index` & Attached Sessions (`blind-store`, `blind-ffi`, `blind_tipl`)**: `SCHEMA_VERSION = 2` adds `pid_index` for zero-decode cold reloads (`ir_hits > 0, ir_misses == 0`) with orphan cleanup in `prune_lru`, plus `Pool.attach_disk` / `Pool.flush_disk` FFI session caching.
 - **10,000+ Differential Fuzz & Stress Audit**: expanded Python + Rust differential, `BitBudget`, RAM/WAL LRU, and `.xd` large-scale (`10^9..10^12`) verification with 0 mismatches.
 
 ## Phase 7 — Canonical `LeafMatrix` ROBDDs, Matrix Synthesis, Direct `.xd` Interpretation & Multi-Stage CRT Relays (Completed in v0.4.0)
-- **Direct PID-Backed `.xd` RPN Interpreter (`python/blind_a4/compiler/`)**: `expressions.py` (`evaluate_parsed_expression`, `evaluate_expression`), `script.py` (`run_script`), and `programs.py` (`WeakKeyDictionary` `_ANALYZED_CACHE`) execute `.xd` calls directly against cached per-program PIDs without destructive tree inlining, while preserving `compile_expression`.
+- **Direct PID-Backed `.xd` RPN Interpreter (`python/blind_tipl/compiler/`)**: `expressions.py` (`evaluate_parsed_expression`, `evaluate_expression`), `script.py` (`run_script`), and `programs.py` (`WeakKeyDictionary` `_ANALYZED_CACHE`) execute `.xd` calls directly against cached per-program PIDs without destructive tree inlining, while preserving `compile_expression`.
 - **Exact D0 Matrix Synthesis & Canonical `LeafMatrix` ROBDD (`d0/synthesis.rs`, `d0/leaf_matrix.rs`)**: $O(\log M)$ binary-doubling `synthesize_matrix`, 0-aux exact BFS `shortest_matrix_word` ($1 \le n \le 4$), canonical ROBDD `LeafMatrix` closed language (`lm(width=N) { ... }`), and zero-constant-1 inverse synthesis (`synthesize_leaf_matrix`).
-- **ROBDD `Pool` Sharing, SQLite v3 `reverse_pids` & Synthesis Surfaces (`pool.rs`, `blind-store`, `blind-ffi/src/synth.rs`, `blind-cli`, `blind_a4`)**: `GuardKey::Leaf(LeafMatrixHash)` sharing across guarded D0 PIDs, `SCHEMA_VERSION = 3` `reverse_pids` (`MatrixHash` / `LeafMatrixHash -> min PID`), CLI `synth-matrix` / `leaf-matrix`, FFI `blind_*_matrix_json` / `blind_pool_lookup_reverse_pid`, and Python `synthesize_matrix` / `leaf_matrix` / `synthesize_leaf_matrix` / `Pool.lookup_*_pid`.
+- **ROBDD `Pool` Sharing, SQLite v3 `reverse_pids` & Synthesis Surfaces (`pool.rs`, `blind-store`, `blind-ffi/src/synth.rs`, `blind-cli`, `blind_tipl`)**: `GuardKey::Leaf(LeafMatrixHash)` sharing across guarded D0 PIDs, `SCHEMA_VERSION = 3` `reverse_pids` (`MatrixHash` / `LeafMatrixHash -> min PID`), CLI `synth-matrix` / `leaf-matrix`, FFI `blind_*_matrix_json` / `blind_pool_lookup_reverse_pid`, and Python `synthesize_matrix` / `leaf_matrix` / `synthesize_leaf_matrix` / `Pool.lookup_*_pid`.
 - **L0 Cross-Pass Pruning, Frontier Linear Resolve, Guarded Hierarchy Dispatch & Multi-Stage CRT `RelayStack`**: cross-pass `post_pass1_mz_inv` / `prune_post_pass1` (`PostPass1PrefixL0`), `resolve_unguarded_linear_pass` (resolving PID `196501` and `32b`/`64b` frontier cases), `strip_readonly_guards` / `is_parametric_guard_covered`, dead-call pruning & depth-2+ `PureD0Tree` folding, `step_flat_delta_call_symbolic` (`526`/`528`/`570`), hierarchical `RelayStack` multi-stage CRT pulse relay compression, and multi-threaded `1M+` census with `--quotient` compression metrics.
 
 ## Phase 8 — D0 Power Cache, SQLite WAL v4, Binary BigInt FFI, Projected Hierarchy & Compiler Hardening (Completed in v0.5.0)
 - **D0 Algebraic Powering & $O(\log N)$ Pool LRU (`d0/power.rs`, `pool/{mod.rs, evict.rs}`)**: `UnipotentPlan` exact binomial powering $(I+N)^T v$ (`T = 2^96+31337`, `2^512+7`), generalized `CayleyHamiltonPlan` up to $n \le 16$, `PreparedMatrix` active-coordinate reduction, `TransientPeelPlan` prefix/suffix peeling, `MatrixPowerCache` ($M^{2^k}$ ladders + materialized products), and `EvictHeap` $O(\log N)$ LRU eviction.
 - **SQLite WAL v4 Incremental `d0_entries` & BFS `load_selected` (`blind-store`)**: `SCHEMA_VERSION = 4` adds `d0_entries` (`SLOT_SUPPORT_ORBIT`, `SLOT_FIRST_ZERO`, `SLOT_LEAF_OR_GUARD`) for append-only incremental orbit/stop persistence, v3→v4 matrix codec migration, and transitive-closure `DiskStore::load_selected`.
-- **Single-Pass Binary BigInt FFI (`blind-ffi/src/fast.rs`, `python/blind_a4/`)**: `blind_pool_evaluate_bin`, `blind_free_bytes`, and `blind_pool_evaluate_batch_u64` (`evaluate_batch` / `apply_batch`), cached per-width `u64` scratch buffers, and adaptive `_prefer_bin_steps` BigInt routing.
+- **Single-Pass Binary BigInt FFI (`blind-ffi/src/fast.rs`, `python/blind_tipl/`)**: `blind_pool_evaluate_bin`, `blind_free_bytes`, and `blind_pool_evaluate_batch_u64` (`evaluate_batch` / `apply_batch`), cached per-width `u64` scratch buffers, and adaptive `_prefer_bin_steps` BigInt routing.
 - **Projected Hierarchy, Feedback Coupling & Date-Only `STOP` (`hierarchy/`)**: coupled feedback projection across child calls, bounded-call macro lowering to flat L0, `activation_bound` arrival/recharge `Never` certification, backward `date_slice` isolation for `stop_variable` queries, and cached payment/clock calendars.
-- **`.xd` Compiler Anti-DoS Hardening & `optimize=True/False` Parity (`python/blind_a4/compiler/`)**: chunked bounded import reads (`read_source`), `_SOURCE_CHARS_PER_STATEMENT`, `remaining_chars`, `remaining_statements`, `read_program` instruction budgets, `_preflight_lowering` AST size checks, and explicit `optimize=False` execution parity.
+- **`.xd` Compiler Anti-DoS Hardening & `optimize=True/False` Parity (`python/blind_tipl/compiler/`)**: chunked bounded import reads (`read_source`), `_SOURCE_CHARS_PER_STATEMENT`, `remaining_chars`, `remaining_statements`, `read_program` instruction budgets, `_preflight_lowering` AST size checks, and explicit `optimize=False` execution parity.
 
 ---
 
@@ -91,7 +91,7 @@ See [`docs/adr/0012-engine-composition-structural-inspect-never-and-sequence-sea
 - **Wave 22 (Completed) — Symbolic Piecewise-Affine Cone Unrolling & Structural PID Radiograph:** Exact zero-float `i128` cone unrolling (`l0/cone_unroll.rs`, closing remaining `1..1M` L0 and 32-bit `GeneralL0` frontier cases) and simulation-free `Pool::inspect` -> `ProgramCertificate` (`blind-core/src/inspect.rs`, `blind inspect`, C ABI, PyO3/ctypes parity).
 - **Wave 23 (Completed) — Universal Date-Only `first_zero_until` & Proven `StopResult::Never` Composition:** Backward `stop_var` cone-CRT (`d0/support.rs`), zero-materialization date-only `first_zero_until` (`pool/stop_fast.rs`) at $T = 2^{96}$, L0 stop solver wiring, strictly proven `StopResult::Never` propagation across `pair_phases`/`resources`/`lift`/`feedback_clock`/`feedback_split`, and `clocks.rs` `UpTo(rem)` cascade fix.
 - **Wave 24 (Completed) — Instant `.xd` Scripts, Turbo Incremental WAL v5, Zero-Heap L0 Fast Census & Codec/D0/RAM Polish:** Cached import-free `.xd` parsing + lock-free `PyPool._ptr`, `NO_CKPT_ON_CLOSE` incremental WAL v5 + WAL-read-safe `open_readonly_fast`, stack-bitmask `l0/fast_census.rs`, `PortSignature`/`EvictHeap`/`NatMatrix` RAM compaction, `u128` `blind-codec`, Jordan $(rI+N)^T$ `UnipotentPlan`, and low-degree minimal polynomials.
-- **Wave 25 (Completed) — Deterministic Quotient Sequence Search & Algorithmic Probability Atlas:** `SequenceAtlas` with exact zero-float dyadic Solomonoff weights (`blind-store/src/seq_search.rs`), `blind search-seq` CLI, and Python `SequenceAtlas` / `search_sequence` (`python/blind_a4/search.py`, PyO3/ctypes parity).
+- **Wave 25 (Completed) — Deterministic Quotient Sequence Search & Algorithmic Probability Atlas:** `SequenceAtlas` with exact zero-float dyadic Solomonoff weights (`blind-store/src/seq_search.rs`), `blind search-seq` CLI, and Python `SequenceAtlas` / `search_sequence` (`python/blind_tipl/search.py`, PyO3/ctypes parity).
 - **Wave 26 (`v1.2.0`, Completed) — Exact Quadratic Algebraic Ring, `PositiveFirClock` Ladder & Zero-Dep Stdio MCP Server:** Exact $\mathbb{Z}[z]/(z^2 - pz + q)$ powering & threshold-crossing (`l0/algebraic_ring.rs`), precompiled companion ladder in `PositiveFirClock` (`l0/positive_fir.rs`), and zero-extra-dep JSON-RPC 2.0 stdio `blind mcp` server (`blind-cli/src/mcp.rs`).
 
 ### `v1.2.1` (Completed) — Exact Semigroup Growth, Hybrid-WCC Path Peeling, `CVASS` Never, `EFMDD`, Rational Spectrum & Order-5 C-Finite Positivity

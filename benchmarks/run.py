@@ -1,4 +1,4 @@
-"""Reproducible North Star benchmark runner for Blind-A4."""
+"""Reproducible North Star benchmark runner for Blind."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ def _fmt_delta_kib(cur_bytes: int, base_bytes: int, label: str) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run Blind-A4 North Star benchmark suites")
+    parser = argparse.ArgumentParser(description="Run Blind North Star benchmark suites")
     parser.add_argument("--mode", choices=("smoke", "quick", "full"), default="quick")
     parser.add_argument("--save", type=Path, default=None, help="Optional JSON output path")
     parser.add_argument(

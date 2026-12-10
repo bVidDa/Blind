@@ -1,6 +1,6 @@
 //! Hierarchical (`depth >= 1`) non-termination proof discovery & independent micro-verification.
 //!
-//! Lifts `Blind-A4`'s formal `ProofCertificate` engine to arbitrary nested `CALL` regions
+//! Lifts `Blind`'s formal `ProofCertificate` engine to arbitrary nested `CALL` regions
 //! (`RegionIr` with `has_calls == true`), supporting 3 sound, zero-float, independently verified
 //! proof strategies:
 //! 1. `NoReachableConsumer`: exact recursive monotone support closure across `FlatBlock` ops
@@ -14,6 +14,9 @@ use blind_bigint::{BitBudget, Nat};
 use blind_ir::{RegionIr, RegionItem};
 use rustc_hash::FxHashMap;
 
+use crate::hierarchy::compositional_prove::{
+    try_prove_compositional_hier, verify_hier_its_cert,
+};
 use crate::l0::periodic_orbit::{PeriodicOrbitCert, MAX_PERIODIC_PERIOD, MAX_PERIODIC_PREFIX};
 use crate::literal::{eval_region_literal, exec_op_nat};
 use crate::proof_cert::{
@@ -225,7 +228,7 @@ pub(crate) fn step_region_bounded(
 
 /// Step `steps` exact literal passes from `initial`, checking `fuel`, `bit_cap`, `st[sv] > 0`,
 /// and exact agreement with `eval_region_literal`.
-fn advance_checked(
+pub(crate) fn advance_checked(
     region: &RegionIr,
     start: &[Nat],
     steps: usize,
@@ -321,9 +324,11 @@ pub fn prove_never_region_certificate(
         ProofAxiom::NoReachableConsumer
     } else if let Some(po) = try_detect_hier_periodic_orbit(region, initial, stop_var) {
         ProofAxiom::PeriodicOrbit(po)
-    } else {
-        let prefix_steps = try_detect_hier_guard_lock(region, initial, stop_var)?;
+    } else if let Some(prefix_steps) = try_detect_hier_guard_lock(region, initial, stop_var) {
         ProofAxiom::RecurrentGuardLock { prefix_steps }
+    } else {
+        let hier_its = try_prove_compositional_hier(region, initial, stop_var)?;
+        ProofAxiom::HierarchicalItsSummary(hier_its)
     };
 
     let cert = ProofCertificate {
@@ -401,6 +406,9 @@ pub fn verify_proof_region_certificate(
             (end == anchor)
                 .then_some(())
                 .ok_or(ProofError::InvalidPeriodicOrbitCertificate)
+        }
+        ProofAxiom::HierarchicalItsSummary(hier_its) => {
+            verify_hier_its_cert(region, initial, sv, hier_its)
         }
         _ => Err(ProofError::DimensionMismatch),
     }

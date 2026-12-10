@@ -12,6 +12,7 @@ pub mod euclidean_never;
 pub mod fast_census;
 pub mod geometric_accel;
 pub mod grading;
+pub mod macro_step;
 pub mod modular_epoch;
 pub mod modular_epoch_export;
 pub mod pair;
@@ -21,21 +22,27 @@ pub mod pass_polyhedron_export;
 pub mod periodic_block;
 pub mod periodic_orbit;
 pub mod periodic_stride;
+pub mod petri_lowering;
 pub mod phase;
 pub mod plan;
 pub mod poly_roots;
 pub mod positive_fir;
 pub mod positive_regime;
 pub mod rational_spectrum;
+pub mod relay_fusion;
 pub mod resources;
 pub mod returns;
 mod returns_loops;
 pub mod scc_dag;
+pub mod seq_hankel;
 pub mod seq_synth;
 pub mod seq_synth_hier;
 pub mod seq_synth_quasi;
 pub mod simd_census;
+pub mod sink_slice;
+pub mod skolem_signed;
 pub mod tropical_octagon;
+pub mod universal_l0;
 
 pub use bounds::{
     classify_bounds, find_small_potential, first_zero_saturated, try_eval_produced_reservoir,
@@ -77,6 +84,10 @@ pub use grading::{
     compile_grading_plan, find_maximal_rational_grading, try_eval_graded, verify_grading,
     GradingLayer, GradingPlan, KerFaceKind,
 };
+pub use macro_step::{
+    detect_macro_step, macro_step_eval, run_funnel_screen, FunnelReport, MacroStepAccel,
+    MacroStepEvalResult, MAX_MACRO_PERIOD,
+};
 pub use modular_epoch::{
     try_eval_modular_epoch, try_prove_never_modular_epoch, verify_modular_epoch_cert, EpochMode,
     ModularEpochCert, MAX_EPOCH_BOUNCE, MAX_EPOCH_MODES, MAX_EPOCH_OPS, MAX_EPOCH_PREFIX,
@@ -103,6 +114,7 @@ pub use periodic_stride::{
     DeltaBranch, PeriodicAffineStrideCert, StrideOpChoice, MAX_STRIDE_OPS, MAX_STRIDE_PERIOD,
     MAX_STRIDE_PREFIX, MAX_STRIDE_WIDTH,
 };
+pub use petri_lowering::{lower_petri_net_to_tipl, LoweredPetri, PetriTransition};
 pub use phase::eval_l0_collaborative;
 pub use plan::{DeltaPlan, DormantPlan, L0Plan, L0PlanExt, L0PlanKind, PostPass1};
 pub use positive_fir::{try_shortcut_reservoir_step, PositiveFirClock};
@@ -114,10 +126,18 @@ pub use rational_spectrum::{
     analyze_rational_spectrum, berkowitz_charpoly, berkowitz_charpoly_nat,
     factor_rational_spectrum, try_eval_cyclotomic_power, RationalSpectrum,
 };
+pub use relay_fusion::{
+    classify_ops_monotonicity, classify_pid_l0_monotonicity, fuse_relays, MonotonicityClass,
+    PingPongPair, RelayElimination, RelayFusionResult,
+};
 pub use resources::{eval_l0_component, eval_pure_d0};
 pub use returns::try_eval_finite_returns;
 pub use scc_dag::{
     build_directed_scc_dag, try_eval_scc_dag, try_eval_triangular_core_outer, DirectedSccDag,
+};
+pub use seq_hankel::{
+    hankel_fast_screen, hankel_fast_screen_mod_p, hankel_fast_screen_nat, HankelScreen,
+    HANKEL_MOD_P,
 };
 pub use seq_synth::{
     infer_minimal_cfinite_recurrence, synthesize_program_for_sequence, SeqSynthMethod,
@@ -133,6 +153,11 @@ pub use seq_synth_quasi::{
     try_synthesize_quasi_polynomial_pascal,
 };
 pub use simd_census::{run_l0_simd_census, SimdCensusSummary};
+pub use sink_slice::{
+    backward_dep_cone, emit_lean4_sink_projected_body, emit_smt2_sink_projected_module,
+    try_prove_never_sink_sliced, validate_and_project_sink_slice, verify_sink_slice_cert,
+    ProjectedProgram,
+};
 pub use tropical_octagon::{
     find_inductive_dominant_deltas, step_pass_octagon, try_prove_never_octagon,
     verify_octagon_never_cert, DominantDelta, OctagonBound, OctagonDbm, OctagonNeverCert,

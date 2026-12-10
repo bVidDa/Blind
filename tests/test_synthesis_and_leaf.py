@@ -10,8 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import blind_a4 as ba
-from blind_a4.oracle import oracle_evaluate
+import blind_tipl as ba
+from blind_tipl.oracle import oracle_evaluate
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 

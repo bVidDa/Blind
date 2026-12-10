@@ -9,12 +9,12 @@ import time
 import unittest
 from pathlib import Path
 
-import blind_a4 as ba
-from blind_a4._native import find_library
-from blind_a4.compiler import CompileError, compile_expression, compile_programs, evaluate_expression, run_script
-from blind_a4.compiler.programs import read_definitions
-from blind_a4.compiler.syntax import Tokens
-from blind_a4.oracle import oracle_decode, oracle_evaluate, tree_width
+import blind_tipl as ba
+from blind_tipl._native import find_library
+from blind_tipl.compiler import CompileError, compile_expression, compile_programs, evaluate_expression, run_script
+from blind_tipl.compiler.programs import read_definitions
+from blind_tipl.compiler.syntax import Tokens
+from blind_tipl.oracle import oracle_decode, oracle_evaluate, tree_width
 
 HORIZONS = (1, 5, 19, 73)
 REPO_ROOT = Path(__file__).resolve().parents[1]

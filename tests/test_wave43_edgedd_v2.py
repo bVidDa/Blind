@@ -5,8 +5,8 @@ from __future__ import annotations
 import os
 import unittest
 
-import blind_a4 as ba
-from blind_a4 import _bridge
+import blind_tipl as ba
+from blind_tipl import _bridge
 
 
 def _build_edge_dd_system(variant: str, k: int) -> tuple[tuple, int, list[int]]:
@@ -54,14 +54,14 @@ class TestWave43EdgeDdV2AndInspect(unittest.TestCase):
             with ba.Pool() as pool:
                 cert = pool.inspect(pid, limits=d0)
                 self.assertEqual(info["hash_hex"], cert["quotient_hash"])
-            if os.environ.get("BLIND_A4_FORCE_CTYPES") != "1":
+            if os.environ.get("BLIND_FORCE_CTYPES") != "1":
                 b_d0 = _bridge.Limits(max_deltas=0)
                 self.assertEqual(info, _bridge.leaf_matrix_info(pid, limits=b_d0))
 
     def test_edge_dd_v2_leaf_matrix_info_and_resynthesis_k12_16_24_32(self) -> None:
         d0 = ba.Limits(max_deltas=0)
         b_d0 = _bridge.Limits(max_deltas=0)
-        check_parity = os.environ.get("BLIND_A4_FORCE_CTYPES") != "1"
+        check_parity = os.environ.get("BLIND_FORCE_CTYPES") != "1"
 
         with ba.Pool() as pool:
             for variant in ("fanin", "cascade", "orgate", "relu_layer"):

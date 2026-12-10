@@ -28,9 +28,9 @@ In v0.2.0, `classify_l0_topology` left **579 PIDs (`0.58%`)** in `1..100,000` as
 - **L1 `(M, B)` Semigroup Lifting (`try_eval_l1_resource_loop` in `hierarchy/lift.rs`)**: lifts `ConstantTimerLinear` / constant-timer `PureD0`-child L1 regions with `width <= 32` into an exact augmented `(M, debit_rows)` semigroup over $O(\log T)$ binary matrix exponentiation under `BitBudget` (with 1-step peel fallback when timers stabilize after pass 1).
 - **Adaptive Stall Backoff (`hierarchy/inductive.rs`)**: scales Brent core probe limits geometrically (`1, 4, 16..256`) on non-inductive stalls.
 
-### 4. Persistent SQLite v2 `pid_index` & Attached Disk Session (`blind-store`, `blind-ffi`, `blind_a4`)
+### 4. Persistent SQLite v2 `pid_index` & Attached Disk Session (`blind-store`, `blind-ffi`, `blind_tipl`)
 - **Schema v2 (`SCHEMA_VERSION = 2` in `crates/blind-store/src/schema.rs`)**: adds `pid_index (pid_dec, limits_key, ir_hash, updated_at)` (`PRIMARY KEY (pid_dec, limits_key)`), persisted atomically in `save_pool` / `save_pool_delta`, hydrated on `load_into_pool` via `Pool::insert_loaded_pid_index`, and cleaned of orphaned rows in `prune_lru`. Cold reload enables zero-decode `Pool::analyze` (`ir_hits > 0, ir_misses == 0`).
-- **Attached Session FFI (`blind-ffi`, `python/blind_a4/__init__.py`)**: `BlindPool` exposes `blind_pool_attach_disk` (`Pool.attach_disk`) and `blind_pool_flush_disk` (`Pool.flush_disk`), keeping `DiskStore` open across incremental delta flushes without reopening SQLite or re-running DDL.
+- **Attached Session FFI (`blind-ffi`, `python/blind_tipl/__init__.py`)**: `BlindPool` exposes `blind_pool_attach_disk` (`Pool.attach_disk`) and `blind_pool_flush_disk` (`Pool.flush_disk`), keeping `DiskStore` open across incremental delta flushes without reopening SQLite or re-running DDL.
 
 ## Consequences
 - `GeneralL0` residual across `1..100,000` is eliminated (`0 / 100,000`) while maintaining 100% bit-exact parity with `oracle.py` and `eval_region_literal` across 10,000+ differential fuzz evaluations.

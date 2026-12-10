@@ -13,6 +13,9 @@ blind-bigint = { path = "../blind-bigint" }
 blind-codec = { path = "../blind-codec" }
 blind-ir = { path = "../blind-ir" }
 blind-core = { path = "../blind-core" }
+blind-ehrhart = { path = "../blind-ehrhart" }
 blind-store = { path = "../blind-store" }
 clap.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+smallvec.workspace = true

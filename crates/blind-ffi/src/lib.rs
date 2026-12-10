@@ -14,10 +14,16 @@ pub mod fast;
 pub use fast::*;
 pub mod inspect_ffi;
 pub use inspect_ffi::*;
+pub mod its;
+pub use its::*;
 pub mod succinct_ffi;
 pub use succinct_ffi::*;
 pub mod synth;
 pub use synth::*;
+pub mod v170;
+pub use v170::*;
+pub mod v180;
+pub use v180::*;
 
 pub struct BlindPool {
     pub(crate) pool: Pool,
@@ -884,7 +890,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        path.push(format!("blind_a4_ffi_attach_{stamp}.sqlite"));
+        path.push(format!("blind_ffi_attach_{stamp}.sqlite"));
         let c_path = CString::new(path.to_str().unwrap()).unwrap();
 
         unsafe {

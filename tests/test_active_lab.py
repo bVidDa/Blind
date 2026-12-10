@@ -8,9 +8,9 @@ import unittest
 from fractions import Fraction
 from pathlib import Path
 
-import blind_a4 as ba
-from blind_a4 import Limits, Pool, SequenceAtlas
-from blind_a4.active_lab import (
+import blind_tipl as ba
+from blind_tipl import Limits, Pool, SequenceAtlas
+from blind_tipl.active_lab import (
     ActiveScientist,
     build_compositional_library,
     compose_call_nested,
@@ -18,9 +18,9 @@ from blind_a4.active_lab import (
     extract_irreducible_atoms,
     to_json_safe,
 )
-from blind_a4.oracle import oracle_evaluate
+from blind_tipl.oracle import oracle_evaluate
 
-ACTIVE_LAB_PATH = Path(__file__).resolve().parents[1] / "python" / "blind_a4" / "active_lab.py"
+ACTIVE_LAB_PATH = Path(__file__).resolve().parents[1] / "python" / "blind_tipl" / "active_lab.py"
 
 
 def _assert_no_floats(tc: unittest.TestCase, obj: object) -> None:

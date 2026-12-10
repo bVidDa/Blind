@@ -94,10 +94,10 @@ jobs:
             VENV_PY="${RUNNER_TEMP}/smoke-venv/bin/python"
           fi
           "$VENV_PY" -m pip install --upgrade pip
-          "$VENV_PY" -m pip install dist/blind_a4-*.whl
+          "$VENV_PY" -m pip install dist/blind_tipl-*.whl
           mkdir -p "${RUNNER_TEMP}/wheel-smoke"
           cp -R benchmarks examples "${RUNNER_TEMP}/wheel-smoke/"
-          "$VENV_PY" -c "import blind_a4 as ba; assert ba.Pool.__module__ == 'blind_a4._core', ba.Pool.__module__; p = ba.Pool(); r = p.analyze(7).evaluate((3, 4), 2, 0); assert tuple(r.values) == (0, 7) and r.steps == 1, r; print('Wheel _core OK:', ba.Pool.__module__)"
+          "$VENV_PY" -c "import blind_tipl as ba; assert ba.Pool.__module__ == 'blind_tipl._core', ba.Pool.__module__; p = ba.Pool(); r = p.analyze(7).evaluate((3, 4), 2, 0); assert tuple(r.values) == (0, 7) and r.steps == 1, r; print('Wheel _core OK:', ba.Pool.__module__)"
           "$VENV_PY" "${RUNNER_TEMP}/wheel-smoke/benchmarks/run.py" --mode smoke
 
       - name: Upload wheel artifact
@@ -218,7 +218,7 @@ jobs:
       - name: Upload release bundle artifact
         uses: actions/upload-artifact@v4
         with:
-          name: blind-a4-release-bundle
+          name: blind-release-bundle
           path: release-assets/*
 
       - name: Publish GitHub Release
