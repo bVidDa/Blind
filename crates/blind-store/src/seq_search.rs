@@ -67,56 +67,35 @@ impl DyadicWeight {
         self.weight_exp_shift -= tz;
     }
 
-    /// Exact dyadic addition `self + rhs` with zero floating-point operations.
+    /// Add exactly when representable in the fixed 128-bit store format.
+    /// For wider sums retain the most significant bits, saturating at u128::MAX.
     #[must_use]
     pub fn add(&self, rhs: &Self) -> Self {
-        if self.weight_mantissa == 0 {
+        if self.is_zero() {
             return *rhs;
         }
-        if rhs.weight_mantissa == 0 {
+        if rhs.is_zero() {
             return *self;
         }
-        let (mut hi, mut lo) = if self.weight_exp_shift >= rhs.weight_exp_shift {
-            (*self, *rhs)
+        let (coarse, fine) = if self.weight_exp_shift <= rhs.weight_exp_shift {
+            (self, rhs)
         } else {
-            (*rhs, *self)
+            (rhs, self)
         };
-        let mut diff = hi.weight_exp_shift - lo.weight_exp_shift;
-        // Try exact alignment into `u128` at `hi.weight_exp_shift`.
-        if diff < 128 {
-            if let Some(lo_shifted) = lo.weight_mantissa.checked_shl(diff) {
-                if let Some(sum) = hi.weight_mantissa.checked_add(lo_shifted) {
-                    return Self::from_parts(sum, hi.weight_exp_shift);
-                }
-            }
-        }
-        // Only reached when mantissa sum exceeds 128 bits: drop minimal low bits equally.
-        let need_lo = (128 - lo.weight_mantissa.leading_zeros()) + diff;
-        let need_hi = 128 - hi.weight_mantissa.leading_zeros();
-        let drop = need_lo.max(need_hi).saturating_sub(127);
-        if drop >= 128 {
-            hi.weight_mantissa = 0;
+        // checked_shl checks only the shift count, not whether high bits are lost.
+        let gap = fine.weight_exp_shift - coarse.weight_exp_shift;
+        let shift = gap.min(coarse.weight_mantissa.leading_zeros());
+        let exp = coarse.weight_exp_shift + shift;
+        let a = coarse.weight_mantissa << shift;
+        let b = fine.weight_mantissa.checked_shr(gap - shift).unwrap_or(0);
+        let (sum, carry) = a.overflowing_add(b);
+        if !carry {
+            Self::from_parts(sum, exp)
+        } else if exp > 0 {
+            Self::from_parts((1 << 127) | (sum >> 1), exp - 1)
         } else {
-            hi.weight_mantissa >>= drop;
+            Self::from_parts(u128::MAX, 0)
         }
-        hi.weight_exp_shift = hi.weight_exp_shift.saturating_sub(drop);
-        if diff >= drop {
-            diff -= drop;
-            lo.weight_mantissa = if diff >= 128 {
-                0
-            } else {
-                lo.weight_mantissa.checked_shl(diff).unwrap_or(u128::MAX)
-            };
-        } else {
-            let rshift = drop - diff;
-            lo.weight_mantissa = if rshift >= 128 {
-                0
-            } else {
-                lo.weight_mantissa >> rshift
-            };
-        }
-        let sum = hi.weight_mantissa.saturating_add(lo.weight_mantissa);
-        Self::from_parts(sum, hi.weight_exp_shift)
     }
 
     /// Format as an exact reduced fraction `"num/den"` (or `"0"` / integer when `exp_shift == 0`).
