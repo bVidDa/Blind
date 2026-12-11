@@ -135,6 +135,23 @@ pub struct ProofCertificate {
     pub axiom: ProofAxiom,
 }
 
+/// Raw IR can also come from callers outside the codec. Bounds must be checked
+/// before slicing, and the two operands of a delta must be distinct.
+pub(crate) fn valid_proof_ops(ops: &[CompactOp], width: usize) -> bool {
+    ops.iter().all(|op| {
+        (1..=2).contains(&op.nsrc)
+            && op.nguard <= 2
+            && op.ntarget <= 2
+            && (!op.is_delta() || op.sources[0] != op.sources[1])
+            && op
+                .src_slice()
+                .iter()
+                .chain(op.guard_slice())
+                .chain(op.target_slice())
+                .all(|&v| (v as usize) < width)
+    })
+}
+
 /// Attempt to discover and independently verify a `ProofCertificate` proving that `stop_var`
 /// never reaches `0` along any step `t >= 0` starting from `initial`.
 #[must_use]
@@ -145,7 +162,12 @@ pub fn prove_never_certificate(
     stop_var: usize,
     pid: Option<&Nat>,
 ) -> Option<ProofCertificate> {
-    if width == 0 || initial.len() != width || stop_var >= width || initial[stop_var].is_zero() {
+    if width == 0
+        || initial.len() != width
+        || stop_var >= width
+        || initial[stop_var].is_zero()
+        || !valid_proof_ops(ops, width)
+    {
         return None;
     }
     let make_verified = |axiom: ProofAxiom| -> Option<ProofCertificate> {
@@ -246,7 +268,7 @@ pub fn prove_growth_certificate(
     width: usize,
     pid: Option<&Nat>,
 ) -> Option<ProofCertificate> {
-    if width == 0 || ops.iter().any(CompactOp::is_delta) {
+    if width == 0 || ops.iter().any(CompactOp::is_delta) || !valid_proof_ops(ops, width) {
         return None;
     }
     let g = classify_guarded_d0_ops_growth(ops, width);
@@ -272,6 +294,12 @@ pub fn verify_proof_certificate(
 ) -> Result<(), ProofError> {
     if width == 0 || cert.width != width || cert.ops_count != ops.len() {
         return Err(ProofError::DimensionMismatch);
+    }
+    if !valid_proof_ops(ops, width) {
+        return Err(match cert.axiom {
+            ProofAxiom::PassModularInvariant { .. } => ProofError::InvalidPassModularInvariant,
+            _ => ProofError::DimensionMismatch,
+        });
     }
     if matches!(cert.axiom, ProofAxiom::SemigroupGrowthWitness { .. }) {
         if ops.iter().any(CompactOp::is_delta) {

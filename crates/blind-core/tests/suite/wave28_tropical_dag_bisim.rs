@@ -45,6 +45,25 @@ fn wave28_tropical_octagon_never_dominant_deltas_and_zero_false_never() {
         &cert
     ));
 
+    // Reject malformed raw IR and truncated states before replaying a certificate.
+    for bad in [
+        op(&[0, 0], &[], &[]),
+        op(&[4], &[], &[]),
+        CompactOp {
+            nsrc: 3,
+            ..ops_coupled[0]
+        },
+    ] {
+        assert!(try_prove_never_octagon(&[bad], 4, &init_safe, 0).is_none());
+        assert!(!verify_octagon_never_cert(&[bad], 4, &init_safe, &cert));
+        assert!(find_inductive_dominant_deltas(&[bad], 4, &init_safe).is_empty());
+    }
+    // A point outside i128 skips abstract transfer before the first literal replay.
+    let huge = [Nat::from_u128(u128::MAX)];
+    assert!(try_prove_never_octagon(&[op(&[1], &[], &[])], 1, &huge, 0).is_none());
+    assert!(try_prove_never_octagon(&ops_coupled, 4, &[], 0).is_none());
+    assert!(!verify_octagon_never_cert(&ops_coupled, 4, &[], &cert));
+
     // Tampering with certificate must fail independent verification!
     let mut bad_cert = cert.clone();
     bad_cert.stop_var = 1; // x1 DOES hit 0!

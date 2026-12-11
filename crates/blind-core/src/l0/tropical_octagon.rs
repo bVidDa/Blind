@@ -10,6 +10,7 @@ use blind_ir::CompactOp;
 use serde::Serialize;
 
 use crate::literal::step_ops_nat;
+use crate::proof_cert::valid_proof_ops;
 
 const MAX_OCT_VARS: usize = 16;
 const MAX_OCT_TRANSIENT: usize = 3;
@@ -785,6 +786,9 @@ fn step_op_octagon(dbm: &OctagonDbm, op: &CompactOp) -> Vec<OctagonDbm> {
 /// Sound one-pass abstract transfer of `ops` over an octagon, returning the exact octagon hull.
 #[must_use]
 pub fn step_pass_octagon(ops: &[CompactOp], start: &OctagonDbm) -> Option<OctagonDbm> {
+    if !valid_proof_ops(ops, start.w) {
+        return None;
+    }
     let mut branches = vec![start.clone()];
     for op in ops {
         let mut next = Vec::new();
@@ -845,7 +849,10 @@ pub fn verify_octagon_never_cert(
     if width == 0 || width > MAX_OCT_VARS || cert.stop_var >= width {
         return false;
     }
-    if cert.transient_steps as usize > MAX_OCT_TRANSIENT {
+    if initial.len() != width
+        || !valid_proof_ops(ops, width)
+        || cert.transient_steps as usize > MAX_OCT_TRANSIENT
+    {
         return false;
     }
     let mut cur = initial.to_vec();
@@ -897,7 +904,7 @@ pub fn try_prove_never_octagon(
     if width == 0 || width > MAX_OCT_VARS || stop_var >= width || ops.len() > 36 {
         return None;
     }
-    if initial[stop_var].is_zero() {
+    if initial.len() != width || initial[stop_var].is_zero() || !valid_proof_ops(ops, width) {
         return None;
     }
     let mut cur = initial.to_vec();
@@ -945,7 +952,7 @@ pub fn find_inductive_dominant_deltas(
     width: usize,
     initial: &[Nat],
 ) -> Vec<DominantDelta> {
-    if width == 0 || width > MAX_OCT_VARS || ops.len() > 36 {
+    if width == 0 || width > MAX_OCT_VARS || initial.len() != width || ops.len() > 36 {
         return Vec::new();
     }
     let Some(mut inv) = OctagonDbm::from_point(initial) else {
