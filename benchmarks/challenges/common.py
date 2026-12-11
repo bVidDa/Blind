@@ -137,9 +137,7 @@ def json_safe(obj: Any) -> Any:
 
 def backend_name() -> str:
     """Return active Blind native backend (`pyo3` or `ctypes`)."""
-    if os.environ.get("BLIND_FORCE_CTYPES") == "1":
-        return "ctypes"
-    return "pyo3" if getattr(ba, "_core_mod", None) is not None else "ctypes"
+    return "pyo3" if ba._core_mod is not None else "ctypes"
 
 
 def limits_for_mode(mode: str) -> Limits:

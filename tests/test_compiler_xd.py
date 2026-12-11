@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import gc
 import io
 import tempfile
 import unittest
+import weakref
 from pathlib import Path
 from unittest.mock import patch
 
 import blind_tipl as ba
+from blind_tipl import _bridge
 from blind_tipl.compiler import (
     CompileError,
     compile_expression,
@@ -30,6 +33,33 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class CompilerXdTests(unittest.TestCase):
+    def test_analyzed_cache_reuses_handles_without_retaining_pools(self) -> None:
+        program = compile_programs("program $add(x, y) { 0=[r] (x||r) (y||r) }")["$add"]
+        for pool_type in dict.fromkeys((ba.Pool, _bridge.Pool)):
+            for close in (False, True):
+                with self.subTest(backend=pool_type.__module__, close=close):
+                    pool = pool_type()
+                    ref = weakref.ref(pool)
+                    self.assertEqual(program.evaluate(pool, (2, 4)), (6,))
+                    handle = program._analyzed(pool, None)
+                    self.assertEqual(program.evaluate(pool, (1 << 80, 3)), ((1 << 80) + 3,))
+                    self.assertIs(program._analyzed(pool, None), handle)
+                    del handle
+                    if close:
+                        pool.close()
+                        with self.assertRaisesRegex(RuntimeError, "Pool is closed"):
+                            program.evaluate(pool, (2, 4))
+                    del pool
+                    gc.collect()
+                    self.assertIsNone(ref())
+
+    def test_public_analyzed_program_keeps_temporary_pool_alive(self) -> None:
+        for pool_type in dict.fromkeys((ba.Pool, _bridge.Pool)):
+            with self.subTest(backend=pool_type.__module__):
+                handle = pool_type().analyze(7)
+                gc.collect()
+                self.assertEqual(handle.apply((3, 4)), (0, 7))
+
     def test_tree_and_program_roundtrip(self) -> None:
         self.assertEqual(decompile(5633207), "[0\n\t[1 (2)]]\n(3)\n")
         pid, mapping = compile_tree("[a [b (c)]] (d)")
