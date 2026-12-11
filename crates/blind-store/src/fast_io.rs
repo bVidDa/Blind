@@ -89,22 +89,12 @@ pub(crate) fn init_connection_fast(
         ));
     }
 
-    if sync_mode == SyncMode::Normal {
-        conn.execute_batch(
-            "PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384; PRAGMA mmap_size = 67108864;",
-        )?;
-    } else {
-        conn.execute_batch(pragmas)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-    }
+    conn.execute_batch(pragmas)?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
     let tx = conn.unchecked_transaction()?;
     create_v5_tables(&tx)?;
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
-    if sync_mode == SyncMode::Normal {
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
-    }
     Ok(true)
 }
 
@@ -442,92 +432,206 @@ fn write_pool_untracked(
     Ok((stats, ds, r_hier, core_bytes))
 }
 
-/// One-shot cold save fast path: when saving to a brand-new (missing or 0-byte) file in
-/// `SyncMode::Normal`, builds the v5 schema + data in a single direct `.sqlite` transaction
-/// and sets the WAL header marker without creating/checkpointing/deleting `-wal`/`-shm` on close.
-pub(crate) fn save_pool_to_path_fast(
+/// Only an unpublished cache can be built without a disk journal. Publish the
+/// completed v5 image with a no-replace link, never by overwriting another writer.
+pub(crate) fn try_publish_new(
     path: &Path,
-    sync_mode: SyncMode,
     pool: &mut Pool,
-    delta_only: bool,
-) -> Result<(DeltaSaveStats, usize), StoreError> {
-    let wal_exists = wal_path_for(path).exists();
-    let is_brand_new = !wal_exists
-        && match std::fs::metadata(path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
-            Ok(m) if m.len() == 0 => true,
-            _ => false,
-        };
-    if sync_mode == SyncMode::Normal && is_brand_new {
-        let mut conn = Connection::open(path)?;
-        conn.execute_batch(
-            "PRAGMA busy_timeout = 5000; PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384; PRAGMA mmap_size = 67108864;",
-        )?;
-        let now = unix_now();
-        let mut tracker = EntryTracker::default();
-        let tx = conn.transaction()?;
-        create_v5_tables(&tx)?;
-        let (stats, _ds, r_hier, _) = if delta_only && !pool.has_dirty() {
-            (DeltaSaveStats::default(), DiskStats::default(), 0, 0)
-        } else {
-            write_pool_untracked(&tx, now, pool, delta_only, &mut tracker)?
-        };
-        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        tx.commit()?;
-        // Switch header to WAL v2 (no -wal/-shm created; all data already in main .sqlite file).
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
-        configure_wal_close_policy(&conn, path, SyncMode::Normal);
-        let payload_bytes = if r_hier == 0 {
-            stats.written_bytes
-        } else {
-            let mut pt = PayloadTracker::default();
-            query_payload_bytes_fast(&conn, &mut pt)?
-        };
-        pool.clear_dirty();
-        pool.note_disk_save(stats.total_rows as u64);
-        return Ok((stats, payload_bytes));
-    }
+) -> Result<Option<(DeltaSaveStats, usize)>, StoreError> {
+    use std::fs;
+    use std::hash::{BuildHasher, RandomState};
 
-    let mut st = crate::DiskStore::open_with_sync(path, sync_mode)?;
-    let stats = if delta_only {
-        st.save_pool_delta_stats(pool)?
-    } else {
-        st.save_pool_inner_stats(pool, false)?
-    };
-    let cached_payload = st.payload_tracker.borrow().payload_bytes;
-    let payload_bytes = if delta_only && sync_mode == SyncMode::Normal {
-        match cached_payload {
-            Some(b) => b,
-            None if stats.written_bytes > 0 => stats.written_bytes,
-            None => st.payload_bytes()?,
+    if path.as_os_str().is_empty()
+        || path == Path::new(":memory:")
+        || path.as_os_str().as_encoded_bytes().starts_with(b"file:")
+        || path.try_exists().unwrap_or(true)
+    {
+        return Ok(None);
+    }
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        if Path::new(&name).try_exists().unwrap_or(true) {
+            return Ok(None);
         }
-    } else {
-        st.payload_bytes()?
+    }
+
+    struct Staged(PathBuf);
+    impl Drop for Staged {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+    let id = RandomState::new().hash_one(path);
+    let tmp = path.with_file_name(format!(".blind-{id:016x}.tmp"));
+    let Ok(file) = fs::File::create_new(&tmp) else {
+        return Ok(None);
     };
-    Ok((stats, payload_bytes))
+    let stage = Staged(tmp);
+    let mut file = file;
+    let stats = pool.stats();
+    let compact = if stats.max_ram_bytes.saturating_sub(stats.tracked_bytes) >= 512 * 1024
+        && stats.tracked_bytes <= 1024 * 1024
+    {
+        compact_snapshot(&mut file, pool)?
+    } else {
+        None
+    };
+    drop(file);
+    let (stats, bytes) = if let Some(result) = compact {
+        result
+    } else {
+        let mut conn = Connection::open_with_flags(
+            &stage.0,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.execute_batch("PRAGMA locking_mode=EXCLUSIVE; PRAGMA page_size=2048; PRAGMA synchronous=OFF; PRAGMA journal_mode=MEMORY; PRAGMA temp_store=MEMORY;")?;
+        let result = build_snapshot(&mut conn, pool)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.close().map_err(|(_, e)| e)?;
+        result
+    };
+    // If links are unavailable or another writer won, retry through SQLite.
+    if fs::hard_link(&stage.0, path).is_err() {
+        return Ok(None);
+    }
+    pool.clear_dirty();
+    pool.note_disk_save(stats.total_rows as u64);
+    Ok(Some((stats, bytes)))
 }
 
-/// Fast batched save inside a single transaction with zero-scan exact payload tracking on fresh DBs.
-pub(crate) fn save_pool_fast(
+fn build_snapshot(
     conn: &mut Connection,
-    tracker: &mut EntryTracker,
-    pt: &mut PayloadTracker,
-    pool: &mut Pool,
-    delta_only: bool,
-    skip_wal_hdr_sync: bool,
-) -> Result<DeltaSaveStats, StoreError> {
-    if skip_wal_hdr_sync {
-        conn.pragma_update(None, "synchronous", "OFF")?;
-    }
-    let res = save_pool_fast_inner(conn, tracker, pt, pool, delta_only);
-    if skip_wal_hdr_sync {
-        let _ = conn.pragma_update(None, "synchronous", "NORMAL");
-    }
-    res
+    pool: &Pool,
+) -> Result<(DeltaSaveStats, usize), StoreError> {
+    let tx = conn.transaction()?;
+    create_v5_tables(&tx)?;
+    tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    let mut snapshot = EntryTracker::for_snapshot();
+    let (stats, _, hier, _) = write_pool_untracked(&tx, unix_now(), pool, true, &mut snapshot)?;
+    tx.commit()?;
+    let bytes = if hier == 0 {
+        stats.written_bytes
+    } else {
+        query_payload_bytes_fast(conn, &mut PayloadTracker::default())?
+    };
+    Ok((stats, bytes))
 }
 
-fn save_pool_fast_inner(
+/// A private memdb exposes its contiguous image to SQLite's serializer. Limit
+/// it to 128 KiB and fall back to file-backed construction on larger snapshots.
+fn compact_snapshot(
+    file: &mut std::fs::File,
+    pool: &Pool,
+) -> Result<Option<(DeltaSaveStats, usize)>, StoreError> {
+    use std::io::Write;
+    let Ok(mut conn) = Connection::open_with_flags_and_vfs("blind", OpenFlags::default(), "memdb")
+    else {
+        return Ok(None);
+    };
+    conn.execute_batch("PRAGMA page_size=2048; PRAGMA max_page_count=64;")?;
+    let result = match build_snapshot(&mut conn, pool) {
+        Err(StoreError::Sqlite(e))
+            if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) =>
+        {
+            return Ok(None)
+        }
+        other => other?,
+    };
+    let image = conn.serialize(rusqlite::DatabaseName::Main)?;
+    // SQLite's in-memory VFS cannot enter WAL mode. For a closed snapshot
+    // without journal frames, sqlite3BtreeSetVersion sets the two file format
+    // bytes at offsets 18 and 19. Never edit an existing database.
+    if image.len() < 100 || &image[..16] != b"SQLite format 3\0" || image[18..20] != [1, 1] {
+        return Ok(None);
+    }
+    let mut header = [0; 20];
+    header[..18].copy_from_slice(&image[..18]);
+    header[18..].fill(2);
+    file.write_all(&header)
+        .and_then(|_| file.write_all(&image[20..]))
+        .map_err(|e| StoreError::Decode(format!("snapshot write failed: {e}")))?;
+    Ok(Some(result))
+}
+
+#[test]
+fn compact_image_is_complete_or_file_remains_empty() {
+    use blind_bigint::Nat;
+    use blind_core::pool::Limits;
+    let path = std::env::temp_dir().join(format!(
+        "blind_compact_{}_{}.tmp",
+        std::process::id(),
+        unix_now()
+    ));
+    let mut pool = Pool::default();
+    let mut file = std::fs::File::create_new(&path).unwrap();
+    // Use the compact builder explicitly so a silent fallback cannot pass this test.
+    for i in 1..=2000 {
+        pool.analyze(&Nat::from_u64(i), &Limits::l0(), None)
+            .unwrap();
+    }
+    assert!(compact_snapshot(&mut file, &pool).unwrap().is_none());
+    assert_eq!(file.metadata().unwrap().len(), 0);
+    assert!(pool.has_dirty());
+    let mut small = Pool::default();
+    small
+        .analyze(&Nat::from_u64(7), &Limits::l0(), None)
+        .unwrap();
+    let (_, bytes) = compact_snapshot(&mut file, &small).unwrap().unwrap();
+    assert!(small.has_dirty());
+    drop(file);
+    {
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(
+            conn.pragma_query_value(None, "journal_mode", |r| r.get::<_, String>(0))
+                .unwrap(),
+            "wal"
+        );
+        assert_eq!(
+            conn.pragma_query_value(None, "quick_check", |r| r.get::<_, String>(0))
+                .unwrap(),
+            "ok"
+        );
+        assert_eq!(
+            query_payload_bytes_fast(&conn, &mut PayloadTracker::default()).unwrap(),
+            bytes
+        );
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+/// SQLite synchronizes a restarted WAL header to avoid mixing old and new
+/// frames. Only a physically empty WAL has no old frames. Seed it with the
+/// unchanged schema version, never with pool data. Check again under the write
+/// lock. All facts and any checkpoint on a reused WAL keep their normal sync.
+pub(crate) fn prime_empty_wal(conn: &mut Connection) -> Result<(), StoreError> {
+    let Some(path) = conn.path().filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    let wal = wal_path_for(Path::new(path));
+    let empty = || std::fs::metadata(&wal).is_ok_and(|m| m.len() == 0);
+    if !empty() {
+        return Ok(());
+    }
+    conn.pragma_update(None, "synchronous", "OFF")?;
+    let result = (|| -> rusqlite::Result<()> {
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if empty()
+            && tx.pragma_query_value(None, "journal_mode", |r| r.get::<_, String>(0))? == "wal"
+            && tx.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))?
+                == SCHEMA_VERSION
+        {
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            tx.commit()?;
+        }
+        Ok(())
+    })();
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    Ok(result?)
+}
+
+/// Batched save inside a single transaction using the connection's configured sync mode.
+pub(crate) fn save_pool_fast(
     conn: &mut Connection,
     tracker: &mut EntryTracker,
     pt: &mut PayloadTracker,
@@ -594,7 +698,7 @@ fn scan_table(
 /// `ORDER BY updated_at DESC` sorts when DB size < half of RAM budget, and batch-loads slot 5/6.
 pub(crate) fn load_into_pool_fast(
     conn: &Connection,
-    tracker: &mut EntryTracker,
+    mut tracker: Option<&mut EntryTracker>,
     pool: &mut Pool,
 ) -> Result<usize, StoreError> {
     let page_cnt: i64 = conn.pragma_query_value(None, "page_count", |r| r.get(0))?;
@@ -668,7 +772,16 @@ pub(crate) fn load_into_pool_fast(
             } else if slot == SLOT_FIRST_ZERO {
                 let (mask, sv) = decode_first_zero_key(kb).map_err(StoreError::Decode)?;
                 let res = decode_stop_result(vb).map_err(StoreError::Decode)?;
-                entry.1.push((mask, sv, res, vb.to_vec()));
+                entry.1.push((
+                    mask,
+                    sv,
+                    res,
+                    if tracker.is_some() {
+                        vb.to_vec()
+                    } else {
+                        Vec::new()
+                    },
+                ));
             }
             Ok(false)
         },
@@ -686,11 +799,15 @@ pub(crate) fn load_into_pool_fast(
                 sg.nodes.extend(orbits);
                 reconstruct_support_cycles(&mut sg)?;
                 for (mask, sv, res, vb) in fzs {
-                    sg.insert_loaded_first_zero(mask.clone(), sv, res);
-                    tracker.record_loaded_first_zero(sh.0, mask, sv, vb);
+                    if let Some(t) = tracker.as_deref_mut() {
+                        t.record_loaded_first_zero(sh.0, mask.clone(), sv, vb);
+                    }
+                    sg.insert_loaded_first_zero(mask, sv, res);
                 }
             }
-            tracker.record_loaded_support(sh, &sg);
+            if let Some(t) = tracker.as_deref_mut() {
+                t.record_loaded_support(sh, &sg);
+            }
             pool.insert_loaded_support(sg);
             Ok(true)
         },

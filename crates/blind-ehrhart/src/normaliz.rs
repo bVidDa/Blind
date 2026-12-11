@@ -91,8 +91,7 @@ pub fn parse_normaliz(input: &str) -> Result<HPolytope, String> {
                 idx += 1;
             }
             "inequalities" | "equations" | "inhom_inequalities" | "inhom_equations" => {
-                let d = amb_space
-                    .ok_or_else(|| format!("{kw} appeared before amb_space"))?;
+                let d = amb_space.ok_or_else(|| format!("{kw} appeared before amb_space"))?;
                 if toks.len() < 2 {
                     return Err(format!("{kw} requires row count"));
                 }
@@ -175,8 +174,7 @@ pub fn parse_normaliz(input: &str) -> Result<HPolytope, String> {
                 }
             }
             "grading" | "dehomogenization" => {
-                let d = amb_space
-                    .ok_or_else(|| format!("{kw} appeared before amb_space"))?;
+                let d = amb_space.ok_or_else(|| format!("{kw} appeared before amb_space"))?;
                 let mut g_toks: Vec<&str> = Vec::with_capacity(d);
                 if toks.len() > 1 {
                     // Could be `grading 0 0 1` or `grading 1` (row count) followed by next line.
@@ -200,10 +198,7 @@ pub fn parse_normaliz(input: &str) -> Result<HPolytope, String> {
                     idx += 1;
                 }
                 if g_toks.len() != d {
-                    return Err(format!(
-                        "{kw} expected {d} entries, got {}",
-                        g_toks.len()
-                    ));
+                    return Err(format!("{kw} expected {d} entries, got {}", g_toks.len()));
                 }
                 grading = Some(parse_int_row(&g_toks)?);
             }

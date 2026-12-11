@@ -314,7 +314,15 @@ pub fn check_matrix_power_budget(
             let g = m[i * n + i];
             if g >= 2 {
                 let floor_log2 = u64::from(63 - g.leading_zeros());
-                check_diag_witness(steps, dist[i], init_exp[i], p, Some(g), floor_log2, max_bits)?;
+                check_diag_witness(
+                    steps,
+                    dist[i],
+                    init_exp[i],
+                    p,
+                    Some(g),
+                    floor_log2,
+                    max_bits,
+                )?;
             }
         }
         Ok(())

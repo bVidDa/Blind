@@ -5,7 +5,9 @@
 
 use core::fmt::Write;
 
-use super::{ItsCert, ItsConjunction, ItsLinExpr, ItsLinIneq, ItsModGuard, ItsSafetyQuery, NondetIts};
+use super::{
+    ItsCert, ItsConjunction, ItsLinExpr, ItsLinIneq, ItsModGuard, ItsSafetyQuery, NondetIts,
+};
 
 // ============================================================================
 // Pure-`(set-logic LIA)` SMT-LIB2 Exporter
@@ -146,7 +148,11 @@ pub fn export_its_smt2(its: &NondetIts, query: &ItsSafetyQuery, cert: &ItsCert) 
          (set-logic LIA)\n"
     );
 
-    let _ = writeln!(s, "(define-fun Init ({params}) Bool\n  {}\n)", smt_conj(&its.init));
+    let _ = writeln!(
+        s,
+        "(define-fun Init ({params}) Bool\n  {}\n)",
+        smt_conj(&its.init)
+    );
     for (rj, rule) in its.rules.iter().enumerate() {
         let _ = writeln!(
             s,
@@ -530,7 +536,11 @@ pub fn export_its_lean4(its: &NondetIts, query: &ItsSafetyQuery, cert: &ItsCert)
     }
     let _ = writeln!(s, "  deriving Repr, DecidableEq\n");
 
-    let _ = writeln!(s, "def Init (s : State) : Prop :=\n  {}\n", lean_conj("s", &its.init));
+    let _ = writeln!(
+        s,
+        "def Init (s : State) : Prop :=\n  {}\n",
+        lean_conj("s", &its.init)
+    );
     for (rj, rule) in its.rules.iter().enumerate() {
         let _ = writeln!(
             s,
@@ -544,13 +554,20 @@ pub fn export_its_lean4(its: &NondetIts, query: &ItsSafetyQuery, cert: &ItsCert)
             .map(|(i, e)| format!("x{i} := {}", lean_lin_expr("s", &e.coeffs, e.constant)))
             .collect::<Vec<_>>()
             .join(", ");
-        let _ = writeln!(s, "def step_{rj} (s : State) : State :=\n  {{ {fields} }}\n");
+        let _ = writeln!(
+            s,
+            "def step_{rj} (s : State) : State :=\n  {{ {fields} }}\n"
+        );
     }
 
     let step_disj: Vec<String> = (0..its.rules.len())
         .map(|rj| format!("Guard_{rj} s ∧ s' = step_{rj} s"))
         .collect();
-    let _ = writeln!(s, "def Step (s s' : State) : Prop :=\n  {}\n", lean_or(&step_disj));
+    let _ = writeln!(
+        s,
+        "def Step (s s' : State) : Prop :=\n  {}\n",
+        lean_or(&step_disj)
+    );
 
     match cert {
         ItsCert::Octagon { ineqs } => {
@@ -601,10 +618,17 @@ fn emit_lean_inv_defs_and_lemmas(
 ) {
     let clauses = lean_inv_clauses("s", eqs, ineqs, mods);
     let k = clauses.len();
-    let _ = writeln!(s, "def Inv (s : State) : Prop :=\n  {}\n", lean_and(&clauses));
+    let _ = writeln!(
+        s,
+        "def Inv (s : State) : Prop :=\n  {}\n",
+        lean_and(&clauses)
+    );
 
     if k == 0 {
-        let _ = writeln!(s, "theorem inv_init (s : State) (h : Init s) : Inv s := trivial\n");
+        let _ = writeln!(
+            s,
+            "theorem inv_init (s : State) (h : Init s) : Inv s := trivial\n"
+        );
         let _ = writeln!(
             s,
             "theorem inv_step (s s' : State) (hi : Inv s) (hs : Step s s') : Inv s' := trivial\n"
@@ -650,7 +674,11 @@ fn emit_lean_safety(
         ItsSafetyQuery::Termination => &[],
     };
     let unsafe_parts: Vec<String> = unsafe_cubes.iter().map(|c| lean_conj("s", c)).collect();
-    let _ = writeln!(s, "def Unsafe (s : State) : Prop :=\n  {}\n", lean_or(&unsafe_parts));
+    let _ = writeln!(
+        s,
+        "def Unsafe (s : State) : Prop :=\n  {}\n",
+        lean_or(&unsafe_parts)
+    );
     let _ = writeln!(
         s,
         "inductive Reachable : State → Prop where\n\
@@ -869,11 +897,8 @@ fn emit_lean_finite_step(
                                     names.push(sn);
                                 }
                             }
-                            let _ = writeln!(
-                                s,
-                                "      · (try dsimp only [{}] at *)",
-                                names.join(", ")
-                            );
+                            let _ =
+                                writeln!(s, "      · (try dsimp only [{}] at *)", names.join(", "));
                             let _ = writeln!(s, "        omega");
                         }
                     }

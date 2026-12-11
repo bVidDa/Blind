@@ -89,9 +89,15 @@ fn wave37_opt01_octagon_i128_2p96_and_2p130_exact_certs_and_lean4() {
     assert!(blind_core::l0::try_prove_never_octagon(ops, ir.width, &p130_init, 0).is_none());
     let p130_cert = prove_never_certificate(ops, ir.width, &p130_init, 0, Some(&pid))
         .expect("PID 2761 at 2^130 should now be certified by BigInt PassLinearInvariant");
-    assert!(matches!(p130_cert.axiom, ProofAxiom::PassLinearInvariant(_)));
+    assert!(matches!(
+        p130_cert.axiom,
+        ProofAxiom::PassLinearInvariant(_)
+    ));
     verify_proof_certificate(ops, ir.width, &p130_init, &p130_cert).unwrap();
-    assert_clean_lean4(&export_lean4_theorem(ops, ir.width, &p130_init, &p130_cert), 0);
+    assert_clean_lean4(
+        &export_lean4_theorem(ops, ir.width, &p130_init, &p130_cert),
+        0,
+    );
     let g_pid = Nat::from_u64(1_741_759);
     let g_ir = lower_tree(&decode(&g_pid, &lim, None).unwrap()).unwrap();
     let g_ops = g_ir.flat_ops().unwrap();
@@ -295,7 +301,9 @@ fn wave37_opt12_pascal_order_template_cache_and_exact_dispatch() {
             q0: 2,
         }
     );
-    assert!(synthesize_program_for_sequence(&nats(&[2, 3, 5, 7, 11, 13, 17, 19]), 5, None).is_none());
+    assert!(
+        synthesize_program_for_sequence(&nats(&[2, 3, 5, 7, 11, 13, 17, 19]), 5, None).is_none()
+    );
 
     // 5. BigInt quadratic `n^2 + 2^80` verifies bit-for-bit via cached Pascal template.
     let base = pow2(80);
@@ -309,5 +317,7 @@ fn wave37_opt12_pascal_order_template_cache_and_exact_dispatch() {
     assert_eq!(big_prog.pid, pid_sq);
 
     // 6. Tight `max_ops = Some(1)` is still respected (degree-2 Pascal requires > 1 op).
-    assert!(synthesize_program_for_sequence(&nats(&[0, 1, 4, 9, 16, 25, 36]), 5, Some(1)).is_none());
+    assert!(
+        synthesize_program_for_sequence(&nats(&[0, 1, 4, 9, 16, 25, 36]), 5, Some(1)).is_none()
+    );
 }

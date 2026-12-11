@@ -191,27 +191,40 @@ pub(crate) fn eliminate_equalities(
             .collect();
         if non_prot_nz.is_empty() {
             // Only protected_var is left: convert equality to two inequalities on protected_var.
-            let neg_coeffs: Option<Vec<i128>> = row.coeffs.iter().map(|&c| c.checked_neg()).collect();
+            let neg_coeffs: Option<Vec<i128>> =
+                row.coeffs.iter().map(|&c| c.checked_neg()).collect();
             let (Some(nc), Some(nr)) = (neg_coeffs, row.rhs.checked_neg()) else {
                 return ElimResult::Overflow;
             };
             ineqs.push(row);
-            ineqs.push(Row128 { coeffs: nc, rhs: nr });
+            ineqs.push(Row128 {
+                coeffs: nc,
+                rhs: nr,
+            });
             continue;
         }
 
         // Unimodular column reduction among non-protected variables until one entry has |c| == 1,
         // or if gcd of non-protected entries > 1, fall back to converting to inequalities.
-        let non_prot_gcd = gcd_slice(&non_prot_nz.iter().map(|&i| row.coeffs[i]).collect::<Vec<_>>());
+        let non_prot_gcd = gcd_slice(
+            &non_prot_nz
+                .iter()
+                .map(|&i| row.coeffs[i])
+                .collect::<Vec<_>>(),
+        );
         if non_prot_gcd > 1 {
             // Can only happen if protected_var is present and shares gcd 1 with non_prot_gcd.
             // Convert equation to pair of inequalities and keep going.
-            let neg_coeffs: Option<Vec<i128>> = row.coeffs.iter().map(|&c| c.checked_neg()).collect();
+            let neg_coeffs: Option<Vec<i128>> =
+                row.coeffs.iter().map(|&c| c.checked_neg()).collect();
             let (Some(nc), Some(nr)) = (neg_coeffs, row.rhs.checked_neg()) else {
                 return ElimResult::Overflow;
             };
             ineqs.push(row);
-            ineqs.push(Row128 { coeffs: nc, rhs: nr });
+            ineqs.push(Row128 {
+                coeffs: nc,
+                rhs: nr,
+            });
             continue;
         }
 
@@ -545,9 +558,10 @@ pub(crate) fn entails_mod(
     }
     let m = target.modulus;
     // Fast algebraic check: if target already appears in prem_mods, trivially entailed.
-    if prem_mods.iter().any(|pm| {
-        pm.modulus == m && pm.residue == target.residue && pm.coeffs == target.coeffs
-    }) {
+    if prem_mods
+        .iter()
+        .any(|pm| pm.modulus == m && pm.residue == target.residue && pm.coeffs == target.coeffs)
+    {
         return true;
     }
     // Check if every coefficient is divisible by m and 0 == residue.
@@ -755,4 +769,3 @@ pub(crate) fn exact_lower_bound(
             .map_or(BoundResult::Unbounded, BoundResult::Bounded),
     }
 }
-

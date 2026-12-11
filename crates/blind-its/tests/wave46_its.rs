@@ -4,7 +4,6 @@
 //! RankingTermination / FiniteStepTermination engines, independent micro-verifier rejection
 //! of tampered certificates, adversarial negative controls, and live Z3 + Lean 4.36.0 checking.
 
-use std::path::Path;
 use std::process::Command;
 
 use blind_its::{
@@ -47,7 +46,10 @@ fn gap1_nondet_branch(point_init: bool) -> (NondetIts, ItsSafetyQuery) {
                     ineqs: vec![ItsLinIneq::new(vec![-1, 0], -1)], // x > 0
                     mods: Vec::new(),
                 },
-                update: vec![ItsLinExpr::new(vec![1, 0], -1), ItsLinExpr::new(vec![0, 1], 1)],
+                update: vec![
+                    ItsLinExpr::new(vec![1, 0], -1),
+                    ItsLinExpr::new(vec![0, 1], 1),
+                ],
             },
             ItsRule {
                 name: "r2_dec_y".into(),
@@ -55,7 +57,10 @@ fn gap1_nondet_branch(point_init: bool) -> (NondetIts, ItsSafetyQuery) {
                     ineqs: vec![ItsLinIneq::new(vec![0, -1], -1)], // y > 0
                     mods: Vec::new(),
                 },
-                update: vec![ItsLinExpr::new(vec![1, 0], 1), ItsLinExpr::new(vec![0, 1], -2)],
+                update: vec![
+                    ItsLinExpr::new(vec![1, 0], 1),
+                    ItsLinExpr::new(vec![0, 1], -2),
+                ],
             },
         ],
     };
@@ -91,7 +96,7 @@ fn gap3_mod_parity() -> (NondetIts, ItsSafetyQuery) {
         rules: vec![ItsRule {
             name: "collatz_odd".into(),
             guard: ItsConjunction {
-                ineqs: vec![ItsLinIneq::new(vec![-1, 0], -2)], // x > 1
+                ineqs: vec![ItsLinIneq::new(vec![-1, 0], -2)],  // x > 1
                 mods: vec![ItsModGuard::new(vec![1, 0], 2, 1)], // x % 2 == 1
             },
             update: vec![
@@ -116,12 +121,18 @@ fn gap4_multi_branch_hyperplane() -> (NondetIts, ItsSafetyQuery) {
             ItsRule {
                 name: "step1".into(),
                 guard: ItsConjunction::truth(),
-                update: vec![ItsLinExpr::new(vec![1, 0], 1), ItsLinExpr::new(vec![0, 1], 2)],
+                update: vec![
+                    ItsLinExpr::new(vec![1, 0], 1),
+                    ItsLinExpr::new(vec![0, 1], 2),
+                ],
             },
             ItsRule {
                 name: "step2".into(),
                 guard: ItsConjunction::truth(),
-                update: vec![ItsLinExpr::new(vec![1, 0], 2), ItsLinExpr::new(vec![0, 1], 4)],
+                update: vec![
+                    ItsLinExpr::new(vec![1, 0], 2),
+                    ItsLinExpr::new(vec![0, 1], 4),
+                ],
             },
         ],
     };
@@ -153,7 +164,10 @@ fn gap5_divmod_query() -> (NondetIts, ItsSafetyQuery) {
         rules: vec![ItsRule {
             name: "shift36".into(),
             guard: ItsConjunction::truth(),
-            update: vec![ItsLinExpr::new(vec![1, 0], 3), ItsLinExpr::new(vec![0, 1], 6)],
+            update: vec![
+                ItsLinExpr::new(vec![1, 0], 3),
+                ItsLinExpr::new(vec![0, 1], 6),
+            ],
         }],
     };
     let query = ItsSafetyQuery::Safety {
@@ -166,28 +180,25 @@ fn gap5_divmod_query() -> (NondetIts, ItsSafetyQuery) {
 }
 
 fn check_live_lean4(label: &str, lean_src: &str) {
-    assert!(!lean_src.contains("sorry"), "{label}: Lean 4 contains sorry");
+    assert!(
+        !lean_src.contains("sorry"),
+        "{label}: Lean 4 contains sorry"
+    );
     assert!(
         !lean_src.contains("axiom "),
         "{label}: Lean 4 contains axiom"
     );
-    let lean_bin = Path::new(r"C:\Users\bvidd\.elan\bin\lean.exe");
-    if !lean_bin.exists() {
-        return;
-    }
-    let tmp_path = std::env::temp_dir().join(format!(
-        "blind_w46_{label}_{}.lean",
-        std::process::id()
-    ));
+    let tmp_path =
+        std::env::temp_dir().join(format!("blind_w46_{label}_{}.lean", std::process::id()));
     std::fs::write(&tmp_path, lean_src).expect("write temp lean file");
-    let out = Command::new(lean_bin)
+    let out = Command::new("lean")
         .arg(&tmp_path)
         .output()
-        .expect("invoke lean.exe");
+        .expect("run Lean 4.36.0 via PATH");
     let _ = std::fs::remove_file(&tmp_path);
     assert!(
         out.status.success(),
-        "{label}: lean.exe failed!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{lean_src}",
+        "{label}: lean failed!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{lean_src}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
     );
@@ -272,7 +283,10 @@ fn mandatory_gap1_nondet_branch_terminates_and_exports() {
         let ItsVerdict::Terminating { cert } = verdict else {
             panic!("{tag}: expected Terminating, got {verdict:?}");
         };
-        assert!(matches!(cert, ItsCert::RankingTermination { .. }), "{cert:?}");
+        assert!(
+            matches!(cert, ItsCert::RankingTermination { .. }),
+            "{cert:?}"
+        );
         verify_its_cert(&its, &q, &cert).expect("independent micro-verifier");
         let smt2 = export_its_smt2(&its, &q, &cert);
         let lean4 = export_its_lean4(&its, &q, &cert);
@@ -288,7 +302,10 @@ fn mandatory_gap2_negative_diff_map_terminates_and_exports() {
     let ItsVerdict::Terminating { cert } = verdict else {
         panic!("gap2: expected Terminating, got {verdict:?}");
     };
-    assert!(matches!(cert, ItsCert::RankingTermination { .. }), "{cert:?}");
+    assert!(
+        matches!(cert, ItsCert::RankingTermination { .. }),
+        "{cert:?}"
+    );
     verify_its_cert(&its, &q, &cert).expect("independent micro-verifier");
     let smt2 = export_its_smt2(&its, &q, &cert);
     let lean4 = export_its_lean4(&its, &q, &cert);
@@ -304,10 +321,7 @@ fn mandatory_gap3_mod_parity_terminates_and_exports() {
         panic!("gap3: expected Terminating, got {verdict:?}");
     };
     assert!(
-        matches!(
-            cert,
-            ItsCert::FiniteStepTermination { max_steps: 1, .. }
-        ),
+        matches!(cert, ItsCert::FiniteStepTermination { max_steps: 1, .. }),
         "expected 1-step finite termination, got {cert:?}"
     );
     verify_its_cert(&its, &q, &cert).expect("independent micro-verifier");
@@ -374,7 +388,10 @@ fn octagon_universal_multi_rule_safety_and_exports() {
                     ineqs: vec![ItsLinIneq::new(vec![1, 0], 9)], // x <= 9
                     mods: Vec::new(),
                 },
-                update: vec![ItsLinExpr::new(vec![1, 0], 1), ItsLinExpr::new(vec![0, 1], 1)],
+                update: vec![
+                    ItsLinExpr::new(vec![1, 0], 1),
+                    ItsLinExpr::new(vec![0, 1], 1),
+                ],
             },
             ItsRule {
                 name: "dec_both".into(),
@@ -382,7 +399,10 @@ fn octagon_universal_multi_rule_safety_and_exports() {
                     ineqs: vec![ItsLinIneq::new(vec![0, -1], -1)], // y >= 1
                     mods: Vec::new(),
                 },
-                update: vec![ItsLinExpr::new(vec![1, 0], -1), ItsLinExpr::new(vec![0, 1], -1)],
+                update: vec![
+                    ItsLinExpr::new(vec![1, 0], -1),
+                    ItsLinExpr::new(vec![0, 1], -1),
+                ],
             },
         ],
     };
@@ -422,12 +442,18 @@ fn adversarial_negative_controls_never_fabricate_proofs() {
             ItsRule {
                 name: "good".into(),
                 guard: ItsConjunction::truth(),
-                update: vec![ItsLinExpr::new(vec![1, 0], 1), ItsLinExpr::new(vec![0, 1], 2)],
+                update: vec![
+                    ItsLinExpr::new(vec![1, 0], 1),
+                    ItsLinExpr::new(vec![0, 1], 2),
+                ],
             },
             ItsRule {
                 name: "bad_drift".into(),
                 guard: ItsConjunction::truth(),
-                update: vec![ItsLinExpr::new(vec![1, 0], 1), ItsLinExpr::new(vec![0, 1], 3)],
+                update: vec![
+                    ItsLinExpr::new(vec![1, 0], 1),
+                    ItsLinExpr::new(vec![0, 1], 3),
+                ],
             },
         ],
     };
@@ -512,7 +538,10 @@ fn adversarial_negative_controls_never_fabricate_proofs() {
                     ineqs: vec![ItsLinIneq::new(vec![-1, 0], -1)],
                     mods: Vec::new(),
                 },
-                update: vec![ItsLinExpr::new(vec![1, 0], -1), ItsLinExpr::new(vec![0, 1], 1)],
+                update: vec![
+                    ItsLinExpr::new(vec![1, 0], -1),
+                    ItsLinExpr::new(vec![0, 1], 1),
+                ],
             },
             ItsRule {
                 name: "r".into(),
@@ -520,7 +549,10 @@ fn adversarial_negative_controls_never_fabricate_proofs() {
                     ineqs: vec![ItsLinIneq::new(vec![0, -1], -1)],
                     mods: Vec::new(),
                 },
-                update: vec![ItsLinExpr::new(vec![1, 0], 1), ItsLinExpr::new(vec![0, 1], -1)],
+                update: vec![
+                    ItsLinExpr::new(vec![1, 0], 1),
+                    ItsLinExpr::new(vec![0, 1], -1),
+                ],
             },
         ],
     };

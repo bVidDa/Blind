@@ -50,7 +50,9 @@ pub fn canonical_probes(width: usize) -> [Vec<Nat>; 6] {
         }
     };
     let p2 = (1..=width).map(|i| Nat::from_u64(i as u64)).collect();
-    let p3 = (0..width).map(|i| Nat::from_u64((width - i) as u64)).collect();
+    let p3 = (0..width)
+        .map(|i| Nat::from_u64((width - i) as u64))
+        .collect();
     let mut p4 = vec![Nat::from_u64(2); width];
     if width > 0 {
         p4[0] = Nat::from_u64(3);
@@ -65,12 +67,16 @@ pub fn canonical_probes(width: usize) -> [Vec<Nat>; 6] {
 pub fn parse_hash16_hex(hex: &str) -> Result<[u8; 16], StoreError> {
     let s = hex.trim();
     if s.len() != 32 {
-        return Err(StoreError::Decode(format!("expected 32 hex chars, got {}", s.len())));
+        return Err(StoreError::Decode(format!(
+            "expected 32 hex chars, got {}",
+            s.len()
+        )));
     }
     let mut out = [0u8; 16];
     for (i, slot) in out.iter_mut().enumerate() {
-        *slot = u8::from_str_radix(&s[2 * i..2 * i + 2], 16)
-            .map_err(|e| StoreError::Decode(format!("invalid hex byte at offset {}: {e}", 2 * i)))?;
+        *slot = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).map_err(|e| {
+            StoreError::Decode(format!("invalid hex byte at offset {}: {e}", 2 * i))
+        })?;
     }
     Ok(out)
 }
@@ -78,28 +84,53 @@ pub fn parse_hash16_hex(hex: &str) -> Result<[u8; 16], StoreError> {
 #[must_use]
 pub const fn engine_class_to_tag(ec: EngineClass) -> u8 {
     match ec {
-        EngineClass::TrivialNoOp => 1, EngineClass::PureD0Unguarded => 2,
-        EngineClass::GuardFlowD0 => 3, EngineClass::NonrenewableL0 => 4,
-        EngineClass::FiniteSupplyL0 => 5, EngineClass::ResourceLoopDeltaClosed => 6,
-        EngineClass::ResourceLoopAutonomousD0 => 7, EngineClass::ResourceLoopMixed => 8,
-        EngineClass::SynchronizedPairL0 => 9, EngineClass::PostPass1PrefixL0 => 10,
-        EngineClass::GradedKerFaceL0 => 11, EngineClass::OuterD0QuotientL0 => 12,
-        EngineClass::ConeClosedL0 => 13, EngineClass::ParametricClosedL0 => 14,
-        EngineClass::GeneralL0 => 15, EngineClass::Hierarchical(_) => 16,
+        EngineClass::TrivialNoOp => 1,
+        EngineClass::PureD0Unguarded => 2,
+        EngineClass::GuardFlowD0 => 3,
+        EngineClass::NonrenewableL0 => 4,
+        EngineClass::FiniteSupplyL0 => 5,
+        EngineClass::ResourceLoopDeltaClosed => 6,
+        EngineClass::ResourceLoopAutonomousD0 => 7,
+        EngineClass::ResourceLoopMixed => 8,
+        EngineClass::SynchronizedPairL0 => 9,
+        EngineClass::PostPass1PrefixL0 => 10,
+        EngineClass::GradedKerFaceL0 => 11,
+        EngineClass::OuterD0QuotientL0 => 12,
+        EngineClass::ConeClosedL0 => 13,
+        EngineClass::ParametricClosedL0 => 14,
+        EngineClass::GeneralL0 => 15,
+        EngineClass::Hierarchical(_) => 16,
     }
 }
 
 const ENGINE_TAG_NAMES: [&str; 17] = [
-    "Unknown", "TrivialNoOp", "PureD0Unguarded", "GuardFlowD0", "NonrenewableL0", "FiniteSupplyL0",
-    "ResourceLoopDeltaClosed", "ResourceLoopAutonomousD0", "ResourceLoopMixed",
-    "SynchronizedPairL0", "PostPass1PrefixL0", "GradedKerFaceL0", "OuterD0QuotientL0",
-    "ConeClosedL0", "ParametricClosedL0", "GeneralL0", "Hierarchical",
+    "Unknown",
+    "TrivialNoOp",
+    "PureD0Unguarded",
+    "GuardFlowD0",
+    "NonrenewableL0",
+    "FiniteSupplyL0",
+    "ResourceLoopDeltaClosed",
+    "ResourceLoopAutonomousD0",
+    "ResourceLoopMixed",
+    "SynchronizedPairL0",
+    "PostPass1PrefixL0",
+    "GradedKerFaceL0",
+    "OuterD0QuotientL0",
+    "ConeClosedL0",
+    "ParametricClosedL0",
+    "GeneralL0",
+    "Hierarchical",
 ];
 
 #[must_use]
 pub const fn engine_tag_name(tag: u8) -> &'static str {
     let idx = tag as usize;
-    if idx < ENGINE_TAG_NAMES.len() { ENGINE_TAG_NAMES[idx] } else { "Unknown" }
+    if idx < ENGINE_TAG_NAMES.len() {
+        ENGINE_TAG_NAMES[idx]
+    } else {
+        "Unknown"
+    }
 }
 
 /// Compute the exact 128-bit behavioral hash of an analyzed `RegionIr` using `pool`.
@@ -220,8 +251,11 @@ pub fn build_succinct_store_from_range(
             for c in atlas.clusters() {
                 if let Some(min_pid) = c.min_pid.to_u64() {
                     builder.push(SuccinctCluster {
-                        quotient_hash: c.quotient_hash, min_pid, pid_count: c.pid_count,
-                        weight: c.weight, width: c.width.min(u16::MAX as usize) as u16,
+                        quotient_hash: c.quotient_hash,
+                        min_pid,
+                        pid_count: c.pid_count,
+                        weight: c.weight,
+                        width: c.width.min(u16::MAX as usize) as u16,
                         engine_tag: engine_class_to_tag(c.engine_class),
                     });
                     n += 1;
@@ -235,7 +269,9 @@ pub fn build_succinct_store_from_range(
             let (mut cur, mut indexed, mut skipped) = (start.clone(), 0u64, 0u64);
             for _ in 0..count {
                 let Some(pid_u64) = cur.to_u64() else {
-                    return Err(StoreError::Decode("PID range exceeds u64 Elias-Fano bound".into()));
+                    return Err(StoreError::Decode(
+                        "PID range exceeds u64 Elias-Fano bound".into(),
+                    ));
                 };
                 let Ok(ir) = pool.analyze(&cur, limits, None) else {
                     skipped += 1;
@@ -267,10 +303,17 @@ pub fn build_succinct_store_from_range(
                         c.engine_tag = engine_class_to_tag(classify_region_engine(&ir));
                     }
                 } else {
-                    map.insert(bhash, SuccinctCluster {
-                        quotient_hash: bhash, min_pid: pid_u64, pid_count: 1, weight: w, width,
-                        engine_tag: engine_class_to_tag(classify_region_engine(&ir)),
-                    });
+                    map.insert(
+                        bhash,
+                        SuccinctCluster {
+                            quotient_hash: bhash,
+                            min_pid: pid_u64,
+                            pid_count: 1,
+                            weight: w,
+                            width,
+                            engine_tag: engine_class_to_tag(classify_region_engine(&ir)),
+                        },
+                    );
                 }
                 cur = cur.add_u64(1);
             }
@@ -283,7 +326,13 @@ pub fn build_succinct_store_from_range(
     };
 
     let file_bytes = builder.build_to_file(path)?;
-    Ok(SuccinctBuildStats { indexed_pids, skipped_pids, clusters, file_bytes, mode: idx_mode })
+    Ok(SuccinctBuildStats {
+        indexed_pids,
+        skipped_pids,
+        clusters,
+        file_bytes,
+        mode: idx_mode,
+    })
 }
 
 #[cfg(test)]
@@ -297,7 +346,10 @@ mod tests {
     fn fnv1a_128_reference_vector() {
         assert_eq!(fnv1a_128_update(FNV1A_128_OFFSET, b""), FNV1A_128_OFFSET);
         let h = fnv1a_128_update(FNV1A_128_OFFSET, b"foobar");
-        assert_eq!(hash16_hex(&h.to_be_bytes()), "343e1662793c64bf6f0d3597ba446f18");
+        assert_eq!(
+            hash16_hex(&h.to_be_bytes()),
+            "343e1662793c64bf6f0d3597ba446f18"
+        );
     }
 
     #[test]
@@ -321,7 +373,10 @@ mod tests {
 
     #[test]
     fn build_and_lookup_behavioral_and_quotient_stores() {
-        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         for mode in ["behavioral", "quotient"] {
             let path = std::env::temp_dir().join(format!("blind_w35_{mode}_{stamp}.blndsucc"));
             let stats =

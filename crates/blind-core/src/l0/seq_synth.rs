@@ -548,7 +548,10 @@ fn try_synthesize_polynomial_pascal(
             if seq.len() < shift + deg + 3 {
                 break;
             }
-            if rows.iter().all(|r| r.len() > shift && !r[shift].is_negative()) {
+            if rows
+                .iter()
+                .all(|r| r.len() > shift && !r[shift].is_negative())
+            {
                 let mut init_p: Vec<Nat> = seq[..shift].to_vec();
                 for r in &rows {
                     init_p.push(r[shift].to_nat().unwrap_or(Nat::ZERO));
@@ -579,7 +582,11 @@ fn isqrt_nat(n: &Nat) -> Nat {
     }
     if let Some(v) = n.to_u128() {
         let shift = (128 - v.leading_zeros()).div_ceil(2);
-        let mut x = if shift >= 128 { u128::MAX } else { 1u128 << shift };
+        let mut x = if shift >= 128 {
+            u128::MAX
+        } else {
+            1u128 << shift
+        };
         loop {
             let next = (x + v / x) >> 1;
             if next >= x {
@@ -614,9 +621,7 @@ fn try_synthesize_affine_from_cfinite(
     if d < 2 || coeffs.len() != d + 1 || coeffs[0] != SignedInt::ONE {
         return None;
     }
-    let sum = coeffs
-        .iter()
-        .fold(SignedInt::ZERO, |acc, c| acc.add_ref(c));
+    let sum = coeffs.iter().fold(SignedInt::ZERO, |acc, c| acc.add_ref(c));
     if !sum.is_zero() {
         return None;
     }
@@ -747,7 +752,9 @@ fn try_synthesize_signed_order2(
     if c1 < Nat::from_u64(2) || c2.is_zero() {
         return None;
     }
-    let disc = c1.mul_ref(&c1).sub_checked(&c2.mul_ref(&Nat::from_u64(4)))?;
+    let disc = c1
+        .mul_ref(&c1)
+        .sub_checked(&c2.mul_ref(&Nat::from_u64(4)))?;
     let s = isqrt_nat(&disc);
     let a_lo = c1.sub_checked(&s)?.add_u64(1).div_rem_u64(2).0;
     let a_hi = c1.add_ref(&s).div_rem_u64(2).0;

@@ -144,7 +144,10 @@ fn birkhoff_b4_exact_oeis_a002817_under_2s() {
         SignedInt::from_i64(-1)
     );
     for r in 0i64..=10 {
-        let lhs = report.poly.eval_signed(&SignedInt::from_i64(-4 - r)).unwrap();
+        let lhs = report
+            .poly
+            .eval_signed(&SignedInt::from_i64(-4 - r))
+            .unwrap();
         let rhs = report
             .poly
             .eval_signed(&SignedInt::from_i64(r))
@@ -329,13 +332,7 @@ fn rational_non_integer_polytopes_quasi_polynomials() {
 
     // 2. Half-triangle { x >= 0, y >= 0, 2x + 2y <= 1 } (vertices (0,0), (1/2,0), (0,1/2)):
     //    E(r) = C(floor(r/2) + 2, 2) (period 2).
-    let half_tri = HPolytope::from_i64(
-        2,
-        &[&[-1, 0], &[0, -1], &[2, 2]],
-        &[0, 0, 1],
-        &[],
-        &[],
-    );
+    let half_tri = HPolytope::from_i64(2, &[&[-1, 0], &[0, -1], &[2, 2]], &[0, 0, 1], &[], &[]);
     let rep2 = compute_ehrhart_hrep(&half_tri).expect("half-triangle failed");
     assert_eq!(rep2.intrinsic_dim, 2);
     assert_eq!(rep2.poly.period, 2);
@@ -454,8 +451,14 @@ fn magic_squares_m3_exact_and_reciprocity() {
     assert_eq!(rep.poly.eval_reciprocity(1).unwrap(), SignedInt::ZERO);
     assert_eq!(rep.poly.eval_reciprocity(2).unwrap(), SignedInt::ZERO);
     assert_eq!(rep.poly.eval_reciprocity(3).unwrap(), SignedInt::ONE);
-    assert_eq!(rep.poly.eval_reciprocity(6).unwrap(), SignedInt::from_i64(5));
-    assert_eq!(rep.poly.eval_reciprocity(9).unwrap(), SignedInt::from_i64(13));
+    assert_eq!(
+        rep.poly.eval_reciprocity(6).unwrap(),
+        SignedInt::from_i64(5)
+    );
+    assert_eq!(
+        rep.poly.eval_reciprocity(9).unwrap(),
+        SignedInt::from_i64(13)
+    );
 }
 
 #[test]

@@ -62,7 +62,8 @@ class Program:
             return pool.analyze(self.pid, max_instructions=max_instructions)
         analyzed = by_pid.get(key)
         if analyzed is None:
-            analyzed = pool.analyze(self.pid, max_instructions=max_instructions)
+            analyze = getattr(pool, "_analyze_for_cache", pool.analyze)
+            analyzed = analyze(self.pid, max_instructions=mi)
             by_pid[key] = analyzed
         return analyzed
 

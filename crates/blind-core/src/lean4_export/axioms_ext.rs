@@ -148,7 +148,11 @@ fn emit_op_step_have(
     match choice {
         StrideOpChoice::GuardZero { guard_idx } => {
             let zero_g = op.guard_slice()[guard_idx] as usize;
-            let unchanged = if !is_first && !is_last { "rfl" } else { eq_leaf };
+            let unchanged = if !is_first && !is_last {
+                "rfl"
+            } else {
+                eq_leaf
+            };
             emit_guard_zero_proof(s, &guards, zero_g, 4, unchanged);
         }
         StrideOpChoice::FireLinear => {
@@ -185,7 +189,9 @@ pub(super) fn emit_periodic_stride(
         .expect("verified PeriodicAffineStrideCert must trace cleanly");
 
     // 1. State extensionality helper & affine stride definitions.
-    let field_params: Vec<String> = (0..w).map(|v| format!("(h{v} : a.x{v} = b.x{v})")).collect();
+    let field_params: Vec<String> = (0..w)
+        .map(|v| format!("(h{v} : a.x{v} = b.x{v})"))
+        .collect();
     let rw_list: Vec<String> = (0..w).map(|v| format!("h{v}")).collect();
     let _ = writeln!(
         s,

@@ -29,6 +29,36 @@ python benchmarks/run.py --mode quick --compare benchmarks/results/baseline.json
 .\target\release\blind.exe census --start 1 --count 1000000 --quotient
 ```
 
+## SQLite maintenance comparison
+
+The [v5 snapshot decision](adr/0015-compact-sqlite-snapshots.md) restores single-transaction creation and limits write tracking to cases that can reuse it. These are local Windows measurements. Each of three PyO3 binaries ran the five quick suites in 12 fresh Python processes, with the order rotated and reversed. The harness and inputs stayed fixed. Entries below are medians of the per-run p50s. Each quick run includes one first save and seven incremental saves per case.
+
+| Workload | Previous 1.8.1 binary (ms) | Intermediate 21d609f (ms) | Revised (ms) |
+| --- | ---: | ---: | ---: |
+| Analyze, evaluate and save 50 PIDs to a new database | 1.926 | 17.931 | 2.008 |
+| Re-evaluate the 50 PIDs in RAM | 0.084 | 0.083 | 0.084 |
+| Reload 50 PIDs and evaluate | 0.975 | 0.978 | 1.013 |
+| Load 50 PIDs, add 10 and save | 2.751 | 7.016 | 2.859 |
+| Attach 50 PIDs, add 10 and flush | 2.055 | 6.049 | 2.067 |
+
+The revised first save was 8.93× faster than the intermediate writer and took 0.081 ms longer than 1.8.1. For each suite, take the geometric mean of the per-case ratios of median latencies (baseline divided by revised). The geometric mean speedup for `mnemotechnics` was 2.279× against the intermediate writer and 0.976× against 1.8.1. Relative to the intermediate build, the other suite speedups were 1.003× for `d0_core`, 1.113× for `l0_deltas`, 1.007× for `hierarchy_xd` and 0.987× for `throughput_corpus`. Small timings are sensitive to machine load. No performance threshold was changed.
+
+### Footprint and compatibility
+
+The harness reports logical payload. To measure physical storage separately, analyze L0 PIDs 1 through N, apply 20 steps from all twos, save to a missing path and measure the main file. Load it in a fresh pool, add the next ten PIDs, save and measure the active WAL before opening a separate SQLite connection. Each database passed `PRAGMA quick_check`.
+
+| N | Previous main file (bytes) | Revised main file (bytes) | Previous WAL (bytes) | Revised WAL (bytes) | Logical payload at N (bytes) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 53,248 | 32,768 | 37,112 | 18,680 | 2,945 |
+| 1,000 | 319,488 | 241,664 | 111,272 | 62,192 | 66,163 |
+| 10,000 | 2,662,400 | 2,103,296 | 148,352 | 80,840 | 663,989 |
+
+Tracked pool RAM was unchanged at 58,164 bytes for 50 PIDs and 16,402,124 bytes for 10,000 PIDs. Separate Windows process measurements used the median of six fresh processes per build. Using the Windows process counters, subtract private bytes immediately before saving from the lifetime peak commit charge sampled immediately after saving. This estimate for 10,000 PIDs fell from 3,132 to 2,552 KiB relative to 1.8.1. Immediately after save, private bytes above that baseline increased from 2,070 to 2,552 KiB. At 50 PIDs the corresponding peak rose from 190 to 290 KiB. These process figures include SQLite, Python, the allocator and prior process peaks. They do not measure live Rust objects alone.
+
+Both binaries could load, extend and reopen the other's files without missing any seeded PID. The revised writer reported 3,609 payload bytes after the 50 + 10 save. The 1.8.1 writer reported only the 664-byte delta.
+
+The release audit seeded 100,011 PIDs and passed rollback, pruning, checkpoint and integrity checks. Selective load took 0.103 ms at p50 and 0.193 ms at p95 (limit 2 ms). Run it with `cargo test --release -p blind-store --test suite -- --ignored --nocapture scale_100k_pids_sqlite_v5_wal_audit`.
+
 ## Verified v1.3.0 Release Gate (Waves 28–31)
 
 Measured on `v1.3.0` release build (`blind.exe`, `blind_tipl._core` PyO3 `abi3-py310` + `blind_ffi.dll` ctypes parity, `cargo test --workspace --release -- --test-threads=1` 100% PASS including `wave28_tropical_dag_bisim`, `wave29_proof_certs_and_seq_synth`, `wave30_ehrhart_densities`, `wave30_succinct_store`, `wave31_simd_census`, **61/61 PyO3** (`2.70 s`) + **61/61 `BLIND_FORCE_CTYPES=1`** (`3.03 s`), `clippy -D warnings`, `wasm32` zero-warning, `ruff`, `OVER_1000=0`):

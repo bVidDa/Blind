@@ -61,6 +61,15 @@ class CodecDifferentialTests(unittest.TestCase):
                 checked += 1
         self.assertGreaterEqual(checked, 500)
 
+    def test_instruction_budget_on_cold_and_cached_analysis(self) -> None:
+        # Count each CALL header and body, excluding explicit and implicit returns.
+        for pid, size in [(7, 1), (293, 2), (415, 3), (11151, 3), (5633207, 4)]:
+            with self.subTest(pid=pid), ba.Pool() as pool:
+                for _ in range(2):
+                    with self.assertRaisesRegex(ValueError, "instruction limit exceeded"):
+                        pool.analyze(pid, max_instructions=size - 1)
+                    pool.analyze(pid, max_instructions=size)
+
     def test_v1_materialization_guard(self) -> None:
         v1 = ba.Limits(max_variables=1)
         self.assertEqual(len(ba.decode(12, limits=v1)), 12)

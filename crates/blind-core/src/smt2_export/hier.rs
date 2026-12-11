@@ -366,13 +366,24 @@ fn emit_hier_support_vcs(
         return None;
     }
     let inv_body = build_support_inv_body(sv, &can_pos);
-    let _ = writeln!(s, "(define-fun Inv ({}) Bool\n  {inv_body}\n)\n", fmt_params(width));
+    let _ = writeln!(
+        s,
+        "(define-fun Inv ({}) Bool\n  {inv_body}\n)\n",
+        fmt_params(width)
+    );
 
     // VC1: Base or exact prefix unrolling + CallNode soundness + Inv entry.
-    let _ = writeln!(s, "; VC1 (Base / Prefix): prefix_steps={prefix_steps}\n(push 1)");
+    let _ = writeln!(
+        s,
+        "; VC1 (Base / Prefix): prefix_steps={prefix_steps}\n(push 1)"
+    );
     if prefix_steps == 0 {
         let init_args = (0..width)
-            .map(|v| initial.get(v).map_or_else(|| "0".into(), Nat::to_decimal_string))
+            .map(|v| {
+                initial
+                    .get(v)
+                    .map_or_else(|| "0".into(), Nat::to_decimal_string)
+            })
             .collect::<Vec<_>>()
             .join(" ");
         let _ = writeln!(s, "(assert (not (Inv {init_args})))");
@@ -380,9 +391,14 @@ fn emit_hier_support_vcs(
         for line in &trace.decls {
             let _ = writeln!(s, "{line}");
         }
-        let mut goal: Vec<String> = (0..=prefix_steps).map(|t| format!("(> p{t}_{sv} 0)")).collect();
+        let mut goal: Vec<String> = (0..=prefix_steps)
+            .map(|t| format!("(> p{t}_{sv} 0)"))
+            .collect();
         goal.extend(trace.call_checks);
-        goal.push(format!("(Inv {})", fmt_vars(&format!("p{prefix_steps}_"), width)));
+        goal.push(format!(
+            "(Inv {})",
+            fmt_vars(&format!("p{prefix_steps}_"), width)
+        ));
         let _ = writeln!(s, "(assert (not {}))", fmt_and(&goal));
     }
     let _ = writeln!(s, "(check-sat) ; expected: unsat\n(pop 1)\n");
@@ -392,7 +408,10 @@ fn emit_hier_support_vcs(
     let x_vars = fmt_vars("x", width);
     let mut disj = Vec::new();
     collect_hier_step_obligations(steps, width, &can_pos, &x_vars, &mut disj);
-    let _ = writeln!(s, "; VC2 (Hierarchical Inductive Step across Ops & CallNodes)\n(push 1)");
+    let _ = writeln!(
+        s,
+        "; VC2 (Hierarchical Inductive Step across Ops & CallNodes)\n(push 1)"
+    );
     for v in 0..width {
         let _ = writeln!(s, "(declare-const x{v} Int)");
     }
@@ -401,7 +420,11 @@ fn emit_hier_support_vcs(
     conj.push("(>= done 0)".into());
     conj.push(format!("(Inv {x_vars})"));
     conj.push(fmt_or(&disj));
-    let _ = writeln!(s, "(assert {})\n(check-sat) ; expected: unsat\n(pop 1)\n", fmt_and(&conj));
+    let _ = writeln!(
+        s,
+        "(assert {})\n(check-sat) ; expected: unsat\n(pop 1)\n",
+        fmt_and(&conj)
+    );
 
     // VC3: Safety Inv(x) /\ x >= 0 => x_sv > 0.
     let _ = writeln!(s, "; VC3 (Safety): Inv(x) => x{sv} > 0\n(push 1)");
@@ -411,7 +434,11 @@ fn emit_hier_support_vcs(
     let mut safe_conj = nonneg;
     safe_conj.push(format!("(Inv {x_vars})"));
     safe_conj.push(format!("(<= x{sv} 0)"));
-    let _ = writeln!(s, "(assert {})\n(check-sat) ; expected: unsat\n(pop 1)", fmt_and(&safe_conj));
+    let _ = writeln!(
+        s,
+        "(assert {})\n(check-sat) ; expected: unsat\n(pop 1)",
+        fmt_and(&safe_conj)
+    );
     Some(())
 }
 
@@ -493,7 +520,10 @@ pub fn export_smt2_region_theorem(
             format!("RecurrentGuardLock(prefix_steps={prefix_steps})")
         }
         ProofAxiom::PeriodicOrbit(po) => {
-            format!("PeriodicOrbit(prefix={}, period={})", po.prefix_steps, po.period)
+            format!(
+                "PeriodicOrbit(prefix={}, period={})",
+                po.prefix_steps, po.period
+            )
         }
         ProofAxiom::HierarchicalItsSummary(hi) => {
             format!(

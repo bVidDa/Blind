@@ -60,7 +60,11 @@ pub(super) fn apply_ro_guard_mask(ops: &[CompactOp], ro: &[usize], mask: u32) ->
                 new_g.push(g);
             }
         }
-        out.push(CompactOp::from_slices(op.src_slice(), &new_g, op.target_slice()));
+        out.push(CompactOp::from_slices(
+            op.src_slice(),
+            &new_g,
+            op.target_slice(),
+        ));
     }
     out
 }
@@ -89,7 +93,11 @@ pub(super) fn resolve_ro_guards_for_state(
 
 pub(super) fn split_connected_components(ops: &[CompactOp], width: usize) -> Vec<Vec<CompactOp>> {
     if ops.len() <= 1 || width == 0 {
-        return if ops.is_empty() { Vec::new() } else { vec![ops.to_vec()] };
+        return if ops.is_empty() {
+            Vec::new()
+        } else {
+            vec![ops.to_vec()]
+        };
     }
     let mut parent: Vec<usize> = (0..width).collect();
     fn find(p: &mut [usize], mut x: usize) -> usize {
@@ -101,7 +109,12 @@ pub(super) fn split_connected_components(ops: &[CompactOp], width: usize) -> Vec
     }
     for op in ops {
         let mut first = None;
-        for &v in op.src_slice().iter().chain(op.guard_slice()).chain(op.target_slice()) {
+        for &v in op
+            .src_slice()
+            .iter()
+            .chain(op.guard_slice())
+            .chain(op.target_slice())
+        {
             let vu = v as usize;
             if let Some(f) = first {
                 let (rf, rv) = (find(&mut parent, f), find(&mut parent, vu));
@@ -115,7 +128,12 @@ pub(super) fn split_connected_components(ops: &[CompactOp], width: usize) -> Vec
     }
     let (mut roots, mut comps): (Vec<usize>, Vec<Vec<CompactOp>>) = (Vec::new(), Vec::new());
     for &op in ops {
-        let Some(&v0) = op.src_slice().first().or_else(|| op.guard_slice().first()).or_else(|| op.target_slice().first()) else {
+        let Some(&v0) = op
+            .src_slice()
+            .first()
+            .or_else(|| op.guard_slice().first())
+            .or_else(|| op.target_slice().first())
+        else {
             continue;
         };
         let r = find(&mut parent, v0 as usize);
@@ -129,18 +147,33 @@ pub(super) fn split_connected_components(ops: &[CompactOp], width: usize) -> Vec
     comps
 }
 
-pub(super) fn component_for_var(ops: &[CompactOp], width: usize, sv: usize) -> Option<Vec<CompactOp>> {
-    split_connected_components(ops, width).into_iter().find(|comp| {
-        comp.iter().any(|op| {
-            op.src_slice().iter().chain(op.guard_slice()).chain(op.target_slice()).any(|&v| v as usize == sv)
+pub(super) fn component_for_var(
+    ops: &[CompactOp],
+    width: usize,
+    sv: usize,
+) -> Option<Vec<CompactOp>> {
+    split_connected_components(ops, width)
+        .into_iter()
+        .find(|comp| {
+            comp.iter().any(|op| {
+                op.src_slice()
+                    .iter()
+                    .chain(op.guard_slice())
+                    .chain(op.target_slice())
+                    .any(|&v| v as usize == sv)
+            })
         })
-    })
 }
 
 pub(super) fn comp_var_mask(ops: &[CompactOp], width: usize) -> Vec<bool> {
     let mut used = vec![false; width];
     for op in ops {
-        for &v in op.src_slice().iter().chain(op.guard_slice()).chain(op.target_slice()) {
+        for &v in op
+            .src_slice()
+            .iter()
+            .chain(op.guard_slice())
+            .chain(op.target_slice())
+        {
             used[v as usize] = true;
         }
     }
@@ -180,17 +213,27 @@ pub(super) fn cone_from_spec(
         c[..k].copy_from_slice(coeffs);
         ineqs.push((LinExpr { c }, *strict));
     }
-    Some(Cone { k, zero_mask, pos_mask, has_eq: ineqs.len() >= 2, ineqs })
+    Some(Cone {
+        k,
+        zero_mask,
+        pos_mask,
+        has_eq: ineqs.len() >= 2,
+        ineqs,
+    })
 }
 
 pub(super) fn cone_to_ineqs_vec(cone: &Cone) -> Vec<(Vec<i64>, bool)> {
-    cone.ineqs.iter().map(|&(e, st)| (e.c[..cone.k].to_vec(), st)).collect()
+    cone.ineqs
+        .iter()
+        .map(|&(e, st)| (e.c[..cone.k].to_vec(), st))
+        .collect()
 }
 
 pub(super) fn state_enters_cone(child_cone: &Cone, st: &[LinExpr], target: &Cone) -> bool {
     let k = target.k;
     for (i, expr) in st.iter().enumerate().take(k) {
-        if (target.zero_mask >> i) & 1 != 0 && !matches!(child_cone.classify_sign(expr), Sign::Zero) {
+        if (target.zero_mask >> i) & 1 != 0 && !matches!(child_cone.classify_sign(expr), Sign::Zero)
+        {
             return false;
         }
         if (target.pos_mask >> i) & 1 != 0 && !matches!(child_cone.classify_sign(expr), Sign::Pos) {
@@ -198,9 +241,13 @@ pub(super) fn state_enters_cone(child_cone: &Cone, st: &[LinExpr], target: &Cone
         }
     }
     for &(ineq, strict) in &target.ineqs {
-        let Some(subst) = ineq.compose(st, k) else { return false; };
+        let Some(subst) = ineq.compose(st, k) else {
+            return false;
+        };
         let s = child_cone.classify_sign(&subst);
-        if (strict && !matches!(s, Sign::Pos)) || (!strict && !matches!(s, Sign::Zero | Sign::Pos | Sign::NonNeg)) {
+        if (strict && !matches!(s, Sign::Pos))
+            || (!strict && !matches!(s, Sign::Zero | Sign::Pos | Sign::NonNeg))
+        {
             return false;
         }
     }
@@ -226,15 +273,26 @@ pub(super) fn build_var_indices(
     (ci, si)
 }
 
-pub(super) fn find_eq_pairs(cone: &Cone, st: &[LinExpr], zm: u8, k: usize) -> SmallVec<[(usize, usize); 3]> {
+pub(super) fn find_eq_pairs(
+    cone: &Cone,
+    st: &[LinExpr],
+    zm: u8,
+    k: usize,
+) -> SmallVec<[(usize, usize); 3]> {
     let mut eqs = SmallVec::new();
     for i in 0..k {
-        if (zm >> i) & 1 != 0 { continue; }
+        if (zm >> i) & 1 != 0 {
+            continue;
+        }
         for j in (i + 1)..k {
-            if (zm >> j) & 1 != 0 { continue; }
+            if (zm >> j) & 1 != 0 {
+                continue;
+            }
             if cone.exprs_equal(&st[i], &st[j]) {
                 eqs.push((i, j));
-                if eqs.len() >= 2 { return eqs; }
+                if eqs.len() >= 2 {
+                    return eqs;
+                }
             }
         }
     }
@@ -251,19 +309,47 @@ pub(super) fn step_cone_single_leaf(
     let k = core_vars.len();
     let (ci, si) = build_var_indices(width, core_vars, sink_vars);
     let init_core: SmallVec<[LinExpr; MAX_CORE_VARS]> = (0..k)
-        .map(|i| if (cone.zero_mask >> i) & 1 != 0 { LinExpr::ZERO } else { LinExpr::unit(i) })
+        .map(|i| {
+            if (cone.zero_mask >> i) & 1 != 0 {
+                LinExpr::ZERO
+            } else {
+                LinExpr::unit(i)
+            }
+        })
         .collect();
     let mut out = Vec::new();
-    step_symbolic_ops(ops, 0, 0, &ci, &si, cone.clone(), init_core, vec![LinExpr::ZERO; sink_vars.len()], &mut out, 2)?;
-    if out.len() != 1 { return None; }
+    step_symbolic_ops(
+        ops,
+        0,
+        0,
+        &ci,
+        &si,
+        cone.clone(),
+        init_core,
+        vec![LinExpr::ZERO; sink_vars.len()],
+        &mut out,
+        2,
+    )?;
+    if out.len() != 1 {
+        return None;
+    }
     let leaf = out.pop().unwrap();
     let id_core: SmallVec<[LinExpr; MAX_CORE_VARS]> = (0..k).map(LinExpr::unit).collect();
     state_enters_cone(cone, &id_core, &leaf.cone).then_some(leaf)
 }
 
-pub(super) fn core_matches_masked(core_vars: &[usize], a: &[Nat], b: &[Nat], latched_mask: u8) -> bool {
+pub(super) fn core_matches_masked(
+    core_vars: &[usize],
+    a: &[Nat],
+    b: &[Nat],
+    latched_mask: u8,
+) -> bool {
     core_vars.iter().enumerate().all(|(i, &gv)| {
-        if (latched_mask >> i) & 1 != 0 { !b[gv].is_zero() && a[gv] >= b[gv] } else { a[gv] == b[gv] }
+        if (latched_mask >> i) & 1 != 0 {
+            !b[gv].is_zero() && a[gv] >= b[gv]
+        } else {
+            a[gv] == b[gv]
+        }
     })
 }
 
@@ -312,7 +398,14 @@ impl<'a> EvalStepper<'a> {
         sv: Option<usize>,
         budget: &'a BitBudget,
     ) -> Self {
-        Self { ops, state: initial.to_vec(), done: Nat::ZERO, rem: steps.clone(), sv, budget }
+        Self {
+            ops,
+            state: initial.to_vec(),
+            done: Nat::ZERO,
+            rem: steps.clone(),
+            sv,
+            budget,
+        }
     }
 
     pub(super) fn step_one(&mut self) -> Result<Option<EvalResult>, EvalError> {
@@ -335,15 +428,28 @@ impl<'a> EvalStepper<'a> {
 
     pub(super) fn step_n(&mut self, n: usize) -> Result<Option<EvalResult>, EvalError> {
         for _ in 0..n {
-            if self.rem.is_zero() { return Ok(None); }
-            if let Some(hit) = self.step_one()? { return Ok(Some(hit)); }
+            if self.rem.is_zero() {
+                return Ok(None);
+            }
+            if let Some(hit) = self.step_one()? {
+                return Ok(Some(hit));
+            }
         }
         Ok(None)
     }
 
     pub(super) fn finish(&self, never: bool) -> EvalResult {
-        let fz = if never || self.sv.is_none() { StopResult::Never } else { StopResult::UpTo(self.done.clone()) };
-        EvalResult { values: self.state.clone(), steps: self.done.clone(), first_zero: fz, terminated: false }
+        let fz = if never || self.sv.is_none() {
+            StopResult::Never
+        } else {
+            StopResult::UpTo(self.done.clone())
+        };
+        EvalResult {
+            values: self.state.clone(),
+            steps: self.done.clone(),
+            first_zero: fz,
+            terminated: false,
+        }
     }
 
     pub(super) fn offset_tail(&self, mut tail: EvalResult) -> EvalResult {
@@ -364,16 +470,32 @@ impl<'a> EvalStepper<'a> {
         latched_mask: u8,
     ) -> Result<Option<EvalResult>, EvalError> {
         let snap = self.state.clone();
-        if let Some(hit) = self.step_n(period)? { return Ok(Some(hit)); }
-        if self.rem.is_zero() { return Ok(Some(self.finish(false))); }
-        if !core_matches_masked(core_vars, &self.state, &snap, latched_mask) { return Ok(None); }
+        if let Some(hit) = self.step_n(period)? {
+            return Ok(Some(hit));
+        }
+        if self.rem.is_zero() {
+            return Ok(Some(self.finish(false)));
+        }
+        if !core_matches_masked(core_vars, &self.state, &snap, latched_mask) {
+            return Ok(None);
+        }
         let (q, r) = self.rem.div_rem_u64(period as u64);
         if !q.is_zero() {
-            add_linear_accs(core_vars, sink_vars, latched_mask, &mut self.state, &snap, &q, self.budget)?;
+            add_linear_accs(
+                core_vars,
+                sink_vars,
+                latched_mask,
+                &mut self.state,
+                &snap,
+                &q,
+                self.budget,
+            )?;
             self.done = self.done.add_ref(&q.mul_ref(&Nat::from_u64(period as u64)));
             self.rem = Nat::from_u64(r);
         }
-        if let Some(hit) = self.step_n(r as usize)? { return Ok(Some(hit)); }
+        if let Some(hit) = self.step_n(r as usize)? {
+            return Ok(Some(hit));
+        }
         Ok(Some(self.finish(true)))
     }
 }
@@ -381,14 +503,20 @@ impl<'a> EvalStepper<'a> {
 pub(super) fn latched_pos_mask(core_vars: &[usize], never_src_mask: u8, state: &[Nat]) -> u8 {
     never_src_mask
         & (0..core_vars.len()).fold(0u8, |a, i| {
-            if !state[core_vars[i]].is_zero() { a | (1 << i) } else { a }
+            if !state[core_vars[i]].is_zero() {
+                a | (1 << i)
+            } else {
+                a
+            }
         })
 }
 
 pub(super) fn step_lit_pos(ops: &[CompactOp], state: &mut [Nat], sv: usize, n: usize) -> bool {
     for _ in 0..n {
         step_ops_nat(ops, state);
-        if state[sv].is_zero() { return false; }
+        if state[sv].is_zero() {
+            return false;
+        }
     }
     true
 }
@@ -402,9 +530,15 @@ pub(super) fn find_hist_periodic(
 ) -> Option<(usize, u8)> {
     (0..hist.len()).rev().find_map(|p| {
         let lb = (0..k).fold(0u8, |a, i| {
-            if ((latched_now >> i) & 1 != 0) && matches!(cone.classify_sign(&hist[p][i]), Sign::Pos) { a | (1 << i) } else { a }
+            if ((latched_now >> i) & 1 != 0) && matches!(cone.classify_sign(&hist[p][i]), Sign::Pos)
+            {
+                a | (1 << i)
+            } else {
+                a
+            }
         });
-        cone.states_equal_masked(cur, &hist[p], lb).then_some((p, lb))
+        cone.states_equal_masked(cur, &hist[p], lb)
+            .then_some((p, lb))
     })
 }
 
@@ -428,13 +562,21 @@ pub(super) fn candidate_saturated_cones(child_cone: &Cone, st: &[LinExpr], k: us
         SmallVec::<[(LinExpr, bool); 10]>::new(),
     );
     for i in 0..k {
-        if (zm >> i) & 1 != 0 { continue; }
+        if (zm >> i) & 1 != 0 {
+            continue;
+        }
         for j in 0..k {
-            if i == j || (zm >> j) & 1 != 0 { continue; }
+            if i == j || (zm >> j) & 1 != 0 {
+                continue;
+            }
             for mult in 1i64..=3 {
-                if mult == 1 && i > j { continue; }
+                if mult == 1 && i > j {
+                    continue;
+                }
                 let mut rhs = st[j];
-                if rhs.c[..k].iter_mut().all(|c| c.checked_mul(mult).map(|v| *c = v).is_some())
+                if rhs.c[..k]
+                    .iter_mut()
+                    .all(|c| c.checked_mul(mult).map(|v| *c = v).is_some())
                     && child_cone.exprs_equal(&st[i], &rhs)
                     && eq_ineqs.len() + 2 <= 8
                 {
@@ -444,14 +586,27 @@ pub(super) fn candidate_saturated_cones(child_cone: &Cone, st: &[LinExpr], k: us
                     eq_ineqs.push((n, false));
                 }
             }
-            if st[i].sub(&st[j], k).is_some_and(|d| matches!(child_cone.classify_sign(&d), Sign::Pos | Sign::NonNeg)) && ge_ineqs.len() < 6 {
+            if st[i]
+                .sub(&st[j], k)
+                .is_some_and(|d| matches!(child_cone.classify_sign(&d), Sign::Pos | Sign::NonNeg))
+                && ge_ineqs.len() < 6
+            {
                 let mut e = LinExpr::ZERO;
                 (e.c[i], e.c[j]) = (1, -1);
                 ge_ineqs.push((e, false));
             }
             for l in (j + 1)..k {
-                if l == i || (zm >> l) & 1 != 0 { continue; }
-                if st[j].add(&st[l], k).and_then(|jl| st[i].sub(&jl, k)).is_some_and(|d| matches!(child_cone.classify_sign(&d), Sign::Pos | Sign::NonNeg)) && sum_ineqs.len() < 4 {
+                if l == i || (zm >> l) & 1 != 0 {
+                    continue;
+                }
+                if st[j]
+                    .add(&st[l], k)
+                    .and_then(|jl| st[i].sub(&jl, k))
+                    .is_some_and(|d| {
+                        matches!(child_cone.classify_sign(&d), Sign::Pos | Sign::NonNeg)
+                    })
+                    && sum_ineqs.len() < 4
+                {
                     let mut e = LinExpr::ZERO;
                     (e.c[i], e.c[j], e.c[l]) = (1, -1, -1);
                     sum_ineqs.push((e, false));
@@ -463,19 +618,47 @@ pub(super) fn candidate_saturated_cones(child_cone: &Cone, st: &[LinExpr], k: us
     for pm_use in [0u8, pm] {
         out.push(Cone::from_masks(k, zm, pm_use));
         if !eq_ineqs.is_empty() {
-            out.push(Cone { k, zero_mask: zm, pos_mask: pm_use & !zm, has_eq: true, ineqs: eq_ineqs.clone() });
+            out.push(Cone {
+                k,
+                zero_mask: zm,
+                pos_mask: pm_use & !zm,
+                has_eq: true,
+                ineqs: eq_ineqs.clone(),
+            });
         }
         if !ge_ineqs.is_empty() {
             let mut c = eq_ineqs.clone();
-            for &g in &ge_ineqs { if c.len() < 10 { c.push(g); } }
-            out.push(Cone { k, zero_mask: zm, pos_mask: pm_use & !zm, has_eq: !eq_ineqs.is_empty(), ineqs: c });
+            for &g in &ge_ineqs {
+                if c.len() < 10 {
+                    c.push(g);
+                }
+            }
+            out.push(Cone {
+                k,
+                zero_mask: zm,
+                pos_mask: pm_use & !zm,
+                has_eq: !eq_ineqs.is_empty(),
+                ineqs: c,
+            });
         }
         if !sum_ineqs.is_empty() {
             let mut c = sum_ineqs.clone();
-            for &g in &ge_ineqs { if c.len() < 10 { c.push(g); } }
-            out.push(Cone { k, zero_mask: zm, pos_mask: pm_use & !zm, has_eq: false, ineqs: c });
+            for &g in &ge_ineqs {
+                if c.len() < 10 {
+                    c.push(g);
+                }
+            }
+            out.push(Cone {
+                k,
+                zero_mask: zm,
+                pos_mask: pm_use & !zm,
+                has_eq: false,
+                ineqs: c,
+            });
         }
-        if pm_use == pm { break; }
+        if pm_use == pm {
+            break;
+        }
     }
     out
 }
@@ -494,7 +677,8 @@ pub fn is_parametric_closed_l0(ops: &[CompactOp], width: usize) -> bool {
         if !matches!(classify_l0_topology(comp, width), L0Topology::GeneralL0) {
             continue;
         }
-        if is_euclidean_component_closed(comp, width) || is_geometric_component_closed(comp, width) {
+        if is_euclidean_component_closed(comp, width) || is_geometric_component_closed(comp, width)
+        {
             used_param = true;
         } else {
             return false;
@@ -512,7 +696,8 @@ fn try_eval_single_component_param(
     budget: &BitBudget,
 ) -> Result<Option<EvalResult>, EvalError> {
     if !matches!(classify_l0_topology(comp, width), L0Topology::GeneralL0) {
-        return eval_l0_component(comp, width, initial, steps, stop_variable, budget, true).map(Some);
+        return eval_l0_component(comp, width, initial, steps, stop_variable, budget, true)
+            .map(Some);
     }
     if let Some(res) = try_eval_euclidean(comp, width, initial, steps, stop_variable, budget)? {
         return Ok(Some(res));
@@ -545,7 +730,14 @@ pub fn try_eval_parametric_l0(
     }
     let comps = split_connected_components(ops, width);
     if comps.len() == 1 {
-        return try_eval_single_component_param(&comps[0], width, initial, steps, stop_variable, budget);
+        return try_eval_single_component_param(
+            &comps[0],
+            width,
+            initial,
+            steps,
+            stop_variable,
+            budget,
+        );
     }
     // Multi-component exact dispatch: evaluate `sv`'s component first to get exact `t_stop`,
     // then advance all other disjoint components to `t_stop` and merge disjoint registers.
@@ -553,11 +745,21 @@ pub fn try_eval_parametric_l0(
     let sv_idx = stop_variable.and_then(|sv| masks.iter().position(|m| m[sv]));
     let mut merged = initial.to_vec();
     let (target_steps, first_zero, terminated) = if let Some(idx) = sv_idx {
-        let Some(r) = try_eval_single_component_param(&comps[idx], width, initial, steps, stop_variable, budget)? else {
+        let Some(r) = try_eval_single_component_param(
+            &comps[idx],
+            width,
+            initial,
+            steps,
+            stop_variable,
+            budget,
+        )?
+        else {
             return Ok(None);
         };
         for (v, &used) in masks[idx].iter().enumerate() {
-            if used { merged[v] = r.values[v].clone(); }
+            if used {
+                merged[v] = r.values[v].clone();
+            }
         }
         (r.steps, r.first_zero, r.terminated)
     } else {
@@ -565,16 +767,27 @@ pub fn try_eval_parametric_l0(
     };
     if !target_steps.is_zero() {
         for (idx, comp) in comps.iter().enumerate() {
-            if Some(idx) == sv_idx { continue; }
-            let Some(r) = try_eval_single_component_param(comp, width, initial, &target_steps, None, budget)? else {
+            if Some(idx) == sv_idx {
+                continue;
+            }
+            let Some(r) =
+                try_eval_single_component_param(comp, width, initial, &target_steps, None, budget)?
+            else {
                 return Ok(None);
             };
             for (v, &used) in masks[idx].iter().enumerate() {
-                if used { merged[v] = r.values[v].clone(); }
+                if used {
+                    merged[v] = r.values[v].clone();
+                }
             }
         }
     }
-    Ok(Some(EvalResult { values: merged, steps: target_steps, first_zero, terminated }))
+    Ok(Some(EvalResult {
+        values: merged,
+        steps: target_steps,
+        first_zero,
+        terminated,
+    }))
 }
 
 /// Horizon-free exact `StopResult::Never` check via Axiom 8 or Axiom 9 (independently verified).

@@ -13,9 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 
-use super::gf2_depth::{
-    cone_ripup_lns, mitm_cone_reduce, prefix_ripup_lns, run_paar_bp_trial,
-};
+use super::gf2_depth::{cone_ripup_lns, mitm_cone_reduce, prefix_ripup_lns, run_paar_bp_trial};
 use super::gf2_xor::{
     exact_gf2_idfs, finalize_gf2_circuit, parse_matrix, run_bp_general, run_bp_incremental_64,
 };
@@ -69,7 +67,10 @@ pub fn transpose_matrix(matrix: &[Vec<u8>]) -> Vec<Vec<u8>> {
 /// Exact DAG Transposition Duality (Tellegen's Theorem) over `GF(2)`.
 pub fn transpose_gf2_circuit(circuit: &Gf2Circuit) -> Gf2Circuit {
     let (m, n) = (circuit.rows, circuit.cols);
-    assert!(m <= 64 && n <= 64, "transpose_gf2_circuit requires rows, cols <= 64");
+    assert!(
+        m <= 64 && n <= 64,
+        "transpose_gf2_circuit requires rows, cols <= 64"
+    );
 
     let total_nodes = n + circuit.ops.len();
     let mut incoming: Vec<Vec<usize>> = vec![Vec::new(); total_nodes];
@@ -127,7 +128,12 @@ pub fn transpose_gf2_circuit(circuit: &Gf2Circuit) -> Gf2Circuit {
             } else {
                 let (lhs, rhs) = if a < b { (a, b) } else { (b, a) };
                 let dst = trans_regs.len();
-                trans_ops.push(Gf2XorOp { dst, lhs, rhs, mask });
+                trans_ops.push(Gf2XorOp {
+                    dst,
+                    lhs,
+                    rhs,
+                    mask,
+                });
                 trans_regs.push(mask);
                 trans_depth.push(1 + trans_depth[lhs].max(trans_depth[rhs]));
                 mask_to_reg.insert(mask, dst);
@@ -205,7 +211,12 @@ pub fn compact_gf2_circuit(circuit: &Gf2Circuit) -> Gf2Circuit {
                 } else {
                     let (lhs, rhs) = if ra < rb { (ra, rb) } else { (rb, ra) };
                     let dst = dedup_regs.len();
-                    dedup_ops.push(Gf2XorOp { dst, lhs, rhs, mask });
+                    dedup_ops.push(Gf2XorOp {
+                        dst,
+                        lhs,
+                        rhs,
+                        mask,
+                    });
                     dedup_regs.push(mask);
                     mask_to_reg.insert(mask, dst);
                     Some(dst)
@@ -214,8 +225,11 @@ pub fn compact_gf2_circuit(circuit: &Gf2Circuit) -> Gf2Circuit {
         };
     }
 
-    let mapped_outs: Vec<Option<usize>> =
-        circuit.output_map.iter().map(|o| o.reg.and_then(|r| remap[r])).collect();
+    let mapped_outs: Vec<Option<usize>> = circuit
+        .output_map
+        .iter()
+        .map(|o| o.reg.and_then(|r| remap[r]))
+        .collect();
 
     let d_total = n + dedup_ops.len();
     let mut live = vec![false; d_total];
@@ -240,7 +254,12 @@ pub fn compact_gf2_circuit(circuit: &Gf2Circuit) -> Gf2Circuit {
         }
         let (a, b) = (final_map[op.lhs], final_map[op.rhs]);
         let (lhs, rhs) = if a < b { (a, b) } else { (b, a) };
-        new_ops.push(Gf2XorOp { dst: next_reg, lhs, rhs, mask: op.mask });
+        new_ops.push(Gf2XorOp {
+            dst: next_reg,
+            lhs,
+            rhs,
+            mask: op.mask,
+        });
         final_map[op.dst] = next_reg;
         next_reg += 1;
     }
@@ -251,7 +270,11 @@ pub fn compact_gf2_circuit(circuit: &Gf2Circuit) -> Gf2Circuit {
         .zip(&mapped_outs)
         .map(|(o, &mr)| Gf2Output {
             target_mask: o.target_mask,
-            reg: if o.target_mask == 0 { None } else { mr.map(|r| final_map[r]) },
+            reg: if o.target_mask == 0 {
+                None
+            } else {
+                mr.map(|r| final_map[r])
+            },
         })
         .collect();
 
@@ -280,7 +303,9 @@ fn find_alt_pair(
             continue;
         }
         if let Some(&v) = mask_pos.get(&(ru ^ target)) {
-            if v < limit && v != forbidden && v != u
+            if v < limit
+                && v != forbidden
+                && v != u
                 && max_depth.is_none_or(|md| depths[u].max(depths[v]) < md)
             {
                 return Some(if u < v { (u, v) } else { (v, u) });
@@ -332,9 +357,9 @@ pub fn local_rewrite_gf2_circuit(circuit: &Gf2Circuit, max_depth: Option<usize>)
             if uses.len() == 1 {
                 let h = uses[0];
                 let old = cur.ops[h];
-                if let Some((u, v)) =
-                    find_alt_pair(&regs, &depths, &mask_pos, old.dst, g_reg, old.mask, max_depth)
-                {
+                if let Some((u, v)) = find_alt_pair(
+                    &regs, &depths, &mask_pos, old.dst, g_reg, old.mask, max_depth,
+                ) {
                     cur.ops[h].lhs = u;
                     cur.ops[h].rhs = v;
                     let cand = compact_gf2_circuit(&cur);
@@ -351,8 +376,12 @@ pub fn local_rewrite_gf2_circuit(circuit: &Gf2Circuit, max_depth: Option<usize>)
                 let (h1, h2) = (uses[0], uses[1]);
                 let (op1, op2) = (cur.ops[h1], cur.ops[h2]);
                 if let (Some((u1, v1)), Some((u2, v2))) = (
-                    find_alt_pair(&regs, &depths, &mask_pos, op1.dst, g_reg, op1.mask, max_depth),
-                    find_alt_pair(&regs, &depths, &mask_pos, op2.dst, g_reg, op2.mask, max_depth),
+                    find_alt_pair(
+                        &regs, &depths, &mask_pos, op1.dst, g_reg, op1.mask, max_depth,
+                    ),
+                    find_alt_pair(
+                        &regs, &depths, &mask_pos, op2.dst, g_reg, op2.mask, max_depth,
+                    ),
                 ) {
                     cur.ops[h1].lhs = u1;
                     cur.ops[h1].rhs = v1;
@@ -451,10 +480,13 @@ fn run_bp_batch(
     let mut best_ops: Option<Vec<Gf2XorOp>> = None;
     for &trial in trial_indices {
         const MODES: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 3];
-        let mode = if trial == 0 { 0u8 } else { MODES[trial % MODES.len()] };
+        let mode = if trial == 0 {
+            0u8
+        } else {
+            MODES[trial % MODES.len()]
+        };
         let cap = shared_cap.load(Ordering::Relaxed);
-        let seed = base_seed
-            .wrapping_add((trial as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+        let seed = base_seed.wrapping_add((trial as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
             ^ 0xA5A5_5A5A_1357_2468;
         let res = if let Some(md) = max_depth {
             run_bp_depth_bounded(cols, targets, md, mode, seed, cap)
@@ -516,18 +548,27 @@ pub fn synthesize_gf2_xor_opt(matrix: &[Vec<u8>], opts: Gf2SynthOptions) -> Gf2C
 
     // 1b. Pre-cancellation Peel + exact BP hybrid on M and M^T (Liu et al. ToSC 2022).
     if opts.max_depth.is_none() && rows >= 8 && cols >= 8 && rows <= 64 {
-        let peel_schedules: &[(usize, i32)] =
-            &[(8, 0), (7, 0), (6, 0), (5, 0), (8, 1), (7, 1), (6, 1), (7, 2), (24, 0)];
+        let peel_schedules: &[(usize, i32)] = &[
+            (8, 0),
+            (7, 0),
+            (6, 0),
+            (5, 0),
+            (8, 1),
+            (7, 1),
+            (6, 1),
+            (7, 2),
+            (24, 0),
+        ];
         let t_rows = if opts.try_transpose && rows == cols {
             Some(transpose_row_masks(cols, &row_masks))
         } else {
             None
         };
-    let n_peel = if targets.iter().map(|t| t.count_ones()).max().unwrap_or(0) > 10 {
-        (opts.num_trials * 2).clamp(32, 64)
-    } else {
-        opts.num_trials.clamp(12, 32)
-    };
+        let n_peel = if targets.iter().map(|t| t.count_ones()).max().unwrap_or(0) > 10 {
+            (opts.num_trials * 2).clamp(32, 64)
+        } else {
+            opts.num_trials.clamp(12, 32)
+        };
         #[cfg(not(target_arch = "wasm32"))]
         let peel_par = opts.parallel && cols >= 16;
         #[cfg(target_arch = "wasm32")]
@@ -536,7 +577,10 @@ pub fn synthesize_gf2_xor_opt(matrix: &[Vec<u8>], opts: Gf2SynthOptions) -> Gf2C
         if peel_par {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                let nw = std::thread::available_parallelism().map(|p| p.get()).unwrap_or(1).clamp(1, 6);
+                let nw = std::thread::available_parallelism()
+                    .map(|p| p.get())
+                    .unwrap_or(1)
+                    .clamp(1, 6);
                 let indices: Vec<usize> = (0..n_peel).collect();
                 let mut results: Vec<Gf2Circuit> = Vec::new();
                 let shared_cap = AtomicUsize::new(best_count);
@@ -557,11 +601,15 @@ pub fn synthesize_gf2_xor_opt(matrix: &[Vec<u8>], opts: Gf2SynthOptions) -> Gf2C
                                     tr.as_ref().and_then(|trm| {
                                         if pair_idx % 3 == 0 && mg == 0 {
                                             let tt = [3u32, 4, 5][(pair_idx / 3) % 3];
-                                            run_paar_bp_trial(cols, rows, trm, tt, bp_m, tseed, lcap)
-                                                .map(|c| transpose_gf2_circuit(&c))
+                                            run_paar_bp_trial(
+                                                cols, rows, trm, tt, bp_m, tseed, lcap,
+                                            )
+                                            .map(|c| transpose_gf2_circuit(&c))
                                         } else {
-                                            run_peel_bp_trial(cols, rows, trm, plim, mg, bp_m, tseed, lcap)
-                                                .map(|c| transpose_gf2_circuit(&c))
+                                            run_peel_bp_trial(
+                                                cols, rows, trm, plim, mg, bp_m, tseed, lcap,
+                                            )
+                                            .map(|c| transpose_gf2_circuit(&c))
                                         }
                                     })
                                 } else if pair_idx % 3 == 0 && mg == 0 {
@@ -661,7 +709,10 @@ pub fn synthesize_gf2_xor_opt(matrix: &[Vec<u8>], opts: Gf2SynthOptions) -> Gf2C
     if use_parallel {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let nw = std::thread::available_parallelism().map(|p| p.get()).unwrap_or(1).clamp(1, 6);
+            let nw = std::thread::available_parallelism()
+                .map(|p| p.get())
+                .unwrap_or(1)
+                .clamp(1, 6);
             let mut d_res = Vec::new();
             let mut t_res = Vec::new();
             let shared_cap = AtomicUsize::new(best_count);
@@ -675,8 +726,11 @@ pub fn synthesize_gf2_xor_opt(matrix: &[Vec<u8>], opts: Gf2SynthOptions) -> Gf2C
                 if let Some((tc, _, ref tt)) = t_parsed {
                     let tw = (nw / 2).max(1);
                     for ch in trans_trials.chunks(trans_trials.len().div_ceil(tw).max(1)) {
-                        let (md, sd, sc) =
-                            (opts.max_depth, opts.seed ^ 0x55AA_33CC_7711_99EE, &shared_cap);
+                        let (md, sd, sc) = (
+                            opts.max_depth,
+                            opts.seed ^ 0x55AA_33CC_7711_99EE,
+                            &shared_cap,
+                        );
                         th.push(s.spawn(move || run_bp_batch(tc, tt, md, ch, sd, sc)));
                     }
                 }
@@ -701,15 +755,24 @@ pub fn synthesize_gf2_xor_opt(matrix: &[Vec<u8>], opts: Gf2SynthOptions) -> Gf2C
             if let Some((tc, ref tmasks, _)) = t_parsed {
                 for ops in t_res.into_iter().flatten() {
                     let dual = finalize_gf2_circuit(cols, tc, tmasks, ops, false);
-                    accept(transpose_gf2_circuit(&dual), &mut best_circuit, &mut best_count);
+                    accept(
+                        transpose_gf2_circuit(&dual),
+                        &mut best_circuit,
+                        &mut best_count,
+                    );
                 }
             }
         }
     } else {
         let shared_cap = AtomicUsize::new(best_count);
-        if let Some(ops) =
-            run_bp_batch(cols, &targets, opts.max_depth, &direct_trials, opts.seed, &shared_cap)
-        {
+        if let Some(ops) = run_bp_batch(
+            cols,
+            &targets,
+            opts.max_depth,
+            &direct_trials,
+            opts.seed,
+            &shared_cap,
+        ) {
             accept(
                 finalize_gf2_circuit(rows, cols, &row_masks, ops, false),
                 &mut best_circuit,
@@ -726,7 +789,11 @@ pub fn synthesize_gf2_xor_opt(matrix: &[Vec<u8>], opts: Gf2SynthOptions) -> Gf2C
                 &shared_cap,
             ) {
                 let dual = finalize_gf2_circuit(cols, tc, tmasks, ops, false);
-                accept(transpose_gf2_circuit(&dual), &mut best_circuit, &mut best_count);
+                accept(
+                    transpose_gf2_circuit(&dual),
+                    &mut best_circuit,
+                    &mut best_count,
+                );
             }
         }
     }

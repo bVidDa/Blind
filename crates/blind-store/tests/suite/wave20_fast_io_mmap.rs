@@ -232,6 +232,61 @@ fn v5_fast_open_skip_ddl_and_readonly_load_parity() {
 }
 
 #[test]
+fn one_shot_incremental_totals_include_unchanged_rows() {
+    for mode in [SyncMode::Normal, SyncMode::Full] {
+        let db = TempArtifact::new("one_shot_totals", "sqlite");
+        let mut pool = Pool::default();
+        for pid in [7, 19] {
+            let ir = pool
+                .analyze(&Nat::from_u64(pid), &Limits::default(), None)
+                .unwrap();
+            pool.evaluate(&ir, &[Nat::ONE, Nat::ONE], &Nat::from_u64(2), None)
+                .unwrap();
+            let (delta, total) =
+                DiskStore::save_pool_delta_to_path(db.path(), mode, &mut pool).unwrap();
+            assert!(delta.total_rows > 0);
+            assert_eq!(total, ground_truth_stats(db.path()).total_payload_bytes);
+            if pid == 19 {
+                assert!(total > delta.written_bytes);
+            }
+            let (empty, repeated) =
+                DiskStore::save_pool_delta_to_path(db.path(), mode, &mut pool).unwrap();
+            assert_eq!(empty.total_rows, 0);
+            assert_eq!(repeated, total);
+        }
+    }
+}
+
+#[test]
+fn direct_facts_and_external_commits_refresh_cached_totals() {
+    use blind_core::{d0::MaskKey, StopResult};
+    let db = TempArtifact::new("direct_and_external", "sqlite");
+    let mut store = DiskStore::open(db.path()).unwrap();
+    let mut pool = Pool::default();
+    let ir = pool
+        .analyze(&Nat::from_u64(7), &Limits::default(), None)
+        .unwrap();
+    store.save_pool_delta(&mut pool).unwrap();
+    let before = store.stats().unwrap();
+    let mask = MaskKey::from_u64(3);
+    store
+        .put_first_zero_fact(&ir.ir_hash.0, &mask, 0, &StopResult::Found(Nat::ONE))
+        .unwrap();
+    let after = ground_truth_stats(db.path());
+    assert!(after.total_payload_bytes > before.total_payload_bytes);
+    assert_eq!(store.payload_bytes().unwrap(), after.total_payload_bytes);
+    assert_eq!(store.stats().unwrap(), after);
+
+    pool.analyze(&Nat::from_u64(19), &Limits::default(), None)
+        .unwrap();
+    DiskStore::save_pool_delta_to_path(db.path(), SyncMode::Full, &mut pool).unwrap();
+    let external = ground_truth_stats(db.path());
+    assert!(external.total_payload_bytes > after.total_payload_bytes);
+    assert_eq!(store.stats().unwrap(), external);
+    assert_eq!(store.payload_bytes().unwrap(), external.total_payload_bytes);
+}
+
+#[test]
 fn incremental_payload_bytes_and_stats_exact_equality() {
     let db = TempArtifact::new("payload_exact", "sqlite");
     let mut store = DiskStore::open(db.path()).unwrap();

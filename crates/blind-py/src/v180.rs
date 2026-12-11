@@ -90,11 +90,7 @@ fn extract_pos_usize(obj: Option<&Bound<'_, PyAny>>, name: &str) -> PyResult<Opt
 /// Build the constructive Universal Guardless L0 Machine (`PID_universal(L0)`) or Minsky preset.
 #[pyfunction]
 #[pyo3(signature = (*, lean4=false, preset="universal"))]
-pub(crate) fn build_universal_l0(
-    py: Python<'_>,
-    lean4: bool,
-    preset: &str,
-) -> PyResult<Py<PyAny>> {
+pub(crate) fn build_universal_l0(py: Python<'_>, lean4: bool, preset: &str) -> PyResult<Py<PyAny>> {
     let preset_owned = preset.to_owned();
     let val = py
         .allow_threads(|| -> Result<Value, String> {
@@ -148,13 +144,17 @@ fn extract_u32_role(obj: &Bound<'_, PyAny>, ctx: &str) -> PyResult<SmallVec<[u32
     for item in obj.try_iter()? {
         let el = item?;
         if el.is_instance_of::<PyBool>() {
-            return Err(PyTypeError::new_err(format!("{ctx} entries must be integers")));
+            return Err(PyTypeError::new_err(format!(
+                "{ctx} entries must be integers"
+            )));
         }
         let v: i64 = el
             .extract()
             .map_err(|_| PyTypeError::new_err(format!("{ctx} entries must be integers")))?;
         if v < 0 || v > i64::from(u32::MAX) {
-            return Err(PyValueError::new_err(format!("{ctx} entry {v} out of u32 range")));
+            return Err(PyValueError::new_err(format!(
+                "{ctx} entry {v} out of u32 range"
+            )));
         }
         out.push(v as u32);
     }

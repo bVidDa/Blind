@@ -58,12 +58,22 @@ fn eval_general_fallback(
 ) -> Result<EvalResult, EvalError> {
     if steps.to_u64().is_none_or(|t| t > 8) {
         if let Some(res) = crate::l0::periodic_stride::try_eval_periodic_stride(
-            ops, width, initial, steps, stop_variable, budget,
+            ops,
+            width,
+            initial,
+            steps,
+            stop_variable,
+            budget,
         )? {
             return Ok(res);
         }
         if let Some(res) = crate::l0::modular_epoch::try_eval_modular_epoch(
-            ops, width, initial, steps, stop_variable, budget,
+            ops,
+            width,
+            initial,
+            steps,
+            stop_variable,
+            budget,
         )? {
             return Ok(res);
         }

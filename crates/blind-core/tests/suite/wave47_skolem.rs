@@ -330,12 +330,7 @@ fn late_zero_stress_order3_at_n15_and_order4_at_n25() {
     // Charpoly = (x - 2)(x - 1)(x^2 + 1) = x^4 - 3x^3 + 3x^2 - 3x + 2 -> coeffs = [3, -3, 3, -2].
     let target_25: i64 = 1_i64 << 25; // 33_554_432
     let c4 = [3, -3, 3, -2];
-    let i4 = [
-        2 - target_25,
-        2 - target_25,
-        3 - target_25,
-        8 - target_25,
-    ];
+    let i4 = [2 - target_25, 2 - target_25, 3 - target_25, 8 - target_25];
 
     // Even with horizon=10 (< 25), Engine 3 MUST NOT falsely emit NeverZero — finds index=25!
     let rep4 = decide_skolem_lrs(&c4, &i4, Some(10));

@@ -130,7 +130,9 @@ pub fn count_lattice_points_direct(
         let mut yk_hi = hi[k] as i128;
         let m = a.len();
         for i in 0..m {
-            let rem = rhs[i].checked_sub(cur_lhs[i])?.checked_sub(suffix_min[i][k + 1])?;
+            let rem = rhs[i]
+                .checked_sub(cur_lhs[i])?
+                .checked_sub(suffix_min[i][k + 1])?;
             let coeff = a[i][k];
             if coeff == 0 {
                 if rem < 0 {

@@ -66,8 +66,8 @@ pub use ehrhart::{
     LinearHalfspace, Rat,
 };
 pub use ehrhart_decomp::{
-    order_polytope_linear_extensions, polytope_volume_and_witness_decomp,
-    rational_witness_to_nat, MAX_DECOMP_DIM,
+    order_polytope_linear_extensions, polytope_volume_and_witness_decomp, rational_witness_to_nat,
+    MAX_DECOMP_DIM,
 };
 pub use euclidean_never::{
     is_euclidean_component_closed, try_eval_euclidean, try_prove_never_euclidean,
@@ -76,9 +76,6 @@ pub use euclidean_never::{
 pub use geometric_accel::{
     is_geometric_component_closed, try_eval_geometric, try_prove_never_geometric,
     verify_geometric_never_cert, GeometricNeverCert, SaturatedTerminalCert,
-};
-pub use parametric_util::{
-    is_parametric_closed_l0, try_eval_parametric_l0, try_prove_never_parametric,
 };
 pub use grading::{
     compile_grading_plan, find_maximal_rational_grading, try_eval_graded, verify_grading,
@@ -95,6 +92,9 @@ pub use modular_epoch::{
 };
 pub use modular_epoch_export::{emit_lean4_modular_epoch_body, emit_smt2_modular_epoch_module};
 pub use pair::try_eval_synchronized_pair;
+pub use parametric_util::{
+    is_parametric_closed_l0, try_eval_parametric_l0, try_prove_never_parametric,
+};
 pub use pass_polyhedron::{
     try_prove_never_pass_linear, verify_pass_linear_cert, BranchFarkasWitness, PassLinearIneq,
     PassLinearInvariantCert,
@@ -149,8 +149,7 @@ pub use seq_synth_hier::{
     try_synthesize_stern_diatomic_call,
 };
 pub use seq_synth_quasi::{
-    build_quasi_pascal_matrix, infer_quasi_polynomial_diffs,
-    try_synthesize_quasi_polynomial_pascal,
+    build_quasi_pascal_matrix, infer_quasi_polynomial_diffs, try_synthesize_quasi_polynomial_pascal,
 };
 pub use simd_census::{run_l0_simd_census, SimdCensusSummary};
 pub use sink_slice::{

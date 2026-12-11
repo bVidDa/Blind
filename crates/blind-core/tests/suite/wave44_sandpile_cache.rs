@@ -27,9 +27,8 @@ fn build_sandpile(
     let mut distinct_ge3: Vec<usize> = degrees.iter().copied().filter(|&d| d >= 3).collect();
     distinct_ge3.sort_unstable();
     distinct_ge3.dedup();
-    let const_var = |d: usize| -> u32 {
-        (n + 6 + distinct_ge3.iter().position(|&x| x == d).unwrap()) as u32
-    };
+    let const_var =
+        |d: usize| -> u32 { (n + 6 + distinct_ge3.iter().position(|&x| x == d).unwrap()) as u32 };
     let width = n + 6 + distinct_ge3.len();
     let mut ops = Vec::new();
     if track_fired {
@@ -53,7 +52,11 @@ fn build_sandpile(
             ops.push(CompactOp::from_slices(src, &[], targets));
             return;
         }
-        let (cur, alt) = if !src.contains(&f0) { (f0, f1) } else { (f1, f0) };
+        let (cur, alt) = if !src.contains(&f0) {
+            (f0, f1)
+        } else {
+            (f1, f0)
+        };
         ops.push(CompactOp::from_slices(src, &[], &[cur]));
         emit_chain(ops, cur, alt, targets);
     };
@@ -116,9 +119,15 @@ fn sandpile_bit_exact_against_literal_oracle() {
                 let stop = tf.then_some(sv);
                 let lit = eval_region_literal(&reg, &init, &steps, stop, &budget).unwrap();
                 let fast = eval_region_with_pool(&mut pool, &reg, &init, &steps, stop).unwrap();
-                assert_eq!(fast.values, lit.values, "{name} tf={tf} chips={chips} values");
+                assert_eq!(
+                    fast.values, lit.values,
+                    "{name} tf={tf} chips={chips} values"
+                );
                 assert_eq!(fast.steps, lit.steps, "{name} tf={tf} chips={chips} steps");
-                assert_eq!(fast.terminated, lit.terminated, "{name} tf={tf} chips={chips}");
+                assert_eq!(
+                    fast.terminated, lit.terminated,
+                    "{name} tf={tf} chips={chips}"
+                );
                 if tf {
                     let fz = pool.first_zero_until(&reg, &init, &steps, sv).unwrap();
                     assert_eq!(fz, lit.first_zero, "{name} chips={chips} first_zero");
@@ -150,24 +159,36 @@ fn sandpile_huge_1e12_exactness_and_warm_latency() {
 
         // Warm once, then time 5 rounds and take median.
         let _ = pool.first_zero_until(&reg, &init, &hor, sv).unwrap();
-        let _ = eval_region_with_pool(&mut pool, &reg, &init, &Nat::from_u64(exp_step), None).unwrap();
+        let _ =
+            eval_region_with_pool(&mut pool, &reg, &init, &Nat::from_u64(exp_step), None).unwrap();
 
         let (mut fz_us, mut ap_us) = (Vec::with_capacity(5), Vec::with_capacity(5));
         for _ in 0..5 {
             let t0 = Instant::now();
             let fz = pool.first_zero_until(&reg, &init, &hor, sv).unwrap();
             fz_us.push(t0.elapsed().as_secs_f64() * 1e6);
-            assert_eq!(fz, StopResult::Found(Nat::from_u64(exp_step)), "{name} step");
+            assert_eq!(
+                fz,
+                StopResult::Found(Nat::from_u64(exp_step)),
+                "{name} step"
+            );
 
             let t1 = Instant::now();
-            let ev = eval_region_with_pool(&mut pool, &reg, &init, &Nat::from_u64(exp_step), None).unwrap();
+            let ev = eval_region_with_pool(&mut pool, &reg, &init, &Nat::from_u64(exp_step), None)
+                .unwrap();
             ap_us.push(t1.elapsed().as_secs_f64() * 1e6);
-            let got: Vec<u64> = ev.values[..degs.len()].iter().map(|v| v.to_u64().unwrap()).collect();
+            let got: Vec<u64> = ev.values[..degs.len()]
+                .iter()
+                .map(|v| v.to_u64().unwrap())
+                .collect();
             assert_eq!(got, exp_cfg, "{name} final config");
         }
         fz_us.sort_by(|a, b| a.total_cmp(b));
         ap_us.sort_by(|a, b| a.total_cmp(b));
-        println!("{name:10} 10^12+5: fz_warm={:6.1}us  apply_warm={:5.1}us  steps={exp_step}", fz_us[2], ap_us[2]);
+        println!(
+            "{name:10} 10^12+5: fz_warm={:6.1}us  apply_warm={:5.1}us  steps={exp_step}",
+            fz_us[2], ap_us[2]
+        );
     }
 }
 
@@ -200,7 +221,8 @@ fn grading_plan_caches_guard_flow_and_preserves_never_digraphs() {
     (c3_init[0], c3_init[1], c3_init[2]) = (Nat::from_u64(2), Nat::ONE, Nat::ZERO);
     let c3_reg = region_from_flat_ops(c3_ops, c3_w);
     assert_eq!(
-        pool.first_zero_until(&c3_reg, &c3_init, &Nat::from_u64(400), c3_sv).unwrap(),
+        pool.first_zero_until(&c3_reg, &c3_init, &Nat::from_u64(400), c3_sv)
+            .unwrap(),
         StopResult::Never
     );
 
@@ -209,7 +231,8 @@ fn grading_plan_caches_guard_flow_and_preserves_never_digraphs() {
     (amp_init[0], amp_init[1]) = (Nat::from_u64(2), Nat::ZERO);
     let amp_reg = region_from_flat_ops(amp_ops, amp_w);
     assert_eq!(
-        pool.first_zero_until(&amp_reg, &amp_init, &Nat::from_u64(400), amp_sv).unwrap(),
+        pool.first_zero_until(&amp_reg, &amp_init, &Nat::from_u64(400), amp_sv)
+            .unwrap(),
         StopResult::Never
     );
 
@@ -219,7 +242,8 @@ fn grading_plan_caches_guard_flow_and_preserves_never_digraphs() {
     (a3_init[0], a3_init[1], a3_init[2]) = (Nat::from_u64(2), Nat::ONE, Nat::ZERO);
     let a3_reg = region_from_flat_ops(a3_ops, a3_w);
     assert_eq!(
-        pool.first_zero_until(&a3_reg, &a3_init, &Nat::from_u64(400), a3_sv).unwrap(),
+        pool.first_zero_until(&a3_reg, &a3_init, &Nat::from_u64(400), a3_sv)
+            .unwrap(),
         StopResult::Never
     );
 
@@ -228,7 +252,8 @@ fn grading_plan_caches_guard_flow_and_preserves_never_digraphs() {
     (m3_init[0], m3_init[1], m3_init[2]) = (Nat::from_u64(2), Nat::ONE, Nat::ONE);
     let m3_reg = region_from_flat_ops(m3_ops, m3_w);
     assert_eq!(
-        pool.first_zero_until(&m3_reg, &m3_init, &Nat::from_u64(400), m3_sv).unwrap(),
+        pool.first_zero_until(&m3_reg, &m3_init, &Nat::from_u64(400), m3_sv)
+            .unwrap(),
         StopResult::Never
     );
 }

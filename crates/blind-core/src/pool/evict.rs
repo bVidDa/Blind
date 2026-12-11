@@ -584,20 +584,24 @@ impl Pool {
             }
             let removed_bytes = match victim {
                 EvictKey::Matrix(h) => {
+                    // A stale heap entry must not change the live entry's persistence flags.
+                    let bytes = evict_m!(self.matrix_cache, h);
                     self.dirty_matrices.remove(&h);
                     self.ephemeral_matrices.remove(&h);
-                    evict_m!(self.matrix_cache, h)
+                    bytes
                 }
                 EvictKey::Support(h) => {
+                    let bytes = evict_m!(self.support_cache, h);
                     self.dirty_supports.remove(&h);
                     self.ephemeral_supports.remove(&h);
-                    evict_m!(self.support_cache, h)
+                    bytes
                 }
                 EvictKey::LeafMatrix(h) => evict_m!(self.leaf_matrices, h),
                 EvictKey::GuardFlow(h) => evict_m!(self.guard_flows, h),
                 EvictKey::Summary(h) => {
+                    let bytes = evict_m!(self.child_summaries, h);
                     self.dirty_summaries.remove(&h);
-                    evict_m!(self.child_summaries, h)
+                    bytes
                 }
                 EvictKey::Decomp(h) => evict_m!(self.decomp_cache, h),
                 EvictKey::Ir(h) => {
@@ -960,5 +964,33 @@ impl Pool {
             q.lower_plans.len(),
             q.proj_cycles.len(),
         )
+    }
+}
+
+#[test]
+fn stale_lru_touches_preserve_persistence_flags() {
+    let op = CompactOp::from_slices(&[0, 1], &[], &[2]);
+    let ir = blind_ir::region_from_flat_ops(vec![op], 3);
+    for persist in [false, true] {
+        let mut pool = Pool::default();
+        pool.register_canonical_tree(&ir);
+        pool.warm_child_summary(&ir);
+        let (mh, sh, _) = pool.intern_matrix_and_support_opt(NatMatrix::identity(2), persist);
+        let (cold, _, _) = pool.intern_matrix_and_support(NatMatrix::identity(3));
+        // Move initial touches out of the coalescing buffer before refreshing the hot keys.
+        pool.rebuild_evict_heap();
+        pool.warm_child_summary(&ir);
+        pool.intern_matrix_and_support_opt(NatMatrix::identity(2), persist);
+        pool.config.max_ram_bytes = pool.tracked_bytes - 1;
+        pool.enforce_budget();
+
+        assert!(pool.get_matrix(&cold).is_none());
+        assert!(pool.get_matrix(&mh).is_some());
+        assert!(pool.get_support(&sh).is_some());
+        assert!(pool.dirty_summaries.contains(&ir.ir_hash));
+        assert_eq!(pool.dirty_matrices.contains(&mh), persist);
+        assert_eq!(pool.dirty_supports.contains(&sh), persist);
+        assert_eq!(pool.ephemeral_matrices.contains(&mh), !persist);
+        assert_eq!(pool.ephemeral_supports.contains(&sh), !persist);
     }
 }

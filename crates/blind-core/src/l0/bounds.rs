@@ -424,7 +424,8 @@ pub fn try_prove_never_after_horizon(
     let live = live_ops_from_state(ops, state);
     if is_structurally_never(&live, w, sv)
         || crate::l0::parametric_util::try_prove_never_parametric(&live, w, state, sv)
-        || crate::l0::positive_regime::try_prove_never_positive_regime(&live, w, state, sv).is_some()
+        || crate::l0::positive_regime::try_prove_never_positive_regime(&live, w, state, sv)
+            .is_some()
         || crate::l0::cvass_never::find_pass_modular_never_cert(&live, w, state, sv).is_some()
     {
         return true;

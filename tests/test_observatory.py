@@ -125,9 +125,16 @@ class ObservatoryServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         data = json.loads(raw.decode("utf-8"))
         self.assertTrue(data["ok"])
-        self.assertIn(data["backend"], ("pyo3", "ctypes"))
+        self.assertEqual(data["backend"], "pyo3" if ba.Pool.__module__ == "blind_tipl._core" else "ctypes")
         st404, _, _ = self._get("/api/does-not-exist")
         self.assertEqual(st404, 404)
+
+    def test_health_reports_automatic_ctypes_fallback(self) -> None:
+        # Importing _core can fail without an explicit request to force ctypes.
+        with mock.patch.object(ba, "_USE_CTYPES", False), mock.patch.object(ba, "_core_mod", None):
+            status, _, raw = self._get("/api/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(raw)["backend"], "ctypes")
 
     def test_microscope_l0_d0_full_and_errors(self) -> None:
         st, d = self._post_json(

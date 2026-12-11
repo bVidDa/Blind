@@ -14,9 +14,7 @@ use blind_bigint::{BitBudget, Nat};
 use blind_ir::{RegionIr, RegionItem};
 use rustc_hash::FxHashMap;
 
-use crate::hierarchy::compositional_prove::{
-    try_prove_compositional_hier, verify_hier_its_cert,
-};
+use crate::hierarchy::compositional_prove::{try_prove_compositional_hier, verify_hier_its_cert};
 use crate::l0::periodic_orbit::{PeriodicOrbitCert, MAX_PERIODIC_PERIOD, MAX_PERIODIC_PREFIX};
 use crate::literal::{eval_region_literal, exec_op_nat};
 use crate::proof_cert::{
@@ -65,8 +63,13 @@ pub fn region_support_closure(region: &RegionIr, state: &[Nat]) -> Vec<bool> {
 }
 
 fn op_active(op: &blind_ir::CompactOp, map: &[u32], can_pos: &[bool]) -> bool {
-    op.src_slice().iter().all(|&v| can_pos[map[v as usize] as usize])
-        && op.guard_slice().iter().all(|&g| can_pos[map[g as usize] as usize])
+    op.src_slice()
+        .iter()
+        .all(|&v| can_pos[map[v as usize] as usize])
+        && op
+            .guard_slice()
+            .iter()
+            .all(|&g| can_pos[map[g as usize] as usize])
 }
 
 fn propagate_support(region: &RegionIr, map: &[u32], can_pos: &mut [bool], changed: &mut bool) {
@@ -86,7 +89,13 @@ fn propagate_support(region: &RegionIr, map: &[u32], can_pos: &mut [bool], chang
                     }
                 }
             }
-            RegionItem::CallNode { timer, guard, counter, child, local_to_parent } => {
+            RegionItem::CallNode {
+                timer,
+                guard,
+                counter,
+                child,
+                local_to_parent,
+            } => {
                 let tr = map[*timer as usize] as usize;
                 if can_pos[tr] && guard.is_none_or(|g| can_pos[map[g as usize] as usize]) {
                     if let Some(cv) = *counter {
@@ -96,7 +105,8 @@ fn propagate_support(region: &RegionIr, map: &[u32], can_pos: &mut [bool], chang
                             *changed = true;
                         }
                     }
-                    let sub_map: Vec<u32> = local_to_parent.iter().map(|&pv| map[pv as usize]).collect();
+                    let sub_map: Vec<u32> =
+                        local_to_parent.iter().map(|&pv| map[pv as usize]).collect();
                     propagate_support(child, &sub_map, can_pos, changed);
                 }
             }
@@ -123,18 +133,28 @@ fn has_reachable_consumer_rec(
             RegionItem::FlatBlock(ops) => {
                 if ops.iter().any(|op| {
                     op_active(op, map, can_pos)
-                        && op.src_slice().iter().any(|&v| map[v as usize] as usize == stop_var)
+                        && op
+                            .src_slice()
+                            .iter()
+                            .any(|&v| map[v as usize] as usize == stop_var)
                 }) {
                     return true;
                 }
             }
-            RegionItem::CallNode { timer, guard, child, local_to_parent, .. } => {
+            RegionItem::CallNode {
+                timer,
+                guard,
+                child,
+                local_to_parent,
+                ..
+            } => {
                 let tr = map[*timer as usize] as usize;
                 if can_pos[tr] && guard.is_none_or(|g| can_pos[map[g as usize] as usize]) {
                     if tr == stop_var {
                         return true;
                     }
-                    let sub_map: Vec<u32> = local_to_parent.iter().map(|&pv| map[pv as usize]).collect();
+                    let sub_map: Vec<u32> =
+                        local_to_parent.iter().map(|&pv| map[pv as usize]).collect();
                     if has_reachable_consumer_rec(child, &sub_map, can_pos, stop_var) {
                         return true;
                     }
@@ -167,7 +187,11 @@ pub(crate) fn step_region_bounded(
         call: Option<CallInfo>,
     }
 
-    let check_bits = |st: &[Nat]| (!st.iter().any(|v| v.bit_len() > bit_cap)).then_some(()).ok_or(());
+    let check_bits = |st: &[Nat]| {
+        (!st.iter().any(|v| v.bit_len() > bit_cap))
+            .then_some(())
+            .ok_or(())
+    };
     let mut stack = vec![Frame {
         region: root,
         idx: 0,
@@ -180,7 +204,9 @@ pub(crate) fn step_region_bounded(
             if let Some(info) = &mut frame.call {
                 *fuel = fuel.checked_sub(1).ok_or(())?;
                 info.done = info.done.add_u64(1);
-                if info.done < info.budget && info.guard.is_none_or(|g| !state[g as usize].is_zero()) {
+                if info.done < info.budget
+                    && info.guard.is_none_or(|g| !state[g as usize].is_zero())
+                {
                     frame.idx = 0;
                     continue;
                 }
@@ -205,7 +231,13 @@ pub(crate) fn step_region_bounded(
                 }
                 check_bits(state)?;
             }
-            RegionItem::CallNode { timer, guard, counter, child, local_to_parent } => {
+            RegionItem::CallNode {
+                timer,
+                guard,
+                counter,
+                child,
+                local_to_parent,
+            } => {
                 let timer_r = frame.map[*timer as usize];
                 let guard_r = guard.map(|g| frame.map[g as usize]);
                 let counter_r = counter.map(|c| frame.map[c as usize]);
@@ -213,12 +245,21 @@ pub(crate) fn step_region_bounded(
                 if budget.is_zero() || guard_r.is_some_and(|g| state[g as usize].is_zero()) {
                     continue;
                 }
-                let child_map: Vec<u32> = local_to_parent.iter().map(|&pv| frame.map[pv as usize]).collect();
+                let child_map: Vec<u32> = local_to_parent
+                    .iter()
+                    .map(|&pv| frame.map[pv as usize])
+                    .collect();
                 stack.push(Frame {
                     region: child,
                     idx: 0,
                     map: child_map,
-                    call: Some(CallInfo { timer: timer_r, guard: guard_r, counter: counter_r, budget, done: Nat::ZERO }),
+                    call: Some(CallInfo {
+                        timer: timer_r,
+                        guard: guard_r,
+                        counter: counter_r,
+                        budget,
+                        done: Nat::ZERO,
+                    }),
                 });
             }
         }
@@ -237,7 +278,10 @@ pub(crate) fn advance_checked(
     bit_cap: u64,
 ) -> Result<Vec<Nat>, ()> {
     let mut st = start.to_vec();
-    let bgt = BitBudget { max_value_bits: Some(bit_cap), ..BitBudget::unbounded() };
+    let bgt = BitBudget {
+        max_value_bits: Some(bit_cap),
+        ..BitBudget::unbounded()
+    };
     for _ in 0..steps {
         let mut probe = st.clone();
         step_region_bounded(region, &mut probe, fuel, bit_cap)?;
@@ -271,14 +315,22 @@ fn try_detect_hier_periodic_orbit(
             return None;
         }
         if let Some(&prefix_steps) = seen.get(&st) {
-            return Some(PeriodicOrbitCert { stop_var, prefix_steps, period: step - prefix_steps });
+            return Some(PeriodicOrbitCert {
+                stop_var,
+                prefix_steps,
+                period: step - prefix_steps,
+            });
         }
         seen.insert(st.clone(), step);
     }
     None
 }
 
-fn try_detect_hier_guard_lock(region: &RegionIr, initial: &[Nat], stop_var: usize) -> Option<usize> {
+fn try_detect_hier_guard_lock(
+    region: &RegionIr,
+    initial: &[Nat],
+    stop_var: usize,
+) -> Option<usize> {
     let bit_cap = initial
         .iter()
         .map(Nat::bit_len)
@@ -339,7 +391,9 @@ pub fn prove_never_region_certificate(
         ops_count: region_ops_count(region),
         axiom,
     };
-    verify_proof_region_certificate(region, initial, &cert).ok().map(|()| cert)
+    verify_proof_region_certificate(region, initial, &cert)
+        .ok()
+        .map(|()| cert)
 }
 
 /// Independent micro-verifier for any `RegionIr` (flat L0/D0 OR hierarchical `depth >= 1` `CALL`).

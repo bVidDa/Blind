@@ -372,7 +372,7 @@ def _make_handler(state: ObservatoryState, frontier_path: Path | None = None):
                 except Exception:
                     has_active = False
                 self._json(HTTPStatus.OK, {
-                    "ok": True, "version": ba.__version__, "backend": "ctypes" if ba._USE_CTYPES else "pyo3",
+                    "ok": True, "version": ba.__version__, "backend": "pyo3" if ba._core_mod is not None else "ctypes",
                     "has_active_lab": has_active,
                     "has_frontier_data": (_FRONTIER_PATH if frontier_path is None else frontier_path).exists(),
                     "has_frontier_v2": _FRONTIER_V2_PATH.exists(),

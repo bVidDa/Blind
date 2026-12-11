@@ -21,17 +21,46 @@ fn decode_l0_pruned(pid: u64) -> (Vec<CompactOp>, usize) {
 }
 
 fn validate_lean4_body(body: &str, sv: usize, label: &str) {
-    for bad in ["axiom ", "\naxiom", "sorry", "admit", "import Mathlib", "native_decide", "unsafe "] {
-        assert!(!body.contains(bad), "[{label}] forbidden token `{bad}`:\n{body}");
+    for bad in [
+        "axiom ",
+        "\naxiom",
+        "sorry",
+        "admit",
+        "import Mathlib",
+        "native_decide",
+        "unsafe ",
+    ] {
+        assert!(
+            !body.contains(bad),
+            "[{label}] forbidden token `{bad}`:\n{body}"
+        );
     }
     let sig = format!("theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0");
     assert!(body.contains(&sig), "[{label}] missing `{sig}`");
-    assert!(body.contains("def epochEntry (rho q : Nat) : State"), "[{label}] missing epochEntry");
-    assert!(body.contains("def sweepState (rho q j rem : Nat) : State"), "[{label}] missing sweepState");
-    assert!(body.contains("theorem sweep_step_0"), "[{label}] missing sweep_step_0");
-    assert!(body.contains("theorem sweep_run_0"), "[{label}] missing sweep_run_0");
-    assert!(body.contains("theorem bounce_step_0"), "[{label}] missing bounce_step_0");
-    assert!(body.contains("induction bound with"), "[{label}] missing strong induction");
+    assert!(
+        body.contains("def epochEntry (rho q : Nat) : State"),
+        "[{label}] missing epochEntry"
+    );
+    assert!(
+        body.contains("def sweepState (rho q j rem : Nat) : State"),
+        "[{label}] missing sweepState"
+    );
+    assert!(
+        body.contains("theorem sweep_step_0"),
+        "[{label}] missing sweep_step_0"
+    );
+    assert!(
+        body.contains("theorem sweep_run_0"),
+        "[{label}] missing sweep_run_0"
+    );
+    assert!(
+        body.contains("theorem bounce_step_0"),
+        "[{label}] missing bounce_step_0"
+    );
+    assert!(
+        body.contains("induction bound with"),
+        "[{label}] missing strong induction"
+    );
     // Ensure NO Nat subtraction `-` inside any state/length definition!
     for line in body.lines() {
         if line.starts_with("def epochEntry_")
@@ -40,7 +69,10 @@ fn validate_lean4_body(body: &str, sv: usize, label: &str) {
             || line.starts_with("def bounceMid_")
             || line.starts_with("def sweepLen_")
         {
-            assert!(!line.contains(" - "), "[{label}] Nat subtraction in def: `{line}`");
+            assert!(
+                !line.contains(" - "),
+                "[{label}] Nat subtraction in def: `{line}`"
+            );
         }
     }
     // Balanced delimiters & zero floats check.
@@ -49,17 +81,40 @@ fn validate_lean4_body(body: &str, sv: usize, label: &str) {
         let code = raw.split("--").next().unwrap_or("");
         let chars: Vec<char> = code.chars().collect();
         for (i, &c) in chars.iter().enumerate() {
-            if c == '.' && i > 0 && i + 1 < chars.len()
-                && chars[i - 1].is_ascii_digit() && chars[i + 1].is_ascii_digit()
+            if c == '.'
+                && i > 0
+                && i + 1 < chars.len()
+                && chars[i - 1].is_ascii_digit()
+                && chars[i + 1].is_ascii_digit()
             {
                 panic!("[{label}] float literal line {}: {raw}", lineno + 1);
             }
             match c {
                 '(' | '{' | '[' | '⟨' => stack.push(c),
-                ')' => assert_eq!(stack.pop(), Some('('), "[{label}] unmatched `)` line {}", lineno + 1),
-                '}' => assert_eq!(stack.pop(), Some('{'), "[{label}] unmatched `}}` line {}", lineno + 1),
-                ']' => assert_eq!(stack.pop(), Some('['), "[{label}] unmatched `]` line {}", lineno + 1),
-                '⟩' => assert_eq!(stack.pop(), Some('⟨'), "[{label}] unmatched `⟩` line {}", lineno + 1),
+                ')' => assert_eq!(
+                    stack.pop(),
+                    Some('('),
+                    "[{label}] unmatched `)` line {}",
+                    lineno + 1
+                ),
+                '}' => assert_eq!(
+                    stack.pop(),
+                    Some('{'),
+                    "[{label}] unmatched `}}` line {}",
+                    lineno + 1
+                ),
+                ']' => assert_eq!(
+                    stack.pop(),
+                    Some('['),
+                    "[{label}] unmatched `]` line {}",
+                    lineno + 1
+                ),
+                '⟩' => assert_eq!(
+                    stack.pop(),
+                    Some('⟨'),
+                    "[{label}] unmatched `⟩` line {}",
+                    lineno + 1
+                ),
                 _ => {}
             }
         }
@@ -70,18 +125,37 @@ fn validate_lean4_body(body: &str, sv: usize, label: &str) {
 fn validate_smt2_and_z3(smt2: &str, width: usize, n_modes: usize, label: &str) {
     assert!(smt2.contains("(set-logic LIA)"), "[{label}] missing LIA");
     for v in 0..width {
-        assert!(smt2.contains(&format!("(define-fun stepPass_{v} ")), "[{label}] missing stepPass_{v}");
+        assert!(
+            smt2.contains(&format!("(define-fun stepPass_{v} ")),
+            "[{label}] missing stepPass_{v}"
+        );
     }
     let expected_vcs = 1 + 2 * n_modes;
-    assert_eq!(smt2.matches("(push 1)").count(), expected_vcs, "[{label}] VC count mismatch");
-    assert_eq!(smt2.matches("(check-sat)").count(), expected_vcs, "[{label}] check-sat count");
-    assert_eq!(smt2.matches("(pop 1)").count(), expected_vcs, "[{label}] pop count");
+    assert_eq!(
+        smt2.matches("(push 1)").count(),
+        expected_vcs,
+        "[{label}] VC count mismatch"
+    );
+    assert_eq!(
+        smt2.matches("(check-sat)").count(),
+        expected_vcs,
+        "[{label}] check-sat count"
+    );
+    assert_eq!(
+        smt2.matches("(pop 1)").count(),
+        expected_vcs,
+        "[{label}] pop count"
+    );
     // Balanced parens check.
     let mut depth = 0i64;
     for (lineno, raw) in smt2.lines().enumerate() {
         for c in raw.split(';').next().unwrap_or("").chars() {
-            if c == '(' { depth += 1; }
-            else if c == ')' { depth -= 1; assert!(depth >= 0, "[{label}] extra `)` line {}", lineno + 1); }
+            if c == '(' {
+                depth += 1;
+            } else if c == ')' {
+                depth -= 1;
+                assert!(depth >= 0, "[{label}] extra `)` line {}", lineno + 1);
+            }
         }
     }
     assert_eq!(depth, 0, "[{label}] unbalanced parens");
@@ -152,7 +226,8 @@ fn check_cryptid(name: &str, pid: u64, init_u64: &[u64], sv: usize) -> ModularEp
     // Lean 4 & SMT-LIB2 + live Z3 verification.
     let lean = emit_lean4_modular_epoch_body(&ops, width, &init, sv, &cert);
     validate_lean4_body(&lean, sv, name);
-    let smt2 = emit_smt2_modular_epoch_module(&ops, width, &init, sv, Some(&pid.to_string()), &cert);
+    let smt2 =
+        emit_smt2_modular_epoch_module(&ops, width, &init, sv, Some(&pid.to_string()), &cert);
     validate_smt2_and_z3(&smt2, width, cert.modes.len(), name);
 
     // Exact bit-for-bit O(log T) evaluator parity for t = 0..=500.
@@ -164,7 +239,11 @@ fn check_cryptid(name: &str, pid: u64, init_u64: &[u64], sv: usize) -> ModularEp
             .unwrap()
             .unwrap_or_else(|| panic!("[{name}] eval returned None at t={t}"));
         assert_eq!(res.values, oracle, "[{name}] mismatch at t={t}");
-        assert_eq!(res.first_zero, StopResult::Never, "[{name}] stop result at t={t}");
+        assert_eq!(
+            res.first_zero,
+            StopResult::Never,
+            "[{name}] stop result at t={t}"
+        );
         assert!(!res.terminated);
     }
 
@@ -185,8 +264,14 @@ fn check_cryptid(name: &str, pid: u64, init_u64: &[u64], sv: usize) -> ModularEp
     )
     .unwrap()
     .unwrap();
-    assert_eq!(r_big_next.values, stepped, "[{name}] T=10^12 + 1 transition parity failed");
-    assert!(!r_big.values[sv].is_zero(), "[{name}] x[sv] == 0 at T=10^12");
+    assert_eq!(
+        r_big_next.values, stepped,
+        "[{name}] T=10^12 + 1 transition parity failed"
+    );
+    assert!(
+        !r_big.values[sv].is_zero(),
+        "[{name}] x[sv] == 0 at T=10^12"
+    );
     cert
 }
 
@@ -215,9 +300,16 @@ fn rejects_negative_control_and_forged_certificates() {
         "negative control MUST NOT be proved Never"
     );
     assert!(
-        try_eval_modular_epoch(&ops, width, &neg_init, &Nat::from_u64(500), Some(0), &BitBudget::default())
-            .unwrap()
-            .is_none(),
+        try_eval_modular_epoch(
+            &ops,
+            width,
+            &neg_init,
+            &Nat::from_u64(500),
+            Some(0),
+            &BitBudget::default()
+        )
+        .unwrap()
+        .is_none(),
         "negative control eval must return None"
     );
 
@@ -277,8 +369,18 @@ fn respects_bit_budget_before_huge_jump() {
         max_value_bits: Some(32),
         ..BitBudget::default()
     };
-    let res = try_eval_modular_epoch(&ops, width, &init, &Nat::from_u64(1_000_000_000_000), Some(0), &tight);
-    assert!(res.is_err(), "tight 32-bit budget must reject T=10^12 jump cleanly");
+    let res = try_eval_modular_epoch(
+        &ops,
+        width,
+        &init,
+        &Nat::from_u64(1_000_000_000_000),
+        Some(0),
+        &tight,
+    );
+    assert!(
+        res.is_err(),
+        "tight 32-bit budget must reject T=10^12 jump cleanly"
+    );
 }
 
 #[test]
@@ -304,6 +406,7 @@ fn handles_negative_b_and_zero_sweep_at_q_min() {
         .expect("reparameterized cert with b<0 and sweep_len(q_min)=0 must verify");
     let lean = emit_lean4_modular_epoch_body(&ops, width, &init, 0, &cert);
     validate_lean4_body(&lean, 0, "reparam_7354741");
-    let smt2 = emit_smt2_modular_epoch_module(&ops, width, &init, 0, Some("7354741-reparam"), &cert);
+    let smt2 =
+        emit_smt2_modular_epoch_module(&ops, width, &init, 0, Some("7354741-reparam"), &cert);
     validate_smt2_and_z3(&smt2, width, cert.modes.len(), "reparam_7354741");
 }

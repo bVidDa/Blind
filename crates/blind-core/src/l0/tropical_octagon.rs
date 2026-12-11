@@ -10,6 +10,7 @@ use blind_ir::CompactOp;
 use serde::Serialize;
 
 use crate::literal::step_ops_nat;
+use crate::proof_cert::valid_proof_ops;
 
 const MAX_OCT_VARS: usize = 16;
 const MAX_OCT_TRANSIENT: usize = 3;
@@ -35,8 +36,20 @@ pub struct OctagonBound {
 
 impl OctagonBound {
     #[inline]
-    const fn new(lhs_var: usize, lhs_neg: bool, rhs_var: usize, rhs_neg: bool, rhs_const: i128) -> Self {
-        Self { lhs_var, lhs_neg, rhs_var, rhs_neg, rhs_const }
+    const fn new(
+        lhs_var: usize,
+        lhs_neg: bool,
+        rhs_var: usize,
+        rhs_neg: bool,
+        rhs_const: i128,
+    ) -> Self {
+        Self {
+            lhs_var,
+            lhs_neg,
+            rhs_var,
+            rhs_neg,
+            rhs_const,
+        }
     }
 }
 
@@ -66,13 +79,21 @@ pub struct OctagonDbm {
 }
 
 #[inline]
-const fn pos_lit(v: usize) -> usize { 2 * v }
+const fn pos_lit(v: usize) -> usize {
+    2 * v
+}
 #[inline]
-const fn neg_lit(v: usize) -> usize { 2 * v + 1 }
+const fn neg_lit(v: usize) -> usize {
+    2 * v + 1
+}
 #[inline]
-const fn bar(l: usize) -> usize { l ^ 1 }
+const fn bar(l: usize) -> usize {
+    l ^ 1
+}
 #[inline]
-fn div_floor2(x: i128) -> i128 { x >> 1 }
+fn div_floor2(x: i128) -> i128 {
+    x >> 1
+}
 #[inline]
 fn opt_min(a: Option<i128>, b: Option<i128>) -> Option<i128> {
     match (a, b) {
@@ -82,9 +103,13 @@ fn opt_min(a: Option<i128>, b: Option<i128>) -> Option<i128> {
     }
 }
 #[inline]
-fn opt_max(a: Option<i128>, b: Option<i128>) -> Option<i128> { a.zip(b).map(|(x, y)| x.max(y)) }
+fn opt_max(a: Option<i128>, b: Option<i128>) -> Option<i128> {
+    a.zip(b).map(|(x, y)| x.max(y))
+}
 #[inline]
-fn opt_add(a: Option<i128>, b: Option<i128>) -> Option<i128> { a.zip(b).and_then(|(x, y)| x.checked_add(y)) }
+fn opt_add(a: Option<i128>, b: Option<i128>) -> Option<i128> {
+    a.zip(b).and_then(|(x, y)| x.checked_add(y))
+}
 
 impl OctagonDbm {
     /// Universal non-negative orthant `x_v >= 0` for all `v in 0..w`.
@@ -761,6 +786,9 @@ fn step_op_octagon(dbm: &OctagonDbm, op: &CompactOp) -> Vec<OctagonDbm> {
 /// Sound one-pass abstract transfer of `ops` over an octagon, returning the exact octagon hull.
 #[must_use]
 pub fn step_pass_octagon(ops: &[CompactOp], start: &OctagonDbm) -> Option<OctagonDbm> {
+    if !valid_proof_ops(ops, start.w) {
+        return None;
+    }
     let mut branches = vec![start.clone()];
     for op in ops {
         let mut next = Vec::new();
@@ -821,7 +849,10 @@ pub fn verify_octagon_never_cert(
     if width == 0 || width > MAX_OCT_VARS || cert.stop_var >= width {
         return false;
     }
-    if cert.transient_steps as usize > MAX_OCT_TRANSIENT {
+    if initial.len() != width
+        || !valid_proof_ops(ops, width)
+        || cert.transient_steps as usize > MAX_OCT_TRANSIENT
+    {
         return false;
     }
     let mut cur = initial.to_vec();
@@ -873,7 +904,7 @@ pub fn try_prove_never_octagon(
     if width == 0 || width > MAX_OCT_VARS || stop_var >= width || ops.len() > 36 {
         return None;
     }
-    if initial[stop_var].is_zero() {
+    if initial.len() != width || initial[stop_var].is_zero() || !valid_proof_ops(ops, width) {
         return None;
     }
     let mut cur = initial.to_vec();
@@ -921,7 +952,7 @@ pub fn find_inductive_dominant_deltas(
     width: usize,
     initial: &[Nat],
 ) -> Vec<DominantDelta> {
-    if width == 0 || width > MAX_OCT_VARS || ops.len() > 36 {
+    if width == 0 || width > MAX_OCT_VARS || initial.len() != width || ops.len() > 36 {
         return Vec::new();
     }
     let Some(mut inv) = OctagonDbm::from_point(initial) else {

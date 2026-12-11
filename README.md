@@ -56,10 +56,18 @@ Every positive integer $n \in \mathbb{N}^+$ decodes uniquely to an exact counter
 ```powershell
 # Build Rust workspace, C ABI cdylib, and CLI
 cargo build --release
+
+# For the full test suite, use an active Python 3.10+ virtual environment
+# and make Lean 4.36.0 available on PATH.
+python -m pip install numpy z3-solver
+lean --version
 cargo test --workspace
 
+# Run optimized latency checks serially on an idle machine.
+cargo test --workspace --release -- --test-threads=1
+
 # Optional: build and install the PyO3 `abi3-py310` native extension (`blind_tipl._core`)
-python -m pip install maturin numpy
+python -m pip install maturin
 maturin develop --release
 ```
 

@@ -299,12 +299,20 @@ pub unsafe extern "C" fn blind_ehrhart_hrep_json(spec_json: *const c_char) -> *m
         };
 
         let hpoly = if has_birk {
-            let Some(n) = root.get("birkhoff_n").and_then(Value::as_u64).filter(|&v| v >= 1) else {
+            let Some(n) = root
+                .get("birkhoff_n")
+                .and_then(Value::as_u64)
+                .filter(|&v| v >= 1)
+            else {
                 return err_json("birkhoff_n must be >= 1");
             };
             birkhoff_polytope(n as usize)
         } else if has_magic {
-            let Some(n) = root.get("magic_n").and_then(Value::as_u64).filter(|&v| v >= 1) else {
+            let Some(n) = root
+                .get("magic_n")
+                .and_then(Value::as_u64)
+                .filter(|&v| v >= 1)
+            else {
                 return err_json("magic_n must be >= 1");
             };
             magic_square_polytope(n as usize)

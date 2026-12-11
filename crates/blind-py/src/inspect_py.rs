@@ -79,9 +79,12 @@ pub(crate) fn prove_never(
         ));
     }
     init.resize(ir.width, blind_bigint::Nat::ZERO);
-    let Some(cert) =
-        blind_core::proof_cert::prove_never_region_certificate(&ir, &init, stop_variable, Some(&pid_nat))
-    else {
+    let Some(cert) = blind_core::proof_cert::prove_never_region_certificate(
+        &ir,
+        &init,
+        stop_variable,
+        Some(&pid_nat),
+    ) else {
         return Ok(py.None());
     };
     let param_src = if parametric {
@@ -275,21 +278,29 @@ pub(crate) fn lower_petri_net(
                 Some(v) => extract_arc_pairs(&v)?,
                 None => Vec::new(),
             };
-            parsed_tr.push(blind_core::l0::PetriTransition { name, inputs: ins, outputs: outs });
+            parsed_tr.push(blind_core::l0::PetriTransition {
+                name,
+                inputs: ins,
+                outputs: outs,
+            });
         } else {
             let mut it = obj.try_iter()?;
             let name: String = it
                 .next()
-                .ok_or_else(|| PyValueError::new_err("transition must be (name, inputs, outputs) or dict"))??
+                .ok_or_else(|| {
+                    PyValueError::new_err("transition must be (name, inputs, outputs) or dict")
+                })??
                 .extract()?;
-            let ins_obj = it
-                .next()
-                .ok_or_else(|| PyValueError::new_err("transition must be (name, inputs, outputs) or dict"))??;
-            let outs_obj = it
-                .next()
-                .ok_or_else(|| PyValueError::new_err("transition must be (name, inputs, outputs) or dict"))??;
+            let ins_obj = it.next().ok_or_else(|| {
+                PyValueError::new_err("transition must be (name, inputs, outputs) or dict")
+            })??;
+            let outs_obj = it.next().ok_or_else(|| {
+                PyValueError::new_err("transition must be (name, inputs, outputs) or dict")
+            })??;
             if it.next().is_some() {
-                return Err(PyValueError::new_err("transition must be (name, inputs, outputs) or dict"));
+                return Err(PyValueError::new_err(
+                    "transition must be (name, inputs, outputs) or dict",
+                ));
             }
             parsed_tr.push(blind_core::l0::PetriTransition {
                 name,

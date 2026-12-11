@@ -192,10 +192,11 @@ pub(crate) fn handle_ehrhart_hrep(args: &Value) -> Result<Value, String> {
     let eval_nat = match args.get("eval_r") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => Some(Nat::from_decimal_str(s.trim())?),
-        Some(Value::Number(n)) => Some(Nat::from_u64(
-            n.as_u64()
-                .ok_or_else(|| "eval_r must be a nonnegative integer".to_string())?,
-        )),
+        Some(Value::Number(n)) => {
+            Some(Nat::from_u64(n.as_u64().ok_or_else(|| {
+                "eval_r must be a nonnegative integer".to_string()
+            })?))
+        }
         _ => return Err("eval_r must be a nonnegative integer or decimal string".to_string()),
     };
 

@@ -44,9 +44,7 @@ pub(crate) fn verify_its(
             .call1((spec,))?
             .extract::<String>()?
     } else {
-        return Err(PyTypeError::new_err(
-            "spec must be a dict or JSON string",
-        ));
+        return Err(PyTypeError::new_err("spec must be a dict or JSON string"));
     };
 
     let parsed: ItsSpec = serde_json::from_str(&raw_json)

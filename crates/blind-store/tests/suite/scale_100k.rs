@@ -223,7 +223,7 @@ fn seed_witness_suite(pool: &mut Pool) -> WitnessSuite {
         .iter()
         .map(|&o| Nat::from_u64(raw_dag_in[o as usize]))
         .collect();
-    let in10279: Vec<Nat> = [1u64, 0, 64, 0, 1, 0, 0, 0, 1, 0, 0, 0]
+    let mut in10279: Vec<Nat> = [1u64, 0, 64, 0, 1, 0, 0, 0, 1, 0, 0, 0]
         .into_iter()
         .map(Nat::from_u64)
         .collect();
@@ -253,6 +253,14 @@ fn seed_witness_suite(pool: &mut Pool) -> WitnessSuite {
         StopResult::Never
     );
 
+    // Warm the STOP slice on the full tower, then use a bounded input for state parity.
+    let ir_10279 = pool.analyze(&p10279, &Limits::default(), None).unwrap();
+    assert_eq!(
+        pool.first_zero_until(&ir_10279, &in10279, &huge, 4)
+            .unwrap(),
+        StopResult::Found(Nat::ONE)
+    );
+    in10279[2] = Nat::from_u64(4);
     type WitnessSpec = (Nat, Vec<Nat>, Nat, Option<usize>, bool);
     let specs: Vec<WitnessSpec> = vec![
         (

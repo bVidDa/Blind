@@ -685,8 +685,10 @@ fn wal_first_zero_never_vs_upto_negative_control_and_slot80() {
         assert_eq!(s_rep.written_bytes, 0);
 
         // Slot 80: LeafMatrix ROBDD + GuardFlowPlan snapshot.
+        let before = store.stats().unwrap().total_payload_bytes;
         let slm = store.save_leaf_matrix(&ir_guard.ir_hash, &lm).unwrap();
         assert_eq!(slm.d0_entry_rows, 1);
+        assert_eq!(store.payload_bytes().unwrap(), before + slm.written_bytes);
         assert_eq!(
             store
                 .save_leaf_matrix(&ir_guard.ir_hash, &lm)
@@ -698,6 +700,10 @@ fn wal_first_zero_never_vs_upto_negative_control_and_slot80() {
             .save_guard_flow_snapshot(&ir_guard.ir_hash, &gf)
             .unwrap();
         assert_eq!(sgf.d0_entry_rows, 1);
+        assert_eq!(
+            store.stats().unwrap().total_payload_bytes,
+            before + slm.written_bytes + sgf.written_bytes
+        );
     }
 
     // Reopen and verify negative control: NEVER != UP_TO and UP_TO != NEVER.

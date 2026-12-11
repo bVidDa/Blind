@@ -90,9 +90,9 @@ fn step_fn_name(step: &CompiledStep) -> String {
 }
 
 fn compose_steps(steps: &[CompiledStep], init_expr: &str) -> String {
-    steps
-        .iter()
-        .fold(init_expr.to_string(), |acc, stp| format!("{} ({acc})", step_fn_name(stp)))
+    steps.iter().fold(init_expr.to_string(), |acc, stp| {
+        format!("{} ({acc})", step_fn_name(stp))
+    })
 }
 
 fn emit_op_def(s: &mut String, width: usize, id: usize, op: &CompactOp) {
@@ -107,8 +107,14 @@ fn emit_op_def(s: &mut String, width: usize, id: usize, op: &CompactOp) {
         let _ = writeln!(s, "{ind}{}", fmt_struct_update("st", &up));
     } else {
         let (a, b) = (op.sources[0] as usize, op.sources[1] as usize);
-        let le = fmt_struct_update("st", &branch_updates("st", OpBranch::FireDelta(a, b), &mults));
-        let gt = fmt_struct_update("st", &branch_updates("st", OpBranch::FireDelta(b, a), &mults));
+        let le = fmt_struct_update(
+            "st",
+            &branch_updates("st", OpBranch::FireDelta(a, b), &mults),
+        );
+        let gt = fmt_struct_update(
+            "st",
+            &branch_updates("st", OpBranch::FireDelta(b, a), &mults),
+        );
         let _ = writeln!(
             s,
             "{ind}if st.x{a} <= st.x{b} then\n{ind}  {le}\n{ind}else\n{ind}  {gt}"
@@ -132,7 +138,10 @@ fn emit_step_defs(s: &mut String, width: usize, steps: &[CompiledStep]) {
             } => {
                 emit_step_defs(s, width, body);
                 let body_expr = compose_steps(body, "st");
-                let _ = writeln!(s, "\ndef stepBody_{id} (st : State) : State := {body_expr}\n");
+                let _ = writeln!(
+                    s,
+                    "\ndef stepBody_{id} (st : State) : State := {body_expr}\n"
+                );
                 if let Some(gv) = *guard {
                     let _ = writeln!(s, "def runCall_{id} : Nat -> Nat -> State -> (State × Nat)");
                     let _ = writeln!(s, "  | 0, done, st => (st, done)");
@@ -178,9 +187,18 @@ fn emit_step_defs(s: &mut String, width: usize, steps: &[CompiledStep]) {
 fn emit_prefix_pos_defs(s: &mut String, sv: usize) {
     let _ = writeln!(s, "def checkPrefixPos : Nat -> State -> Bool");
     let _ = writeln!(s, "  | 0, _ => true");
-    let _ = writeln!(s, "  | n + 1, st => if st.x{sv} > 0 then checkPrefixPos n (stepPass st) else false\n");
-    let _ = writeln!(s, "theorem checkPrefixPos_sound (k : Nat) (st : State) (h : checkPrefixPos k st = true)");
-    let _ = writeln!(s, "    (t : Nat) (ht : t < k) : (runSteps t st).x{sv} > 0 := by");
+    let _ = writeln!(
+        s,
+        "  | n + 1, st => if st.x{sv} > 0 then checkPrefixPos n (stepPass st) else false\n"
+    );
+    let _ = writeln!(
+        s,
+        "theorem checkPrefixPos_sound (k : Nat) (st : State) (h : checkPrefixPos k st = true)"
+    );
+    let _ = writeln!(
+        s,
+        "    (t : Nat) (ht : t < k) : (runSteps t st).x{sv} > 0 := by"
+    );
     let _ = writeln!(s, "  induction k generalizing st t with");
     let _ = writeln!(s, "  | zero => omega");
     let _ = writeln!(s, "  | succ m ih =>");
@@ -188,14 +206,23 @@ fn emit_prefix_pos_defs(s: &mut String, sv: usize) {
     let _ = writeln!(s, "    split at h");
     let _ = writeln!(s, "    · cases t with");
     let _ = writeln!(s, "      | zero => assumption");
-    let _ = writeln!(s, "      | succ t' => exact ih (stepPass st) h t' (by omega)");
+    let _ = writeln!(
+        s,
+        "      | succ t' => exact ih (stepPass st) h t' (by omega)"
+    );
     let _ = writeln!(s, "    · cases h\n");
 }
 
 pub(super) fn emit_prefix_pos(s: &mut String, sv: usize, p_expr: &str) {
     emit_prefix_pos_defs(s, sv);
-    let _ = writeln!(s, "theorem prefix_pos (t : Nat) (ht : t < {p_expr}) : (runSteps t initState).x{sv} > 0 :=");
-    let _ = writeln!(s, "  checkPrefixPos_sound {p_expr} initState (by decide) t ht\n");
+    let _ = writeln!(
+        s,
+        "theorem prefix_pos (t : Nat) (ht : t < {p_expr}) : (runSteps t initState).x{sv} > 0 :="
+    );
+    let _ = writeln!(
+        s,
+        "  checkPrefixPos_sound {p_expr} initState (by decide) t ht\n"
+    );
 }
 
 fn emit_step_inv_lemmas(
@@ -246,14 +273,18 @@ fn emit_step_inv_lemmas(
                         let _ = writeln!(s, "  unfold stepCall_{id}");
                         let _ = writeln!(s, "  split");
                         let _ = writeln!(s, "  · split");
-                        let _ = writeln!(s, "    · have hr := {pfx}_runCall_{id} st.x{timer} 0 st h");
+                        let _ =
+                            writeln!(s, "    · have hr := {pfx}_runCall_{id} st.x{timer} 0 st h");
                         let _ = writeln!(s, "      dsimp only");
                         let _ = writeln!(s, "      simp only [{pred}] at hr ⊢");
                         let _ = writeln!(s, "      {conj}");
                         let _ = writeln!(s, "    · exact h");
                         let _ = writeln!(s, "  · exact h\n");
                     } else {
-                        let _ = writeln!(s, "theorem {pfx}_runCall_{id} (n : Nat) (st : State) (h : {pred} st) :");
+                        let _ = writeln!(
+                            s,
+                            "theorem {pfx}_runCall_{id} (n : Nat) (st : State) (h : {pred} st) :"
+                        );
                         let _ = writeln!(s, "    {pred} (runCall_{id} n st) := by");
                         let _ = writeln!(s, "  induction n generalizing st with");
                         let _ = writeln!(s, "  | zero => exact h");
@@ -316,9 +347,16 @@ fn emit_hier_support(
     };
     let mut cl = vec![format!("st.x{sv} > 0")];
     cl.extend(zeros.iter().map(|&v| format!("st.x{v} = 0")));
-    let _ = writeln!(s, "def {pred} (st : State) : Prop :=\n  {}\n", cl.join(" ∧ "));
+    let _ = writeln!(
+        s,
+        "def {pred} (st : State) : Prop :=\n  {}\n",
+        cl.join(" ∧ ")
+    );
     if prefix_steps > 0 {
-        let _ = writeln!(s, "theorem {init_thm} : {pred} (runSteps lockStep initState) := by");
+        let _ = writeln!(
+            s,
+            "theorem {init_thm} : {pred} (runSteps lockStep initState) := by"
+        );
         let _ = writeln!(s, "  unfold {pred}");
         let _ = writeln!(s, "  decide\n");
     } else {
@@ -330,17 +368,32 @@ fn emit_hier_support(
     let pass_chain = root_steps.iter().fold("h".to_string(), |acc, stp| {
         format!("{pfx}_{} _ ({acc})", step_fn_name(stp))
     });
-    let _ = writeln!(s, "theorem {pfx}_stepPass (st : State) (h : {pred} st) : {pred} (stepPass st) := by");
+    let _ = writeln!(
+        s,
+        "theorem {pfx}_stepPass (st : State) (h : {pred} st) : {pred} (stepPass st) := by"
+    );
     let _ = writeln!(s, "  unfold stepPass");
     let _ = writeln!(s, "  exact {pass_chain}\n");
     emit_runsteps_ind(s, pfx, pred);
-    let _ = writeln!(s, "theorem {pfx}_implies_pos (st : State) (h : {pred} st) : st.x{sv} > 0 := by");
+    let _ = writeln!(
+        s,
+        "theorem {pfx}_implies_pos (st : State) (h : {pred} st) : st.x{sv} > 0 := by"
+    );
     let _ = writeln!(s, "  simp only [{pred}] at h; omega\n");
     if prefix_steps == 0 {
-        let _ = writeln!(s, "theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0 :=");
-        let _ = writeln!(s, "  {pfx}_implies_pos _ ({pfx}_runSteps t initState {init_thm})");
+        let _ = writeln!(
+            s,
+            "theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0 :="
+        );
+        let _ = writeln!(
+            s,
+            "  {pfx}_implies_pos _ ({pfx}_runSteps t initState {init_thm})"
+        );
     } else {
-        let _ = writeln!(s, "theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0 := by");
+        let _ = writeln!(
+            s,
+            "theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0 := by"
+        );
         let _ = writeln!(s, "  by_cases h : t < lockStep");
         let _ = writeln!(s, "  · exact prefix_pos t h");
         let _ = writeln!(s, "  · have ht : t = lockStep + (t - lockStep) := by omega");
@@ -373,34 +426,64 @@ fn emit_hier_periodic_orbit(
         let _ = writeln!(s, "def orbitPeriod : Nat := {per}");
         let _ = writeln!(s, "def anchorState : State := {{ {} }}\n", flds.join(", "));
         emit_prefix_pos(s, sv, "prefixSteps");
-        let _ = writeln!(s, "theorem anchor_eq : runSteps prefixSteps initState = anchorState := by");
+        let _ = writeln!(
+            s,
+            "theorem anchor_eq : runSteps prefixSteps initState = anchorState := by"
+        );
         let _ = writeln!(s, "  decide\n");
         "anchorState"
     };
-    let _ = writeln!(s, "theorem anchor_cycle : runSteps orbitPeriod {anchor_ref} = {anchor_ref} := by");
+    let _ = writeln!(
+        s,
+        "theorem anchor_cycle : runSteps orbitPeriod {anchor_ref} = {anchor_ref} := by"
+    );
     let _ = writeln!(s, "  decide\n");
     let _ = writeln!(s, "theorem anchor_iter (q : Nat) : runSteps (orbitPeriod * q) {anchor_ref} = {anchor_ref} := by");
     let _ = writeln!(s, "  induction q with");
     let _ = writeln!(s, "  | zero =>");
     let _ = writeln!(s, "    rw [Nat.mul_zero]; rfl");
     let _ = writeln!(s, "  | succ m ih =>");
-    let _ = writeln!(s, "    rw [Nat.mul_succ, Nat.add_comm, runSteps_add, anchor_cycle]");
+    let _ = writeln!(
+        s,
+        "    rw [Nat.mul_succ, Nat.add_comm, runSteps_add, anchor_cycle]"
+    );
     let _ = writeln!(s, "    exact ih\n");
     let _ = writeln!(s, "theorem cycle_pos (r : Nat) (hr : r < orbitPeriod) : (runSteps r {anchor_ref}).x{sv} > 0 :=");
-    let _ = writeln!(s, "  checkPrefixPos_sound orbitPeriod {anchor_ref} (by decide) r hr\n");
-    let _ = writeln!(s, "theorem tail_pos (d : Nat) : (runSteps d {anchor_ref}).x{sv} > 0 := by");
-    let _ = writeln!(s, "  have hpos : 0 < orbitPeriod := by unfold orbitPeriod; omega");
+    let _ = writeln!(
+        s,
+        "  checkPrefixPos_sound orbitPeriod {anchor_ref} (by decide) r hr\n"
+    );
+    let _ = writeln!(
+        s,
+        "theorem tail_pos (d : Nat) : (runSteps d {anchor_ref}).x{sv} > 0 := by"
+    );
+    let _ = writeln!(
+        s,
+        "  have hpos : 0 < orbitPeriod := by unfold orbitPeriod; omega"
+    );
     let _ = writeln!(s, "  have hdiv : d = orbitPeriod * (d / orbitPeriod) + d % orbitPeriod := (Nat.div_add_mod d orbitPeriod).symm");
     let _ = writeln!(s, "  rw [hdiv, runSteps_add, anchor_iter]");
-    let _ = writeln!(s, "  exact cycle_pos (d % orbitPeriod) (Nat.mod_lt d hpos)\n");
+    let _ = writeln!(
+        s,
+        "  exact cycle_pos (d % orbitPeriod) (Nat.mod_lt d hpos)\n"
+    );
     if pfx == 0 {
-        let _ = writeln!(s, "theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0 :=");
+        let _ = writeln!(
+            s,
+            "theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0 :="
+        );
         let _ = writeln!(s, "  tail_pos t");
     } else {
-        let _ = writeln!(s, "theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0 := by");
+        let _ = writeln!(
+            s,
+            "theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0 := by"
+        );
         let _ = writeln!(s, "  by_cases h : t < prefixSteps");
         let _ = writeln!(s, "  · exact prefix_pos t h");
-        let _ = writeln!(s, "  · have ht : t = prefixSteps + (t - prefixSteps) := by omega");
+        let _ = writeln!(
+            s,
+            "  · have ht : t = prefixSteps + (t - prefixSteps) := by omega"
+        );
         let _ = writeln!(s, "    rw [ht, runSteps_add, anchor_eq]");
         let _ = writeln!(s, "    exact tail_pos (t - prefixSteps)");
     }
@@ -421,7 +504,11 @@ pub fn export_lean4_region_theorem(
     let pid_label = cert.pid.as_deref().unwrap_or("custom");
     let sv = cert.stop_var;
     let _ = writeln!(s, "-- Auto-generated by Blind Hierarchical Lean 4 Core Proof Compiler (zero-float, zero-Mathlib)");
-    let _ = writeln!(s, "-- PID: {pid_label} | width: {} | depth: {} | stop_var: {sv} | cert: {:?}", region.width, region.depth, cert.axiom);
+    let _ = writeln!(
+        s,
+        "-- PID: {pid_label} | width: {} | depth: {} | stop_var: {sv} | cert: {:?}",
+        region.width, region.depth, cert.axiom
+    );
     let _ = writeln!(s, "namespace BlindCert\n");
     let _ = writeln!(s, "structure State where");
     for v in 0..region.width {
@@ -454,12 +541,18 @@ pub fn export_lean4_region_theorem(
     let _ = writeln!(s, "  | 0, st => st");
     let _ = writeln!(s, "  | n + 1, st => runSteps n (stepPass st)\n");
     let _ = writeln!(s, "theorem runSteps_succ (n : Nat) (st : State) :");
-    let _ = writeln!(s, "    runSteps (n + 1) st = stepPass (runSteps n st) := by");
+    let _ = writeln!(
+        s,
+        "    runSteps (n + 1) st = stepPass (runSteps n st) := by"
+    );
     let _ = writeln!(s, "  induction n generalizing st with");
     let _ = writeln!(s, "  | zero => rfl");
     let _ = writeln!(s, "  | succ k ih => exact ih (stepPass st)\n");
     let _ = writeln!(s, "theorem runSteps_add (a b : Nat) (st : State) :");
-    let _ = writeln!(s, "    runSteps (a + b) st = runSteps b (runSteps a st) := by");
+    let _ = writeln!(
+        s,
+        "    runSteps (a + b) st = runSteps b (runSteps a st) := by"
+    );
     let _ = writeln!(s, "  induction a generalizing st with");
     let _ = writeln!(s, "  | zero =>");
     let _ = writeln!(s, "    have h : 0 + b = b := by omega");
@@ -479,7 +572,14 @@ pub fn export_lean4_region_theorem(
             emit_hier_periodic_orbit(&mut s, region, initial, sv, po);
         }
         ProofAxiom::HierarchicalItsSummary(hier_its) => {
-            super::hier_its::emit_hier_its_lean4(&mut s, region, &root_steps, initial, sv, hier_its);
+            super::hier_its::emit_hier_its_lean4(
+                &mut s,
+                region,
+                &root_steps,
+                initial,
+                sv,
+                hier_its,
+            );
         }
         _ => {}
     }

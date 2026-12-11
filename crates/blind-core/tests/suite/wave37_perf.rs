@@ -53,7 +53,11 @@ fn opt02_fib_tribonacci_pell_padovan_t2p21_fast_budget() {
     let t_2p22 = Nat::from_u64(1u64 << 22);
 
     // PID 299189 Fibonacci 3x3 D0 matrix: (((0,),(),(1,2)), ((1,),(),(0,)), ((2,),(),(1,)))
-    let ops_299189 = [op(&[0], &[], &[1, 2]), op(&[1], &[], &[0]), op(&[2], &[], &[1])];
+    let ops_299189 = [
+        op(&[0], &[], &[1, 2]),
+        op(&[1], &[], &[0]),
+        op(&[2], &[], &[1]),
+    ];
     let fib_pid = NatMatrix::from_d0_ops(&ops_299189, 3);
     let fib2 = NatMatrix::from_dense(2, 2, nv(&[1, 1, 1, 0]));
     let pell = NatMatrix::from_dense(2, 2, nv(&[2, 1, 1, 0]));
@@ -168,26 +172,36 @@ fn opt02_exact_bit_boundaries_and_non_pow2_bases() {
     let m2 = NatMatrix::from_dense(1, 1, nv(&[2]));
     assert!(check_matrix_power_budget(&m2, &nv(&[1]), &Nat::from_u64(99), &b100).is_ok());
     assert_eq!(
-        m2.apply_power(&nv(&[1]), &Nat::from_u64(99), &b100).unwrap()[0].bit_len(),
+        m2.apply_power(&nv(&[1]), &Nat::from_u64(99), &b100)
+            .unwrap()[0]
+            .bit_len(),
         100
     );
     assert!(matches!(
         check_matrix_power_budget(&m2, &nv(&[1]), &Nat::from_u64(100), &b100),
-        Err(EvalError::Budget(LimitError::ValueBitsExceeded { bits: 101, limit: 100 }))
+        Err(EvalError::Budget(LimitError::ValueBitsExceeded {
+            bits: 101,
+            limit: 100
+        }))
     ));
 
     // With x = [4] (bit_len = 3, init_e = 2): 4 * 2^97 = 2^99 (100 bits OK), 4 * 2^98 = 2^100 (101 bits ERR).
     assert!(check_matrix_power_budget(&m2, &nv(&[4]), &Nat::from_u64(97), &b100).is_ok());
     assert!(matches!(
         check_matrix_power_budget(&m2, &nv(&[4]), &Nat::from_u64(98), &b100),
-        Err(EvalError::Budget(LimitError::ValueBitsExceeded { bits: 101, limit: 100 }))
+        Err(EvalError::Budget(LimitError::ValueBitsExceeded {
+            bits: 101,
+            limit: 100
+        }))
     ));
 
     // Non-power-of-two base [[3]]: 3^63 fits in 100 bits (exact 100 bits), 3^100 exceeds.
     let m3 = NatMatrix::from_dense(1, 1, nv(&[3]));
     assert!(check_matrix_power_budget(&m3, &nv(&[1]), &Nat::from_u64(63), &b100).is_ok());
     assert_eq!(
-        m3.apply_power(&nv(&[1]), &Nat::from_u64(63), &b100).unwrap()[0].bit_len(),
+        m3.apply_power(&nv(&[1]), &Nat::from_u64(63), &b100)
+            .unwrap()[0]
+            .bit_len(),
         100
     );
     assert!(matches!(
@@ -200,7 +214,9 @@ fn opt02_exact_bit_boundaries_and_non_pow2_bases() {
     let x11 = nv(&[1, 1]);
     let unbounded = BitBudget::unbounded();
     for t in [17u64, 50, 100, 140, 142] {
-        let exact = fib2.apply_power(&x11, &Nat::from_u64(t), &unbounded).unwrap();
+        let exact = fib2
+            .apply_power(&x11, &Nat::from_u64(t), &unbounded)
+            .unwrap();
         let actual_max_bits = exact.iter().map(Nat::bit_len).max().unwrap();
         if actual_max_bits <= 100 {
             assert!(
@@ -219,15 +235,27 @@ fn opt03_trispectral_cryptids_u128_and_nat_exact_parity() {
     let programs: [(&str, [CompactOp; 3]); 3] = [
         (
             "pid_3342217_phi",
-            [op(&[0], &[], &[1, 2]), op(&[2, 3], &[], &[0]), op(&[1], &[], &[0, 3])],
+            [
+                op(&[0], &[], &[1, 2]),
+                op(&[2, 3], &[], &[0]),
+                op(&[1], &[], &[0, 3]),
+            ],
         ),
         (
             "pid_3343513_2x",
-            [op(&[0], &[], &[1, 2]), op(&[2, 3], &[], &[1]), op(&[1], &[], &[0, 3])],
+            [
+                op(&[0], &[], &[1, 2]),
+                op(&[2, 3], &[], &[1]),
+                op(&[1], &[], &[0, 3]),
+            ],
         ),
         (
             "pid_6686005_silver",
-            [op(&[0], &[], &[1, 2]), op(&[2, 3], &[], &[0, 1]), op(&[1], &[], &[0, 3])],
+            [
+                op(&[0], &[], &[1, 2]),
+                op(&[2, 3], &[], &[0, 1]),
+                op(&[1], &[], &[0, 3]),
+            ],
         ),
     ];
 
@@ -303,11 +331,15 @@ fn opt03_brent_cycle_u64_u128_and_small_budget_exact() {
         max_value_bits: Some(20),
         ..budget
     };
-    let ok19 = eval_region_literal(&dbl_reg, &nv(&[1, 0]), &Nat::from_u64(19), None, &tiny).unwrap();
+    let ok19 =
+        eval_region_literal(&dbl_reg, &nv(&[1, 0]), &Nat::from_u64(19), None, &tiny).unwrap();
     assert_eq!(ok19.values[0], Nat::from_u64(1u64 << 19));
     assert!(matches!(
         eval_region_literal(&dbl_reg, &nv(&[1, 0]), &Nat::from_u64(20), None, &tiny),
-        Err(EvalError::Budget(LimitError::ValueBitsExceeded { bits: 21, limit: 20 }))
+        Err(EvalError::Budget(LimitError::ValueBitsExceeded {
+            bits: 21,
+            limit: 20
+        }))
     ));
 
     // Self-delta s0 == s1 safety on u64 / u128 / Nat.
@@ -338,5 +370,8 @@ fn opt03_fit_newton_mod64_prefilter_rejects_mod2p64_alias() {
         .map(|k| vec![base.add_u64(3 * k + 5 * k * k.saturating_sub(1) / 2)])
         .collect();
     let fitted = fit_newton_if_exact(&exact_quad, 1, 2).expect("exact BigInt quadratic must fit");
-    assert_eq!(fitted[0].eval(&Nat::from_u64(10)).to_nat().unwrap(), base.add_u64(30 + 225));
+    assert_eq!(
+        fitted[0].eval(&Nat::from_u64(10)).to_nat().unwrap(),
+        base.add_u64(30 + 225)
+    );
 }

@@ -22,7 +22,9 @@ pub(crate) struct BitSet {
 
 impl BitSet {
     pub(crate) fn new(bits: usize) -> Self {
-        Self { words: vec![0u64; bits.div_ceil(64).max(1)] }
+        Self {
+            words: vec![0u64; bits.div_ceil(64).max(1)],
+        }
     }
     #[inline]
     pub(crate) fn set(&mut self, idx: usize) {
@@ -30,11 +32,22 @@ impl BitSet {
     }
     #[inline]
     pub(crate) fn intersect(&self, other: &Self) -> Self {
-        Self { words: self.words.iter().zip(&other.words).map(|(&a, &b)| a & b).collect() }
+        Self {
+            words: self
+                .words
+                .iter()
+                .zip(&other.words)
+                .map(|(&a, &b)| a & b)
+                .collect(),
+        }
     }
     #[inline]
     pub(crate) fn intersect_count(&self, other: &Self) -> usize {
-        self.words.iter().zip(&other.words).map(|(&a, &b)| (a & b).count_ones() as usize).sum()
+        self.words
+            .iter()
+            .zip(&other.words)
+            .map(|(&a, &b)| (a & b).count_ones() as usize)
+            .sum()
     }
     #[inline]
     pub(crate) fn count_ones(&self) -> usize {
@@ -42,7 +55,10 @@ impl BitSet {
     }
     #[inline]
     pub(crate) fn is_superset_of(&self, sub: &Self) -> bool {
-        self.words.iter().zip(&sub.words).all(|(&s, &t)| (t & !s) == 0)
+        self.words
+            .iter()
+            .zip(&sub.words)
+            .all(|(&s, &t)| (t & !s) == 0)
     }
 }
 
@@ -153,7 +169,11 @@ pub(crate) fn int_mat_det_and_adj(
         .iter()
         .map(|row| {
             row.iter()
-                .map(|x| x.mul_ref(&det_rat).to_signed().expect("adjugate is integer"))
+                .map(|x| {
+                    x.mul_ref(&det_rat)
+                        .to_signed()
+                        .expect("adjugate is integer")
+                })
                 .collect()
         })
         .collect();
@@ -166,7 +186,11 @@ pub(crate) fn int_mat_inv_unimodular(mat: &[Vec<SignedInt>]) -> Option<Vec<Vec<S
     if det == SignedInt::ONE {
         Some(adj)
     } else if det == SignedInt::from_i64(-1) {
-        Some(adj.into_iter().map(|r| r.into_iter().map(|x| x.neg_ref()).collect()).collect())
+        Some(
+            adj.into_iter()
+                .map(|r| r.into_iter().map(|x| x.neg_ref()).collect())
+                .collect(),
+        )
     } else {
         None
     }
@@ -290,12 +314,20 @@ fn eliminate_equalities(hpoly: &HPolytope) -> Result<HnfProjection, String> {
             }
             let Some(bc) = best_c else { break };
             if bc != pivot_col {
-                for r_vec in &mut h { r_vec.swap(pivot_col, bc); }
-                for r_vec in &mut u { r_vec.swap(pivot_col, bc); }
+                for r_vec in &mut h {
+                    r_vec.swap(pivot_col, bc);
+                }
+                for r_vec in &mut u {
+                    r_vec.swap(pivot_col, bc);
+                }
             }
             if h[row][pivot_col].is_negative() {
-                for r_vec in &mut h { r_vec[pivot_col] = r_vec[pivot_col].neg_ref(); }
-                for r_vec in &mut u { r_vec[pivot_col] = r_vec[pivot_col].neg_ref(); }
+                for r_vec in &mut h {
+                    r_vec[pivot_col] = r_vec[pivot_col].neg_ref();
+                }
+                for r_vec in &mut u {
+                    r_vec[pivot_col] = r_vec[pivot_col].neg_ref();
+                }
             }
             if nonzero_count == 1 {
                 pivot_rows.push(row);
@@ -348,7 +380,11 @@ fn eliminate_equalities(hpoly: &HPolytope) -> Result<HnfProjection, String> {
         }
         if lhs != Rat::from_signed(hpoly.eq_b[row].clone()) {
             return Ok(HnfProjection {
-                is_empty: true, dim: 0, affine_denom: 1, ineq_a: Vec::new(), ineq_b: Vec::new(),
+                is_empty: true,
+                dim: 0,
+                affine_denom: 1,
+                ineq_a: Vec::new(),
+                ineq_b: Vec::new(),
             });
         }
     }
@@ -357,12 +393,18 @@ fn eliminate_equalities(hpoly: &HPolytope) -> Result<HnfProjection, String> {
     for v in &y1 {
         q0_nat = lcm_nat(&q0_nat, &v.den);
     }
-    let q0 = q0_nat.to_usize().ok_or_else(|| "affine hull denominator exceeds usize".to_string())?;
+    let q0 = q0_nat
+        .to_usize()
+        .ok_or_else(|| "affine hull denominator exceeds usize".to_string())?;
     let q0_signed = SignedInt::from_nat(&q0_nat);
     let q0_rat = Rat::from_signed(q0_signed.clone());
     let y1_scaled: Vec<SignedInt> = y1
         .iter()
-        .map(|v| v.mul_ref(&q0_rat).to_signed().expect("q0 clears denominators"))
+        .map(|v| {
+            v.mul_ref(&q0_rat)
+                .to_signed()
+                .expect("q0 clears denominators")
+        })
         .collect();
 
     let mut x0_scaled = vec![SignedInt::ZERO; d_amb];
@@ -390,12 +432,20 @@ fn eliminate_equalities(hpoly: &HPolytope) -> Result<HnfProjection, String> {
             }
             new_row[j] = acc;
         }
-        let new_b = rhs.mul_ref(&q0_signed).sub_ref(&dot_signed(row, &x0_scaled));
+        let new_b = rhs
+            .mul_ref(&q0_signed)
+            .sub_ref(&dot_signed(row, &x0_scaled));
         ineq_a.push(new_row);
         ineq_b.push(new_b);
     }
 
-    Ok(HnfProjection { is_empty: false, dim: d, affine_denom: q0, ineq_a, ineq_b })
+    Ok(HnfProjection {
+        is_empty: false,
+        dim: d,
+        affine_denom: q0,
+        ineq_a,
+        ineq_b,
+    })
 }
 
 enum CleanResult {
@@ -417,13 +467,18 @@ fn clean_inequalities(a: &[Vec<SignedInt>], b: &[SignedInt]) -> CleanResult {
             continue;
         }
         let g_s = SignedInt::from_nat(&g);
-        let dir: Vec<SignedInt> = row.iter().map(|x| signed_div_exact(x, &g_s).expect("gcd")).collect();
+        let dir: Vec<SignedInt> = row
+            .iter()
+            .map(|x| signed_div_exact(x, &g_s).expect("gcd"))
+            .collect();
         let g2 = g.gcd(&abs_nat(rhs));
         let (k_red, _) = g.div_rem(&g2);
         let b_red = signed_div_exact(rhs, &SignedInt::from_nat(&g2)).expect("g2");
 
         if let Some((old_k, old_b)) = by_dir.get_mut(&dir) {
-            if b_red.mul_ref(&SignedInt::from_nat(old_k)) < old_b.mul_ref(&SignedInt::from_nat(&k_red)) {
+            if b_red.mul_ref(&SignedInt::from_nat(old_k))
+                < old_b.mul_ref(&SignedInt::from_nat(&k_red))
+            {
                 *old_k = k_red;
                 *old_b = b_red;
             }
@@ -443,7 +498,9 @@ fn clean_inequalities(a: &[Vec<SignedInt>], b: &[SignedInt]) -> CleanResult {
         if let (Some((k1, b1)), Some((k2, b2))) = (by_dir.get(dir), by_dir.get(&neg_dir)) {
             seen_opp.insert(dir.clone());
             seen_opp.insert(neg_dir);
-            let sum = b1.mul_ref(&SignedInt::from_nat(k2)).add_ref(&b2.mul_ref(&SignedInt::from_nat(k1)));
+            let sum = b1
+                .mul_ref(&SignedInt::from_nat(k2))
+                .add_ref(&b2.mul_ref(&SignedInt::from_nat(k1)));
             if sum.is_negative() {
                 return CleanResult::Empty;
             }
@@ -494,18 +551,27 @@ fn enumerate_vertices_dd(
     let mut order: Vec<usize> = (0..m).collect();
     order.sort_by_key(|&i| {
         let nnz = c_rows[i].iter().filter(|x| !x.is_zero()).count();
-        let max_bits = c_rows[i].iter().map(|x| abs_nat(x).bit_len()).max().unwrap_or(0);
+        let max_bits = c_rows[i]
+            .iter()
+            .map(|x| abs_nat(x).bit_len())
+            .max()
+            .unwrap_or(0);
         (nnz, max_bits, i)
     });
 
     let mut init_rows = vec![m];
-    let mut basis_rat: Vec<Vec<Rat>> =
-        vec![c_rows[m].iter().map(|x| Rat::from_signed(x.clone())).collect()];
+    let mut basis_rat: Vec<Vec<Rat>> = vec![c_rows[m]
+        .iter()
+        .map(|x| Rat::from_signed(x.clone()))
+        .collect()];
     for &idx in &order {
         if init_rows.len() == dh {
             break;
         }
-        let cand: Vec<Rat> = c_rows[idx].iter().map(|x| Rat::from_signed(x.clone())).collect();
+        let cand: Vec<Rat> = c_rows[idx]
+            .iter()
+            .map(|x| Rat::from_signed(x.clone()))
+            .collect();
         let mut trial = basis_rat.clone();
         trial.push(cand.clone());
         if rat_rows_rank(&trial) > basis_rat.len() {
@@ -546,7 +612,11 @@ fn enumerate_vertices_dd(
             let mut vals = Vec::with_capacity(rays.len());
             for ray in &rays {
                 let v = dot_signed(row, ray);
-                if v.is_positive() { n_pos += 1; } else if v.is_negative() { n_neg += 1; }
+                if v.is_positive() {
+                    n_pos += 1;
+                } else if v.is_negative() {
+                    n_neg += 1;
+                }
                 vals.push(v);
             }
             if n_neg == 0 {
@@ -565,12 +635,18 @@ fn enumerate_vertices_dd(
         let r_idx = remaining.swap_remove(best_pos);
         let (mut pos_idx, mut zero_idx, mut neg_idx) = (Vec::new(), Vec::new(), Vec::new());
         for (k, v) in best_vals.iter().enumerate() {
-            if v.is_positive() { pos_idx.push(k); }
-            else if v.is_negative() { neg_idx.push(k); }
-            else { zero_idx.push(k); }
+            if v.is_positive() {
+                pos_idx.push(k);
+            } else if v.is_negative() {
+                neg_idx.push(k);
+            } else {
+                zero_idx.push(k);
+            }
         }
         if neg_idx.is_empty() {
-            for &k in &zero_idx { zero_sets[k].set(r_idx); }
+            for &k in &zero_idx {
+                zero_sets[k].set(r_idx);
+            }
             continue;
         }
         if pos_idx.is_empty() && zero_idx.is_empty() {
@@ -626,7 +702,11 @@ fn enumerate_vertices_dd(
                 has_recession = true;
             }
         } else {
-            vertices.push((0..d).map(|c| Rat::new(ray[c].clone(), h.clone())).collect());
+            vertices.push(
+                (0..d)
+                    .map(|c| Rat::new(ray[c].clone(), h.clone()))
+                    .collect(),
+            );
         }
     }
     if vertices.is_empty() {
@@ -642,203 +722,8 @@ fn enumerate_vertices_dd(
 // Step 3: Exact GL_d(Z) Vertex-Cone Symmetry Orbit Grouping
 // ============================================================================
 
-struct IsoCtx<'a> {
-    d: usize,
-    rep: usize,
-    target: usize,
-    vertices: &'a [VertexData],
-    pair_inter: &'a [Vec<usize>],
-    sigs: &'a [(usize, Vec<usize>)],
-    target_polar: &'a BTreeSet<Vec<SignedInt>>,
-}
-
-impl IsoCtx<'_> {
-    fn search(
-        &self,
-        mapped_src: &mut Vec<usize>,
-        mapped_dst: &mut Vec<usize>,
-        basis_src: &mut Vec<Vec<Rat>>,
-        basis_dst: &mut Vec<Vec<Rat>>,
-        used_dst: &mut [bool],
-        nodes_left: &mut usize,
-    ) -> Option<Vec<Vec<SignedInt>>> {
-        if *nodes_left == 0 {
-            return None;
-        }
-        *nodes_left -= 1;
-
-        if basis_src.len() == self.d {
-            let b_src_mat: Vec<Vec<Rat>> = (0..self.d)
-                .map(|r| (0..self.d).map(|c| basis_src[c][r].clone()).collect())
-                .collect();
-            let (b_src_inv, _) = rat_mat_inv_and_det(&b_src_mat)?;
-            let mut m_int = vec![vec![SignedInt::ZERO; self.d]; self.d];
-            for r in 0..self.d {
-                for c in 0..self.d {
-                    let mut acc = Rat::ZERO;
-                    for k in 0..self.d {
-                        acc = acc.add_ref(&basis_dst[k][r].mul_ref(&b_src_inv[k][c]));
-                    }
-                    m_int[r][c] = acc.to_signed()?;
-                }
-            }
-            let m_inv = int_mat_inv_unimodular(&m_int)?;
-            let m_inv_t = transpose_signed(&m_inv);
-            let ok = self.vertices[self.rep]
-                .polar_rays
-                .iter()
-                .all(|g| self.target_polar.contains(&mat_vec_signed(&m_inv_t, g)));
-            return ok.then_some(m_int);
-        }
-
-        let n = self.vertices.len();
-        let cur_rank = basis_src.len();
-        let mut best_u = None;
-        let mut best_cands: Vec<usize> = Vec::new();
-
-        for u in 0..n {
-            if mapped_src.contains(&u) {
-                continue;
-            }
-            let diff_u: Vec<Rat> = (0..self.d)
-                .map(|c| self.vertices[u].coords[c].sub_ref(&self.vertices[self.rep].coords[c]))
-                .collect();
-            let mut trial = basis_src.clone();
-            trial.push(diff_u);
-            if rat_rows_rank(&trial) <= cur_rank {
-                continue;
-            }
-            let cands: Vec<usize> = (0..n)
-                .filter(|&u_dst| {
-                    !used_dst[u_dst]
-                        && self.sigs[u_dst] == self.sigs[u]
-                        && mapped_src
-                            .iter()
-                            .zip(mapped_dst.iter())
-                            .all(|(&s, &t)| self.pair_inter[u][s] == self.pair_inter[u_dst][t])
-                })
-                .collect();
-            if cands.is_empty() {
-                return None;
-            }
-            if best_u.is_none() || cands.len() < best_cands.len() {
-                best_u = Some(u);
-                best_cands = cands;
-                if best_cands.len() == 1 {
-                    break;
-                }
-            }
-        }
-
-        let u = best_u?;
-        let diff_u: Vec<Rat> = (0..self.d)
-            .map(|c| self.vertices[u].coords[c].sub_ref(&self.vertices[self.rep].coords[c]))
-            .collect();
-
-        for u_dst in best_cands {
-            let diff_dst: Vec<Rat> = (0..self.d)
-                .map(|c| self.vertices[u_dst].coords[c].sub_ref(&self.vertices[self.target].coords[c]))
-                .collect();
-            let mut trial_dst = basis_dst.clone();
-            trial_dst.push(diff_dst.clone());
-            if rat_rows_rank(&trial_dst) <= cur_rank {
-                continue;
-            }
-            mapped_src.push(u);
-            mapped_dst.push(u_dst);
-            basis_src.push(diff_u.clone());
-            basis_dst.push(diff_dst);
-            used_dst[u_dst] = true;
-            if let Some(ans) = self.search(mapped_src, mapped_dst, basis_src, basis_dst, used_dst, nodes_left) {
-                return Some(ans);
-            }
-            used_dst[u_dst] = false;
-            basis_dst.pop();
-            basis_src.pop();
-            mapped_dst.pop();
-            mapped_src.pop();
-        }
-        None
-    }
-}
-
-fn group_vertex_orbits(d: usize, vertices: &[VertexData], num_facets: usize) -> Vec<VertexOrbit> {
-    let n = vertices.len();
-    if n == 0 {
-        return Vec::new();
-    }
-    let identity: Vec<Vec<SignedInt>> = (0..d)
-        .map(|i| {
-            let mut row = vec![SignedInt::ZERO; d];
-            row[i] = SignedInt::ONE;
-            row
-        })
-        .collect();
-    if d == 0 || n == 1 {
-        return vec![VertexOrbit { rep: 0, members: vec![(0, identity)] }];
-    }
-
-    let zsets: Vec<BitSet> = vertices
-        .iter()
-        .map(|v| {
-            let mut bs = BitSet::new(num_facets);
-            for &f in &v.active_facets { bs.set(f); }
-            bs
-        })
-        .collect();
-    let mut pair_inter = vec![vec![0usize; n]; n];
-    for i in 0..n {
-        pair_inter[i][i] = vertices[i].active_facets.len();
-        for j in (i + 1)..n {
-            let c = zsets[i].intersect_count(&zsets[j]);
-            pair_inter[i][j] = c;
-            pair_inter[j][i] = c;
-        }
-    }
-    let sigs: Vec<(usize, Vec<usize>)> = (0..n)
-        .map(|i| {
-            let mut hist = pair_inter[i].clone();
-            hist.sort_unstable();
-            (vertices[i].active_facets.len(), hist)
-        })
-        .collect();
-    let polar_sets: Vec<BTreeSet<Vec<SignedInt>>> =
-        vertices.iter().map(|v| v.polar_rays.iter().cloned().collect()).collect();
-
-    let mut orbits: Vec<VertexOrbit> = Vec::new();
-    for v_idx in 0..n {
-        let mut matched = false;
-        for orbit in &mut orbits {
-            if sigs[orbit.rep] != sigs[v_idx] {
-                continue;
-            }
-            let ctx = IsoCtx {
-                d, rep: orbit.rep, target: v_idx, vertices,
-                pair_inter: &pair_inter, sigs: &sigs, target_polar: &polar_sets[v_idx],
-            };
-            let mut used = vec![false; n];
-            used[v_idx] = true;
-            let mut nodes = 400usize;
-            if let Some(m_mat) = ctx.search(
-                &mut vec![orbit.rep], &mut vec![v_idx],
-                &mut Vec::with_capacity(d), &mut Vec::with_capacity(d),
-                &mut used, &mut nodes,
-            ) {
-                orbit.members.push((v_idx, m_mat));
-                matched = true;
-                break;
-            }
-        }
-        if !matched {
-            orbits.push(VertexOrbit { rep: v_idx, members: vec![(v_idx, identity.clone())] });
-        }
-    }
-    orbits
-}
-
-// ============================================================================
-// Top-level projection & analysis pipeline
-// ============================================================================
+mod symmetry;
+use symmetry::group_vertex_orbits;
 
 /// Project an H-representation polytope onto its full-dimensional intrinsic lattice `Z^d`,
 /// enumerate all exact rational vertices & active facet cones, and group symmetry orbits.
@@ -866,9 +751,14 @@ pub fn project_and_analyze(hpoly: &HPolytope) -> Result<ProjectedPolytope, Strin
                 facets_a: Vec::new(),
                 facets_b: Vec::new(),
                 vertices: vec![VertexData {
-                    coords: Vec::new(), active_facets: Vec::new(), polar_rays: Vec::new(),
+                    coords: Vec::new(),
+                    active_facets: Vec::new(),
+                    polar_rays: Vec::new(),
                 }],
-                orbits: vec![VertexOrbit { rep: 0, members: vec![(0, Vec::new())] }],
+                orbits: vec![VertexOrbit {
+                    rep: 0,
+                    members: vec![(0, Vec::new())],
+                }],
             });
         }
 
@@ -907,7 +797,13 @@ pub fn project_and_analyze(hpoly: &HPolytope) -> Result<ProjectedPolytope, Strin
                 eq_a.push(n_vec.iter().map(|x| x.mul_ref(&den_s)).collect());
                 eq_b.push(rhs_rat.num);
             }
-            cur = HPolytope { ambient_dim: d, ineq_a: clean_a, ineq_b: clean_b, eq_a, eq_b };
+            cur = HPolytope {
+                ambient_dim: d,
+                ineq_a: clean_a,
+                ineq_b: clean_b,
+                eq_a,
+                eq_b,
+            };
             continue;
         }
 
@@ -928,7 +824,11 @@ pub fn project_and_analyze(hpoly: &HPolytope) -> Result<ProjectedPolytope, Strin
             }
             let f_diffs: Vec<Vec<Rat>> = tight[1..]
                 .iter()
-                .map(|&vi| (0..d).map(|c| raw_vertices[vi][c].sub_ref(&raw_vertices[tight[0]][c])).collect())
+                .map(|&vi| {
+                    (0..d)
+                        .map(|c| raw_vertices[vi][c].sub_ref(&raw_vertices[tight[0]][c]))
+                        .collect()
+                })
                 .collect();
             if rat_rows_rank(&f_diffs) == d - 1 {
                 facets_prim.push(primitive_vec(row));
@@ -940,21 +840,35 @@ pub fn project_and_analyze(hpoly: &HPolytope) -> Result<ProjectedPolytope, Strin
 
         let mut active_per_vert: Vec<Vec<usize>> = vec![Vec::new(); raw_vertices.len()];
         for (f_idx, tight) in tight_per_facet.iter().enumerate() {
-            for &v_idx in tight { active_per_vert[v_idx].push(f_idx); }
+            for &v_idx in tight {
+                active_per_vert[v_idx].push(f_idx);
+            }
         }
         let vertices: Vec<VertexData> = raw_vertices
             .into_iter()
             .zip(active_per_vert)
             .map(|(coords, active_facets)| {
-                let polar_rays = active_facets.iter().map(|&f| facets_prim[f].clone()).collect();
-                VertexData { coords, active_facets, polar_rays }
+                let polar_rays = active_facets
+                    .iter()
+                    .map(|&f| facets_prim[f].clone())
+                    .collect();
+                VertexData {
+                    coords,
+                    active_facets,
+                    polar_rays,
+                }
             })
             .collect();
         let orbits = group_vertex_orbits(d, &vertices, facets_a.len());
 
         return Ok(ProjectedPolytope {
-            is_empty: false, dim: d, affine_denom: total_affine_denom,
-            facets_a, facets_b, vertices, orbits,
+            is_empty: false,
+            dim: d,
+            affine_denom: total_affine_denom,
+            facets_a,
+            facets_b,
+            vertices,
+            orbits,
         });
     }
 }

@@ -86,7 +86,10 @@ impl ItsLinExpr {
                 *slot = slot.checked_add(c128.checked_mul(i128::from(uc))?)?;
             }
         }
-        let coeffs: Option<Vec<i64>> = out_coeffs.into_iter().map(|v| i64::try_from(v).ok()).collect();
+        let coeffs: Option<Vec<i64>> = out_coeffs
+            .into_iter()
+            .map(|v| i64::try_from(v).ok())
+            .collect();
         Some(ItsLinExpr {
             coeffs: coeffs?,
             constant: i64::try_from(out_const).ok()?,
@@ -418,7 +421,9 @@ pub(crate) fn validate_conjunction(
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ItsSafetyQuery {
     /// Safety: prove that no reachable state satisfies any cube in `unsafe_disjuncts`.
-    Safety { unsafe_disjuncts: Vec<ItsConjunction> },
+    Safety {
+        unsafe_disjuncts: Vec<ItsConjunction>,
+    },
     /// Termination: prove that no infinite execution starts from `init`.
     Termination,
 }

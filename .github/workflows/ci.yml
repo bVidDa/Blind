@@ -7,6 +7,8 @@ on:
 
 jobs:
   verify:
+    env:
+      PYTHONUTF8: "1"
     strategy:
       fail-fast: false
       matrix:
@@ -35,9 +37,37 @@ jobs:
           else
             VENV_BIN="$PWD/.venv/bin"
           fi
-          echo "VIRTUAL_ENV=$PWD/.venv" >> "$GITHUB_ENV"
-          echo "$VENV_BIN" >> "$GITHUB_PATH"
-          "$VENV_BIN/python" -m pip install --upgrade pip maturin ruff numpy
+          # Later steps run in PowerShell on Windows and require native paths.
+          "$VENV_BIN/python" -c 'import sys; print("VIRTUAL_ENV=" + sys.prefix)' >> "$GITHUB_ENV"
+          "$VENV_BIN/python" -c 'import sys, pathlib; print(pathlib.Path(sys.executable).parent)' >> "$GITHUB_PATH"
+          "$VENV_BIN/python" -m pip install --upgrade pip maturin ruff numpy z3-solver
+
+      - name: Install Lean 4.36.0
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          if ($IsWindows) {
+            $package = "lean-4.36.0-windows"
+            $archive = "$package.zip"
+            $sha256 = "5af5f955df6cfe37082d71c56c7d47fe620faa9f59e14b917b43976c08dc676b"
+          } else {
+            $package = "lean-4.36.0-linux"
+            $archive = "$package.tar.zst"
+            $sha256 = "2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb"
+          }
+          $url = "https://github.com/leanprover/lean4/releases/download/v4.36.0/$archive"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $sha256) {
+            throw "Unexpected SHA-256 for $archive"
+          }
+          tar -xf $archive
+          if ($LASTEXITCODE -ne 0) { throw "Cannot extract $archive" }
+          (Resolve-Path "$package/bin").Path >> $env:GITHUB_PATH
+
+      - name: Check proof tooling
+        run: |
+          lean --version
+          python -c "import z3; print(z3.get_version_string())"
 
       - name: Ruff lint check
         run: ruff check python tests benchmarks
@@ -53,6 +83,9 @@ jobs:
 
       - name: Rust unit & integration tests
         run: cargo test --workspace
+
+      - name: Rust release tests with serial latency checks
+        run: cargo test --workspace --release -- --test-threads=1
 
       - name: Build release cdylib and CLI
         run: cargo build --release

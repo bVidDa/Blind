@@ -488,6 +488,21 @@ class StressAndBudgetsTests(unittest.TestCase):
             with self.assertRaises(CompileError):
                 list(run_script("program $f(x) { 0=[r] (x||r) }\n$f(1, 2)", pool))
 
+    def test_stop_date_does_not_replace_over_budget_state(self) -> None:
+        # PID 293 moves 0 to 1 and copies 2 to both 3 and 4.
+        initial = (1, 0, 1, 1, 0)
+        with ba.Pool(max_value_bits=1) as pool:
+            program = pool.analyze(293)
+            for horizon in (1, 8, 9):
+                date = program.first_zero_until(initial, horizon, 0)
+                self.assertEqual((date.kind, date.step), ("found", 1))
+                with self.assertRaisesRegex(ValueError, "bit limit exceeded"):
+                    program.evaluate(initial, horizon, 0)
+        with ba.Pool(max_value_bits=2) as pool:
+            result = pool.analyze(293).evaluate(initial, 9, 0)
+            self.assertEqual(tuple(result.values), (0, 1, 0, 2, 1))
+            self.assertEqual(result.steps, 1)
+
     def test_bit_budget_error_propagation_through_ffi(self) -> None:
         # Doubling loop: x0 doubles every step.
         double_tree = (((0,), (), (1, 2)), ((1,), (), (0,)), ((2,), (), (0,)))

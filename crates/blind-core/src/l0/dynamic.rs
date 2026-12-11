@@ -14,7 +14,9 @@ pub struct NewtonPoly {
 impl NewtonPoly {
     #[must_use]
     pub fn zero(deg: usize) -> Self {
-        Self { c: vec![SignedInt::ZERO; deg + 1] }
+        Self {
+            c: vec![SignedInt::ZERO; deg + 1],
+        }
     }
     #[must_use]
     pub fn eval(&self, k: &Nat) -> SignedInt {
@@ -35,28 +37,48 @@ impl NewtonPoly {
             .map(|i| {
                 let a = self.c.get(i).unwrap_or(&SignedInt::ZERO);
                 let b = rhs.c.get(i).unwrap_or(&SignedInt::ZERO);
-                if add { a.add_ref(b) } else { a.sub_ref(b) }
+                if add {
+                    a.add_ref(b)
+                } else {
+                    a.sub_ref(b)
+                }
             })
             .collect();
         Self { c }
     }
     #[must_use]
-    pub fn add_ref(&self, rhs: &Self) -> Self { self.combine(rhs, true) }
+    pub fn add_ref(&self, rhs: &Self) -> Self {
+        self.combine(rhs, true)
+    }
     #[must_use]
-    pub fn sub_ref(&self, rhs: &Self) -> Self { self.combine(rhs, false) }
+    pub fn sub_ref(&self, rhs: &Self) -> Self {
+        self.combine(rhs, false)
+    }
     #[must_use]
-    pub fn is_identically_zero(&self) -> bool { self.c.iter().all(SignedInt::is_zero) }
+    pub fn is_identically_zero(&self) -> bool {
+        self.c.iter().all(SignedInt::is_zero)
+    }
     #[must_use]
     pub fn delta(&self) -> Self {
-        if self.c.len() <= 1 { Self::zero(0) } else { Self { c: self.c[1..].to_vec() } }
+        if self.c.len() <= 1 {
+            Self::zero(0)
+        } else {
+            Self {
+                c: self.c[1..].to_vec(),
+            }
+        }
     }
     /// Sound upper horizon `Some(k_max)` (or `None` meaning infinite) where `self.eval(k)`
     /// keeps the exact same sign (`>0`, `==0`, `<0`) as `self.eval(0)` for all `k in 0..=k_max`.
     #[must_use]
-    pub fn same_sign_horizon(&self, cap: &Nat) -> Option<Nat> { same_sign_horizon(self, cap) }
+    pub fn same_sign_horizon(&self, cap: &Nat) -> Option<Nat> {
+        same_sign_horizon(self, cap)
+    }
     /// Find earliest integer `k in 0..=limit` where `P(k) == 0`, if guaranteed same-sign before zero.
     #[must_use]
-    pub fn earliest_zero(&self, limit: &Nat) -> Option<Nat> { earliest_zero(self, limit) }
+    pub fn earliest_zero(&self, limit: &Nat) -> Option<Nat> {
+        earliest_zero(self, limit)
+    }
 }
 
 fn bisect_last_fn<F: Fn(&Nat) -> bool>(cap: &Nat, pred: F) -> Nat {
@@ -716,12 +738,23 @@ fn exact_nat_diff_ratio_ge2(y0: &Nat, y1: &Nat, y2: &Nat) -> Option<Nat> {
 
 fn exact_div_si(num: &SignedInt, den: &SignedInt) -> Option<SignedInt> {
     let neg = num.is_negative() ^ den.is_negative();
-    let abs = |x: &SignedInt| if x.is_negative() { x.neg_ref() } else { x.clone() }.to_nat();
+    let abs = |x: &SignedInt| {
+        if x.is_negative() {
+            x.neg_ref()
+        } else {
+            x.clone()
+        }
+        .to_nat()
+    };
     let (an, ad) = (abs(num)?, abs(den).filter(|d| !d.is_zero())?);
     let (q, rem) = an.div_rem(&ad);
     rem.is_zero().then(|| {
         let sq = SignedInt::from_nat(&q);
-        if neg { sq.neg_ref() } else { sq }
+        if neg {
+            sq.neg_ref()
+        } else {
+            sq
+        }
     })
 }
 
@@ -911,81 +944,4 @@ fn try_jump_geo_affine(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::literal::eval_region_literal;
-    use blind_ir::region_from_flat_ops;
-
-    fn op(s: &[u32], g: &[u32], t: &[u32]) -> CompactOp { CompactOp::from_slices(s, g, t) }
-    fn nats(xs: &[u64]) -> Vec<Nat> { xs.iter().copied().map(Nat::from_u64).collect() }
-    fn run(ops: &[CompactOp], w: usize, init: &[Nat], t: u64, sv: Option<usize>) -> EvalResult {
-        eval_l0_dynamic(ops, w, init, &Nat::from_u64(t), sv, &BitBudget::default()).unwrap()
-    }
-    fn assert_lit(ops: &[CompactOp], w: usize, init: &[u64], t: u64, sv: Option<usize>) {
-        let (reg, x0, tn, b) = (region_from_flat_ops(ops.to_vec(), w), nats(init), Nat::from_u64(t), BitBudget::default());
-        let (fast, lit) = (run(ops, w, &x0, t, sv), eval_region_literal(&reg, &x0, &tn, sv, &b).unwrap());
-        assert_eq!((fast.values, fast.steps, fast.terminated), (lit.values, lit.steps, lit.terminated));
-    }
-
-    #[test]
-    fn valid_forever_proves_stop_result_never() {
-        let ops = [
-            op(&[0, 1], &[], &[2, 3]),
-            op(&[2], &[], &[0, 1]),
-            op(&[3], &[], &[4]),
-        ];
-        let res = run(&ops, 5, &nats(&[10, 3, 0, 0, 0]), 1_000_000, Some(0));
-        assert_eq!(res.first_zero, StopResult::Never);
-        assert!(!res.terminated && res.values[4] == Nat::from_u64(3_000_000));
-    }
-
-    #[test]
-    fn period_2_flip_flop_quadratic_and_midcycle_stop() {
-        let ops = [
-            op(&[0], &[], &[2]),
-            op(&[1], &[], &[0]),
-            op(&[2], &[], &[1]),
-            op(&[3, 0], &[], &[4]),
-            op(&[4], &[], &[0]),
-            op(&[6], &[], &[1, 7]),
-            op(&[7], &[], &[6]),
-        ];
-        for t in [15u64, 16, 40] {
-            assert_lit(&ops, 8, &[1, 10, 0, 200, 0, 0, 1, 0], t, None);
-            assert_lit(&ops, 8, &[1, 10, 0, 200, 0, 0, 1, 0], t, Some(3));
-        }
-        let x0 = nats(&[1, 2, 0, 500_000, 0, 0, 1, 0]);
-        let res = run(&ops, 8, &x0, 1_000_000, Some(3));
-        assert!(res.terminated && res.values[3].is_zero());
-    }
-
-    #[test]
-    fn affine_geometric_doubling_matches_literal_and_budget() {
-        let ops = [
-            op(&[0, 1], &[], &[2]),
-            op(&[2], &[], &[0, 3]),
-            op(&[3], &[], &[1, 1]),
-        ];
-        assert_lit(&ops, 4, &[1000, 1, 0, 0], 15, Some(0));
-        assert_lit(&ops, 4, &[1000, 1, 0, 0], 15, None);
-        let b = BitBudget::default();
-        let big = [
-            Nat::from_u64(10).pow_u64_budget(30, &b).unwrap(),
-            Nat::ONE,
-            Nat::ZERO,
-            Nat::ZERO,
-        ];
-        let res = run(&ops, 4, &big, 50, Some(0));
-        assert_eq!(res.first_zero, StopResult::UpTo(Nat::from_u64(50)));
-        assert_eq!(res.values[1], Nat::from_u64(1u64 << 50));
-        let tiny = BitBudget {
-            max_value_bits: Some(64),
-            ..b
-        };
-        let x = nats(&[1u64 << 60, 1, 0, 0]);
-        assert!(matches!(
-            eval_l0_dynamic(&ops, 4, &x, &Nat::from_u64(500), None, &tiny),
-            Err(EvalError::Budget(_))
-        ));
-    }
-}
+mod tests;

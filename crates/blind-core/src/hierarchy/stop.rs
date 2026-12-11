@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::hierarchy::eval_region_with_pool;
+use crate::pool::stop_fast::{try_first_zero_fast, FastStopOutcome};
 use crate::pool::Pool;
 use crate::types::{EvalError, EvalResult, StopResult};
 
@@ -674,8 +675,8 @@ pub fn first_support_zero(
     None
 }
 
-/// Evaluate only the backward dependency slice of `stop_var`, avoiding `BitBudget` overflows
-/// on unrelated child variables (`8, 9, 10, 11` in `stop_dag_10279_T2p96`).
+/// Retry full evaluation only when a projected STOP date shortens the horizon.
+/// A date slice cannot supply values for the omitted coordinates.
 pub fn try_date_slice_eval(
     pool: &mut Pool,
     region: &RegionIr,
@@ -683,43 +684,43 @@ pub fn try_date_slice_eval(
     steps: &Nat,
     stop_var: usize,
 ) -> Result<Option<EvalResult>, EvalError> {
-    let Some(slice) =
-        pool.get_or_build_date_slice(region, stop_var, MAX_CACHED_DATE_SLICES, || {
-            compute_date_slice(region, stop_var)
-        })
+    if stop_var >= region.width || initial.len() != region.width {
+        return Err(EvalError::InvalidInput(
+            "invalid STOP variable or state width".into(),
+        ));
+    }
+    let Some(DateSlice::Projected {
+        sliced_ir,
+        mapping,
+        sliced_stop,
+    }) = pool.get_or_build_date_slice(region, stop_var, MAX_CACHED_DATE_SLICES, || {
+        compute_date_slice(region, stop_var)
+    })
     else {
         return Ok(None);
     };
-    match slice {
-        DateSlice::ConstantNever => Ok(Some(EvalResult {
-            values: initial.to_vec(),
-            steps: steps.clone(),
-            first_zero: StopResult::Never,
-            terminated: false,
-        })),
-        DateSlice::Projected {
-            sliced_ir,
-            mapping,
-            sliced_stop,
-        } => {
-            let sub_in: Vec<Nat> = mapping
-                .iter()
-                .map(|&pv| initial[pv as usize].clone())
-                .collect();
-            let sub_res =
-                eval_region_with_pool(pool, &sliced_ir, &sub_in, steps, Some(sliced_stop))?;
-            let mut out = initial.to_vec();
-            for (val, &pv) in sub_res.values.into_iter().zip(mapping.iter()) {
-                out[pv as usize] = val;
-            }
-            Ok(Some(EvalResult {
-                values: out,
-                steps: sub_res.steps,
-                first_zero: sub_res.first_zero,
-                terminated: sub_res.terminated,
-            }))
-        }
+    if sliced_ir.ir_hash == region.ir_hash {
+        return Ok(None);
     }
+    let sub_in: Vec<Nat> = mapping
+        .iter()
+        .map(|&pv| initial[pv as usize].clone())
+        .collect();
+    let StopResult::Found(t) = first_zero_until(pool, &sliced_ir, &sub_in, steps, sliced_stop)?
+    else {
+        return Ok(None);
+    };
+    if &t >= steps {
+        return Ok(None);
+    }
+    // Replay the original program without STOP, so this retry cannot re-enter itself.
+    let mut full = eval_region_with_pool(pool, region, initial, &t, None)?;
+    if !full.values[stop_var].is_zero() {
+        return Ok(None);
+    }
+    full.first_zero = StopResult::Found(t);
+    full.terminated = true;
+    Ok(Some(full))
 }
 
 /// Certified `activation_bound` lookup cached in `Pool::hier_cache`.
@@ -773,38 +774,21 @@ pub fn first_zero_until(
             return Ok(sr);
         }
     }
-    let budget_upto = match crate::pool::stop_fast::try_first_zero_fast(
-        pool, region, initial, &eff_steps, stop_var,
-    )? {
-        crate::pool::stop_fast::FastStopOutcome::Resolved(sr) => {
-            return Ok(if dag_proven && matches!(sr, StopResult::UpTo(_)) {
-                StopResult::Never
-            } else {
-                sr
-            });
+    let result = match try_first_zero_fast(pool, region, initial, &eff_steps, stop_var)? {
+        FastStopOutcome::Resolved(sr) => sr,
+        FastStopOutcome::Fallback { budget_upto } => {
+            // try_first_zero_fast already queried any available date slice.
+            let eval = eval_region_with_pool(pool, region, initial, &eff_steps, Some(stop_var));
+            match (eval, budget_upto) {
+                (Ok(r), _) => r.first_zero,
+                (Err(EvalError::Budget(_)), Some(t)) => StopResult::UpTo(t),
+                (Err(e), _) => return Err(e),
+            }
         }
-        crate::pool::stop_fast::FastStopOutcome::Fallback { budget_upto } => budget_upto,
     };
-    let eval_res = match try_date_slice_eval(pool, region, initial, &eff_steps, stop_var) {
-        Ok(Some(r)) => Ok(r),
-        Ok(None) => eval_region_with_pool(pool, region, initial, &eff_steps, Some(stop_var)),
-        Err(e) => Err(e),
-    };
-    let res = match eval_res {
-        Ok(r) => r,
-        Err(EvalError::Budget(_)) if budget_upto.is_some() => {
-            return Ok(if dag_proven {
-                StopResult::Never
-            } else {
-                StopResult::UpTo(budget_upto.unwrap())
-            });
-        }
-        Err(e) => return Err(e),
-    };
-    Ok(if dag_proven && !res.terminated {
-        StopResult::Never
-    } else {
-        res.first_zero
+    Ok(match result {
+        StopResult::UpTo(t) if dag_proven && t >= eff_steps => StopResult::Never,
+        sr => sr,
     })
 }
 
@@ -822,13 +806,13 @@ pub(crate) fn finish_with_stop_guards(
     };
     match res {
         Err(EvalError::Budget(_)) => {
-            if let Some(sliced) = try_date_slice_eval(pool, region, initial, steps, sv)? {
-                return Ok(sliced);
+            if let Some(full) = try_date_slice_eval(pool, region, initial, steps, sv)? {
+                return Ok(full);
             }
             res
         }
         Ok(mut er) => {
-            if matches!(er.first_zero, StopResult::UpTo(_))
+            if matches!(&er.first_zero, StopResult::UpTo(t) if t >= steps)
                 && (!region.ports.consumes.contains(&(sv as u32))
                     || cached_dag_allows_never(pool, region, steps))
             {
@@ -850,12 +834,21 @@ pub(crate) fn cached_dag_allows_never(pool: &mut Pool, region: &RegionIr, steps:
 mod tests {
     use super::*;
     use blind_bigint::BitBudget;
-    use blind_codec::{decode, Limits, Node, Row};
+    use blind_codec::{Limits, Node, Row};
     use blind_ir::lower_tree;
     use smallvec::SmallVec;
 
     fn nats(vs: &[u64]) -> Vec<Nat> {
         vs.iter().map(|&v| Nat::from_u64(v)).collect()
+    }
+    fn with_bit_limit(bits: u64) -> Pool {
+        Pool::new(crate::PoolConfig {
+            bit_budget: BitBudget {
+                max_value_bits: Some(bits),
+                ..BitBudget::default()
+            },
+            ..Default::default()
+        })
     }
     fn r(s: &[u32], g: &[u32], t: &[u32]) -> Row {
         Row::new(
@@ -871,51 +864,42 @@ mod tests {
         let mut pool = Pool::default();
 
         let p10279 = Nat::from_decimal_str("10279734969952476039292748565").unwrap();
-        let ir1 =
-            Arc::new(lower_tree(&decode(&p10279, &Limits::default(), None).unwrap()).unwrap());
+        let ir1 = pool.analyze(&p10279, &Limits::default(), None).unwrap();
         let in1 = nats(&[1, 0, 64, 0, 1, 0, 0, 0, 1, 0, 0, 0]);
-        let ev1 = pool.evaluate(&ir1, &in1, &huge, Some(4)).unwrap();
-        assert_eq!(
-            (ev1.first_zero, ev1.steps),
-            (StopResult::Found(Nat::ONE), Nat::ONE)
-        );
+        // The second call doubles its input 2^64 times before the first root frontier.
+        assert!(matches!(
+            pool.evaluate(&ir1, &in1, &huge, Some(4)),
+            Err(EvalError::Budget(_))
+        ));
         assert_eq!(
             pool.first_zero_until(&ir1, &in1, &huge, 4).unwrap(),
             StopResult::Found(Nat::ONE)
         );
 
         let p1633 = Nat::from_decimal_str("1633003711143709914739201").unwrap();
-        let ir2 = Arc::new(lower_tree(&decode(&p1633, &Limits::default(), None).unwrap()).unwrap());
+        let ir2 = pool.analyze(&p1633, &Limits::default(), None).unwrap();
         let in2 = nats(&[64, 0, 1, 0, 0, 0, 1, 0, 0, 0]);
-        assert_eq!(
-            pool.evaluate(&ir2, &in2, &huge, Some(2))
-                .unwrap()
-                .first_zero,
-            StopResult::Found(Nat::ONE)
-        );
+        assert!(matches!(
+            pool.evaluate(&ir2, &in2, &huge, Some(2)),
+            Err(EvalError::Budget(_))
+        ));
         assert_eq!(
             pool.first_zero_until(&ir2, &in2, &huge, 2).unwrap(),
             StopResult::Found(Nat::ONE)
         );
 
-        // Tight BitBudget (80 bits): var 4 (2^64 = 65 bits) fits, while var 8 inside Call(4->7) overflows!
-        // date_slice drops unreachable var 8 and succeeds with Found(1)!
-        let mut tight = Pool::new(crate::types::PoolConfig {
-            bit_budget: BitBudget {
-                max_value_bits: Some(80),
-                ..BitBudget::default()
-            },
-            ..Default::default()
-        });
+        // A date-only query can omit var 8, even with an 80-bit limit.
+        let mut tight = with_bit_limit(80);
         assert!(matches!(
             tight.evaluate(&ir1, &in1, &huge, None),
             Err(EvalError::Budget(_))
         ));
+        assert!(matches!(
+            tight.evaluate(&ir1, &in1, &huge, Some(4)),
+            Err(EvalError::Budget(_))
+        ));
         assert_eq!(
-            tight
-                .evaluate(&ir1, &in1, &huge, Some(4))
-                .unwrap()
-                .first_zero,
+            tight.first_zero_until(&ir1, &in1, &huge, 4).unwrap(),
             StopResult::Found(Nat::ONE)
         );
 
@@ -933,6 +917,41 @@ mod tests {
             tight.evaluate(&live_ir, &nats(&[100, 0, 1, 0, 0]), &huge, Some(2)),
             Err(EvalError::Budget(_))
         ));
+    }
+
+    #[test]
+    fn pid293_date_slice_never_substitutes_initial_values_for_overflowing_outputs() {
+        let mut pool = Pool::default();
+        let ir = pool
+            .analyze(&Nat::from_u64(293), &Limits::default(), None)
+            .unwrap();
+        let init = nats(&[1, 0, 1, 1, 0]);
+        let mut tight = with_bit_limit(1);
+        for horizon in [Nat::ONE, Nat::from_u64(9)] {
+            assert_eq!(
+                tight.first_zero_until(&ir, &init, &horizon, 0).unwrap(),
+                StopResult::Found(Nat::ONE)
+            );
+            assert!(matches!(
+                tight.evaluate(&ir, &init, &horizon, Some(0)),
+                Err(EvalError::Budget(_))
+            ));
+        }
+        let horizon = Nat::from_u64(9);
+        assert_eq!(
+            tight.first_zero_until(&ir, &init, &horizon, 3).unwrap(),
+            StopResult::Never
+        );
+        assert!(matches!(
+            tight.evaluate(&ir, &init, &horizon, Some(3)),
+            Err(EvalError::Budget(_))
+        ));
+        let exact = pool.evaluate(&ir, &init, &horizon, Some(0)).unwrap();
+        assert_eq!(exact.values, nats(&[0, 1, 0, 2, 1]));
+        assert_eq!(
+            try_date_slice_eval(&mut pool, &ir, &init, &horizon, 0).unwrap(),
+            Some(exact)
+        );
     }
 
     #[test]

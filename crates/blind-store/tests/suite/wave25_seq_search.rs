@@ -50,6 +50,21 @@ fn dyadic_weight_exact_arithmetic_and_ordering() {
 }
 
 #[test]
+fn dyadic_alignment_preserves_high_bits_and_carry() {
+    let w = DyadicWeight::from_parts;
+    for (a, b, expected) in [
+        (w(2, 0), w(1, 127), w(2, 0)),
+        (w(3, 0), w(1, u32::MAX), w(3, 0)),
+        (w(u128::MAX, 1), w(1, 1), w(1 << 127, 0)),
+        (w(u128::MAX, 0), w(1, 0), w(u128::MAX, 0)),
+        (w(1, 0), w(1, 127), w((1 << 127) + 1, 127)),
+    ] {
+        assert_eq!(a.add(&b), expected);
+        assert_eq!(b.add(&a), expected);
+    }
+}
+
+#[test]
 fn atlas_collapses_syntactic_clones_and_conserves_weight() {
     let mut pool = Pool::new(PoolConfig::default());
     let lim = Limits::l0();

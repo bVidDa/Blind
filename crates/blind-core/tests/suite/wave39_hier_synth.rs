@@ -70,9 +70,18 @@ fn assert_clean_hier_lean4(src: &str) {
         src.contains("def runCall_0"),
         "expected structural recursion helper runCall_0:\n{src}"
     );
-    assert!(src.contains("  | 0, "), "missing indented match arm:\n{src}");
-    assert!(src.contains("  if st.x"), "missing indented stepCall_0 body:\n{src}");
-    assert!(src.contains("  induction "), "missing indented induction tactic:\n{src}");
+    assert!(
+        src.contains("  | 0, "),
+        "missing indented match arm:\n{src}"
+    );
+    assert!(
+        src.contains("  if st.x"),
+        "missing indented stepCall_0 body:\n{src}"
+    );
+    assert!(
+        src.contains("  induction "),
+        "missing indented induction tactic:\n{src}"
+    );
     assert!(src.contains("def stepCall_0") && src.contains("def stepPass"));
     assert!(src.contains("theorem never_zero (t : Nat)"));
 }
@@ -118,7 +127,9 @@ fn seq_synth_v2_affine_and_signed_order2() {
     let stern = synthesize_program_for_sequence(&nats(&[1, 1, 2, 1, 3, 2, 3, 1, 4, 3]), 5, None)
         .expect("SternDiatomic must synthesize");
     assert_eq!(stern.method, SeqSynthMethod::BinaryDiatomicCall);
-    assert!(synthesize_program_for_sequence(&nats(&[2, 3, 5, 7, 11, 13, 17, 19]), 5, None).is_none());
+    assert!(
+        synthesize_program_for_sequence(&nats(&[2, 3, 5, 7, 11, 13, 17, 19]), 5, None).is_none()
+    );
 }
 
 #[test]
@@ -140,12 +151,18 @@ fn seq_synth_v2_prec_call_loop_factorials_and_variants() {
     let canon_pid = translate(&pid_nat, &Limits::d0(), &Limits::default()).unwrap();
     let back_pid = translate(&canon_pid, &Limits::default(), &Limits::d0()).unwrap();
     assert_eq!(back_pid, pid_nat);
-    assert_eq!(decode(&canon_pid, &Limits::default(), None).unwrap(), d0_tree);
+    assert_eq!(
+        decode(&canon_pid, &Limits::default(), None).unwrap(),
+        d0_tree
+    );
 
     // Odd double factorials (c=2, d=1), even double factorials (c=2, d=2), rising factorials (c=1, d=3).
     let (pid_odd_df, m_odd_df) = check_seq_gen(&[1, 1, 3, 15, 105, 945], &[10395, 135135]);
     assert_eq!(m_odd_df, SeqSynthMethod::PRecursiveCallLoop);
-    assert_eq!(pid_odd_df, pid_fac, "universal CALL PID shared across (c, d)");
+    assert_eq!(
+        pid_odd_df, pid_fac,
+        "universal CALL PID shared across (c, d)"
+    );
 
     let (pid_even_df, m_even_df) = check_seq_gen(&[1, 2, 8, 48, 384], &[3840, 46080]);
     assert_eq!(m_even_df, SeqSynthMethod::PRecursiveCallLoop);
@@ -168,7 +185,10 @@ fn hier_prove_never_pid_7900273_and_rejection() {
     let pid = Nat::from_u64(7_900_273);
     let tree = decode(&pid, &Limits::default(), None).unwrap();
     let ir = lower_tree(&tree).unwrap();
-    assert!(ir.has_calls && ir.depth >= 1, "PID 7900273 must be hierarchical");
+    assert!(
+        ir.has_calls && ir.depth >= 1,
+        "PID 7900273 must be hierarchical"
+    );
     let init = nats(&[2, 1, 3, 7]);
     assert_eq!(init.len(), ir.width);
 
@@ -197,7 +217,10 @@ fn hier_prove_never_pid_7900273_and_rejection() {
     let fz0 = pool
         .first_zero_until(&ir, &init, &Nat::from_u64(100), 0)
         .unwrap();
-    assert!(matches!(fz0, StopResult::Found(_)), "sv=0 must halt, got {fz0:?}");
+    assert!(
+        matches!(fz0, StopResult::Found(_)),
+        "sv=0 must halt, got {fz0:?}"
+    );
 
     // sv=0 MUST NOT prove Never, and forged certificates MUST be rejected!
     assert!(prove_never_region_certificate(&ir, &init, 0, Some(&pid)).is_none());
@@ -309,8 +332,13 @@ fn hier_prove_never_no_reachable_consumer_and_guard_lock_and_oscillator() {
     let lean_lock = export_lean4_region_theorem(&ir_lock, &init_lock, &cert_lock);
     assert_clean_hier_lean4(&lean_lock);
     assert!(lean_lock.contains("def lockStep : Nat := 1"));
-    assert!(lean_lock.contains("lockInv_stepCall_0") && lean_lock.contains("\n  unfold stepCall_0\n"));
-    assert!(lean_lock.contains("\n  by_cases h : t < lockStep\n") && lean_lock.contains("\n    rw [ht, runSteps_add]\n"));
+    assert!(
+        lean_lock.contains("lockInv_stepCall_0") && lean_lock.contains("\n  unfold stepCall_0\n")
+    );
+    assert!(
+        lean_lock.contains("\n  by_cases h : t < lockStep\n")
+            && lean_lock.contains("\n    rw [ht, runSteps_add]\n")
+    );
 
     // 3. Genuine period-2 depth=1 CALL oscillator:
     //    CALL (timer=x0, counter=x1) { x2 -> x3 }; x1 -> x0; x3 -> x2? Wait: make a period-2 swap!

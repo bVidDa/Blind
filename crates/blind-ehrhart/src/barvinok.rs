@@ -46,7 +46,10 @@ struct BoundaryFacet {
 // Step 1: Beneath-Beyond Triangulation of Pointed Polar Cone K_v^*
 // ============================================================================
 
-fn triangulate_polar_cone(d: usize, rays: &[Vec<SignedInt>]) -> Result<Vec<Vec<Vec<SignedInt>>>, String> {
+fn triangulate_polar_cone(
+    d: usize,
+    rays: &[Vec<SignedInt>],
+) -> Result<Vec<Vec<Vec<SignedInt>>>, String> {
     let k = rays.len();
     if k < d {
         return Err(format!("polar cone has {k} rays < dim {d}"));
@@ -217,9 +220,7 @@ fn compute_outward_normal(
 
 /// Exact zero-float LLL reduction on columns of `b_cols` (`d` integer vectors in `Z^d`).
 /// Returns `(reduced_cols, transform_cols)` where `reduced_cols[j] = B * transform_cols[j]`.
-fn exact_lll_columns(
-    b_cols: &[Vec<SignedInt>],
-) -> (Vec<Vec<SignedInt>>, Vec<Vec<SignedInt>>) {
+fn exact_lll_columns(b_cols: &[Vec<SignedInt>]) -> (Vec<Vec<SignedInt>>, Vec<Vec<SignedInt>>) {
     let d = b_cols.len();
     let mut b: Vec<Vec<SignedInt>> = b_cols.to_vec();
     let mut t: Vec<Vec<SignedInt>> = (0..d)
@@ -254,7 +255,8 @@ fn exact_lll_columns(
                 let mut dot = Rat::ZERO;
                 for c in 0..d {
                     if !basis[i][c].is_zero() && !b_star[j][c].is_zero() {
-                        dot = dot.add_ref(&Rat::from_signed(basis[i][c].clone()).mul_ref(&b_star[j][c]));
+                        dot = dot
+                            .add_ref(&Rat::from_signed(basis[i][c].clone()).mul_ref(&b_star[j][c]));
                     }
                 }
                 let m_ij = dot.div_ref(&norm_sq[j]);
@@ -571,7 +573,9 @@ fn choose_specialization_lambda(d: usize, all_cones: &[(usize, UnimodularCone)])
         let span = (2 * bound + 1) as u64;
         for _ in 0..128 {
             for cell in &mut cand {
-                state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
                 let mut v = ((state >> 32) % span) as i64 - bound;
                 if v == 0 {
                     v = 1;
@@ -681,11 +685,8 @@ pub fn compute_ehrhart_projected(projected: &ProjectedPolytope) -> Result<Barvin
                 }
             } else {
                 for cone in &rep_unimodular {
-                    let mapped_rays: Vec<Vec<SignedInt>> = cone
-                        .rays
-                        .iter()
-                        .map(|u| mat_vec_signed(m_mat, u))
-                        .collect();
+                    let mapped_rays: Vec<Vec<SignedInt>> =
+                        cone.rays.iter().map(|u| mat_vec_signed(m_mat, u)).collect();
                     all_cones.push((
                         *v_idx,
                         UnimodularCone {

@@ -8,6 +8,7 @@ import struct
 from dataclasses import dataclass
 from operator import index as op_index
 from pathlib import Path
+from weakref import proxy
 
 from ._native import BlindLimitsC, BlindProgramMetaC, get_native
 
@@ -878,6 +879,13 @@ class Pool:
             ptr_h, str(pid_i).encode("ascii"), lim.to_json_bytes(), mi
         )
         return AnalyzedProgram(self, _take_json(self._nat, ptr))
+
+    def _analyze_for_cache(self, pid: int, *, max_instructions: int | None) -> AnalyzedProgram:
+        # Program.evaluate holds the pool during use. Its weak-key cache must not
+        # retain the key through the handle, unlike a public analyze() result.
+        handle = self.analyze(pid, max_instructions=max_instructions)
+        handle._pool = proxy(self)
+        return handle
 
     def inspect(self, pid: int, *, limits: Limits | None = None, quotient_budget: int | None = None) -> dict:
         ptr_h = self._require_ptr()

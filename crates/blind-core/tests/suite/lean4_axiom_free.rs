@@ -42,8 +42,16 @@ fn validate_lean4_core_module(src: &str, sv: usize, require_never_zero: bool, la
             "[{label}] forbidden Lean token `{forbidden}` found in:\n{src}"
         );
     }
-    assert_eq!(src.matches("namespace BlindCert").count(), 1, "[{label}] namespace count");
-    assert_eq!(src.matches("end BlindCert").count(), 1, "[{label}] end count");
+    assert_eq!(
+        src.matches("namespace BlindCert").count(),
+        1,
+        "[{label}] namespace count"
+    );
+    assert_eq!(
+        src.matches("end BlindCert").count(),
+        1,
+        "[{label}] end count"
+    );
     assert!(
         src.find("namespace BlindCert").unwrap() < src.find("end BlindCert").unwrap(),
         "[{label}] misordered namespace/end"
@@ -79,7 +87,11 @@ fn validate_lean4_core_module(src: &str, sv: usize, require_never_zero: bool, la
         if trimmed.ends_with(":= by") {
             prev_empty_by = true;
         }
-        if let Some(items) = code.split("simp only [").nth(1).and_then(|r| r.split(']').next()) {
+        if let Some(items) = code
+            .split("simp only [")
+            .nth(1)
+            .and_then(|r| r.split(']').next())
+        {
             for item in items.split(',') {
                 let it = item.trim();
                 assert!(
@@ -89,7 +101,10 @@ fn validate_lean4_core_module(src: &str, sv: usize, require_never_zero: bool, la
                 );
             }
         }
-        if let Some(scrut) = trimmed.strip_prefix("match ").and_then(|r| r.split(" with").next()) {
+        if let Some(scrut) = trimmed
+            .strip_prefix("match ")
+            .and_then(|r| r.split(" with").next())
+        {
             for bad in ['-', '%', '+', '*'] {
                 assert!(
                     !scrut.contains(bad),
@@ -114,14 +129,37 @@ fn validate_lean4_core_module(src: &str, sv: usize, require_never_zero: bool, la
                 && chars[i - 1].is_ascii_digit()
                 && chars[i + 1].is_ascii_digit()
             {
-                panic!("[{label}] float literal on line {}: `{raw_line}`", lineno + 1);
+                panic!(
+                    "[{label}] float literal on line {}: `{raw_line}`",
+                    lineno + 1
+                );
             }
             match c {
                 '(' | '{' | '[' | '⟨' => stack.push(c),
-                ')' => assert_eq!(stack.pop(), Some('('), "[{label}] unmatched `)` line {}", lineno + 1),
-                '}' => assert_eq!(stack.pop(), Some('{'), "[{label}] unmatched `}}` line {}", lineno + 1),
-                ']' => assert_eq!(stack.pop(), Some('['), "[{label}] unmatched `]` line {}", lineno + 1),
-                '⟩' => assert_eq!(stack.pop(), Some('⟨'), "[{label}] unmatched `⟩` line {}", lineno + 1),
+                ')' => assert_eq!(
+                    stack.pop(),
+                    Some('('),
+                    "[{label}] unmatched `)` line {}",
+                    lineno + 1
+                ),
+                '}' => assert_eq!(
+                    stack.pop(),
+                    Some('{'),
+                    "[{label}] unmatched `}}` line {}",
+                    lineno + 1
+                ),
+                ']' => assert_eq!(
+                    stack.pop(),
+                    Some('['),
+                    "[{label}] unmatched `]` line {}",
+                    lineno + 1
+                ),
+                '⟩' => assert_eq!(
+                    stack.pop(),
+                    Some('⟨'),
+                    "[{label}] unmatched `⟩` line {}",
+                    lineno + 1
+                ),
                 _ => {}
             }
         }
@@ -187,7 +225,10 @@ fn axiom3_modular_invariant_zero_axiom_lean4() {
         stop_var: 0,
         initial: init.iter().map(Nat::to_decimal_string).collect(),
         ops_count: ops.len(),
-        axiom: ProofAxiom::ModularInvariant { modulus: 2, residue: 1 },
+        axiom: ProofAxiom::ModularInvariant {
+            modulus: 2,
+            residue: 1,
+        },
     };
     let lean = check_cert_and_export(&ops, 3, &init, &cert, "ModularInvariant-mod2");
     assert!(lean.contains("def modM : Nat := 2") && lean.contains("def modR : Nat := 1"));
@@ -222,7 +263,11 @@ fn axiom5_octagon_invariant_zero_axiom_lean4() {
     assert!(lean.contains("def octInv") && lean.contains("theorem octInv_stepPass"));
 
     // Transient > 0 octagon + real PID 1502851 on [2, 3, 1] sv=0!
-    let ops_tr = vec![op(&[4], &[], &[1]), op(&[0, 1], &[], &[2]), op(&[2, 3], &[], &[1])];
+    let ops_tr = vec![
+        op(&[4], &[], &[1]),
+        op(&[0, 1], &[], &[2]),
+        op(&[2, 3], &[], &[1]),
+    ];
     let init_tr = nats(&[20, 1, 0, 3, 2]);
     let oct_tr = try_prove_never_octagon(&ops_tr, 5, &init_tr, 0).expect("Octagon transient");
     let cert_tr = ProofCertificate {
@@ -237,8 +282,14 @@ fn axiom5_octagon_invariant_zero_axiom_lean4() {
 
     let (ops_150, w_150) = decode_l0(1_502_851);
     let init_150 = nats(&[2, 3, 1]);
-    let cert_150 = prove_never_certificate(&ops_150, w_150, &init_150, 0, Some(&Nat::from_u64(1_502_851)))
-        .expect("PID 1502851 cert");
+    let cert_150 = prove_never_certificate(
+        &ops_150,
+        w_150,
+        &init_150,
+        0,
+        Some(&Nat::from_u64(1_502_851)),
+    )
+    .expect("PID 1502851 cert");
     let _ = check_cert_and_export(&ops_150, w_150, &init_150, &cert_150, "PID-1502851");
 }
 
@@ -246,10 +297,14 @@ fn axiom5_octagon_invariant_zero_axiom_lean4() {
 fn axiom6_euclidean_divisibility_real_pids_and_huge_2p130_zero_axiom_lean4() {
     // PID 1223239 on [1, 3, 2] (q=0) and [1, 10, 2] (q=2) sv=2 (Periodic period-2 involution).
     let (ops_122, w_122) = decode_l0(1_223_239);
-    for (seed, tag) in [([1u64, 3, 2], "PID-1223239-132"), ([1, 10, 2], "PID-1223239-1102")] {
+    for (seed, tag) in [
+        ([1u64, 3, 2], "PID-1223239-132"),
+        ([1, 10, 2], "PID-1223239-1102"),
+    ] {
         let init_v = nats(&seed);
-        let c = prove_never_certificate(&ops_122, w_122, &init_v, 2, Some(&Nat::from_u64(1_223_239)))
-            .expect(tag);
+        let c =
+            prove_never_certificate(&ops_122, w_122, &init_v, 2, Some(&Nat::from_u64(1_223_239)))
+                .expect(tag);
         assert!(matches!(c.axiom, ProofAxiom::EuclideanDivisibility(_)));
         let lean = check_cert_and_export(&ops_122, w_122, &init_v, &c, tag);
         assert!(lean.contains("theorem ray1_runSteps") && lean.contains("theorem period_iter"));
@@ -259,28 +314,51 @@ fn axiom6_euclidean_divisibility_real_pids_and_huge_2p130_zero_axiom_lean4() {
     let ub = BitBudget::unbounded();
     let pow130 = Nat::from_u64(2).pow_u64_budget(130, &ub).unwrap();
     let (a, c) = (pow130.add_u64(7), pow130.add_u64(11));
-    let q = Nat::from_u64(2).pow_u64_budget(129, &ub).unwrap().add_u64(12_345);
+    let q = Nat::from_u64(2)
+        .pow_u64_budget(129, &ub)
+        .unwrap()
+        .add_u64(12_345);
     let b = c.add_ref(&q.mul_ref(&a.add_ref(&c))).add_u64(5);
     let init_huge = vec![a, b, c];
-    let cert_huge = prove_never_certificate(&ops_122, w_122, &init_huge, 2, Some(&Nat::from_u64(1_223_239)))
-        .expect("PID 1223239 huge");
-    let lean_huge = check_cert_and_export(&ops_122, w_122, &init_huge, &cert_huge, "PID-1223239-huge");
-    assert!(lean_huge.len() < 32_000, "proof must remain O(1) size for q > 2^129");
+    let cert_huge = prove_never_certificate(
+        &ops_122,
+        w_122,
+        &init_huge,
+        2,
+        Some(&Nat::from_u64(1_223_239)),
+    )
+    .expect("PID 1223239 huge");
+    let lean_huge =
+        check_cert_and_export(&ops_122, w_122, &init_huge, &cert_huge, "PID-1223239-huge");
+    assert!(
+        lean_huge.len() < 32_000,
+        "proof must remain O(1) size for q > 2^129"
+    );
 
     // PID 2449291 fixed-point (period=1) & involution (period=2).
     let (ops_244, w_244) = decode_l0(2_449_291);
-    for (seed, tag) in [([1u64, 5, 2], "PID-2449291-fp"), ([1, 4, 2], "PID-2449291-p2")] {
+    for (seed, tag) in [
+        ([1u64, 5, 2], "PID-2449291-fp"),
+        ([1, 4, 2], "PID-2449291-p2"),
+    ] {
         let init_v = nats(&seed);
-        let c = prove_never_certificate(&ops_244, w_244, &init_v, 2, Some(&Nat::from_u64(2_449_291)))
-            .expect(tag);
+        let c =
+            prove_never_certificate(&ops_244, w_244, &init_v, 2, Some(&Nat::from_u64(2_449_291)))
+                .expect(tag);
         let _ = check_cert_and_export(&ops_244, w_244, &init_v, &c, tag);
     }
 
     // PID 1908943 SawtoothCycle (parametric period 35!) + PID 2945012.
     let (ops_190, w_190) = decode_l0(1_908_943);
     let init_190 = nats(&[1, 2, 100, 3]);
-    let cert_190 = prove_never_certificate(&ops_190, w_190, &init_190, 2, Some(&Nat::from_u64(1_908_943)))
-        .expect("PID 1908943 sawtooth");
+    let cert_190 = prove_never_certificate(
+        &ops_190,
+        w_190,
+        &init_190,
+        2,
+        Some(&Nat::from_u64(1_908_943)),
+    )
+    .expect("PID 1908943 sawtooth");
     assert!(matches!(
         cert_190.axiom,
         ProofAxiom::EuclideanDivisibility(ref e)
@@ -290,7 +368,12 @@ fn axiom6_euclidean_divisibility_real_pids_and_huge_2p130_zero_axiom_lean4() {
     assert!(lean_190.contains("Lap") && lean_190.contains("cycle_pos"));
 
     let (ops_294, w_294) = decode_l0(2_945_012);
-    let init_294: Vec<Nat> = [1u64, 2, 100, 3].iter().take(w_294).copied().map(Nat::from_u64).collect();
+    let init_294: Vec<Nat> = [1u64, 2, 100, 3]
+        .iter()
+        .take(w_294)
+        .copied()
+        .map(Nat::from_u64)
+        .collect();
     if let Some(euc) = try_prove_never_euclidean(&ops_294, w_294, &init_294, 2) {
         let cert_294 = ProofCertificate {
             pid: Some("2945012".into()),
@@ -312,10 +395,18 @@ fn axiom7_geometric_saturation_and_growth_zero_axiom_lean4() {
         (2_440_309, "PID-2440309", false),
     ] {
         let (ops, w) = decode_l0(pid);
-        let init: Vec<Nat> = [1u64, 1, 100, 1, 2, 3].iter().take(w).copied().map(Nat::from_u64).collect();
+        let init: Vec<Nat> = [1u64, 1, 100, 1, 2, 3]
+            .iter()
+            .take(w)
+            .copied()
+            .map(Nat::from_u64)
+            .collect();
         let gcert = try_prove_never_geometric(&ops, w, &init, 0).expect(tag);
         if expect_p1 {
-            assert!(matches!(gcert.terminal, SaturatedTerminalCert::AffineDrift { period: 1, .. }));
+            assert!(matches!(
+                gcert.terminal,
+                SaturatedTerminalCert::AffineDrift { period: 1, .. }
+            ));
         }
         let cert = ProofCertificate {
             pid: Some(pid.to_string()),
@@ -375,15 +466,42 @@ fn dump_all_7_axioms_for_lean4_audit() {
     let show = |name: &str, lean: &str| println!("===== {name} =====\n{lean}");
     let ops1 = vec![op(&[0], &[2], &[1]), op(&[1], &[], &[0, 1])];
     let i1 = nats(&[5, 3, 0]);
-    show("1:NoReachableConsumer", &export_lean4_theorem(&ops1, 3, &i1, &prove_never_certificate(&ops1, 3, &i1, 0, None).unwrap()));
-    let ops_lm = vec![op(&[0, 3], &[], &[0, 1]), op(&[1], &[], &[4]), op(&[2], &[], &[1]), op(&[4], &[], &[2]), op(&[5], &[], &[])];
+    show(
+        "1:NoReachableConsumer",
+        &export_lean4_theorem(
+            &ops1,
+            3,
+            &i1,
+            &prove_never_certificate(&ops1, 3, &i1, 0, None).unwrap(),
+        ),
+    );
+    let ops_lm = vec![
+        op(&[0, 3], &[], &[0, 1]),
+        op(&[1], &[], &[4]),
+        op(&[2], &[], &[1]),
+        op(&[4], &[], &[2]),
+        op(&[5], &[], &[]),
+    ];
     let i_lm = nats(&[5, 2, 0, 0, 0, 9]);
     let c_lm = ProofCertificate {
-        pid: None, width: 6, stop_var: 0, initial: i_lm.iter().map(Nat::to_decimal_string).collect(), ops_count: 5,
+        pid: None,
+        width: 6,
+        stop_var: 0,
+        initial: i_lm.iter().map(Nat::to_decimal_string).collect(),
+        ops_count: 5,
         axiom: ProofAxiom::GeometricSaturation(blind_core::l0::GeometricNeverCert {
-            stop_var: 0, saturation_steps: 0,
-            terminal: SaturatedTerminalCert::LinearMatrix { core_vars: vec![0, 1, 2, 3, 4], zero_mask: (1 << 3) | (1 << 4), pos_mask: 1, ineqs: Vec::new() },
+            stop_var: 0,
+            saturation_steps: 0,
+            terminal: SaturatedTerminalCert::LinearMatrix {
+                core_vars: vec![0, 1, 2, 3, 4],
+                zero_mask: (1 << 3) | (1 << 4),
+                pos_mask: 1,
+                ineqs: Vec::new(),
+            },
         }),
     };
-    show("7c:Geo-LinearMatrix-2comp", &export_lean4_theorem(&ops_lm, 6, &i_lm, &c_lm));
+    show(
+        "7c:Geo-LinearMatrix-2comp",
+        &export_lean4_theorem(&ops_lm, 6, &i_lm, &c_lm),
+    );
 }

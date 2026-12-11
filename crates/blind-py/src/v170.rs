@@ -62,7 +62,10 @@ fn parse_qdq_layer_val(v: &Value, idx: usize) -> Result<QdqLayer, String> {
         .ok_or_else(|| format!("layers[{idx}].weights must be a 2D integer array"))?;
     let mut weights = Vec::with_capacity(w_arr.len());
     for (r, row) in w_arr.iter().enumerate() {
-        weights.push(parse_i64_slice_val(row, &format!("layers[{idx}].weights[{r}]"))?);
+        weights.push(parse_i64_slice_val(
+            row,
+            &format!("layers[{idx}].weights[{r}]"),
+        )?);
     }
     let bias = parse_i64_slice_val(
         v.get("bias")
@@ -141,7 +144,9 @@ fn parse_qdq_spec(raw: &str) -> Result<(QdqNetwork, QdqUnsafeProperty), String> 
         .and_then(|p| p.get("clauses"))
         .or_else(|| root.get("clauses"))
         .and_then(Value::as_array)
-        .ok_or_else(|| "missing required field 'unsafe_property.clauses' or 'clauses'".to_string())?;
+        .ok_or_else(|| {
+            "missing required field 'unsafe_property.clauses' or 'clauses'".to_string()
+        })?;
     let mut clauses = Vec::with_capacity(clauses_arr.len());
     for (idx, cv) in clauses_arr.iter().enumerate() {
         let coeffs = parse_i64_slice_val(
@@ -325,7 +330,9 @@ fn extract_i64_vec(obj: &Bound<'_, PyAny>, name: &str) -> PyResult<Vec<i64>> {
     for item in obj.try_iter()? {
         let el = item?;
         if el.is_instance_of::<PyBool>() {
-            return Err(PyTypeError::new_err(format!("{name} entries must be integers")));
+            return Err(PyTypeError::new_err(format!(
+                "{name} entries must be integers"
+            )));
         }
         let v: i64 = el
             .extract()
@@ -406,7 +413,9 @@ fn extract_opt_usize(obj: Option<&Bound<'_, PyAny>>, name: &str) -> PyResult<Opt
     match obj.filter(|v| !v.is_none()) {
         Some(v) => {
             if v.is_instance_of::<PyBool>() {
-                return Err(PyTypeError::new_err(format!("{name} must be an integer or None")));
+                return Err(PyTypeError::new_err(format!(
+                    "{name} must be an integer or None"
+                )));
             }
             let n: i64 = v
                 .extract()

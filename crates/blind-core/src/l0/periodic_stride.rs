@@ -343,13 +343,18 @@ pub fn verify_periodic_stride_cert(
                     }
                 }
                 StrideOpChoice::FireLinear => {
-                    if (op.is_delta() && op.sources[0] != op.sources[1]) || !guards_all_pos(op, &a, &b) {
+                    if (op.is_delta() && op.sources[0] != op.sources[1])
+                        || !guards_all_pos(op, &a, &b)
+                    {
                         return Err(err);
                     }
                     apply_linear_move(op, &mut a, &mut b);
                 }
                 StrideOpChoice::FireDelta(branch) => {
-                    if !op.is_delta() || op.sources[0] == op.sources[1] || !guards_all_pos(op, &a, &b) {
+                    if !op.is_delta()
+                        || op.sources[0] == op.sources[1]
+                        || !guards_all_pos(op, &a, &b)
+                    {
                         return Err(err);
                     }
                     let (u, v) = (op.sources[0] as usize, op.sources[1] as usize);
@@ -531,7 +536,12 @@ pub fn try_eval_periodic_stride(
     }
 
     let Some(found) = discover_periodic_stride(
-        ops, width, initial, stop_variable, MAX_STRIDE_PREFIX, MAX_STRIDE_PERIOD,
+        ops,
+        width,
+        initial,
+        stop_variable,
+        MAX_STRIDE_PREFIX,
+        MAX_STRIDE_PERIOD,
     ) else {
         return Ok(None);
     };

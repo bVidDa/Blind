@@ -9,18 +9,13 @@ use blind_core::l0::seq_hankel::{
     add_mod_p, hankel_fast_screen, hankel_fast_screen_nat, inv_mod_p, mul_mod_p, nat_mod_p,
     signed_mod_p, sub_mod_p, HANKEL_MOD_P,
 };
-use blind_core::l0::{
-    synthesize_program_for_sequence, SeqSynthMethod, SynthesizedSequenceProgram,
-};
+use blind_core::l0::{synthesize_program_for_sequence, SeqSynthMethod, SynthesizedSequenceProgram};
 use blind_core::literal::eval_region_literal;
 use blind_core::Pool;
 use blind_ir::lower_tree;
 use std::io::Write;
-use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Instant;
-
-const LEAN_EXE: &str = r"C:\Users\bvidd\.elan\bin\lean.exe";
 
 /// Strict zero-axiom, zero-sorry, zero-Mathlib, zero-float audit + live Lean 4.36.0 verification.
 fn audit_and_verify_lean4(src: &str, label: &str) -> u128 {
@@ -69,29 +64,25 @@ fn audit_and_verify_lean4(src: &str, label: &str) -> u128 {
         );
     }
 
-    assert!(
-        Path::new(LEAN_EXE).exists(),
-        "live Lean 4.36.0 binary must exist at {LEAN_EXE}"
-    );
     let t0 = Instant::now();
-    let mut child = Command::new(LEAN_EXE)
+    let mut child = Command::new("lean")
         .arg("--stdin")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn lean.exe");
+        .expect("run Lean 4.36.0 via PATH");
     child
         .stdin
         .as_mut()
         .expect("lean stdin")
         .write_all(src.as_bytes())
         .expect("write lean src");
-    let out = child.wait_with_output().expect("wait lean.exe");
+    let out = child.wait_with_output().expect("wait for lean");
     let elapsed_ms = t0.elapsed().as_millis();
     assert!(
         out.status.success(),
-        "[{label}] live lean.exe failed (status={:?}):\nstdout:\n{}\nstderr:\n{}\n---SRC---\n{}",
+        "[{label}] live lean failed (status={:?}):\nstdout:\n{}\nstderr:\n{}\n---SRC---\n{}",
         out.status,
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
@@ -202,7 +193,10 @@ fn wave52_qdq_lean4_ibp_2layer_signed_shift2_and_live_lean() {
     let lean_src = export_qdq_lean4(&net, &safe_prop, 64)
         .expect("export_qdq_lean4 must succeed for Safe 2-layer IBP net");
     let ms = audit_and_verify_lean4(&lean_src, "2layer_ibp_shift2");
-    eprintln!("[wave52] live lean.exe 2-layer IBP shift=2: {ms} ms ({} lines)", lean_src.lines().count());
+    eprintln!(
+        "[wave52] live lean 2-layer IBP shift=2: {ms} ms ({} lines)",
+        lean_src.lines().count()
+    );
 
     // Negative rounding exactness: y = (-1 + x) >> 1 over x in [-4, 0]
     let net_floor = QdqNetwork {
@@ -223,7 +217,7 @@ fn wave52_qdq_lean4_ibp_2layer_signed_shift2_and_live_lean() {
     let lean_floor = export_qdq_lean4(&net_floor, &prop_nonneg, 64)
         .expect("floor rounding y <= -1 must export Lean 4 proof");
     let ms_floor = audit_and_verify_lean4(&lean_floor, "neg_shift_floor");
-    eprintln!("[wave52] live lean.exe neg_shift_floor: {ms_floor} ms");
+    eprintln!("[wave52] live lean neg_shift_floor: {ms_floor} ms");
 
     // Half-up rounding hits y = 0 at x = 0 -> UNSAFE -> MUST return None!
     assert_eq!(eval_qdq_network(&net_halfup, &[0]), vec![0]);
@@ -252,13 +246,7 @@ fn wave52_qdq_lean4_bab_mixed_sign_cancellation_and_live_lean() {
                 false,
                 true,
             ),
-            QdqLayer::int8(
-                vec![vec![1, -1, -1, 1]],
-                vec![0],
-                0,
-                false,
-                false,
-            ),
+            QdqLayer::int8(vec![vec![1, -1, -1, 1]], vec![0], 0, false, false),
         ],
     };
 
@@ -298,7 +286,7 @@ fn wave52_qdq_lean4_bab_mixed_sign_cancellation_and_live_lean() {
     );
     let ms_neg = audit_and_verify_lean4(&lean_neg, "bab_cancel_neg");
     eprintln!(
-        "[wave52] live lean.exe BaB cancellation (y0 <= -1): {ms_neg} ms ({} lines)",
+        "[wave52] live lean BaB cancellation (y0 <= -1): {ms_neg} ms ({} lines)",
         lean_neg.lines().count()
     );
 
@@ -306,7 +294,7 @@ fn wave52_qdq_lean4_bab_mixed_sign_cancellation_and_live_lean() {
         .expect("BaB cancellation y0 >= 1 must export Lean 4 proof");
     let ms_pos = audit_and_verify_lean4(&lean_pos, "bab_cancel_pos");
     eprintln!(
-        "[wave52] live lean.exe BaB cancellation (y0 >= 1): {ms_pos} ms ({} lines)",
+        "[wave52] live lean BaB cancellation (y0 >= 1): {ms_pos} ms ({} lines)",
         lean_pos.lines().count()
     );
 
@@ -350,7 +338,7 @@ fn wave52_qdq_lean4_bab_mixed_sign_cancellation_and_live_lean() {
         .expect("BaB shift=1 multi-clause net must export Lean 4 proof");
     let ms_shift = audit_and_verify_lean4(&lean_shift, "bab_cancel_shift1_multi");
     eprintln!(
-        "[wave52] live lean.exe BaB shift=1 multi-clause: {ms_shift} ms ({} lines)",
+        "[wave52] live lean BaB shift=1 multi-clause: {ms_shift} ms ({} lines)",
         lean_shift.lines().count()
     );
 
@@ -511,9 +499,15 @@ fn wave52_birkhoff_b4_deg9_and_deg10_tipl_synthesis() {
         let exp = Nat::from_u64(exp_u64);
         assert_eq!(birkhoff_b4_ehrhart(&rn), exp);
         let lit = eval_region_literal(&ir, &init, &rn, None, &bgt).unwrap();
-        assert_eq!(lit.values[prog.output_var], exp, "literal B_4 mismatch at r={r}");
+        assert_eq!(
+            lit.values[prog.output_var], exp,
+            "literal B_4 mismatch at r={r}"
+        );
         let fast = pool.evaluate(&ir, &init, &rn, None).unwrap();
-        assert_eq!(fast.values[prog.output_var], exp, "pool B_4 mismatch at r={r}");
+        assert_eq!(
+            fast.values[prog.output_var], exp,
+            "pool B_4 mismatch at r={r}"
+        );
     }
 
     // Evaluate H_4(10^12) in Pool::evaluate and verify exact 105-digit integer in < 1 ms!
@@ -524,7 +518,9 @@ fn wave52_birkhoff_b4_deg9_and_deg10_tipl_synthesis() {
         "970017636701763668430475837742505075837742506462874779545746208112880973015873021888888888892500000000001"
     );
     // Warm up plan cache once, then measure exact Pool::evaluate latency for H_4(10^12)
-    let _warm = pool.evaluate(&ir, &init, &Nat::from_u64(1_000), None).unwrap();
+    let _warm = pool
+        .evaluate(&ir, &init, &Nat::from_u64(1_000), None)
+        .unwrap();
     let t0 = Instant::now();
     let got_1e12 = pool.evaluate(&ir, &init, &r_1e12, None).unwrap();
     let eval_us = t0.elapsed().as_micros();
@@ -550,7 +546,10 @@ fn wave52_birkhoff_b4_deg9_and_deg10_tipl_synthesis() {
     for r in [12u64, 15, 25, 1_000_000_000] {
         let rn = Nat::from_u64(r);
         let got = pool.evaluate(&ir10, &init10, &rn, None).unwrap();
-        assert_eq!(got.values[prog10.output_var], binom_nat(&rn.add_u64(10), 10));
+        assert_eq!(
+            got.values[prog10.output_var],
+            binom_nat(&rn.add_u64(10), 10)
+        );
     }
 
     // Negative controls: perturbed B_4 and underdetermined 10-term B_4 MUST NOT synthesize!

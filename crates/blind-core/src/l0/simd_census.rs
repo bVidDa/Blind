@@ -325,7 +325,8 @@ fn sweep_q_blocks(
                     if op0.nsrc < 2 {
                         let cls = if tail.has_guards || op0.nguard > 0 {
                             tail.ops[0] = op0;
-                            if classify_stack_ops_monotonicity(&tail.ops[..tail.len]).is_monotone() {
+                            if classify_stack_ops_monotonicity(&tail.ops[..tail.len]).is_monotone()
+                            {
                                 mono_count += 1;
                             }
                             EngineClass::GuardFlowD0
@@ -505,7 +506,11 @@ fn run_l0_simd_census_internal(
     if last_q > first_q {
         let total_q = last_q - first_q;
         let n_threads = threads
-            .unwrap_or_else(|| std::thread::available_parallelism().map(usize::from).unwrap_or(1))
+            .unwrap_or_else(|| {
+                std::thread::available_parallelism()
+                    .map(usize::from)
+                    .unwrap_or(1)
+            })
             .max(1)
             .min(total_q.max(1) as usize);
 
@@ -647,8 +652,12 @@ impl HuntWorkerAccum {
                 || (steps == self.best_steps && (pid, probe_idx) < (bp, self.best_probe_idx))
         });
         if better {
-            (self.best_steps, self.best_pid, self.best_probe_idx, self.best_probe) =
-                (steps, Some(pid), probe_idx, Some(probe.to_vec()));
+            (
+                self.best_steps,
+                self.best_pid,
+                self.best_probe_idx,
+                self.best_probe,
+            ) = (steps, Some(pid), probe_idx, Some(probe.to_vec()));
         }
     }
 
@@ -803,7 +812,8 @@ fn hunt_frontier_worker(
         let mut recorded_cryptid = false;
 
         for (probe_idx, probe_u64) in probes.iter().enumerate() {
-            let fast = ops_opt.and_then(|ops| fast_first_zero_u128(ops, ir.width, probe_u64, max_steps));
+            let fast =
+                ops_opt.and_then(|ops| fast_first_zero_u128(ops, ir.width, probe_u64, max_steps));
             let outcome = match fast {
                 Some(FastStop::Found(t)) => Ok(StopResult::Found(Nat::from_u64(t))),
                 Some(FastStop::UpTo) => Ok(StopResult::UpTo(max_steps_nat.clone())),

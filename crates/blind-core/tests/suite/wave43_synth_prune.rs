@@ -107,8 +107,15 @@ fn canonical_chains_prove_n2_to_n8_and_exact_parity() {
             r.synthesis.ops.len(),
             r.synthesis.pid
         );
-        assert!(r.proved, "chain n={k} should now prove optimal within {BUDGET} branches");
-        assert_eq!(r.synthesis.ops.len(), 5, "chain n={k} optimal length is 5 ops");
+        assert!(
+            r.proved,
+            "chain n={k} should now prove optimal within {BUDGET} branches"
+        );
+        assert_eq!(
+            r.synthesis.ops.len(),
+            5,
+            "chain n={k} optimal length is 5 ops"
+        );
         assert!(r.branches < BUDGET);
         verify_d0_pid(&m, &r.synthesis, &[&[0], &[1], &[5], &[13]]);
     }
@@ -123,7 +130,14 @@ fn canonical_2x2_3x3_optimality_and_exhaustive_binary_parity() {
         ("fib_2x2", 2, &[0, 1, 1, 1], 272_994, 3, 13_926),
         ("fib2_2x2", 2, &[1, 1, 1, 2], 38_272_342, 4, 177_346),
         ("pascal_2x2", 2, &[1, 1, 0, 1], 940, 2, 245),
-        ("pascal_3x3", 3, &[1, 1, 1, 0, 1, 2, 0, 0, 1], 113_512_458, 4, 178_158),
+        (
+            "pascal_3x3",
+            3,
+            &[1, 1, 1, 0, 1, 2, 0, 0, 1],
+            113_512_458,
+            4,
+            178_158,
+        ),
         ("zero_2x2", 2, &[0, 0, 0, 0], 14, 2, 3),
         ("add_2x2", 2, &[1, 1, 0, 0], 4, 1, 2),
     ];
@@ -131,9 +145,17 @@ fn canonical_2x2_3x3_optimality_and_exhaustive_binary_parity() {
         let m = mat_u64(n, data);
         let r = canonical_search_matrix(&m, None, BUDGET).unwrap();
         assert!(r.proved, "{name} must prove optimal");
-        assert_eq!(r.synthesis.pid, Nat::from_u64(want_pid), "{name} PID mismatch");
+        assert_eq!(
+            r.synthesis.pid,
+            Nat::from_u64(want_pid),
+            "{name} PID mismatch"
+        );
         assert_eq!(r.synthesis.ops.len(), want_ops, "{name} op count mismatch");
-        assert!(r.branches <= baseline_b, "{name} branches regressed: {} > {baseline_b}", r.branches);
+        assert!(
+            r.branches <= baseline_b,
+            "{name} branches regressed: {} > {baseline_b}",
+            r.branches
+        );
         if n == 2 {
             verify_d0_pid(&m, &r.synthesis, &[&[0, 0], &[1, 0], &[0, 1], &[3, 5]]);
         } else {
@@ -159,7 +181,15 @@ fn canonical_2x2_3x3_optimality_and_exhaustive_binary_parity() {
 
 #[test]
 fn signed_matrices_exact_parity_and_cyclic_diff_speedup() {
-    let probes2: &[&[u64]] = &[&[0, 0], &[1, 0], &[0, 1], &[1, 1], &[5, 2], &[2, 7], &[4, 4]];
+    let probes2: &[&[u64]] = &[
+        &[0, 0],
+        &[1, 0],
+        &[0, 1],
+        &[1, 1],
+        &[5, 2],
+        &[2, 7],
+        &[4, 4],
+    ];
     let probes3: &[&[u64]] = &[
         &[0, 0, 0],
         &[1, 0, 0],
@@ -194,9 +224,16 @@ fn signed_matrices_exact_parity_and_cyclic_diff_speedup() {
             res.synthesis.ops.len(),
             res.synthesis.width
         );
-        verify_signed_pid(n, data, &res.synthesis, if n == 2 { probes2 } else { probes3 });
+        verify_signed_pid(
+            n,
+            data,
+            &res.synthesis,
+            if n == 2 { probes2 } else { probes3 },
+        );
         if name == "signed_abs_diff_2x2" {
-            assert!(res.proved && res.synthesis.pid == Nat::from_u64(2) && res.synthesis.ops.len() == 1);
+            assert!(
+                res.proved && res.synthesis.pid == Nat::from_u64(2) && res.synthesis.ops.len() == 1
+            );
         }
         if name == "signed_cyclic_diff_3x3" {
             #[cfg(not(debug_assertions))]

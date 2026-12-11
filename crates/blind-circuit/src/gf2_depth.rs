@@ -75,7 +75,11 @@ impl DepthBpState {
             let mut row = [0u8; 8];
             let mut acc = 0u8;
             for k in 1..8 {
-                let w = if i + k - 1 < n { self.non_units[i + k - 1].0 } else { 1 };
+                let w = if i + k - 1 < n {
+                    self.non_units[i + k - 1].0
+                } else {
+                    1
+                };
                 acc = acc.saturating_add(w);
                 row[k] = acc;
             }
@@ -89,7 +93,12 @@ impl DepthBpState {
         let d = 1 + self.depth[lhs].max(self.depth[rhs]);
         let c = 1u64 << d.min(62);
         let dst = self.basis.len();
-        self.ops.push(Gf2XorOp { dst, lhs, rhs, mask });
+        self.ops.push(Gf2XorOp {
+            dst,
+            lhs,
+            rhs,
+            mask,
+        });
 
         let prev_best = self.basis_min_cost.get(&mask).copied().unwrap_or(u64::MAX);
         if c < prev_best {
@@ -139,7 +148,13 @@ impl DepthBpState {
         }
     }
 
-    fn reachable_depth_rec(&self, start: usize, mut x: u64, mut k: usize, mut rem_cap: u64) -> bool {
+    fn reachable_depth_rec(
+        &self,
+        start: usize,
+        mut x: u64,
+        mut k: usize,
+        mut rem_cap: u64,
+    ) -> bool {
         let or_mask = self.suffix_or[start];
         let uncovered = (x & !or_mask).count_ones() as usize;
         if uncovered > k || (uncovered as u64) > rem_cap {
@@ -198,8 +213,10 @@ pub fn run_bp_depth_bounded(
         return None;
     }
     let mut state = DepthBpState::new(cols, max_depth);
-    let mut dist: Vec<usize> =
-        targets.iter().map(|&t| (t.count_ones() as usize).saturating_sub(1)).collect();
+    let mut dist: Vec<usize> = targets
+        .iter()
+        .map(|&t| (t.count_ones() as usize).saturating_sub(1))
+        .collect();
     let mut active: Vec<usize> = (0..targets.len()).filter(|&i| dist[i] > 0).collect();
     let mut rng = SplitMix64::new(seed);
 
@@ -406,7 +423,12 @@ pub(crate) fn run_paar_bp_trial(
         let (u, v) = best_pairs[(rng.next_u64() as usize) % best_pairs.len()];
         let dst = basis.len();
         let mask = basis[u] ^ basis[v];
-        prefix_ops.push(Gf2XorOp { dst, lhs: u, rhs: v, mask });
+        prefix_ops.push(Gf2XorOp {
+            dst,
+            lhs: u,
+            rhs: v,
+            mask,
+        });
         basis.push(mask);
         in_basis.insert(mask);
         let pair_bits = (1u128 << u) | (1u128 << v);
@@ -418,7 +440,15 @@ pub(crate) fn run_paar_bp_trial(
         }
     }
 
-    let ops = run_bp_from_prefix(cols, &targets, &prefix_ops, bp_mode, rng.next_u64(), best_known, 4)?;
+    let ops = run_bp_from_prefix(
+        cols,
+        &targets,
+        &prefix_ops,
+        bp_mode,
+        rng.next_u64(),
+        best_known,
+        4,
+    )?;
     Some(local_rewrite_gf2_circuit(
         &finalize_gf2_circuit(rows, cols, row_masks, ops, false),
         None,
@@ -513,7 +543,13 @@ pub(crate) fn cone_ripup_lns(circuit: &Gf2Circuit, seed: u64, max_probes: usize)
                 }
             }
             if cnt >= 2 && cnt <= (k * 2) / 3 {
-                let bucket = if cnt <= 18 { 0usize } else if cnt <= 36 { 1 } else { 2 };
+                let bucket = if cnt <= 18 {
+                    0usize
+                } else if cnt <= 36 {
+                    1
+                } else {
+                    2
+                };
                 candidates.push((bucket, rng.next_u64(), g_idx));
             }
         }
@@ -544,7 +580,12 @@ pub(crate) fn cone_ripup_lns(circuit: &Gf2Circuit, seed: u64, max_probes: usize)
                 }
                 let (a, b) = (remap[op.lhs], remap[op.rhs]);
                 let (lhs, rhs) = if a < b { (a, b) } else { (b, a) };
-                kept_ops.push(Gf2XorOp { dst: next_reg, lhs, rhs, mask: op.mask });
+                kept_ops.push(Gf2XorOp {
+                    dst: next_reg,
+                    lhs,
+                    rhs,
+                    mask: op.mask,
+                });
                 remap[op.dst] = next_reg;
                 next_reg += 1;
             }
@@ -654,7 +695,12 @@ pub(crate) fn mitm_cone_reduce(circuit: &Gf2Circuit, seed: u64) -> Gf2Circuit {
                 }
                 if let Some((u, v)) = pair {
                     let dst = b_vec.len();
-                    ops_v.push(Gf2XorOp { dst, lhs: u, rhs: v, mask: t });
+                    ops_v.push(Gf2XorOp {
+                        dst,
+                        lhs: u,
+                        rhs: v,
+                        mask: t,
+                    });
                     b_vec.push(t);
                     b_map.insert(t, dst);
                     r_vec.swap_remove(i);
@@ -724,13 +770,21 @@ pub(crate) fn mitm_cone_reduce(circuit: &Gf2Circuit, seed: u64) -> Gf2Circuit {
                 let (a, b) = (remap[op.lhs], remap[op.rhs]);
                 let (lhs, rhs) = if a < b { (a, b) } else { (b, a) };
                 let dst = basis.len();
-                kept_ops.push(Gf2XorOp { dst, lhs, rhs, mask: op.mask });
+                kept_ops.push(Gf2XorOp {
+                    dst,
+                    lhs,
+                    rhs,
+                    mask: op.mask,
+                });
                 basis.push(op.mask);
                 in_basis.entry(op.mask).or_insert(dst);
                 remap[op.dst] = dst;
             }
-            let mut rem_targets: Vec<u64> =
-                targets.iter().copied().filter(|t| !in_basis.contains_key(t)).collect();
+            let mut rem_targets: Vec<u64> = targets
+                .iter()
+                .copied()
+                .filter(|t| !in_basis.contains_key(t))
+                .collect();
             let budget = removed_cnt - 1;
             let before_abs = kept_ops.len();
             absorb(&mut basis, &mut in_basis, &mut rem_targets, &mut kept_ops);
@@ -778,7 +832,12 @@ pub(crate) fn mitm_cone_reduce(circuit: &Gf2Circuit, seed: u64) -> Gf2Circuit {
                     let mut nr = rem_targets.clone();
                     let mut no = kept_ops.clone();
                     let dst = nb.len();
-                    no.push(Gf2XorOp { dst, lhs: u, rhs: w, mask: v });
+                    no.push(Gf2XorOp {
+                        dst,
+                        lhs: u,
+                        rhs: w,
+                        mask: v,
+                    });
                     nb.push(v);
                     nm.insert(v, dst);
                     absorb(&mut nb, &mut nm, &mut nr, &mut no);

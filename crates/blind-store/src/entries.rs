@@ -34,7 +34,10 @@ pub struct DeltaSaveStats {
 
 #[derive(Default)]
 pub(crate) struct EntryTracker {
-    known_supports: FxHashSet<SupportHash>,
+    // A private initial snapshot sees each canonical key once. Nothing will reuse
+    // this tracker after publication, so it need not duplicate masks or powers.
+    pub(crate) snapshot: bool,
+    // An empty orbit set also records a support whose matrix is already on disk.
     known_orbits: FxHashMap<SupportHash, FxHashSet<MaskKey>>,
     known_first_zero: FxHashMap<([u8; 16], MaskKey, usize), Vec<u8>>,
     pub(crate) known_power_products: FxHashSet<(MatrixHash, blind_bigint::Nat)>,
@@ -42,8 +45,19 @@ pub(crate) struct EntryTracker {
 }
 
 impl EntryTracker {
+    pub(crate) fn for_snapshot() -> Self {
+        Self {
+            snapshot: true,
+            ..Self::default()
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tracked_supports(&self) -> usize {
+        self.known_orbits.len()
+    }
+
     pub(crate) fn clear(&mut self) {
-        self.known_supports.clear();
         self.known_orbits.clear();
         self.known_first_zero.clear();
         self.known_power_products.clear();
@@ -51,7 +65,6 @@ impl EntryTracker {
     }
 
     pub(crate) fn record_loaded_support(&mut self, sh: SupportHash, sg: &SupportGraph) {
-        self.known_supports.insert(sh);
         let set = self.known_orbits.entry(sh).or_default();
         set.reserve(sg.nodes.len());
         for k in sg.nodes.keys() {
@@ -85,53 +98,45 @@ fn ensure_support_tracked(
     sg: &SupportGraph,
     stats: &mut DeltaSaveStats,
 ) -> Result<(), StoreError> {
-    if tracker.known_supports.contains(&sh) {
+    if tracker.known_orbits.contains_key(&sh) {
         return Ok(());
     }
-    let existing_blob: Option<Vec<u8>> = tx
-        .query_row(
-            "SELECT orbits_blob FROM supports WHERE sup_hash = ?1",
-            [sh.0.as_slice()],
-            |r| r.get(0),
-        )
-        .optional()?;
-
-    match existing_blob {
-        None => {
-            let blob = encode_support_matrix(&sg.matrix);
-            tx.execute(
-                "INSERT INTO supports (sup_hash, width, orbits_blob, updated_at)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![sh.0.as_slice(), sg.matrix.width as i64, blob, now],
-            )?;
-            stats.total_rows += 1;
-            stats.written_bytes += blob.len();
-            tracker.known_supports.insert(sh);
+    let exists = !tracker.snapshot
+        && tx
+            .prepare_cached("SELECT 1 FROM supports WHERE sup_hash = ?1")?
+            .exists([sh.0.as_slice()])?;
+    if !exists {
+        let blob = encode_support_matrix(&sg.matrix);
+        tx.prepare_cached(
+            "INSERT INTO supports (sup_hash, width, orbits_blob, updated_at)
+             VALUES (?1, ?2, ?3, ?4)",
+        )?
+        .execute(params![sh.0.as_slice(), sg.matrix.width as i64, blob, now])?;
+        stats.total_rows += 1;
+        stats.written_bytes += blob.len();
+        if !tracker.snapshot {
             tracker.known_orbits.entry(sh).or_default();
         }
-        Some(_blob) => {
-            tracker.known_supports.insert(sh);
-            let known = tracker.known_orbits.entry(sh).or_default();
-            let mut stmt = tx.prepare_cached(
-                "SELECT entry_key FROM d0_entries WHERE owner = ?1 AND slot = ?2",
-            )?;
-            let mut rows = stmt.query(params![sh.0.as_slice(), SLOT_SUPPORT_ORBIT])?;
-            while let Some(row) = rows.next()? {
-                let kb: Vec<u8> = row.get(0)?;
-                let mask = decode_mask(&kb).map_err(StoreError::Decode)?;
-                known.insert(mask);
-            }
-            let mut fz_stmt = tx.prepare_cached(
-                "SELECT entry_key, value FROM d0_entries WHERE owner = ?1 AND slot = ?2",
-            )?;
-            let mut fz_rows = fz_stmt.query(params![sh.0.as_slice(), SLOT_FIRST_ZERO])?;
-            while let Some(row) = fz_rows.next()? {
-                let kb: Vec<u8> = row.get(0)?;
-                let vb: Vec<u8> = row.get(1)?;
-                let (mask, sv) = decode_first_zero_key(&kb).map_err(StoreError::Decode)?;
-                tracker.known_first_zero.insert((sh.0, mask, sv), vb);
-            }
-        }
+        return Ok(());
+    }
+
+    let known = tracker.known_orbits.entry(sh).or_default();
+    let mut stmt =
+        tx.prepare_cached("SELECT entry_key FROM d0_entries WHERE owner = ?1 AND slot = ?2")?;
+    let mut rows = stmt.query(params![sh.0.as_slice(), SLOT_SUPPORT_ORBIT])?;
+    while let Some(row) = rows.next()? {
+        let mask = decode_mask(row.get_ref(0)?.as_blob()?).map_err(StoreError::Decode)?;
+        known.insert(mask);
+    }
+    let mut fz_stmt = tx
+        .prepare_cached("SELECT entry_key, value FROM d0_entries WHERE owner = ?1 AND slot = ?2")?;
+    let mut fz_rows = fz_stmt.query(params![sh.0.as_slice(), SLOT_FIRST_ZERO])?;
+    while let Some(row) = fz_rows.next()? {
+        let kb = row.get_ref(0)?.as_blob()?;
+        let (mask, sv) = decode_first_zero_key(kb).map_err(StoreError::Decode)?;
+        tracker
+            .known_first_zero
+            .insert((sh.0, mask, sv), row.get(1)?);
     }
     Ok(())
 }
@@ -145,7 +150,7 @@ pub(crate) fn write_support_rows_incremental<'a>(
     let mut stats = DeltaSaveStats::default();
     for (&sh, sg) in items {
         ensure_support_tracked(tx, now, tracker, sh, sg, &mut stats)?;
-        let known = tracker.known_orbits.entry(sh).or_default();
+        let mut known = (!tracker.snapshot).then(|| tracker.known_orbits.entry(sh).or_default());
         let mut stmt = tx.prepare_cached(
             "INSERT INTO d0_entries (owner, slot, entry_key, value, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5)
@@ -154,7 +159,7 @@ pub(crate) fn write_support_rows_incremental<'a>(
                  updated_at = excluded.updated_at",
         )?;
         for (mask, node) in &sg.nodes {
-            if known.contains(mask) {
+            if known.as_ref().is_some_and(|set| set.contains(mask)) {
                 continue;
             }
             let key = encode_mask(mask);
@@ -169,12 +174,18 @@ pub(crate) fn write_support_rows_incremental<'a>(
             stats.total_rows += 1;
             stats.d0_entry_rows += 1;
             stats.written_bytes += key.len() + val.len();
-            known.insert(mask.clone());
+            if let Some(set) = known.as_mut() {
+                set.insert(mask.clone());
+            }
         }
         for ((mask, sv), res) in sg.first_zero_entries() {
             let val = encode_stop_result(res);
-            let cache_key = (sh.0, mask.clone(), *sv);
-            if tracker.known_first_zero.get(&cache_key) == Some(&val) {
+            let cache_key = (!tracker.snapshot).then(|| (sh.0, mask.clone(), *sv));
+            if cache_key
+                .as_ref()
+                .and_then(|k| tracker.known_first_zero.get(k))
+                == Some(&val)
+            {
                 continue;
             }
             let key = encode_first_zero_key(mask, *sv);
@@ -188,7 +199,9 @@ pub(crate) fn write_support_rows_incremental<'a>(
             stats.total_rows += 1;
             stats.d0_entry_rows += 1;
             stats.written_bytes += key.len() + val.len();
-            tracker.known_first_zero.insert(cache_key, val);
+            if let Some(cache_key) = cache_key {
+                tracker.known_first_zero.insert(cache_key, val);
+            }
         }
     }
     Ok(stats)
@@ -209,10 +222,10 @@ pub(crate) fn hydrate_support_with_entries(
         )?;
         let mut rows = stmt.query(params![sh.0.as_slice(), SLOT_SUPPORT_ORBIT])?;
         while let Some(row) = rows.next()? {
-            let kb: Vec<u8> = row.get(0)?;
-            let vb: Vec<u8> = row.get(1)?;
-            let mask = decode_mask(&kb).map_err(StoreError::Decode)?;
-            let node = decode_orbit_node(&vb).map_err(StoreError::Decode)?;
+            let kb = row.get_ref(0)?.as_blob()?;
+            let vb = row.get_ref(1)?.as_blob()?;
+            let mask = decode_mask(kb).map_err(StoreError::Decode)?;
+            let node = decode_orbit_node(vb).map_err(StoreError::Decode)?;
             sg.nodes.insert(mask, node);
             entry_count += 1;
         }
@@ -226,9 +239,9 @@ pub(crate) fn hydrate_support_with_entries(
         )?;
         let mut rows = stmt.query(params![sh.0.as_slice(), SLOT_FIRST_ZERO])?;
         while let Some(row) = rows.next()? {
-            let kb: Vec<u8> = row.get(0)?;
+            let kb = row.get_ref(0)?.as_blob()?;
             let vb: Vec<u8> = row.get(1)?;
-            let (mask, sv) = decode_first_zero_key(&kb).map_err(StoreError::Decode)?;
+            let (mask, sv) = decode_first_zero_key(kb).map_err(StoreError::Decode)?;
             let res = decode_stop_result(&vb).map_err(StoreError::Decode)?;
             sg.insert_loaded_first_zero(mask.clone(), sv, res);
             tracker.known_first_zero.insert((sh.0, mask, sv), vb);
@@ -304,6 +317,11 @@ pub(crate) fn write_leaf_and_guard_rows<'a, 'b>(
     guards: impl Iterator<Item = (u8, [u8; 16], &'b GuardFlowPlan)>,
 ) -> Result<DeltaSaveStats, StoreError> {
     let mut stats = DeltaSaveStats::default();
+    let mut leaves = leaves.peekable();
+    let mut guards = guards.peekable();
+    if leaves.peek().is_none() && guards.peek().is_none() {
+        return Ok(stats);
+    }
     let mut stmt = tx.prepare_cached(
         "INSERT INTO d0_entries (owner, slot, entry_key, value, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5)
@@ -423,19 +441,19 @@ pub(crate) fn load_all_slot80(
     )?;
     let mut rows = stmt.query([SLOT_LEAF_OR_GUARD])?;
     while let Some(row) = rows.next()? {
-        let owner: Vec<u8> = row.get(0)?;
-        let key: Vec<u8> = row.get(1)?;
-        let val: Vec<u8> = row.get(2)?;
+        let owner = row.get_ref(0)?.as_blob()?;
+        let key = row.get_ref(1)?.as_blob()?;
+        let val = row.get_ref(2)?.as_blob()?;
         if key == ENTRY_KEY_LEAF_MATRIX && owner.len() == 16 {
             let mut h = [0u8; 16];
-            h.copy_from_slice(&owner);
-            let lm = decode_leaf_matrix(&val).map_err(StoreError::Decode)?;
+            h.copy_from_slice(owner);
+            let lm = decode_leaf_matrix(val).map_err(StoreError::Decode)?;
             pool.insert_loaded_leaf_matrix(IrHash(h), lm);
             loaded += 1;
         } else if key == ENTRY_KEY_GUARD_FLOW && owner.len() == 17 {
             let mut h = [0u8; 16];
             h.copy_from_slice(&owner[1..17]);
-            let snap = decode_guard_flow_snapshot(&val).map_err(StoreError::Decode)?;
+            let snap = decode_guard_flow_snapshot(val).map_err(StoreError::Decode)?;
             pool.insert_loaded_guard_flow(owner[0], h, snap.into_plan());
             loaded += 1;
         }
@@ -452,6 +470,7 @@ impl DiskStore {
         stop_var: usize,
         result: &StopResult,
     ) -> Result<DeltaSaveStats, StoreError> {
+        self.refresh_trackers()?;
         let val = encode_stop_result(result);
         let cache_key = (*owner, mask.clone(), stop_var);
         let key = encode_first_zero_key(mask, stop_var);
@@ -496,6 +515,7 @@ impl DiskStore {
                 now
             ],
         )?;
+        self.payload_tracker.get_mut().invalidate();
         self.tracker
             .get_mut()
             .known_first_zero
@@ -540,10 +560,10 @@ impl DiskStore {
         let mut rows = stmt.query(params![owner.as_slice(), SLOT_FIRST_ZERO])?;
         let mut out = Vec::new();
         while let Some(row) = rows.next()? {
-            let kb: Vec<u8> = row.get(0)?;
-            let vb: Vec<u8> = row.get(1)?;
-            let (mask, sv) = decode_first_zero_key(&kb).map_err(StoreError::Decode)?;
-            let res = decode_stop_result(&vb).map_err(StoreError::Decode)?;
+            let kb = row.get_ref(0)?.as_blob()?;
+            let vb = row.get_ref(1)?.as_blob()?;
+            let (mask, sv) = decode_first_zero_key(kb).map_err(StoreError::Decode)?;
+            let res = decode_stop_result(vb).map_err(StoreError::Decode)?;
             out.push((mask, sv, res));
         }
         Ok(out)
@@ -617,26 +637,27 @@ impl DiskStore {
         entry_key: &[u8],
         val: &[u8],
     ) -> Result<DeltaSaveStats, StoreError> {
-        let existing: Option<Vec<u8>> = self
+        let changed = self
             .conn
-            .query_row(
-                "SELECT value FROM d0_entries WHERE owner = ?1 AND slot = ?2 AND entry_key = ?3",
-                params![owner, SLOT_LEAF_OR_GUARD, entry_key],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if existing.as_deref() == Some(val) {
+            .prepare_cached(
+                "INSERT INTO d0_entries (owner, slot, entry_key, value, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(owner, slot, entry_key) DO UPDATE SET
+                     value = excluded.value,
+                     updated_at = excluded.updated_at
+                 WHERE d0_entries.value <> excluded.value",
+            )?
+            .execute(params![
+                owner,
+                SLOT_LEAF_OR_GUARD,
+                entry_key,
+                val,
+                unix_now()
+            ])?;
+        if changed == 0 {
             return Ok(DeltaSaveStats::default());
         }
-        let now = unix_now();
-        self.conn.execute(
-            "INSERT INTO d0_entries (owner, slot, entry_key, value, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(owner, slot, entry_key) DO UPDATE SET
-                 value = excluded.value,
-                 updated_at = excluded.updated_at",
-            params![owner, SLOT_LEAF_OR_GUARD, entry_key, val, now],
-        )?;
+        self.payload_tracker.get_mut().invalidate();
         Ok(DeltaSaveStats {
             total_rows: 1,
             d0_entry_rows: 1,

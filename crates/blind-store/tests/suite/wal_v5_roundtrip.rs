@@ -431,7 +431,10 @@ fn v5_hier_entries_slots_100_to_103_and_decomp_ram_only() {
         r_dag = pool
             .evaluate(&ir_dag, &dag_in, &huge, Some(dag_sv2))
             .unwrap();
-        r_10279 = pool.evaluate(&ir_10279, &in10279, &huge, Some(4)).unwrap();
+        r_10279 = pool
+            .first_zero_until(&ir_10279, &in10279, &huge, 4)
+            .unwrap();
+        assert_eq!(r_10279, StopResult::Found(Nat::ONE));
         r_404 = pool.evaluate(&ir_404, &in404, &h19, None).unwrap();
         r_orb = pool.evaluate(&ir_orb, &orb_in, &h19, Some(orb_sv)).unwrap();
         let _ = pool
@@ -517,7 +520,8 @@ fn v5_hier_entries_slots_100_to_103_and_decomp_ram_only() {
             r_dag
         );
         assert_eq!(
-            cold.evaluate(&ir_10279, &in10279, &huge, Some(4)).unwrap(),
+            cold.first_zero_until(&ir_10279, &in10279, &huge, 4)
+                .unwrap(),
             r_10279
         );
         assert_eq!(cold.evaluate(&ir_404, &in404, &h19, None).unwrap(), r_404);
