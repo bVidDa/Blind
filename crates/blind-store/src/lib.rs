@@ -152,11 +152,8 @@ impl DiskStore {
         if p.exists() {
             if let Ok(conn) = open_readonly_fast(p) {
                 return Ok(Self {
-                    data_version: Cell::new(conn.pragma_query_value(
-                        None,
-                        "data_version",
-                        |r| r.get(0),
-                    )?),
+                    // No write tracker to initialize. The first stats query reads data_version.
+                    data_version: Cell::new(0),
                     conn,
                     path: Some(p.to_path_buf()),
                     sync_mode: SyncMode::Normal,
@@ -239,6 +236,12 @@ impl DiskStore {
         sync_mode: SyncMode,
         pool: &mut Pool,
     ) -> Result<(DeltaSaveStats, usize), StoreError> {
+        let path = path.as_ref();
+        if sync_mode == SyncMode::Normal {
+            if let Some(result) = fast_io::try_publish_new(path, pool)? {
+                return Ok(result);
+            }
+        }
         let mut store = Self::open_with_sync(path, sync_mode)?;
         let fresh = store.payload_tracker.get_mut().is_fresh_empty;
         let delta = store.save_pool_delta_stats(pool)?;
@@ -258,6 +261,9 @@ impl DiskStore {
         pool: &mut Pool,
         delta_only: bool,
     ) -> Result<DeltaSaveStats, StoreError> {
+        if delta_only && self.sync_mode == SyncMode::Normal && !self.readonly {
+            fast_io::prime_empty_wal(&mut self.conn)?;
+        }
         self.refresh_trackers()?;
         let tracker = self.tracker.get_mut();
         let pt = self.payload_tracker.get_mut();
@@ -279,8 +285,8 @@ impl DiskStore {
 
     /// Hydrate cached matrices, supports, IRs, and summaries into `pool` respecting its RAM budget.
     pub fn load_into_pool(&self, pool: &mut Pool) -> Result<usize, StoreError> {
-        let mut tracker = self.tracker.borrow_mut();
-        load_into_pool_fast(&self.conn, &mut tracker, pool)
+        let mut tracker = (!self.readonly).then(|| self.tracker.borrow_mut());
+        load_into_pool_fast(&self.conn, tracker.as_deref_mut(), pool)
     }
 
     pub fn load_ir(&self, pool: &mut Pool, hash: &IrHash) -> Result<bool, StoreError> {
@@ -601,6 +607,79 @@ mod tests {
                 .unwrap();
             assert!(store.save_pool_delta(&mut pool2).unwrap() >= 1);
             assert_eq!(store.save_pool_delta(&mut pool2).unwrap(), 0);
+        }
+        rm_db(&path);
+    }
+
+    #[test]
+    fn new_snapshot_is_portable_and_readonly_loading_skips_write_tracking() {
+        let path = tmp_db("snapshot");
+        let copy = tmp_db("snapshot_copy");
+        {
+            let mut pool = Pool::default();
+            let ir = pool
+                .analyze(&Nat::from_u64(7), &Limits::default(), None)
+                .unwrap();
+            pool.evaluate(&ir, &[Nat::ONE, Nat::ONE], &Nat::from_u64(10), Some(0))
+                .unwrap();
+            let (_, bytes) =
+                DiskStore::save_pool_delta_to_path(&path, SyncMode::Normal, &mut pool).unwrap();
+            assert!(!pool.has_dirty());
+            std::fs::copy(&path, &copy).unwrap();
+            let ro = DiskStore::open_readonly(&copy).unwrap();
+            assert_eq!(ro.payload_bytes().unwrap(), bytes);
+            let mut loaded = Pool::default();
+            ro.load_into_pool(&mut loaded).unwrap();
+            assert_eq!(loaded.stats().support_entries, 1);
+            assert_eq!(ro.tracker.borrow().tracked_supports(), 0);
+            let rw = DiskStore::open(&path).unwrap();
+            rw.load_into_pool(&mut Pool::default()).unwrap();
+            assert_eq!(rw.tracker.borrow().tracked_supports(), 1);
+        }
+        rm_db(&copy);
+        rm_db(&path);
+    }
+
+    #[test]
+    fn empty_wal_contention_restores_sync_and_keeps_delta_for_retry() {
+        let path = tmp_db("empty_wal");
+        {
+            let mut pool = Pool::default();
+            DiskStore::save_pool_delta_to_path(&path, SyncMode::Normal, &mut pool).unwrap();
+            let mut store = DiskStore::open(&path).unwrap();
+            store.conn.busy_timeout(std::time::Duration::ZERO).unwrap();
+            store.checkpoint_truncate().unwrap();
+            let mut other = Connection::open(&path).unwrap();
+            let lock = other
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .unwrap();
+            pool.analyze(&Nat::from_u64(7), &Limits::default(), None)
+                .unwrap();
+            assert!(store.save_pool_delta(&mut pool).is_err());
+            assert!(pool.has_dirty());
+            let sync = |st: &DiskStore| {
+                st.conn
+                    .pragma_query_value(None, "synchronous", |r| r.get::<_, u32>(0))
+                    .unwrap()
+            };
+            assert_eq!(sync(&store), 1);
+            lock.rollback().unwrap();
+            store
+                .conn
+                .execute_batch(
+                    "CREATE TEMP TRIGGER sync_guard BEFORE INSERT ON ir_programs
+                 WHEN (SELECT synchronous FROM pragma_synchronous) != 1
+                 BEGIN SELECT RAISE(ABORT, 'synchronous changed'); END;",
+                )
+                .unwrap();
+            assert!(store.save_pool_delta(&mut pool).unwrap() > 0);
+            assert_eq!(sync(&store), 1);
+            let wal = fast_io::wal_path_for(&path);
+            let before = std::fs::metadata(&wal).unwrap().len();
+            assert!(before > 0);
+            fast_io::prime_empty_wal(&mut store.conn).unwrap();
+            assert_eq!(std::fs::metadata(&wal).unwrap().len(), before);
+            assert_eq!(store.stats().unwrap().ir_rows, 1);
         }
         rm_db(&path);
     }

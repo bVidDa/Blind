@@ -259,6 +259,11 @@ pub(crate) fn write_power_rows<'a, 'b>(
     products: impl Iterator<Item = (&'b (MatrixHash, Nat), &'b NatMatrix)>,
 ) -> Result<DeltaSaveStats, StoreError> {
     let mut stats = DeltaSaveStats::default();
+    let mut plans = plans.peekable();
+    let mut products = products.peekable();
+    if plans.peek().is_none() && products.peek().is_none() {
+        return Ok(stats);
+    }
     let mut stmt = tx.prepare_cached(
         "INSERT INTO d0_entries (owner, slot, entry_key, value, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5)
@@ -316,21 +321,28 @@ pub(crate) fn write_power_rows<'a, 'b>(
         } else {
             0
         };
-        tracker
-            .known_power_plan_sigs
-            .insert(mh, (plan.doubling_ladder.len(), basis_len));
+        if !tracker.snapshot {
+            tracker
+                .known_power_plan_sigs
+                .insert(mh, (plan.doubling_ladder.len(), basis_len));
+        }
     }
 
     for ((mh, steps), mat) in products {
-        let pkey = (*mh, steps.clone());
-        if tracker.known_power_products.contains(&pkey) {
+        let pkey = (!tracker.snapshot).then(|| (*mh, steps.clone()));
+        if pkey
+            .as_ref()
+            .is_some_and(|k| tracker.known_power_products.contains(k))
+        {
             continue;
         }
         let key = steps.to_le_bytes();
         let mut w = BinWriter::new();
         write_mat_blob(&mut w, mat);
         upsert(&mh.0, SLOT_POWER_PRODUCT, &key, &w.buf)?;
-        tracker.known_power_products.insert(pkey);
+        if let Some(pkey) = pkey {
+            tracker.known_power_products.insert(pkey);
+        }
     }
     Ok(stats)
 }
@@ -413,6 +425,10 @@ pub(crate) fn write_hier_rows<'a>(
     now: i64,
     items: impl Iterator<Item = (&'a IrHash, &'a HierEntry)>,
 ) -> Result<(usize, usize), StoreError> {
+    let mut items = items.peekable();
+    if items.peek().is_none() {
+        return Ok((0, 0));
+    }
     let mut stmt = tx.prepare_cached(
         "INSERT INTO hier_entries (ir_hash, slot, entry_key, value, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5)

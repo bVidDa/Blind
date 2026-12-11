@@ -107,7 +107,7 @@ pub(crate) fn create_v5_tables(tx: &Transaction<'_>) -> Result<()> {
             mat_hash BLOB NOT NULL,
             sup_hash BLOB NOT NULL,
             updated_at INTEGER NOT NULL
-        );
+        ) WITHOUT ROWID;
 
         CREATE TABLE IF NOT EXISTS pid_index (
             pid_dec TEXT NOT NULL,
@@ -115,7 +115,7 @@ pub(crate) fn create_v5_tables(tx: &Transaction<'_>) -> Result<()> {
             ir_hash BLOB NOT NULL,
             updated_at INTEGER NOT NULL,
             PRIMARY KEY (pid_dec, limits_key)
-        );
+        ) WITHOUT ROWID;
 
         CREATE TABLE IF NOT EXISTS reverse_pids (
             kind INTEGER NOT NULL,
@@ -123,7 +123,7 @@ pub(crate) fn create_v5_tables(tx: &Transaction<'_>) -> Result<()> {
             min_pid_dec TEXT NOT NULL,
             updated_at INTEGER NOT NULL,
             PRIMARY KEY (kind, hash)
-        );
+        ) WITHOUT ROWID;
 
         CREATE TABLE IF NOT EXISTS d0_entries (
             owner BLOB NOT NULL,
@@ -256,6 +256,10 @@ pub(crate) fn write_summary_rows<'a>(
     now: i64,
     items: impl Iterator<Item = (&'a IrHash, &'a ChildSummary)>,
 ) -> std::result::Result<(usize, usize), StoreError> {
+    let mut items = items.peekable();
+    if items.peek().is_none() {
+        return Ok((0, 0));
+    }
     let mut stmt = tx.prepare_cached(
         "INSERT INTO summaries (ir_hash, kind, payload, updated_at)
          VALUES (?1, ?2, ?3, ?4)

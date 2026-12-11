@@ -511,7 +511,7 @@ fn hydrate_power_for_matrix(
 pub(crate) fn load_all_power_entries(
     conn: &Connection,
     pool: &mut Pool,
-    tracker: &mut EntryTracker,
+    mut tracker: Option<&mut EntryTracker>,
 ) -> Result<usize, StoreError> {
     type PlanAcc = (
         Option<Vec<u8>>,
@@ -526,36 +526,41 @@ pub(crate) fn load_all_power_entries(
     )?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
-        let mh = MatrixHash(read_hash16(&row.get::<_, Vec<u8>>(0)?, "matrix hash")?);
-        let (slot, key, val): (i64, Vec<u8>, Vec<u8>) = (row.get(1)?, row.get(2)?, row.get(3)?);
+        let mh = MatrixHash(read_hash16(row.get_ref(0)?.as_blob()?, "matrix hash")?);
+        let slot: i64 = row.get(1)?;
+        let (key, val) = (row.get_ref(2)?.as_blob()?, row.get_ref(3)?.as_blob()?);
         loaded += 1;
         if slot == SLOT_POWER_PRODUCT {
-            let steps = decode_nat_key(&key).map_err(StoreError::Decode)?;
-            let mut r = BinReader::new(&val);
+            let steps = decode_nat_key(key).map_err(StoreError::Decode)?;
+            let mut r = BinReader::new(val);
             let mat = read_mat_blob(&mut r).map_err(StoreError::Decode)?;
             r.finish_eof().map_err(StoreError::Decode)?;
-            tracker.known_power_products.insert((mh, steps.clone()));
+            if let Some(t) = tracker.as_deref_mut() {
+                t.known_power_products.insert((mh, steps.clone()));
+            }
             pool.insert_loaded_power_product(mh, steps, mat);
             continue;
         }
         let acc = plans.entry(mh).or_default();
         match slot {
-            SLOT_POWER_PLAN => acc.0 = Some(val),
+            SLOT_POWER_PLAN => acc.0 = Some(val.to_vec()),
             SLOT_POWER_DOUBLING => {
-                let k = decode_u_key(&key).map_err(StoreError::Decode)?;
-                let mut r = BinReader::new(&val);
+                let k = decode_u_key(key).map_err(StoreError::Decode)?;
+                let mut r = BinReader::new(val);
                 let mat = read_mat_blob(&mut r).map_err(StoreError::Decode)?;
                 r.finish_eof().map_err(StoreError::Decode)?;
                 acc.1.push((k, mat));
             }
-            SLOT_POWER_BASIS => decode_basis_row(&key, &val, &mut acc.2, &mut acc.3)?,
+            SLOT_POWER_BASIS => decode_basis_row(key, val, &mut acc.2, &mut acc.3)?,
             _ => {}
         }
     }
     for (mh, (hdr, dbl, bm, bp)) in plans {
         if let Some(hdr_blob) = hdr {
             let plan = assemble_plan(&hdr_blob, dbl, bm, bp)?;
-            tracker.known_power_plan_sigs.insert(mh, plan_sig(&plan));
+            if let Some(t) = tracker.as_deref_mut() {
+                t.known_power_plan_sigs.insert(mh, plan_sig(&plan));
+            }
             pool.insert_loaded_power_plan(mh, plan);
         }
     }

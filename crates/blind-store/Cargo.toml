@@ -9,6 +9,6 @@ blind-bigint = { path = "../blind-bigint" }
 blind-codec = { path = "../blind-codec" }
 blind-ir = { path = "../blind-ir" }
 blind-core = { path = "../blind-core" }
-rusqlite.workspace = true
+rusqlite = { workspace = true, features = ["serialize"] }
 rustc-hash.workspace = true
 smallvec.workspace = true
