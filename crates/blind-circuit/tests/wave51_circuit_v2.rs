@@ -1,5 +1,5 @@
-use std::path::Path;
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use blind_circuit::{
@@ -350,6 +350,7 @@ fn wide_u128_whirlpool_64x64_and_128x128() {
         "Whirlpool 64x64 should significantly beat naive XORs ({naive_wp}) with <= 480 XORs, got {}",
         c_wp.xor_count
     );
+    #[cfg(not(debug_assertions))]
     assert!(
         ms_wp < 2000,
         "Whirlpool 64x64 synthesis must finish in < 2000 ms, took {ms_wp} ms"
@@ -385,18 +386,39 @@ fn wide_u128_whirlpool_64x64_and_128x128() {
     );
 }
 
+fn verify_lean_proof(label: &str, src: &str) -> u128 {
+    let start = Instant::now();
+    let mut child = Command::new("lean")
+        .arg("--stdin")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run Lean 4.36.0 via PATH");
+    child
+        .stdin
+        .take()
+        .expect("lean stdin")
+        .write_all(src.as_bytes())
+        .expect("write proof");
+    let out = child.wait_with_output().expect("wait for lean");
+    let ms = start.elapsed().as_millis();
+    assert!(
+        out.status.success(),
+        "lean failed on {label} proof:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    #[cfg(not(debug_assertions))]
+    assert!(
+        ms < 3000,
+        "{label} Lean 4 proof must verify in < 3000 ms, took {ms} ms"
+    );
+    ms
+}
+
 #[test]
 fn lean4_live_verification_aes_and_mcm() {
-    let lean_bin = Path::new(r"C:\Users\bvidd\.elan\bin\lean.exe");
-    assert!(
-        lean_bin.exists(),
-        "expected Lean 4.36.0 binary at {}",
-        lean_bin.display()
-    );
-
-    let tmp_dir = std::env::temp_dir().join("blind_circuit_w51_lean4");
-    std::fs::create_dir_all(&tmp_dir).unwrap();
-
     // 1. AES 32x32 MixColumns Lean 4.36.0 proof (zero axiom, zero sorry, zero Mathlib).
     let aes = aes_mixcolumns_32x32();
     let wide_aes = synthesize_gf2_xor_v2(&aes, Gf2SynthOptions::default());
@@ -418,25 +440,10 @@ fn lean4_live_verification_aes_and_mcm() {
     );
     assert!(lean_aes.contains("namespace BlindCircuit"));
 
-    let aes_path = tmp_dir.join("aes_mixcolumns_proof.lean");
-    std::fs::write(&aes_path, &lean_aes).unwrap();
-
-    let t0 = Instant::now();
-    let out_aes = Command::new(lean_bin).arg(&aes_path).output().unwrap();
-    let ms_aes = t0.elapsed().as_millis();
-    assert!(
-        out_aes.status.success(),
-        "lean.exe failed on AES MixColumns proof:\nstdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&out_aes.stdout),
-        String::from_utf8_lossy(&out_aes.stderr)
-    );
+    let ms_aes = verify_lean_proof("AES MixColumns", &lean_aes);
     println!(
         "[lean4] AES 32x32 MixColumns ({} XORs): exit 0 in {ms_aes}ms",
         c_aes.xor_count
-    );
-    assert!(
-        ms_aes < 3000,
-        "AES MixColumns Lean 4 proof must verify in < 3000 ms, took {ms_aes} ms"
     );
 
     // 2. MCM [713, 1245, 2039] Lean 4.36.0 proof (zero axiom, zero sorry, zero Mathlib).
@@ -453,24 +460,9 @@ fn lean4_live_verification_aes_and_mcm() {
     );
     assert!(lean_mcm.contains("namespace BlindCircuit"));
 
-    let mcm_path = tmp_dir.join("mcm_713_1245_2039_proof.lean");
-    std::fs::write(&mcm_path, &lean_mcm).unwrap();
-
-    let t1 = Instant::now();
-    let out_mcm = Command::new(lean_bin).arg(&mcm_path).output().unwrap();
-    let ms_mcm = t1.elapsed().as_millis();
-    assert!(
-        out_mcm.status.success(),
-        "lean.exe failed on MCM proof:\nstdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&out_mcm.stdout),
-        String::from_utf8_lossy(&out_mcm.stderr)
-    );
+    let ms_mcm = verify_lean_proof("MCM", &lean_mcm);
     println!(
         "[lean4] MCM [713, 1245, 2039] ({} ops): exit 0 in {ms_mcm}ms",
         mcm.op_count
-    );
-    assert!(
-        ms_mcm < 3000,
-        "MCM Lean 4 proof must verify in < 3000 ms, took {ms_mcm} ms"
     );
 }

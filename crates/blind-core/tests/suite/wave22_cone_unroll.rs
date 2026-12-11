@@ -252,6 +252,7 @@ fn wave22_pid_656899_t2p96_exact_algebraic_and_sub_10us_warm() {
     }
     let direct_us = (t1.elapsed().as_nanos() as f64) / (f64::from(iters) * 1_000.0);
     eprintln!("PID 656899 T=2^96 warm: eval_l0_collaborative={avg_us:.2} us, cone_unroll={direct_us:.2} us");
+    #[cfg(not(debug_assertions))]
     assert!(
         avg_us < 10.0,
         "PID 656899 T=2^96 warm latency {avg_us:.2} us exceeded 10 us gate"

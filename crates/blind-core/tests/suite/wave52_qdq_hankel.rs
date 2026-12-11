@@ -14,11 +14,8 @@ use blind_core::literal::eval_region_literal;
 use blind_core::Pool;
 use blind_ir::lower_tree;
 use std::io::Write;
-use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Instant;
-
-const LEAN_EXE: &str = r"C:\Users\bvidd\.elan\bin\lean.exe";
 
 /// Strict zero-axiom, zero-sorry, zero-Mathlib, zero-float audit + live Lean 4.36.0 verification.
 fn audit_and_verify_lean4(src: &str, label: &str) -> u128 {
@@ -67,29 +64,25 @@ fn audit_and_verify_lean4(src: &str, label: &str) -> u128 {
         );
     }
 
-    assert!(
-        Path::new(LEAN_EXE).exists(),
-        "live Lean 4.36.0 binary must exist at {LEAN_EXE}"
-    );
     let t0 = Instant::now();
-    let mut child = Command::new(LEAN_EXE)
+    let mut child = Command::new("lean")
         .arg("--stdin")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn lean.exe");
+        .expect("run Lean 4.36.0 via PATH");
     child
         .stdin
         .as_mut()
         .expect("lean stdin")
         .write_all(src.as_bytes())
         .expect("write lean src");
-    let out = child.wait_with_output().expect("wait lean.exe");
+    let out = child.wait_with_output().expect("wait for lean");
     let elapsed_ms = t0.elapsed().as_millis();
     assert!(
         out.status.success(),
-        "[{label}] live lean.exe failed (status={:?}):\nstdout:\n{}\nstderr:\n{}\n---SRC---\n{}",
+        "[{label}] live lean failed (status={:?}):\nstdout:\n{}\nstderr:\n{}\n---SRC---\n{}",
         out.status,
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
@@ -201,7 +194,7 @@ fn wave52_qdq_lean4_ibp_2layer_signed_shift2_and_live_lean() {
         .expect("export_qdq_lean4 must succeed for Safe 2-layer IBP net");
     let ms = audit_and_verify_lean4(&lean_src, "2layer_ibp_shift2");
     eprintln!(
-        "[wave52] live lean.exe 2-layer IBP shift=2: {ms} ms ({} lines)",
+        "[wave52] live lean 2-layer IBP shift=2: {ms} ms ({} lines)",
         lean_src.lines().count()
     );
 
@@ -224,7 +217,7 @@ fn wave52_qdq_lean4_ibp_2layer_signed_shift2_and_live_lean() {
     let lean_floor = export_qdq_lean4(&net_floor, &prop_nonneg, 64)
         .expect("floor rounding y <= -1 must export Lean 4 proof");
     let ms_floor = audit_and_verify_lean4(&lean_floor, "neg_shift_floor");
-    eprintln!("[wave52] live lean.exe neg_shift_floor: {ms_floor} ms");
+    eprintln!("[wave52] live lean neg_shift_floor: {ms_floor} ms");
 
     // Half-up rounding hits y = 0 at x = 0 -> UNSAFE -> MUST return None!
     assert_eq!(eval_qdq_network(&net_halfup, &[0]), vec![0]);
@@ -293,7 +286,7 @@ fn wave52_qdq_lean4_bab_mixed_sign_cancellation_and_live_lean() {
     );
     let ms_neg = audit_and_verify_lean4(&lean_neg, "bab_cancel_neg");
     eprintln!(
-        "[wave52] live lean.exe BaB cancellation (y0 <= -1): {ms_neg} ms ({} lines)",
+        "[wave52] live lean BaB cancellation (y0 <= -1): {ms_neg} ms ({} lines)",
         lean_neg.lines().count()
     );
 
@@ -301,7 +294,7 @@ fn wave52_qdq_lean4_bab_mixed_sign_cancellation_and_live_lean() {
         .expect("BaB cancellation y0 >= 1 must export Lean 4 proof");
     let ms_pos = audit_and_verify_lean4(&lean_pos, "bab_cancel_pos");
     eprintln!(
-        "[wave52] live lean.exe BaB cancellation (y0 >= 1): {ms_pos} ms ({} lines)",
+        "[wave52] live lean BaB cancellation (y0 >= 1): {ms_pos} ms ({} lines)",
         lean_pos.lines().count()
     );
 
@@ -345,7 +338,7 @@ fn wave52_qdq_lean4_bab_mixed_sign_cancellation_and_live_lean() {
         .expect("BaB shift=1 multi-clause net must export Lean 4 proof");
     let ms_shift = audit_and_verify_lean4(&lean_shift, "bab_cancel_shift1_multi");
     eprintln!(
-        "[wave52] live lean.exe BaB shift=1 multi-clause: {ms_shift} ms ({} lines)",
+        "[wave52] live lean BaB shift=1 multi-clause: {ms_shift} ms ({} lines)",
         lean_shift.lines().count()
     );
 

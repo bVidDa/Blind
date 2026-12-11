@@ -6,7 +6,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -15,7 +14,6 @@ import z3
 import blind_tipl
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-LEAN_BIN = Path(r"C:\Users\bvidd\.elan\bin\lean.exe")
 
 
 def _eq(coeffs: list[int], rhs: int) -> list[dict]:
@@ -258,26 +256,17 @@ def check_smt2_all_unsat(smt2_src: str) -> int:
 def check_lean4_live(lean_src: str) -> None:
     assert "sorry" not in lean_src
     assert "axiom " not in lean_src
-    if not LEAN_BIN.exists():
-        return
-    with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".lean", encoding="utf-8", delete=False
-    ) as fh:
-        fh.write(lean_src)
-        tmp_path = Path(fh.name)
-    try:
-        proc = subprocess.run(
-            [str(LEAN_BIN), str(tmp_path)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert proc.returncode == 0, (
-            f"lean.exe exited {proc.returncode}\n"
-            f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}\n{lean_src}"
-        )
-    finally:
-        tmp_path.unlink(missing_ok=True)
+    proc = subprocess.run(
+        ["lean", "--stdin"],
+        input=lean_src,
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert proc.returncode == 0, (
+        f"lean exited {proc.returncode}\n"
+        f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}\n{lean_src}"
+    )
 
 
 class Wave46ItsTests(unittest.TestCase):

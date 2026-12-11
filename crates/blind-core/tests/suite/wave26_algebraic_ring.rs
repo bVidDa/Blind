@@ -413,6 +413,7 @@ fn wave26_positive_fir_clock_ladder_t2p96_and_pos_fir_h4_t100_under_25us() {
         fc_ns / 1000,
         (fc_ns % 1000) / 10,
     );
+    #[cfg(not(debug_assertions))]
     assert!(
         avg_ns < 25_000,
         "pos_fir_h4_T100 warm avg {} ns exceeded 25 us target",

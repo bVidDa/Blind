@@ -4,7 +4,6 @@
 //! RankingTermination / FiniteStepTermination engines, independent micro-verifier rejection
 //! of tampered certificates, adversarial negative controls, and live Z3 + Lean 4.36.0 checking.
 
-use std::path::Path;
 use std::process::Command;
 
 use blind_its::{
@@ -189,21 +188,17 @@ fn check_live_lean4(label: &str, lean_src: &str) {
         !lean_src.contains("axiom "),
         "{label}: Lean 4 contains axiom"
     );
-    let lean_bin = Path::new(r"C:\Users\bvidd\.elan\bin\lean.exe");
-    if !lean_bin.exists() {
-        return;
-    }
     let tmp_path =
         std::env::temp_dir().join(format!("blind_w46_{label}_{}.lean", std::process::id()));
     std::fs::write(&tmp_path, lean_src).expect("write temp lean file");
-    let out = Command::new(lean_bin)
+    let out = Command::new("lean")
         .arg(&tmp_path)
         .output()
-        .expect("invoke lean.exe");
+        .expect("run Lean 4.36.0 via PATH");
     let _ = std::fs::remove_file(&tmp_path);
     assert!(
         out.status.success(),
-        "{label}: lean.exe failed!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{lean_src}",
+        "{label}: lean failed!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{lean_src}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
     );

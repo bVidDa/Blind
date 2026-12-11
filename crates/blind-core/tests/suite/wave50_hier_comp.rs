@@ -45,12 +45,6 @@ fn assert_clean_lean4_and_verify_live(lean_src: &str, label: &str) {
         "[{label}] missing theorem never_zero"
     );
 
-    let lean_path = std::path::Path::new(r"C:\Users\bvidd\.elan\bin\lean.exe");
-    let lean_bin = if lean_path.exists() {
-        lean_path.as_os_str()
-    } else {
-        std::ffi::OsStr::new("lean")
-    };
     let tmp_dir = std::env::temp_dir();
     let safe_label: String = label
         .chars()
@@ -61,14 +55,14 @@ fn assert_clean_lean4_and_verify_live(lean_src: &str, label: &str) {
         std::process::id()
     ));
     std::fs::write(&file_path, lean_src).expect("write temp lean file");
-    let output = Command::new(lean_bin)
+    let output = Command::new("lean")
         .arg(&file_path)
         .output()
-        .unwrap_or_else(|e| panic!("[{label}] failed to run lean.exe: {e}"));
+        .unwrap_or_else(|e| panic!("[{label}] failed to run Lean 4.36.0 via PATH: {e}"));
     let _ = std::fs::remove_file(&file_path);
     assert!(
         output.status.success(),
-        "[{label}] live lean.exe failed (exit={:?}):\nstdout:\n{}\nstderr:\n{}\n--- LEAN SRC ---\n{lean_src}",
+        "[{label}] live lean failed (exit={:?}):\nstdout:\n{}\nstderr:\n{}\n--- LEAN SRC ---\n{lean_src}",
         output.status.code(),
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),

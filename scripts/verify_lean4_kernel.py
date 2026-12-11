@@ -1,6 +1,6 @@
 """Live real-kernel Lean 4 verifier across ALL Blind proof families (61 certificates).
 
-Discovers `lean` (PATH and `C:\\Users\\bvidd\\.elan\\bin\\lean.exe`), generates Lean 4
+Discovers `lean` on PATH, generates Lean 4
 certificates spanning every flat, hierarchical, compositional ITS, parametric, Comparator-split,
 Petri, NondetIts, BlindUniversal, BlindCircuit, BlindQdq, and BB bridge family, audits ZERO
 `axiom`/`sorry`/`admit`/Mathlib, runs the real Lean 4 kernel in a temporary directory, prints a
@@ -67,18 +67,9 @@ class LeanVerifyResult:
 
 
 def find_lean_executable() -> Path | None:
-    """Locate `lean` on PATH or in standard elan installation directories."""
+    """Locate the Lean executable on PATH."""
     on_path = shutil.which("lean")
-    if on_path:
-        return Path(on_path)
-    candidates = [
-        Path(r"C:\Users\bvidd\.elan\bin\lean.exe"),
-        Path.home() / ".elan" / "bin" / ("lean.exe" if os.name == "nt" else "lean"),
-    ]
-    for cand in candidates:
-        if cand.is_file():
-            return cand
-    return None
+    return Path(on_path) if on_path else None
 
 
 def _remap_init(order: dict[int, int], orig: list[int]) -> list[int]:
@@ -718,7 +709,7 @@ def verify_case_in_lean4(lean_bin: Path, tmp_dir: Path, case: LeanCertCase) -> L
         proc = subprocess.run(
             [str(lean_bin), str(fpath)],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             check=False,
         )
         if proc.returncode != 0:
@@ -750,11 +741,11 @@ def run_verification(
     """Run real-kernel Lean 4 verification across the Blind certificate corpus."""
     lean_bin = find_lean_executable()
     if lean_bin is None:
-        raise FileNotFoundError(
-            "Lean 4 executable not found on PATH or at C:\\Users\\bvidd\\.elan\\bin\\lean.exe"
-        )
-    ver_proc = subprocess.run([str(lean_bin), "--version"], capture_output=True, text=True, check=False)
-    lean_version = (ver_proc.stdout or ver_proc.stderr).strip().splitlines()[0]
+        raise FileNotFoundError("Lean 4.36.0 executable not found on PATH")
+    ver_proc = subprocess.run([str(lean_bin), "--version"], capture_output=True, encoding="utf-8")
+    if ver_proc.returncode or not ver_proc.stdout.strip():
+        raise RuntimeError(f"lean --version failed: {ver_proc.stderr.strip() or ver_proc.returncode}")
+    lean_version = ver_proc.stdout.strip().splitlines()[0]
 
     cases = build_certificate_corpus(quick=quick)
     eff_jobs = _default_jobs() if jobs is None else jobs

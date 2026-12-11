@@ -4,7 +4,7 @@
 //!    encoded FRACTRAN sub-programs (`x+3`, `2*x`, `x-y`, multi-fraction `x+y`, Collatz `divmod 2`,
 //!    and 2-fraction `2*x+1`) inside `Pool::evaluate` on ONE SINGLE FIXED `PID`.
 //! 3. Standalone zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.36.0 soundness proofs live-verified
-//!    by `C:\Users\bvidd\.elan\bin\lean.exe` (`exit 0`).
+//!    by `lean` on PATH (`exit 0`).
 
 use blind_bigint::Nat;
 use blind_codec::{decode, Limits};
@@ -17,7 +17,6 @@ use blind_core::l0::universal_l0::{
 use blind_core::literal::step_ops_nat;
 use blind_core::Pool;
 use blind_ir::lower_tree;
-use std::path::Path;
 use std::process::Command;
 
 fn nats(xs: &[u64]) -> Vec<Nat> {
@@ -260,28 +259,22 @@ fn assert_clean_universal_lean4(src: &str, label: &str) {
 }
 
 fn verify_live_lean4(src: &str, label: &str) {
-    let lean_path = Path::new(r"C:\Users\bvidd\.elan\bin\lean.exe");
-    assert!(
-        lean_path.exists(),
-        "[{label}] expected Lean 4.36.0 binary at {}",
-        lean_path.display()
-    );
     let tmp_file = std::env::temp_dir().join(format!(
         "blind_w49_universal_{}_{}.lean",
         label,
         std::process::id()
     ));
     std::fs::write(&tmp_file, src).expect("write temp lean file");
-    let out = Command::new(lean_path)
+    let out = Command::new("lean")
         .arg(&tmp_file)
         .output()
-        .expect("spawn lean.exe");
+        .expect("run Lean 4.36.0 via PATH");
     let _ = std::fs::remove_file(&tmp_file);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         out.status.success(),
-        "[{label}] lean.exe failed (exit={:?})\n--- STDOUT ---\n{stdout}\n--- STDERR ---\n{stderr}\n--- SOURCE ---\n{src}",
+        "[{label}] lean failed (exit={:?})\n--- STDOUT ---\n{stdout}\n--- STDERR ---\n{stderr}\n--- SOURCE ---\n{src}",
         out.status.code()
     );
 }

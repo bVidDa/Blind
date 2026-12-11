@@ -77,6 +77,7 @@ fn mcm_benchmark_713_1245_2039_exact_optimal() {
         circuit.proved_optimal,
         "expected proved_optimal=true for [713, 1245, 2039]"
     );
+    #[cfg(not(debug_assertions))]
     assert!(
         elapsed_ms < 200,
         "expected fast synthesis (< 200 ms), took {elapsed_ms} ms"
@@ -101,6 +102,7 @@ fn mcm_benchmark_three_constants_5_ops_exact_optimal() {
         circuit.op_count
     );
     assert!(circuit.proved_optimal, "expected proved_optimal=true");
+    #[cfg(not(debug_assertions))]
     assert!(
         elapsed_ms < 200,
         "expected fast synthesis (< 200 ms), took {elapsed_ms} ms"
@@ -258,6 +260,7 @@ fn gf2_aes_mixcolumns_32x32_fips197() {
         "AES MixColumns 32x32 must use <= 97 XORs (vs 152 naive), got {} in {elapsed_ms} ms",
         circuit.xor_count
     );
+    #[cfg(not(debug_assertions))]
     assert!(
         elapsed_ms < 200,
         "AES MixColumns 32x32 synthesis must finish in < 200 ms, took {elapsed_ms} ms (xors={})",

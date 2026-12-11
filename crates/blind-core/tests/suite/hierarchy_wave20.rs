@@ -474,6 +474,7 @@ fn wave20_throughput_corpus_200_pids_t5_parity_and_speed() {
     }
     let avg_us = t0.elapsed().as_micros() / u128::from(iters);
     println!("rust_200_mixed_pids_analyze_eval_T5: {avg_us} us");
+    #[cfg(not(debug_assertions))]
     assert!(
         avg_us < 150,
         "throughput corpus too slow in Rust: {avg_us} us"
