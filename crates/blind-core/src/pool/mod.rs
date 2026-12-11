@@ -222,6 +222,12 @@ impl Pool {
         if let Some(hash) = self.pid_index.get(&key).copied() {
             let now = self.tick();
             if let Some(entry) = self.ir_cache.get_mut(&hash) {
+                // Instruction limits belong to this request, not the one that warmed the IR.
+                if max_instructions
+                    .is_some_and(|limit| crate::hierarchy::region_ops_count(&entry.value) > limit)
+                {
+                    return Err(blind_codec::CodecError::InstructionLimitExceeded.into());
+                }
                 entry.last_used = now;
                 let ir = Arc::clone(&entry.value);
                 self.stats.ir_hits += 1;
@@ -649,8 +655,10 @@ impl Pool {
             let persist = self.is_canonical_ir(&region.ir_hash);
             let mat = NatMatrix::from_d0_ops(ops, region.width);
             let (_, sh, _) = self.intern_matrix_and_support_opt(mat, persist);
+            // The caller needs an owned graph even when it cannot fit in the LRU.
+            let graph = self.support_cache[&sh].value.clone();
             self.enforce_budget();
-            return self.support_cache[&sh].value.clone();
+            return graph;
         }
         SupportGraph::new(SupportMatrix::from_nat_matrix(&NatMatrix::identity(
             region.width,
@@ -744,6 +752,21 @@ mod tests {
     use super::*;
     use blind_codec::Limits;
     use blind_ir::region_from_flat_ops;
+
+    #[test]
+    fn d0_support_survives_immediate_eviction() {
+        let ir = region_from_flat_ops(vec![CompactOp::from_slices(&[0], &[], &[1])], 2);
+        let mut pool = Pool::new(PoolConfig {
+            max_ram_bytes: 1,
+            ..Default::default()
+        });
+        let mut graph = pool.get_or_build_support_for_d0(&ir);
+        assert_eq!(pool.stats().support_entries, 0);
+        assert_eq!(
+            graph.first_zero(&MaskKey::from_u64(1), 0),
+            StopResult::Found(Nat::ONE)
+        );
+    }
 
     #[test]
     fn decomp_cache_reuses_and_evicts_under_budget() {
