@@ -53,7 +53,8 @@ Let a `CALL` node be `Call(header=(timer, guard_opt, counter_opt), body)`:
   - Observes $x[v]$ **at entry ($t = 0$)** and **at the end of each root pass ($t = 1, 2, \dots, T$)**.
   - Intermediate zeros inside a root pass (or inside a `CALL` body) that become positive again before the root pass completes **do not** trigger `STOP`.
   - Returns `(state, steps_executed, first_zero)` where `steps_executed` is the first root frontier $t \in [0, T]$ with $x_t[v] == 0$, or `T` if $v$ stayed positive across all $0 \dots T$.
-- **`first_zero_until(x0, T, stop_variable=v)`** returns a tri-valued `StopResult`:
+  - Every successful result contains the complete state at that frontier. If a coordinate exceeds the configured bit budget, evaluation reports a budget error. A projected STOP date can shorten the replay needed to recover the complete state.
+- **`first_zero_until(x0, T, stop_variable=v)`** can use a projection that omits unrelated coordinates, even if those would exceed the bit budget during full evaluation. It returns a tri-valued `StopResult`:
   - `Found(t)` — exact earliest root frontier $t$ where $x_t[v] == 0$ (even if $t > T$, when already proven by the engine, though `evaluate` caps execution at $T$).
   - `UpTo(T)` — proven positive on all root frontiers $0 \dots T$, global status open.
   - `Never` — mathematically proven that $x_t[v] > 0$ for **all** $t \in \mathbb{N}$.
@@ -64,5 +65,5 @@ Let a `CALL` node be `Call(header=(timer, guard_opt, counter_opt), body)`:
 
 To protect the host from arithmetic blowup (e.g., repeated squaring or exponential towers):
 - `BitBudget` enforces upper bounds on integer bit-length (`max_value_bits`), matrix cell counts (`max_matrix_cells`), and total matrix bits (`max_matrix_bits`) **before** allocating large buffers.
-- `max_instructions` bounds AST materialization during `decode`.
+- `max_instructions` bounds AST materialization during `decode` and applies to each `Pool.analyze` request, including cache hits. Each ordinary instruction and each `CALL` header counts once.
 - `max_ram_bytes` bounds retained memory inside `Pool`; LRU eviction discards cold entries while preserving correctness.
