@@ -89,22 +89,12 @@ pub(crate) fn init_connection_fast(
         ));
     }
 
-    if sync_mode == SyncMode::Normal {
-        conn.execute_batch(
-            "PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384; PRAGMA mmap_size = 67108864;",
-        )?;
-    } else {
-        conn.execute_batch(pragmas)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-    }
+    conn.execute_batch(pragmas)?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
     let tx = conn.unchecked_transaction()?;
     create_v5_tables(&tx)?;
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
-    if sync_mode == SyncMode::Normal {
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
-    }
     Ok(true)
 }
 
@@ -442,92 +432,8 @@ fn write_pool_untracked(
     Ok((stats, ds, r_hier, core_bytes))
 }
 
-/// One-shot cold save fast path: when saving to a brand-new (missing or 0-byte) file in
-/// `SyncMode::Normal`, builds the v5 schema + data in a single direct `.sqlite` transaction
-/// and sets the WAL header marker without creating/checkpointing/deleting `-wal`/`-shm` on close.
-pub(crate) fn save_pool_to_path_fast(
-    path: &Path,
-    sync_mode: SyncMode,
-    pool: &mut Pool,
-    delta_only: bool,
-) -> Result<(DeltaSaveStats, usize), StoreError> {
-    let wal_exists = wal_path_for(path).exists();
-    let is_brand_new = !wal_exists
-        && match std::fs::metadata(path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
-            Ok(m) if m.len() == 0 => true,
-            _ => false,
-        };
-    if sync_mode == SyncMode::Normal && is_brand_new {
-        let mut conn = Connection::open(path)?;
-        conn.execute_batch(
-            "PRAGMA busy_timeout = 5000; PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384; PRAGMA mmap_size = 67108864;",
-        )?;
-        let now = unix_now();
-        let mut tracker = EntryTracker::default();
-        let tx = conn.transaction()?;
-        create_v5_tables(&tx)?;
-        let (stats, _ds, r_hier, _) = if delta_only && !pool.has_dirty() {
-            (DeltaSaveStats::default(), DiskStats::default(), 0, 0)
-        } else {
-            write_pool_untracked(&tx, now, pool, delta_only, &mut tracker)?
-        };
-        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        tx.commit()?;
-        // Switch header to WAL v2 (no -wal/-shm created; all data already in main .sqlite file).
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
-        configure_wal_close_policy(&conn, path, SyncMode::Normal);
-        let payload_bytes = if r_hier == 0 {
-            stats.written_bytes
-        } else {
-            let mut pt = PayloadTracker::default();
-            query_payload_bytes_fast(&conn, &mut pt)?
-        };
-        pool.clear_dirty();
-        pool.note_disk_save(stats.total_rows as u64);
-        return Ok((stats, payload_bytes));
-    }
-
-    let mut st = crate::DiskStore::open_with_sync(path, sync_mode)?;
-    let stats = if delta_only {
-        st.save_pool_delta_stats(pool)?
-    } else {
-        st.save_pool_inner_stats(pool, false)?
-    };
-    let cached_payload = st.payload_tracker.borrow().payload_bytes;
-    let payload_bytes = if delta_only && sync_mode == SyncMode::Normal {
-        match cached_payload {
-            Some(b) => b,
-            None if stats.written_bytes > 0 => stats.written_bytes,
-            None => st.payload_bytes()?,
-        }
-    } else {
-        st.payload_bytes()?
-    };
-    Ok((stats, payload_bytes))
-}
-
-/// Fast batched save inside a single transaction with zero-scan exact payload tracking on fresh DBs.
+/// Batched save inside a single transaction using the connection's configured sync mode.
 pub(crate) fn save_pool_fast(
-    conn: &mut Connection,
-    tracker: &mut EntryTracker,
-    pt: &mut PayloadTracker,
-    pool: &mut Pool,
-    delta_only: bool,
-    skip_wal_hdr_sync: bool,
-) -> Result<DeltaSaveStats, StoreError> {
-    if skip_wal_hdr_sync {
-        conn.pragma_update(None, "synchronous", "OFF")?;
-    }
-    let res = save_pool_fast_inner(conn, tracker, pt, pool, delta_only);
-    if skip_wal_hdr_sync {
-        let _ = conn.pragma_update(None, "synchronous", "NORMAL");
-    }
-    res
-}
-
-fn save_pool_fast_inner(
     conn: &mut Connection,
     tracker: &mut EntryTracker,
     pt: &mut PayloadTracker,

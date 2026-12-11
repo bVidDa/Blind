@@ -15,7 +15,7 @@ use blind_core::Pool;
 use blind_ir::IrHash;
 use core::fmt;
 use rusqlite::{params, Connection};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -23,8 +23,7 @@ use crate::codec_bin::{decode_matrix, decode_region};
 use crate::entries::EntryTracker;
 use crate::fast_io::{
     configure_wal_close_policy, init_connection_fast, load_into_pool_fast, open_readonly_fast,
-    query_payload_bytes_fast, query_stats_fast, save_pool_fast, save_pool_to_path_fast,
-    wal_path_for, PayloadTracker, WAL_NO_CKPT_LIMIT_BYTES,
+    query_payload_bytes_fast, query_stats_fast, save_pool_fast, PayloadTracker,
 };
 pub(crate) use crate::schema::encode_limits;
 
@@ -114,6 +113,7 @@ pub struct DiskStore {
     pub(crate) readonly: bool,
     pub(crate) tracker: RefCell<EntryTracker>,
     pub(crate) payload_tracker: RefCell<PayloadTracker>,
+    data_version: Cell<i64>,
     last_delta: DeltaSaveStats,
 }
 
@@ -135,6 +135,7 @@ impl DiskStore {
         let was_fresh = init_connection_fast(&conn, sync_mode)?;
         configure_wal_close_policy(&conn, p, sync_mode);
         Ok(Self {
+            data_version: Cell::new(conn.pragma_query_value(None, "data_version", |r| r.get(0))?),
             conn,
             path: Some(p.to_path_buf()),
             sync_mode,
@@ -151,6 +152,11 @@ impl DiskStore {
         if p.exists() {
             if let Ok(conn) = open_readonly_fast(p) {
                 return Ok(Self {
+                    data_version: Cell::new(conn.pragma_query_value(
+                        None,
+                        "data_version",
+                        |r| r.get(0),
+                    )?),
                     conn,
                     path: Some(p.to_path_buf()),
                     sync_mode: SyncMode::Normal,
@@ -164,8 +170,22 @@ impl DiskStore {
         Self::open(p)
     }
 
+    /// SQLite only changes this connection's data_version for commits by another connection.
+    /// This includes full-sync saves while a normal-mode store is attached to the same pool.
+    pub(crate) fn refresh_trackers(&self) -> Result<(), StoreError> {
+        let version = self
+            .conn
+            .pragma_query_value(None, "data_version", |r| r.get(0))?;
+        if self.data_version.replace(version) != version {
+            self.payload_tracker.borrow_mut().invalidate();
+            self.tracker.borrow_mut().clear();
+        }
+        Ok(())
+    }
+
     /// Exact total logical payload bytes across all 6 payload tables (O(1) cached when tracked).
     pub fn payload_bytes(&self) -> Result<usize, StoreError> {
+        self.refresh_trackers()?;
         let mut pt = self.payload_tracker.borrow_mut();
         query_payload_bytes_fast(&self.conn, &mut pt)
     }
@@ -213,22 +233,24 @@ impl DiskStore {
     }
 
     /// One-shot save of dirty pool facts to `path`, returning `(DeltaSaveStats, total_payload_bytes)`.
-    /// On a brand-new database with `SyncMode::Normal`, writes schema + data directly in one
-    /// transaction and flips the WAL header without creating/checkpointing/deleting `-wal`/`-shm`.
+    /// Allow SQLite to checkpoint the first save on close so the fresh main file is portable.
     pub fn save_pool_delta_to_path(
         path: impl AsRef<Path>,
         sync_mode: SyncMode,
         pool: &mut Pool,
     ) -> Result<(DeltaSaveStats, usize), StoreError> {
-        save_pool_to_path_fast(path.as_ref(), sync_mode, pool, true)
-    }
-
-    pub(crate) fn save_pool_inner_stats(
-        &mut self,
-        pool: &mut Pool,
-        delta_only: bool,
-    ) -> Result<DeltaSaveStats, StoreError> {
-        self.save_pool_inner(pool, delta_only)
+        let mut store = Self::open_with_sync(path, sync_mode)?;
+        let fresh = store.payload_tracker.get_mut().is_fresh_empty;
+        let delta = store.save_pool_delta_stats(pool)?;
+        if fresh && sync_mode == SyncMode::Normal {
+            store.conn.set_db_config(
+                rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+                false,
+            )?;
+        }
+        // A cold reopen has no cached total. Bytes written can include replacements and
+        // exclude unchanged rows, so they cannot stand in for the database payload.
+        Ok((delta, store.payload_bytes()?))
     }
 
     fn save_pool_inner(
@@ -236,23 +258,16 @@ impl DiskStore {
         pool: &mut Pool,
         delta_only: bool,
     ) -> Result<DeltaSaveStats, StoreError> {
-        let skip_wal_hdr_sync = delta_only
-            && !self.readonly
-            && self.sync_mode == SyncMode::Normal
-            && self.path.as_ref().is_some_and(|p| {
-                std::fs::metadata(wal_path_for(p))
-                    .map_or(true, |m| m.len() < WAL_NO_CKPT_LIMIT_BYTES)
-            });
+        self.refresh_trackers()?;
         let tracker = self.tracker.get_mut();
         let pt = self.payload_tracker.get_mut();
-        let stats = save_pool_fast(
-            &mut self.conn,
-            tracker,
-            pt,
-            pool,
-            delta_only,
-            skip_wal_hdr_sync,
-        )?;
+        let stats =
+            save_pool_fast(&mut self.conn, tracker, pt, pool, delta_only).inspect_err(|_| {
+                // In-memory deduplication and totals may have advanced before rollback.
+                // Re-read committed rows on retry instead of skipping uncommitted facts.
+                tracker.clear();
+                pt.invalidate();
+            })?;
         if !self.readonly && self.sync_mode == SyncMode::Normal {
             if let Some(ref p) = self.path {
                 configure_wal_close_policy(&self.conn, p, self.sync_mode);
@@ -301,6 +316,7 @@ impl DiskStore {
     }
 
     pub fn stats(&self) -> Result<DiskStats, StoreError> {
+        self.refresh_trackers()?;
         let mut pt = self.payload_tracker.borrow_mut();
         query_stats_fast(&self.conn, &mut pt)
     }
@@ -585,6 +601,50 @@ mod tests {
                 .unwrap();
             assert!(store.save_pool_delta(&mut pool2).unwrap() >= 1);
             assert_eq!(store.save_pool_delta(&mut pool2).unwrap(), 0);
+        }
+        rm_db(&path);
+    }
+
+    #[test]
+    fn failed_delta_retries_all_facts_with_normal_sync_during_write() {
+        let path = tmp_db("retry");
+        {
+            let mut store = DiskStore::open(&path).unwrap();
+            let mut pool = Pool::default();
+            let ir = pool
+                .analyze(&Nat::from_u64(7), &Limits::default(), None)
+                .unwrap();
+            pool.evaluate(&ir, &[Nat::ONE, Nat::ONE], &Nat::from_u64(10), Some(0))
+                .unwrap();
+            // The support is inserted and tracked before its individual D0 facts.
+            store
+                .conn
+                .execute_batch(
+                    "CREATE TEMP TRIGGER fail_delta BEFORE INSERT ON d0_entries
+                 BEGIN SELECT RAISE(ABORT, 'injected rollback'); END;",
+                )
+                .unwrap();
+            let err = store.save_pool_delta(&mut pool).unwrap_err();
+            assert!(err.to_string().contains("injected rollback"));
+            assert!(pool.has_dirty());
+            assert_eq!(store.stats().unwrap(), DiskStats::default());
+
+            // A post-save PRAGMA alone cannot detect temporarily disabling sync on a write.
+            store
+                .conn
+                .execute_batch(
+                    "DROP TRIGGER fail_delta;
+                 CREATE TEMP TRIGGER sync_guard BEFORE INSERT ON d0_entries
+                 WHEN (SELECT synchronous FROM pragma_synchronous) != 1
+                 BEGIN SELECT RAISE(ABORT, 'synchronous changed'); END;",
+                )
+                .unwrap();
+            let delta = store.save_pool_delta_stats(&mut pool).unwrap();
+            assert!(delta.d0_entry_rows > 0);
+            assert!(!pool.has_dirty());
+            assert_eq!(store.stats().unwrap().support_rows, 1);
+            let reopened = DiskStore::open_readonly(&path).unwrap();
+            assert_eq!(store.stats().unwrap(), reopened.stats().unwrap());
         }
         rm_db(&path);
     }

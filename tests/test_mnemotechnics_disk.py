@@ -56,6 +56,20 @@ class MnemotechnicsAndDiskTests(unittest.TestCase):
                 b2 = p2.analyze(1771, limits=ba.Limits(max_depth=0))
                 self.assertEqual(b2.evaluate((17, 5, 2, 1)[: b2.width], steps=30, stop_variable=0), r2)
 
+    def test_one_shot_incremental_saves_report_total_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, ba.Pool() as pool:
+            db = Path(tmp) / "delta.sqlite"
+            pool.analyze(7).apply((1, 1), 2)
+            first = pool.save_disk(db)
+            pool.analyze(19).apply((1, 1), 2)
+            second = pool.save_disk(db)
+            unchanged = pool.save_disk(db)
+            self.assertGreater(first["disk_payload_bytes"], 0)
+            self.assertGreater(second["written"], 0)
+            self.assertGreater(second["disk_payload_bytes"], first["disk_payload_bytes"])
+            self.assertEqual(unchanged["written"], 0)
+            self.assertEqual(second["disk_payload_bytes"], unchanged["disk_payload_bytes"])
+
     def test_load_selected_disk_and_full_sync_roundtrip(self) -> None:
         l0 = ba.Limits(max_depth=0)
         can = ba.Limits()

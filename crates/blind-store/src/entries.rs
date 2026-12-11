@@ -452,6 +452,7 @@ impl DiskStore {
         stop_var: usize,
         result: &StopResult,
     ) -> Result<DeltaSaveStats, StoreError> {
+        self.refresh_trackers()?;
         let val = encode_stop_result(result);
         let cache_key = (*owner, mask.clone(), stop_var);
         let key = encode_first_zero_key(mask, stop_var);
@@ -496,6 +497,7 @@ impl DiskStore {
                 now
             ],
         )?;
+        self.payload_tracker.get_mut().invalidate();
         self.tracker
             .get_mut()
             .known_first_zero
