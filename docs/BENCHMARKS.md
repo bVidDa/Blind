@@ -29,6 +29,26 @@ python benchmarks/run.py --mode quick --compare benchmarks/results/baseline.json
 .\target\release\blind.exe census --start 1 --count 1000000 --quotient
 ```
 
+## Unreleased SQLite maintenance measurements
+
+The v5 writer now keeps WAL and the requested synchronization level active during writes.
+A one-shot save to a new file also lets SQLite checkpoint on close so the main file can be copied.
+These guarantees cost time on this Windows machine. The following medians compare the earlier
+local PyO3 extension with the rebuilt extension using the same Python harness. Each extension ran
+the quick suites six times in alternating pairs (old, new, new, old). Each run measures one cold
+save and reports the median of seven incremental writes for each incremental case.
+
+| Workload | Previous (ms) | Updated (ms) |
+| --- | ---: | ---: |
+| Analyze, evaluate and save 50 PIDs to a new database | 1.95 | 17.93 |
+| Reload 50 PIDs and evaluate | 1.02 | 1.00 |
+| Load 50 PIDs, add 10 and save | 2.75 | 7.02 |
+| Attach 50 PIDs, add 10 and flush | 2.07 | 5.97 |
+
+The separate release audit seeded 100,011 PIDs and passed rollback, pruning, checkpoint and
+integrity checks. Selective load took 0.096 ms at p50 and 0.159 ms at p95 (limit 2 ms).
+Run it with `cargo test --release -p blind-store --test suite -- --ignored --nocapture scale_100k_pids_sqlite_v5_wal_audit`.
+
 ## Verified v1.3.0 Release Gate (Waves 28–31)
 
 Measured on `v1.3.0` release build (`blind.exe`, `blind_tipl._core` PyO3 `abi3-py310` + `blind_ffi.dll` ctypes parity, `cargo test --workspace --release -- --test-threads=1` 100% PASS including `wave28_tropical_dag_bisim`, `wave29_proof_certs_and_seq_synth`, `wave30_ehrhart_densities`, `wave30_succinct_store`, `wave31_simd_census`, **61/61 PyO3** (`2.70 s`) + **61/61 `BLIND_FORCE_CTYPES=1`** (`3.03 s`), `clippy -D warnings`, `wasm32` zero-warning, `ruff`, `OVER_1000=0`):
