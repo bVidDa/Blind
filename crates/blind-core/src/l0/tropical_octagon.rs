@@ -35,8 +35,20 @@ pub struct OctagonBound {
 
 impl OctagonBound {
     #[inline]
-    const fn new(lhs_var: usize, lhs_neg: bool, rhs_var: usize, rhs_neg: bool, rhs_const: i128) -> Self {
-        Self { lhs_var, lhs_neg, rhs_var, rhs_neg, rhs_const }
+    const fn new(
+        lhs_var: usize,
+        lhs_neg: bool,
+        rhs_var: usize,
+        rhs_neg: bool,
+        rhs_const: i128,
+    ) -> Self {
+        Self {
+            lhs_var,
+            lhs_neg,
+            rhs_var,
+            rhs_neg,
+            rhs_const,
+        }
     }
 }
 
@@ -66,13 +78,21 @@ pub struct OctagonDbm {
 }
 
 #[inline]
-const fn pos_lit(v: usize) -> usize { 2 * v }
+const fn pos_lit(v: usize) -> usize {
+    2 * v
+}
 #[inline]
-const fn neg_lit(v: usize) -> usize { 2 * v + 1 }
+const fn neg_lit(v: usize) -> usize {
+    2 * v + 1
+}
 #[inline]
-const fn bar(l: usize) -> usize { l ^ 1 }
+const fn bar(l: usize) -> usize {
+    l ^ 1
+}
 #[inline]
-fn div_floor2(x: i128) -> i128 { x >> 1 }
+fn div_floor2(x: i128) -> i128 {
+    x >> 1
+}
 #[inline]
 fn opt_min(a: Option<i128>, b: Option<i128>) -> Option<i128> {
     match (a, b) {
@@ -82,9 +102,13 @@ fn opt_min(a: Option<i128>, b: Option<i128>) -> Option<i128> {
     }
 }
 #[inline]
-fn opt_max(a: Option<i128>, b: Option<i128>) -> Option<i128> { a.zip(b).map(|(x, y)| x.max(y)) }
+fn opt_max(a: Option<i128>, b: Option<i128>) -> Option<i128> {
+    a.zip(b).map(|(x, y)| x.max(y))
+}
 #[inline]
-fn opt_add(a: Option<i128>, b: Option<i128>) -> Option<i128> { a.zip(b).and_then(|(x, y)| x.checked_add(y)) }
+fn opt_add(a: Option<i128>, b: Option<i128>) -> Option<i128> {
+    a.zip(b).and_then(|(x, y)| x.checked_add(y))
+}
 
 impl OctagonDbm {
     /// Universal non-negative orthant `x_v >= 0` for all `v in 0..w`.

@@ -154,7 +154,10 @@ fn wave48_degree_6_7_8_pascal_polynomials_and_ehrhart_b4() {
     let mut pool = Pool::default();
     let r_1e12 = Nat::from_u64(1_000_000_000_000);
     let got_1e12 = pool.evaluate(&ir_b4, &init_b4, &r_1e12, None).unwrap();
-    assert_eq!(got_1e12.values[prog_b4.output_var], ehrhart_b4_style_deg8(&r_1e12));
+    assert_eq!(
+        got_1e12.values[prog_b4.output_var],
+        ehrhart_b4_style_deg8(&r_1e12)
+    );
 }
 
 #[test]
@@ -316,8 +319,8 @@ fn wave48_negative_controls_non_poly_and_non_quasi_rejected() {
 
     // 4. Non-quasi-polynomial arithmetic sequences (primes, floor(n^(3/2)), n*floor(sqrt(n))).
     let primes: Vec<Nat> = [
-        2u64, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79,
-        83, 89,
+        2u64, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83,
+        89,
     ]
     .iter()
     .copied()

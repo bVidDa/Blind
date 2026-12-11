@@ -20,7 +20,10 @@ struct ItsResp<'a> {
 /// # Safety
 /// `spec_json` must be a valid NUL-terminated UTF-8 C string.
 #[no_mangle]
-pub unsafe extern "C" fn blind_verify_its_json(spec_json: *const c_char, flags: u32) -> *mut c_char {
+pub unsafe extern "C" fn blind_verify_its_json(
+    spec_json: *const c_char,
+    flags: u32,
+) -> *mut c_char {
     catch_unwind(AssertUnwindSafe(|| {
         let raw = match read_cstr(spec_json) {
             Ok(s) => s,

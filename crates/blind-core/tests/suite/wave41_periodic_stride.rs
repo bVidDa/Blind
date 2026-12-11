@@ -88,16 +88,39 @@ fn validate_lean4_core_module(src: &str, sv: usize, label: &str) {
         "native_decide",
         "unsafe ",
     ] {
-        assert!(!src.contains(bad), "[{label}] forbidden token `{bad}`:\n{src}");
+        assert!(
+            !src.contains(bad),
+            "[{label}] forbidden token `{bad}`:\n{src}"
+        );
     }
-    assert_eq!(src.matches("namespace BlindCert").count(), 1, "[{label}] namespace count");
-    assert_eq!(src.matches("end BlindCert").count(), 1, "[{label}] end count");
+    assert_eq!(
+        src.matches("namespace BlindCert").count(),
+        1,
+        "[{label}] namespace count"
+    );
+    assert_eq!(
+        src.matches("end BlindCert").count(),
+        1,
+        "[{label}] end count"
+    );
     let sig = format!("theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0");
     assert!(src.contains(&sig), "[{label}] missing `{sig}`:\n{src}");
-    assert!(src.contains("def strideState (k : Nat) : State"), "[{label}] missing strideState");
-    assert!(src.contains("theorem stride_base"), "[{label}] missing stride_base");
-    assert!(src.contains("theorem stride_step (k : Nat)"), "[{label}] missing stride_step");
-    assert!(src.contains("Nat.div_add_mod"), "[{label}] missing Nat.div_add_mod");
+    assert!(
+        src.contains("def strideState (k : Nat) : State"),
+        "[{label}] missing strideState"
+    );
+    assert!(
+        src.contains("theorem stride_base"),
+        "[{label}] missing stride_base"
+    );
+    assert!(
+        src.contains("theorem stride_step (k : Nat)"),
+        "[{label}] missing stride_step"
+    );
+    assert!(
+        src.contains("Nat.div_add_mod"),
+        "[{label}] missing Nat.div_add_mod"
+    );
 
     let mut stack = Vec::new();
     for (lineno, raw) in src.lines().enumerate() {
@@ -105,19 +128,47 @@ fn validate_lean4_core_module(src: &str, sv: usize, label: &str) {
         let (mut in_str, chars) = (false, code.chars().collect::<Vec<_>>());
         for i in 0..chars.len() {
             let c = chars[i];
-            if c == '"' { in_str = !in_str; continue; }
-            if in_str { continue; }
-            if c == '.' && i > 0 && i + 1 < chars.len()
-                && chars[i - 1].is_ascii_digit() && chars[i + 1].is_ascii_digit()
+            if c == '"' {
+                in_str = !in_str;
+                continue;
+            }
+            if in_str {
+                continue;
+            }
+            if c == '.'
+                && i > 0
+                && i + 1 < chars.len()
+                && chars[i - 1].is_ascii_digit()
+                && chars[i + 1].is_ascii_digit()
             {
                 panic!("[{label}] float literal line {}: {raw}", lineno + 1);
             }
             match c {
                 '(' | '{' | '[' | '⟨' => stack.push(c),
-                ')' => assert_eq!(stack.pop(), Some('('), "[{label}] unmatched `)` line {}", lineno + 1),
-                '}' => assert_eq!(stack.pop(), Some('{'), "[{label}] unmatched `}}` line {}", lineno + 1),
-                ']' => assert_eq!(stack.pop(), Some('['), "[{label}] unmatched `]` line {}", lineno + 1),
-                '⟩' => assert_eq!(stack.pop(), Some('⟨'), "[{label}] unmatched `⟩` line {}", lineno + 1),
+                ')' => assert_eq!(
+                    stack.pop(),
+                    Some('('),
+                    "[{label}] unmatched `)` line {}",
+                    lineno + 1
+                ),
+                '}' => assert_eq!(
+                    stack.pop(),
+                    Some('{'),
+                    "[{label}] unmatched `}}` line {}",
+                    lineno + 1
+                ),
+                ']' => assert_eq!(
+                    stack.pop(),
+                    Some('['),
+                    "[{label}] unmatched `]` line {}",
+                    lineno + 1
+                ),
+                '⟩' => assert_eq!(
+                    stack.pop(),
+                    Some('⟨'),
+                    "[{label}] unmatched `⟩` line {}",
+                    lineno + 1
+                ),
                 _ => {}
             }
         }
@@ -127,21 +178,43 @@ fn validate_lean4_core_module(src: &str, sv: usize, label: &str) {
 }
 
 fn validate_smt2_lia(src: &str, width: usize, sv: usize, label: &str) {
-    assert!(src.contains("(set-logic LIA)"), "[{label}] missing LIA logic");
+    assert!(
+        src.contains("(set-logic LIA)"),
+        "[{label}] missing LIA logic"
+    );
     assert!(src.contains("(define-fun Inv "), "[{label}] missing Inv");
-    assert_eq!(src.matches("(push 1)").count(), 3, "[{label}] expected 3 VCs");
-    assert_eq!(src.matches("(check-sat)").count(), 3, "[{label}] expected 3 check-sat");
-    assert_eq!(src.matches("(pop 1)").count(), 3, "[{label}] expected 3 pop");
-    assert!(src.contains(&format!("(<= x{sv} 0)")), "[{label}] missing VC3 safety check");
+    assert_eq!(
+        src.matches("(push 1)").count(),
+        3,
+        "[{label}] expected 3 VCs"
+    );
+    assert_eq!(
+        src.matches("(check-sat)").count(),
+        3,
+        "[{label}] expected 3 check-sat"
+    );
+    assert_eq!(
+        src.matches("(pop 1)").count(),
+        3,
+        "[{label}] expected 3 pop"
+    );
+    assert!(
+        src.contains(&format!("(<= x{sv} 0)")),
+        "[{label}] missing VC3 safety check"
+    );
     for v in 0..width {
-        assert!(src.contains(&format!("(define-fun stepPass_{v} ")), "[{label}] missing stepPass_{v}");
+        assert!(
+            src.contains(&format!("(define-fun stepPass_{v} ")),
+            "[{label}] missing stepPass_{v}"
+        );
     }
     let mut depth = 0i64;
     for (lineno, raw) in src.lines().enumerate() {
         let code = raw.split(';').next().unwrap_or("");
         for c in code.chars() {
-            if c == '(' { depth += 1; }
-            else if c == ')' {
+            if c == '(' {
+                depth += 1;
+            } else if c == ')' {
                 depth -= 1;
                 assert!(depth >= 0, "[{label}] unmatched `)` line {}", lineno + 1);
             }
@@ -159,15 +232,31 @@ fn assert_eval_parity(ops: &[CompactOp], w: usize, init: &[Nat], sv: usize, labe
         let stride = try_eval_periodic_stride(ops, w, init, &tn, Some(sv), &bgt)
             .unwrap()
             .unwrap_or_else(|| panic!("[{label}] try_eval_periodic_stride returned None at t={t}"));
-        assert_eq!(stride.values, lit.values, "[{label}] stride values mismatch t={t}");
-        assert_eq!(stride.steps, lit.steps, "[{label}] stride steps mismatch t={t}");
-        assert_eq!(stride.first_zero, StopResult::Never, "[{label}] expected Never");
+        assert_eq!(
+            stride.values, lit.values,
+            "[{label}] stride values mismatch t={t}"
+        );
+        assert_eq!(
+            stride.steps, lit.steps,
+            "[{label}] stride steps mismatch t={t}"
+        );
+        assert_eq!(
+            stride.first_zero,
+            StopResult::Never,
+            "[{label}] expected Never"
+        );
         assert!(!stride.terminated);
 
         let comp = eval_l0_component(ops, w, init, &tn, Some(sv), &bgt, true).unwrap();
-        assert_eq!(comp.values, lit.values, "[{label}] eval_l0_component mismatch t={t}");
+        assert_eq!(
+            comp.values, lit.values,
+            "[{label}] eval_l0_component mismatch t={t}"
+        );
         let collab = eval_l0_collaborative(ops, w, init, &tn, Some(sv), &bgt, true).unwrap();
-        assert_eq!(collab.values, lit.values, "[{label}] eval_l0_collaborative mismatch t={t}");
+        assert_eq!(
+            collab.values, lit.values,
+            "[{label}] eval_l0_collaborative mismatch t={t}"
+        );
     }
     // O(1) huge jump T = 10^18
     let t_huge = Nat::from_u64(1_000_000_000_000_000_000);
@@ -207,14 +296,26 @@ fn mandatory_cryptid_specimens_prove_verify_eval_lean4_smt2() {
     assert_eq!(ps1.prefix_steps, 1);
     assert_eq!(ps1.period, 1);
     assert_eq!(ps1.stride, vec!["0", "0", "0", "8"]);
-    assert!(ps1.choices[0].iter().any(|c| matches!(c, StrideOpChoice::GuardZero { .. })));
+    assert!(ps1.choices[0]
+        .iter()
+        .any(|c| matches!(c, StrideOpChoice::GuardZero { .. })));
     verify_periodic_stride_cert(&ops1, w1, &init1, 0, &ps1).unwrap();
     let stride_cert1 = mk_stride_cert(&ops1, w1, &init1, 0, Some(10_061_672), ps1);
     verify_proof_certificate(&ops1, w1, &init1, &stride_cert1).unwrap();
-    validate_lean4_core_module(&export_lean4_theorem(&ops1, w1, &init1, &stride_cert1), 0, "PID-10061672");
-    validate_smt2_lia(&export_smt2_theorem(&ops1, w1, &init1, &stride_cert1), w1, 0, "PID-10061672");
-    let full_cert1 = prove_never_certificate(&ops1, w1, &init1, 0, Some(&Nat::from_u64(10_061_672)))
-        .expect("PID 10061672 full cert");
+    validate_lean4_core_module(
+        &export_lean4_theorem(&ops1, w1, &init1, &stride_cert1),
+        0,
+        "PID-10061672",
+    );
+    validate_smt2_lia(
+        &export_smt2_theorem(&ops1, w1, &init1, &stride_cert1),
+        w1,
+        0,
+        "PID-10061672",
+    );
+    let full_cert1 =
+        prove_never_certificate(&ops1, w1, &init1, 0, Some(&Nat::from_u64(10_061_672)))
+            .expect("PID 10061672 full cert");
     verify_proof_certificate(&ops1, w1, &init1, &full_cert1).unwrap();
     assert_eval_parity(&ops1, w1, &init1, 0, "PID-10061672");
 
@@ -223,7 +324,11 @@ fn mandatory_cryptid_specimens_prove_verify_eval_lean4_smt2() {
     let init2 = nats(&[1, 6, 4, 1, 2]);
     let ps2 = try_prove_never_periodic_stride(&ops2, w2, &init2, 0)
         .expect("PID 20598152 must prove PeriodicAffineStride");
-    assert!(ps2.prefix_steps <= 4, "expected prefix <= 4, got {}", ps2.prefix_steps);
+    assert!(
+        ps2.prefix_steps <= 4,
+        "expected prefix <= 4, got {}",
+        ps2.prefix_steps
+    );
     assert_eq!(ps2.period, 6);
     assert_eq!(ps2.stride, vec!["0", "0", "0", "0", "10"]);
     verify_periodic_stride_cert(&ops2, w2, &init2, 0, &ps2).unwrap();
@@ -231,8 +336,17 @@ fn mandatory_cryptid_specimens_prove_verify_eval_lean4_smt2() {
         .expect("PID 20598152 full cert");
     assert_eq!(cert2.axiom, ProofAxiom::PeriodicAffineStride(ps2));
     verify_proof_certificate(&ops2, w2, &init2, &cert2).unwrap();
-    validate_lean4_core_module(&export_lean4_theorem(&ops2, w2, &init2, &cert2), 0, "PID-20598152");
-    validate_smt2_lia(&export_smt2_theorem(&ops2, w2, &init2, &cert2), w2, 0, "PID-20598152");
+    validate_lean4_core_module(
+        &export_lean4_theorem(&ops2, w2, &init2, &cert2),
+        0,
+        "PID-20598152",
+    );
+    validate_smt2_lia(
+        &export_smt2_theorem(&ops2, w2, &init2, &cert2),
+        w2,
+        0,
+        "PID-20598152",
+    );
     assert_eval_parity(&ops2, w2, &init2, 0, "PID-20598152");
 
     // 3) PID 34904462 on [2,3,5,7,11], sv=0 (t0=1, p=2, d=[19,0,0,0,0]) — Axiom 14 MultiPhase!
@@ -246,10 +360,20 @@ fn mandatory_cryptid_specimens_prove_verify_eval_lean4_smt2() {
     verify_periodic_stride_cert(&ops3, w3, &init3, 0, &ps3).unwrap();
     let stride_cert3 = mk_stride_cert(&ops3, w3, &init3, 0, Some(34_904_462), ps3);
     verify_proof_certificate(&ops3, w3, &init3, &stride_cert3).unwrap();
-    validate_lean4_core_module(&export_lean4_theorem(&ops3, w3, &init3, &stride_cert3), 0, "PID-34904462");
-    validate_smt2_lia(&export_smt2_theorem(&ops3, w3, &init3, &stride_cert3), w3, 0, "PID-34904462");
-    let full_cert3 = prove_never_certificate(&ops3, w3, &init3, 0, Some(&Nat::from_u64(34_904_462)))
-        .expect("PID 34904462 full cert");
+    validate_lean4_core_module(
+        &export_lean4_theorem(&ops3, w3, &init3, &stride_cert3),
+        0,
+        "PID-34904462",
+    );
+    validate_smt2_lia(
+        &export_smt2_theorem(&ops3, w3, &init3, &stride_cert3),
+        w3,
+        0,
+        "PID-34904462",
+    );
+    let full_cert3 =
+        prove_never_certificate(&ops3, w3, &init3, 0, Some(&Nat::from_u64(34_904_462)))
+            .expect("PID 34904462 full cert");
     verify_proof_certificate(&ops3, w3, &init3, &full_cert3).unwrap();
     assert_eval_parity(&ops3, w3, &init3, 0, "PID-34904462");
 }
@@ -266,15 +390,31 @@ fn mandatory_frontier_sandpile_amp4_and_maxplus_schedule_never() {
     verify_periodic_stride_cert(&ops_sp, w_sp, &init_sp, sv_sp, &ps_sp).unwrap();
     let stride_cert_sp = mk_stride_cert(&ops_sp, w_sp, &init_sp, sv_sp, None, ps_sp);
     verify_proof_certificate(&ops_sp, w_sp, &init_sp, &stride_cert_sp).unwrap();
-    validate_lean4_core_module(&export_lean4_theorem(&ops_sp, w_sp, &init_sp, &stride_cert_sp), sv_sp, "sandpile-amp4-stride");
-    validate_smt2_lia(&export_smt2_theorem(&ops_sp, w_sp, &init_sp, &stride_cert_sp), w_sp, sv_sp, "sandpile-amp4-stride");
+    validate_lean4_core_module(
+        &export_lean4_theorem(&ops_sp, w_sp, &init_sp, &stride_cert_sp),
+        sv_sp,
+        "sandpile-amp4-stride",
+    );
+    validate_smt2_lia(
+        &export_smt2_theorem(&ops_sp, w_sp, &init_sp, &stride_cert_sp),
+        w_sp,
+        sv_sp,
+        "sandpile-amp4-stride",
+    );
     let cert_sp = prove_never_certificate(&ops_sp, w_sp, &init_sp, sv_sp, None)
         .expect("sandpile amp4 full cert");
     verify_proof_certificate(&ops_sp, w_sp, &init_sp, &cert_sp).unwrap();
     let lean_sp = export_lean4_theorem(&ops_sp, w_sp, &init_sp, &cert_sp);
-    assert!(lean_sp.contains(&format!("theorem never_zero (t : Nat) : (runSteps t initState).x{sv_sp} > 0")));
+    assert!(lean_sp.contains(&format!(
+        "theorem never_zero (t : Nat) : (runSteps t initState).x{sv_sp} > 0"
+    )));
     assert!(!lean_sp.contains("\naxiom ") && !lean_sp.contains("sorry"));
-    validate_smt2_lia(&export_smt2_theorem(&ops_sp, w_sp, &init_sp, &cert_sp), w_sp, sv_sp, "sandpile-amp4");
+    validate_smt2_lia(
+        &export_smt2_theorem(&ops_sp, w_sp, &init_sp, &cert_sp),
+        w_sp,
+        sv_sp,
+        "sandpile-amp4",
+    );
     assert_eval_parity(&ops_sp, w_sp, &init_sp, sv_sp, "sandpile-amp4");
 
     // 5) Width-10 tropical `frontier_maxplus_schedule_never`
@@ -287,21 +427,45 @@ fn mandatory_frontier_sandpile_amp4_and_maxplus_schedule_never() {
     verify_periodic_stride_cert(&ops_mp, w_mp, &init_mp, sv_mp, &ps_mp).unwrap();
     let stride_cert_mp = mk_stride_cert(&ops_mp, w_mp, &init_mp, sv_mp, None, ps_mp);
     verify_proof_certificate(&ops_mp, w_mp, &init_mp, &stride_cert_mp).unwrap();
-    validate_lean4_core_module(&export_lean4_theorem(&ops_mp, w_mp, &init_mp, &stride_cert_mp), sv_mp, "maxplus-2station-stride");
-    validate_smt2_lia(&export_smt2_theorem(&ops_mp, w_mp, &init_mp, &stride_cert_mp), w_mp, sv_mp, "maxplus-2station-stride");
-    let cert_mp = prove_never_certificate(&ops_mp, w_mp, &init_mp, sv_mp, None)
-        .expect("maxplus full cert");
+    validate_lean4_core_module(
+        &export_lean4_theorem(&ops_mp, w_mp, &init_mp, &stride_cert_mp),
+        sv_mp,
+        "maxplus-2station-stride",
+    );
+    validate_smt2_lia(
+        &export_smt2_theorem(&ops_mp, w_mp, &init_mp, &stride_cert_mp),
+        w_mp,
+        sv_mp,
+        "maxplus-2station-stride",
+    );
+    let cert_mp =
+        prove_never_certificate(&ops_mp, w_mp, &init_mp, sv_mp, None).expect("maxplus full cert");
     verify_proof_certificate(&ops_mp, w_mp, &init_mp, &cert_mp).unwrap();
     let lean_mp = export_lean4_theorem(&ops_mp, w_mp, &init_mp, &cert_mp);
-    assert!(lean_mp.contains(&format!("theorem never_zero (t : Nat) : (runSteps t initState).x{sv_mp} > 0")));
+    assert!(lean_mp.contains(&format!(
+        "theorem never_zero (t : Nat) : (runSteps t initState).x{sv_mp} > 0"
+    )));
     assert!(!lean_mp.contains("\naxiom ") && !lean_mp.contains("sorry"));
-    validate_smt2_lia(&export_smt2_theorem(&ops_mp, w_mp, &init_mp, &cert_mp), w_mp, sv_mp, "maxplus-2station");
+    validate_smt2_lia(
+        &export_smt2_theorem(&ops_mp, w_mp, &init_mp, &cert_mp),
+        w_mp,
+        sv_mp,
+        "maxplus-2station",
+    );
     assert_eval_parity(&ops_mp, w_mp, &init_mp, sv_mp, "maxplus-2station");
 
     // BitBudget enforcement on O(1) jump: tight 32-bit cap must reject T = 10^18!
-    let tight = BitBudget { max_value_bits: Some(32), ..BitBudget::default() };
+    let tight = BitBudget {
+        max_value_bits: Some(32),
+        ..BitBudget::default()
+    };
     let err = try_eval_periodic_stride(
-        &ops_mp, w_mp, &init_mp, &Nat::from_u64(1_000_000_000_000), Some(sv_mp), &tight,
+        &ops_mp,
+        w_mp,
+        &init_mp,
+        &Nat::from_u64(1_000_000_000_000),
+        Some(sv_mp),
+        &tight,
     );
     assert!(matches!(err, Err(EvalError::Budget(_))));
 }
@@ -381,8 +545,24 @@ fn adversarial_guard_flip_and_delta_flip_and_forged_cert_rejection() {
             stop_var: 0,
             prefix_steps: 0,
             period: 1,
-            base_state: vec!["7".into(), "1".into(), "3".into(), "1".into(), "0".into(), "0".into(), "0".into()],
-            stride: vec!["0".into(), "1".into(), "0".into(), "0".into(), "0".into(), "0".into(), "0".into()],
+            base_state: vec![
+                "7".into(),
+                "1".into(),
+                "3".into(),
+                "1".into(),
+                "0".into(),
+                "0".into(),
+                "0".into(),
+            ],
+            stride: vec![
+                "0".into(),
+                "1".into(),
+                "0".into(),
+                "0".into(),
+                "0".into(),
+                "0".into(),
+                "0".into(),
+            ],
             choices: vec![vec![
                 StrideOpChoice::FireLinear,
                 StrideOpChoice::FireLinear,
@@ -407,15 +587,42 @@ fn adversarial_guard_flip_and_delta_flip_and_forged_cert_rejection() {
     let init1 = nats(&[2, 3, 5, 7]);
     let valid = try_prove_never_periodic_stride(&ops1, w1, &init1, 0).unwrap();
     for bad in [
-        PeriodicAffineStrideCert { period: 0, ..valid.clone() },
-        PeriodicAffineStrideCert { period: 17, ..valid.clone() },
-        PeriodicAffineStrideCert { prefix_steps: 65, ..valid.clone() },
-        PeriodicAffineStrideCert { stop_var: 1, ..valid.clone() },
-        PeriodicAffineStrideCert { stride: vec!["0".into(); 4], ..valid.clone() },
-        PeriodicAffineStrideCert { stride: vec!["0".into(), "0".into(), "0".into(), "08".into()], ..valid.clone() },
-        PeriodicAffineStrideCert { stride: vec!["0".into(), "0".into(), "0".into(), "9".into()], ..valid.clone() },
-        PeriodicAffineStrideCert { base_state: vec!["99".into(), "3".into(), "5".into(), "7".into()], ..valid.clone() },
-        PeriodicAffineStrideCert { choices: vec![], ..valid.clone() },
+        PeriodicAffineStrideCert {
+            period: 0,
+            ..valid.clone()
+        },
+        PeriodicAffineStrideCert {
+            period: 17,
+            ..valid.clone()
+        },
+        PeriodicAffineStrideCert {
+            prefix_steps: 65,
+            ..valid.clone()
+        },
+        PeriodicAffineStrideCert {
+            stop_var: 1,
+            ..valid.clone()
+        },
+        PeriodicAffineStrideCert {
+            stride: vec!["0".into(); 4],
+            ..valid.clone()
+        },
+        PeriodicAffineStrideCert {
+            stride: vec!["0".into(), "0".into(), "0".into(), "08".into()],
+            ..valid.clone()
+        },
+        PeriodicAffineStrideCert {
+            stride: vec!["0".into(), "0".into(), "0".into(), "9".into()],
+            ..valid.clone()
+        },
+        PeriodicAffineStrideCert {
+            base_state: vec!["99".into(), "3".into(), "5".into(), "7".into()],
+            ..valid.clone()
+        },
+        PeriodicAffineStrideCert {
+            choices: vec![],
+            ..valid.clone()
+        },
     ] {
         assert_eq!(
             verify_periodic_stride_cert(&ops1, w1, &init1, 0, &bad),
@@ -445,9 +652,15 @@ fn dump_wave41_smt2_for_live_z3_audit() {
     }
     let (ops_sp, w_sp, init_sp, sv_sp) = build_sandpile_non_euler_amp4();
     let cert_sp = prove_never_certificate(&ops_sp, w_sp, &init_sp, sv_sp, None).unwrap();
-    show("sandpile-amp4", &export_smt2_theorem(&ops_sp, w_sp, &init_sp, &cert_sp));
+    show(
+        "sandpile-amp4",
+        &export_smt2_theorem(&ops_sp, w_sp, &init_sp, &cert_sp),
+    );
 
     let (ops_mp, w_mp, init_mp, sv_mp) = build_maxplus_2station();
     let cert_mp = prove_never_certificate(&ops_mp, w_mp, &init_mp, sv_mp, None).unwrap();
-    show("maxplus-2station", &export_smt2_theorem(&ops_mp, w_mp, &init_mp, &cert_mp));
+    show(
+        "maxplus-2station",
+        &export_smt2_theorem(&ops_mp, w_mp, &init_mp, &cert_mp),
+    );
 }

@@ -145,7 +145,11 @@ fn algebraic_matrix_sanity_checks() {
     let anubis_sq = gf2_matmul(&anubis, &anubis);
     for (r, row) in anubis_sq.iter().enumerate() {
         for (c, &b) in row.iter().enumerate() {
-            assert_eq!(b, u8::from(r == c), "Anubis MDS must be involutory (M^2 = I_32)");
+            assert_eq!(
+                b,
+                u8::from(r == c),
+                "Anubis MDS must be involutory (M^2 = I_32)"
+            );
         }
     }
 }
@@ -400,8 +404,14 @@ fn lean4_live_verification_aes_and_mcm() {
     verify_gf2_circuit(&aes, &c_aes).unwrap();
 
     let lean_aes = export_gf2_circuit_lean4(&aes, &c_aes);
-    assert!(!lean_aes.contains("sorry"), "GF(2) Lean 4 proof must contain zero sorry");
-    assert!(!lean_aes.contains("axiom"), "GF(2) Lean 4 proof must contain zero axiom");
+    assert!(
+        !lean_aes.contains("sorry"),
+        "GF(2) Lean 4 proof must contain zero sorry"
+    );
+    assert!(
+        !lean_aes.contains("axiom"),
+        "GF(2) Lean 4 proof must contain zero axiom"
+    );
     assert!(
         !lean_aes.contains("native_decide"),
         "GF(2) Lean 4 proof must not use native_decide"
@@ -433,8 +443,14 @@ fn lean4_live_verification_aes_and_mcm() {
     let mcm = synthesize_mcm_shl(&[713, 1245, 2039], 12, None);
     verify_mcm_circuit(&mcm).unwrap();
     let lean_mcm = export_mcm_circuit_lean4(&mcm);
-    assert!(!lean_mcm.contains("sorry"), "MCM Lean 4 proof must contain zero sorry");
-    assert!(!lean_mcm.contains("axiom"), "MCM Lean 4 proof must contain zero axiom");
+    assert!(
+        !lean_mcm.contains("sorry"),
+        "MCM Lean 4 proof must contain zero sorry"
+    );
+    assert!(
+        !lean_mcm.contains("axiom"),
+        "MCM Lean 4 proof must contain zero axiom"
+    );
     assert!(lean_mcm.contains("namespace BlindCircuit"));
 
     let mcm_path = tmp_dir.join("mcm_713_1245_2039_proof.lean");

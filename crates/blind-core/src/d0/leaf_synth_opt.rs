@@ -334,9 +334,8 @@ impl PartialSpec {
     fn is_identity(&self, pool: &ColPool) -> bool {
         self.reachable.iter().enumerate().all(|(q, &reach)| {
             !reach
-                || (0..self.n).all(|c| {
-                    ((self.known[q] >> c) & 1) == 0 || self.cols[q][c] == pool.id_cols[c]
-                })
+                || (0..self.n)
+                    .all(|c| ((self.known[q] >> c) & 1) == 0 || self.cols[q][c] == pool.id_cols[c])
         })
     }
 
@@ -431,9 +430,7 @@ fn apply_peel_op(
         if (q & g_mask) != g_mask {
             next_reach[q] = true;
             for (c, &cid) in spec.cols[q].iter().enumerate().take(n) {
-                if ((km >> c) & 1) != 0
-                    && !merge_col(&mut next_known, &mut next_cols, q, c, cid)
-                {
+                if ((km >> c) & 1) != 0 && !merge_col(&mut next_known, &mut next_cols, q, c, cid) {
                     return None;
                 }
             }
@@ -458,7 +455,14 @@ fn apply_peel_op(
             let cs = spec.cols[q][s];
             match targets.len() {
                 0 if cs != pool.zero_id => return None,
-                1 if !merge_col(&mut next_known, &mut next_cols, q_next, targets[0] as usize, cs) => {
+                1 if !merge_col(
+                    &mut next_known,
+                    &mut next_cols,
+                    q_next,
+                    targets[0] as usize,
+                    cs,
+                ) =>
+                {
                     return None;
                 }
                 _ => {}
@@ -763,7 +767,10 @@ pub(crate) fn try_peel_guarded_d0(
         }
         next_beam.sort_by_key(|(sc, ops, _)| (*sc, ops.len()));
         next_beam.truncate(PEEL_BEAM_WIDTH);
-        beam = next_beam.into_iter().map(|(_, ops, sp)| (ops, sp)).collect();
+        beam = next_beam
+            .into_iter()
+            .map(|(_, ops, sp)| (ops, sp))
+            .collect();
     }
 
     for (prefix_ops, spec) in &beam {

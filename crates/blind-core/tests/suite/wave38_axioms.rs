@@ -31,11 +31,30 @@ fn decode_l0(pid: u64) -> (Arc<RegionIr>, Vec<CompactOp>, usize) {
 }
 
 fn validate_lean4_core_module(src: &str, sv: usize, label: &str) {
-    for bad in ["axiom ", "\naxiom", "sorry", "admit", "import Mathlib", "native_decide", "unsafe "] {
-        assert!(!src.contains(bad), "[{label}] forbidden token `{bad}`:\n{src}");
+    for bad in [
+        "axiom ",
+        "\naxiom",
+        "sorry",
+        "admit",
+        "import Mathlib",
+        "native_decide",
+        "unsafe ",
+    ] {
+        assert!(
+            !src.contains(bad),
+            "[{label}] forbidden token `{bad}`:\n{src}"
+        );
     }
-    assert_eq!(src.matches("namespace BlindCert").count(), 1, "[{label}] namespace count");
-    assert_eq!(src.matches("end BlindCert").count(), 1, "[{label}] end count");
+    assert_eq!(
+        src.matches("namespace BlindCert").count(),
+        1,
+        "[{label}] namespace count"
+    );
+    assert_eq!(
+        src.matches("end BlindCert").count(),
+        1,
+        "[{label}] end count"
+    );
     let sig = format!("theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0");
     assert!(src.contains(&sig), "[{label}] missing `{sig}`:\n{src}");
     let mut stack = Vec::new();
@@ -44,17 +63,47 @@ fn validate_lean4_core_module(src: &str, sv: usize, label: &str) {
         let (mut in_str, chars) = (false, code.chars().collect::<Vec<_>>());
         for i in 0..chars.len() {
             let c = chars[i];
-            if c == '"' { in_str = !in_str; continue; }
-            if in_str { continue; }
-            if c == '.' && i > 0 && i + 1 < chars.len() && chars[i - 1].is_ascii_digit() && chars[i + 1].is_ascii_digit() {
+            if c == '"' {
+                in_str = !in_str;
+                continue;
+            }
+            if in_str {
+                continue;
+            }
+            if c == '.'
+                && i > 0
+                && i + 1 < chars.len()
+                && chars[i - 1].is_ascii_digit()
+                && chars[i + 1].is_ascii_digit()
+            {
                 panic!("[{label}] float literal on line {}: `{raw}`", lineno + 1);
             }
             match c {
                 '(' | '{' | '[' | '⟨' => stack.push(c),
-                ')' => assert_eq!(stack.pop(), Some('('), "[{label}] unmatched `)` line {}", lineno + 1),
-                '}' => assert_eq!(stack.pop(), Some('{'), "[{label}] unmatched `}}` line {}", lineno + 1),
-                ']' => assert_eq!(stack.pop(), Some('['), "[{label}] unmatched `]` line {}", lineno + 1),
-                '⟩' => assert_eq!(stack.pop(), Some('⟨'), "[{label}] unmatched `⟩` line {}", lineno + 1),
+                ')' => assert_eq!(
+                    stack.pop(),
+                    Some('('),
+                    "[{label}] unmatched `)` line {}",
+                    lineno + 1
+                ),
+                '}' => assert_eq!(
+                    stack.pop(),
+                    Some('{'),
+                    "[{label}] unmatched `}}` line {}",
+                    lineno + 1
+                ),
+                ']' => assert_eq!(
+                    stack.pop(),
+                    Some('['),
+                    "[{label}] unmatched `]` line {}",
+                    lineno + 1
+                ),
+                '⟩' => assert_eq!(
+                    stack.pop(),
+                    Some('⟨'),
+                    "[{label}] unmatched `⟩` line {}",
+                    lineno + 1
+                ),
                 _ => {}
             }
         }
@@ -63,7 +112,13 @@ fn validate_lean4_core_module(src: &str, sv: usize, label: &str) {
     assert!(stack.is_empty(), "[{label}] unclosed delimiters: {stack:?}");
 }
 
-fn check_cert_and_lean4(ops: &[CompactOp], w: usize, init: &[Nat], cert: &ProofCertificate, label: &str) -> String {
+fn check_cert_and_lean4(
+    ops: &[CompactOp],
+    w: usize,
+    init: &[Nat],
+    cert: &ProofCertificate,
+    label: &str,
+) -> String {
     verify_proof_certificate(ops, w, init, cert)
         .unwrap_or_else(|e| panic!("[{label}] verify failed: {e}"));
     let lean = export_lean4_theorem(ops, w, init, cert);
@@ -77,16 +132,28 @@ fn assert_literal_parity(pid: u64, init: &[Nat], steps: u64, sv: Option<usize>) 
     let t = Nat::from_u64(steps);
     let lit = eval_region_literal(&ir, init, &t, sv, &bgt).unwrap();
     let fast = eval_l0_collaborative(&ops, w, init, &t, sv, &bgt, true).unwrap();
-    assert_eq!(fast.values, lit.values, "values mismatch pid={pid} t={steps} sv={sv:?}");
-    assert_eq!(fast.steps, lit.steps, "steps mismatch pid={pid} t={steps} sv={sv:?}");
-    assert_eq!(fast.terminated, lit.terminated, "term mismatch pid={pid} t={steps} sv={sv:?}");
+    assert_eq!(
+        fast.values, lit.values,
+        "values mismatch pid={pid} t={steps} sv={sv:?}"
+    );
+    assert_eq!(
+        fast.steps, lit.steps,
+        "steps mismatch pid={pid} t={steps} sv={sv:?}"
+    );
+    assert_eq!(
+        fast.terminated, lit.terminated,
+        "term mismatch pid={pid} t={steps} sv={sv:?}"
+    );
     if lit.terminated {
         assert_eq!(fast.first_zero, lit.first_zero);
     } else if fast.first_zero == StopResult::Never {
         if let Some(s) = sv {
             let mut st = init.to_vec();
             for k in 0..=steps.max(64) {
-                assert!(!st[s].is_zero(), "FALSE NEVER pid={pid} sv={s} hit at k={k}");
+                assert!(
+                    !st[s].is_zero(),
+                    "FALSE NEVER pid={pid} sv={s} hit at k={k}"
+                );
                 step_ops_nat(&ops, &mut st);
             }
         }
@@ -121,15 +188,29 @@ fn axiom10_periodic_orbit_torus_and_cryptids_zero_axiom_lean4() {
     // 2) PID 9448010 on [3,2,2,2]: proven by PositiveRegimeLock (period-2 cone!) AND direct PeriodicOrbit (1, 4)
     let (_, ops_944, w_944) = decode_l0(9_448_010);
     let init_944 = nats(&[3, 2, 2, 2]);
-    let cert_944 = prove_never_certificate(&ops_944, w_944, &init_944, 0, Some(&Nat::from_u64(9_448_010)))
-        .expect("9448010 Never");
+    let cert_944 = prove_never_certificate(
+        &ops_944,
+        w_944,
+        &init_944,
+        0,
+        Some(&Nat::from_u64(9_448_010)),
+    )
+    .expect("9448010 Never");
     assert!(matches!(
         cert_944.axiom,
         ProofAxiom::PositiveRegimeLock(_) | ProofAxiom::PeriodicOrbit(_)
     ));
     let _ = check_cert_and_lean4(&ops_944, w_944, &init_944, &cert_944, "9448010-3222");
-    let po_944 = try_prove_never_periodic_orbit(&ops_944, w_944, &init_944, 0).expect("9448010 orbit");
-    assert_eq!(po_944, PeriodicOrbitCert { stop_var: 0, prefix_steps: 1, period: 4 });
+    let po_944 =
+        try_prove_never_periodic_orbit(&ops_944, w_944, &init_944, 0).expect("9448010 orbit");
+    assert_eq!(
+        po_944,
+        PeriodicOrbitCert {
+            stop_var: 0,
+            prefix_steps: 1,
+            period: 4
+        }
+    );
     let cert_944_po = ProofCertificate {
         pid: Some("9448010".into()),
         width: w_944,
@@ -162,11 +243,31 @@ fn axiom10_periodic_orbit_torus_and_cryptids_zero_axiom_lean4() {
     let init_57 = nats(&[5, 7, 11, 13]);
     let base_cert = prove_never_certificate(&ops, w, &init_57, 0, None).unwrap();
     for bad_po in [
-        PeriodicOrbitCert { stop_var: 0, prefix_steps: 1, period: 0 },
-        PeriodicOrbitCert { stop_var: 0, prefix_steps: 1, period: 8 },
-        PeriodicOrbitCert { stop_var: 0, prefix_steps: 1, period: 257 },
-        PeriodicOrbitCert { stop_var: 0, prefix_steps: 257, period: 9 },
-        PeriodicOrbitCert { stop_var: 1, prefix_steps: 1, period: 9 },
+        PeriodicOrbitCert {
+            stop_var: 0,
+            prefix_steps: 1,
+            period: 0,
+        },
+        PeriodicOrbitCert {
+            stop_var: 0,
+            prefix_steps: 1,
+            period: 8,
+        },
+        PeriodicOrbitCert {
+            stop_var: 0,
+            prefix_steps: 1,
+            period: 257,
+        },
+        PeriodicOrbitCert {
+            stop_var: 0,
+            prefix_steps: 257,
+            period: 9,
+        },
+        PeriodicOrbitCert {
+            stop_var: 1,
+            prefix_steps: 1,
+            period: 9,
+        },
     ] {
         let mut c = base_cert.clone();
         c.axiom = ProofAxiom::PeriodicOrbit(bad_po);
@@ -198,11 +299,19 @@ fn axiom11_trispectral_exponentials_eval_parity_and_lean4() {
                 }
             }
             // Fast O(log t) evaluation & StopResult::Never on sv = 2 at T = 2000
-            let res2 = eval_l0_collaborative(&ops, w, &init, &Nat::from_u64(2000), Some(2), &bgt, true).unwrap();
-            assert_eq!(res2.first_zero, StopResult::Never, "{tag} {seed:?} sv=2 must be Never");
+            let res2 =
+                eval_l0_collaborative(&ops, w, &init, &Nat::from_u64(2000), Some(2), &bgt, true)
+                    .unwrap();
+            assert_eq!(
+                res2.first_zero,
+                StopResult::Never,
+                "{tag} {seed:?} sv=2 must be Never"
+            );
             assert!(!res2.terminated);
             // sv = 1 hits 0 at t = 1
-            let res1 = eval_l0_collaborative(&ops, w, &init, &Nat::from_u64(2000), Some(1), &bgt, true).unwrap();
+            let res1 =
+                eval_l0_collaborative(&ops, w, &init, &Nat::from_u64(2000), Some(1), &bgt, true)
+                    .unwrap();
             assert_eq!(res1.first_zero, StopResult::Found(Nat::ONE));
             assert!(prove_never_certificate(&ops, w, &init, 1, None).is_none());
 
@@ -242,8 +351,13 @@ fn axiom11_24b_25b_cryptids_and_tamper_rejection() {
                 assert_literal_parity(pid, &init, t, None);
                 assert_literal_parity(pid, &init, t, Some(0));
             }
-            let r_huge = eval_l0_collaborative(&ops, w, &init, &t_huge, Some(0), &bgt, true).unwrap();
-            assert_eq!(r_huge.first_zero, StopResult::Never, "{tag} {seed:?} T=1e12 must be Never");
+            let r_huge =
+                eval_l0_collaborative(&ops, w, &init, &t_huge, Some(0), &bgt, true).unwrap();
+            assert_eq!(
+                r_huge.first_zero,
+                StopResult::Never,
+                "{tag} {seed:?} T=1e12 must be Never"
+            );
             let cert = prove_never_certificate(&ops, w, &init, 0, Some(&Nat::from_u64(pid)))
                 .unwrap_or_else(|| panic!("{tag} {seed:?} must prove Never"));
             let _ = check_cert_and_lean4(&ops, w, &init, &cert, &format!("{tag}-{seed:?}"));
@@ -255,7 +369,8 @@ fn axiom11_24b_25b_cryptids_and_tamper_rejection() {
     // Tamper rejection on PositiveRegimeLock
     let (_, ops, w) = decode_l0(3_342_217);
     let init = nats(&[1, 1, 1, 1]);
-    let reg = try_prove_never_positive_regime(&ops, w, &init, 2).expect("3342217 PositiveRegimeCert");
+    let reg =
+        try_prove_never_positive_regime(&ops, w, &init, 2).expect("3342217 PositiveRegimeCert");
     let valid = ProofCertificate {
         pid: Some("3342217".into()),
         width: w,
@@ -267,12 +382,31 @@ fn axiom11_24b_25b_cryptids_and_tamper_rejection() {
     verify_proof_certificate(&ops, w, &init, &valid).unwrap();
 
     for bad_reg in [
-        PositiveRegimeCert { period: 3, ..reg.clone() },
-        PositiveRegimeCert { period: 0, ..reg.clone() },
-        PositiveRegimeCert { transient_steps: 99, ..reg.clone() },
-        PositiveRegimeCert { ineqs: vec![(vec![i64::MIN, 0, 0, 0], false)], ..reg.clone() },
-        PositiveRegimeCert { ineqs: vec![], pos_mask: 0, ..reg.clone() },
-        PositiveRegimeCert { stop_var: 1, ..reg.clone() },
+        PositiveRegimeCert {
+            period: 3,
+            ..reg.clone()
+        },
+        PositiveRegimeCert {
+            period: 0,
+            ..reg.clone()
+        },
+        PositiveRegimeCert {
+            transient_steps: 99,
+            ..reg.clone()
+        },
+        PositiveRegimeCert {
+            ineqs: vec![(vec![i64::MIN, 0, 0, 0], false)],
+            ..reg.clone()
+        },
+        PositiveRegimeCert {
+            ineqs: vec![],
+            pos_mask: 0,
+            ..reg.clone()
+        },
+        PositiveRegimeCert {
+            stop_var: 1,
+            ..reg.clone()
+        },
     ] {
         let mut c = valid.clone();
         c.axiom = ProofAxiom::PositiveRegimeLock(bad_reg);
@@ -346,11 +480,11 @@ fn axiom12_pass_modular_invariant_canonical_tipl_and_lean4() {
         (1u64, 0u64, valid_zm),
         (2, 0, valid_zm),
         (2, 2, valid_zm),
-        (3, 1, valid_zm),        // wrong modulus: +2*x1 != 0 mod 3!
-        (2, 1, 0),               // missing dead x4 -> consumer (0|4|) could fire!
-        (2, 1, valid_zm | 1<<1), // forged zero mask on nonzero x1!
-        (2, 1, valid_zm | 1<<6), // forged zero mask on x6 which becomes nonzero!
-        (2, 1, 1 << 7),          // out-of-range bit >= width!
+        (3, 1, valid_zm),          // wrong modulus: +2*x1 != 0 mod 3!
+        (2, 1, 0),                 // missing dead x4 -> consumer (0|4|) could fire!
+        (2, 1, valid_zm | 1 << 1), // forged zero mask on nonzero x1!
+        (2, 1, valid_zm | 1 << 6), // forged zero mask on x6 which becomes nonzero!
+        (2, 1, 1 << 7),            // out-of-range bit >= width!
     ] {
         let mut c = cert_dm.clone();
         c.axiom = ProofAxiom::PassModularInvariant {
@@ -368,25 +502,66 @@ fn axiom12_pass_modular_invariant_canonical_tipl_and_lean4() {
     // 5) Critic regressions: (a) self-delta `s0 == s1` halts at t=1 and MUST NOT verify PassMod!
     let self_delta = vec![op(&[0, 0], &[], &[])];
     let init_sd = nats(&[1]);
-    assert!(!verify_pass_modular_cert(&self_delta, 1, &init_sd, 0, 2, 1, 0));
+    assert!(!verify_pass_modular_cert(
+        &self_delta,
+        1,
+        &init_sd,
+        0,
+        2,
+        1,
+        0
+    ));
     assert!(prove_never_certificate(&self_delta, 1, &init_sd, 0, None).is_none());
     let forged_sd = ProofCertificate {
-        pid: None, width: 1, stop_var: 0, initial: vec!["1".into()], ops_count: 1,
-        axiom: ProofAxiom::PassModularInvariant { modulus: 2, residue: 1, support_zero_mask: 0 },
+        pid: None,
+        width: 1,
+        stop_var: 0,
+        initial: vec!["1".into()],
+        ops_count: 1,
+        axiom: ProofAxiom::PassModularInvariant {
+            modulus: 2,
+            residue: 1,
+            support_zero_mask: 0,
+        },
     };
-    assert_eq!(verify_proof_certificate(&self_delta, 1, &init_sd, &forged_sd), Err(ProofError::InvalidPassModularInvariant));
+    assert_eq!(
+        verify_proof_certificate(&self_delta, 1, &init_sd, &forged_sd),
+        Err(ProofError::InvalidPassModularInvariant)
+    );
 
     // (b) Period-2 PositiveRegimeLock MUST NOT apply M_even SupportGraph to odd state `st1`!
     let p2_ops = vec![
-        op(&[0], &[], &[1, 2]), op(&[2, 3], &[], &[0]), op(&[1], &[], &[0, 3]),
-        op(&[4], &[5], &[]), op(&[6], &[5], &[4]), op(&[0], &[7], &[1, 4]),
-        op(&[1], &[], &[0]), op(&[5], &[2], &[1]), op(&[7], &[], &[5]), op(&[1], &[], &[7]),
+        op(&[0], &[], &[1, 2]),
+        op(&[2, 3], &[], &[0]),
+        op(&[1], &[], &[0, 3]),
+        op(&[4], &[5], &[]),
+        op(&[6], &[5], &[4]),
+        op(&[0], &[7], &[1, 4]),
+        op(&[1], &[], &[0]),
+        op(&[5], &[2], &[1]),
+        op(&[7], &[], &[5]),
+        op(&[1], &[], &[7]),
     ];
     let p2_init = nats(&[3, 0, 2, 2, 1, 1, 1, 0]);
     let bgt = BitBudget::default();
-    let pr = try_eval_positive_regime(&p2_ops, 8, &p2_init, &Nat::from_u64(100), Some(4), &bgt).unwrap();
-    assert!(pr.is_none() || pr.as_ref().is_some_and(|r| r.first_zero == StopResult::Found(Nat::from_u64(3))));
-    let col = eval_l0_collaborative(&p2_ops, 8, &p2_init, &Nat::from_u64(100), Some(4), &bgt, true).unwrap();
+    let pr =
+        try_eval_positive_regime(&p2_ops, 8, &p2_init, &Nat::from_u64(100), Some(4), &bgt).unwrap();
+    assert!(
+        pr.is_none()
+            || pr
+                .as_ref()
+                .is_some_and(|r| r.first_zero == StopResult::Found(Nat::from_u64(3)))
+    );
+    let col = eval_l0_collaborative(
+        &p2_ops,
+        8,
+        &p2_init,
+        &Nat::from_u64(100),
+        Some(4),
+        &bgt,
+        true,
+    )
+    .unwrap();
     assert!(col.terminated && col.first_zero == StopResult::Found(Nat::from_u64(3)));
     assert!(prove_never_certificate(&p2_ops, 8, &p2_init, 4, None).is_none());
 }

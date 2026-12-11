@@ -715,10 +715,7 @@ pub fn build_scalar_chain_ops(k: &Nat) -> (Vec<CompactOp>, usize) {
         return (vec![make_d0_op(0, &[], &[])], 1);
     }
     if *k == Nat::ONE {
-        return (
-            vec![make_d0_op(0, &[], &[1]), make_d0_op(1, &[], &[0])],
-            2,
-        );
+        return (vec![make_d0_op(0, &[], &[1]), make_d0_op(1, &[], &[0])], 2);
     }
     let Some(ku) = k.to_u64() else {
         return build_scalar_binary_nat(k);

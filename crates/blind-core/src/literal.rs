@@ -481,7 +481,11 @@ fn eval_flat_int_brent<T: Copy + Eq + Default>(
     let step_limit = remaining.to_u64().unwrap_or(u64::MAX);
     let enable_brent = remaining.to_u64().is_none_or(|t| t > 1024);
     let mut backup = state.clone();
-    let mut tortoise = if enable_brent { state.clone() } else { Vec::new() };
+    let mut tortoise = if enable_brent {
+        state.clone()
+    } else {
+        Vec::new()
+    };
     let mut power = 1u64;
     let mut lam = 0u64;
     let mut steps_done = 0u64;

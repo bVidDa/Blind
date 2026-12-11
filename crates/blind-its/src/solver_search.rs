@@ -263,7 +263,11 @@ pub(crate) fn find_rational_feasible_point(n_vars: usize, rows: Vec<Row128>) -> 
                 let ceil_l = (l.0 + l.1 - 1).div_euclid(l.1);
                 let floor_u = u.0.div_euclid(u.1);
                 if ceil_l <= floor_u {
-                    let pick = if ceil_l <= 0 && 0 <= floor_u { 0 } else { ceil_l };
+                    let pick = if ceil_l <= 0 && 0 <= floor_u {
+                        0
+                    } else {
+                        ceil_l
+                    };
                     (pick, 1)
                 } else {
                     let d = l.1.checked_mul(u.1)?.checked_mul(2)?;

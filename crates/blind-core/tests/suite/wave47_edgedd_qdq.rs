@@ -442,7 +442,10 @@ fn wave47_qdq_int8_adversarial_negative_rounding_saturation_and_cancellation() {
     };
     let v_floor = verify_qdq_int8(&net_floor, &prop_nonneg, 64);
     assert!(matches!(v_floor, QdqVerdict::Safe { .. }));
-    assert_eq!(check_z3_smt2(&export_qdq_smt2(&net_floor, &prop_nonneg)), "unsat");
+    assert_eq!(
+        check_z3_smt2(&export_qdq_smt2(&net_floor, &prop_nonneg)),
+        "unsat"
+    );
 
     let v_halfup = verify_qdq_int8(&net_halfup, &prop_nonneg, 64);
     assert_eq!(
@@ -452,7 +455,10 @@ fn wave47_qdq_int8_adversarial_negative_rounding_saturation_and_cancellation() {
             output: vec![0],
         }
     );
-    assert_eq!(check_z3_smt2(&export_qdq_smt2(&net_halfup, &prop_nonneg)), "sat");
+    assert_eq!(
+        check_z3_smt2(&export_qdq_smt2(&net_halfup, &prop_nonneg)),
+        "sat"
+    );
 
     // 2. Adversarial INT8 saturation overflow at -128 and +127:
     //    y = clamp(10 * x, -128, 127) for x in [-20, 20]
@@ -476,10 +482,22 @@ fn wave47_qdq_int8_adversarial_negative_rounding_saturation_and_cancellation() {
             rhs: -128,
         }],
     };
-    assert!(matches!(verify_qdq_int8(&net_sat, &prop_under, 64), QdqVerdict::Safe { .. }));
-    assert!(matches!(verify_qdq_int8(&net_sat, &prop_over, 64), QdqVerdict::Safe { .. }));
-    assert_eq!(check_z3_smt2(&export_qdq_smt2(&net_sat, &prop_under)), "unsat");
-    assert_eq!(check_z3_smt2(&export_qdq_smt2(&net_sat, &prop_over)), "unsat");
+    assert!(matches!(
+        verify_qdq_int8(&net_sat, &prop_under, 64),
+        QdqVerdict::Safe { .. }
+    ));
+    assert!(matches!(
+        verify_qdq_int8(&net_sat, &prop_over, 64),
+        QdqVerdict::Safe { .. }
+    ));
+    assert_eq!(
+        check_z3_smt2(&export_qdq_smt2(&net_sat, &prop_under)),
+        "unsat"
+    );
+    assert_eq!(
+        check_z3_smt2(&export_qdq_smt2(&net_sat, &prop_over)),
+        "unsat"
+    );
 
     // Exact boundary saturation `-128` and `+127` ARE reachable counterexamples
     let prop_hit_min = QdqUnsafeProperty {
@@ -529,10 +547,10 @@ fn wave47_qdq_int8_adversarial_negative_rounding_saturation_and_cancellation() {
         layers: vec![
             QdqLayer::int8(
                 vec![
-                    vec![1, -1],  // h0 = ReLU(x0 - x1)
-                    vec![-1, 1],  // h1 = ReLU(x1 - x0)
-                    vec![1, -1],  // h2 = ReLU(x0 - x1 + 20) = x0 - x1 + 20
-                    vec![0, 0],   // h3 = ReLU(20) = 20
+                    vec![1, -1], // h0 = ReLU(x0 - x1)
+                    vec![-1, 1], // h1 = ReLU(x1 - x0)
+                    vec![1, -1], // h2 = ReLU(x0 - x1 + 20) = x0 - x1 + 20
+                    vec![0, 0],  // h3 = ReLU(20) = 20
                 ],
                 vec![0, 0, 20, 20],
                 0,

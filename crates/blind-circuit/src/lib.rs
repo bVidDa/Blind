@@ -185,10 +185,7 @@ pub fn verify_mcm_circuit(circuit: &McmCircuit) -> Result<(), String> {
     for (idx, op) in circuit.ops.iter().enumerate() {
         let expected_dst = idx + 1;
         if op.dst != expected_dst {
-            return Err(format!(
-                "op[{idx}] dst={} expected {expected_dst}",
-                op.dst
-            ));
+            return Err(format!("op[{idx}] dst={} expected {expected_dst}", op.dst));
         }
         if op.lhs >= expected_dst || op.rhs >= expected_dst {
             return Err(format!(
@@ -203,7 +200,10 @@ pub fn verify_mcm_circuit(circuit: &McmCircuit) -> Result<(), String> {
             ));
         }
         if op.sign != 1 && op.sign != -1 {
-            return Err(format!("op[{idx}] invalid sign {}, expected +1 or -1", op.sign));
+            return Err(format!(
+                "op[{idx}] invalid sign {}, expected +1 or -1",
+                op.sign
+            ));
         }
         let a = exact_shl_i128(regs[op.lhs], op.lhs_shift)?;
         let b = exact_shl_i128(regs[op.rhs], op.rhs_shift)?;
@@ -328,10 +328,7 @@ pub fn verify_gf2_circuit(matrix: &[Vec<u8>], circuit: &Gf2Circuit) -> Result<()
     for (idx, op) in circuit.ops.iter().enumerate() {
         let expected_dst = circuit.cols + idx;
         if op.dst != expected_dst {
-            return Err(format!(
-                "op[{idx}] dst={} expected {expected_dst}",
-                op.dst
-            ));
+            return Err(format!("op[{idx}] dst={} expected {expected_dst}", op.dst));
         }
         if op.lhs >= op.rhs || op.rhs >= expected_dst {
             return Err(format!(

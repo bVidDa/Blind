@@ -220,7 +220,10 @@ fn real_depth1_pids_1000000000023_and_1000000000067_live_lean_and_z3() {
     // sv=4 (consumed inside the DeadCall!) -> proved ONLY by HierarchicalItsSummary!
     let cert67_4 = prove_never_region_certificate(&ir67, &init67, 4, Some(&pid67))
         .expect("PID 1000000000067 sv=4 MUST prove Never via DeadCall");
-    assert!(matches!(cert67_4.axiom, ProofAxiom::HierarchicalItsSummary(_)));
+    assert!(matches!(
+        cert67_4.axiom,
+        ProofAxiom::HierarchicalItsSummary(_)
+    ));
     verify_proof_region_certificate(&ir67, &init67, &cert67_4).unwrap();
     let smt67_4 = export_smt2_region_theorem(&ir67, &init67, &cert67_4).unwrap();
     assert_balanced_smt2_and_z3_unsat(&smt67_4, "PID-1000000000067-sv4");
@@ -256,7 +259,10 @@ fn structured_affine_drain_and_divmod_calls_live_lean_and_z3() {
     let ir_aff = lower_tree(&decode(&pid_aff, &Limits::default(), None).unwrap()).unwrap();
     // x0=2 (sv), x1=3 (timer), x2=1 (unit), x3=0 (scratch), x4=0 (counter), x5=1 (consumer unit), x6=0 (scratch)
     let raw_aff = [2u64, 3, 1, 0, 0, 1, 0];
-    let init_aff: Vec<Nat> = ord_aff.iter().map(|&o| Nat::from_u64(raw_aff[o as usize])).collect();
+    let init_aff: Vec<Nat> = ord_aff
+        .iter()
+        .map(|&o| Nat::from_u64(raw_aff[o as usize]))
+        .collect();
     let sv_aff = ord_aff.iter().position(|&o| o == 0).unwrap();
     let cert_aff = prove_never_region_certificate(&ir_aff, &init_aff, sv_aff, Some(&pid_aff))
         .expect("AffineDrainCall (+2*timer - 1) MUST prove Never");
@@ -297,7 +303,10 @@ fn structured_affine_drain_and_divmod_calls_live_lean_and_z3() {
     let ir_dm = lower_tree(&decode(&pid_dm, &Limits::default(), None).unwrap()).unwrap();
     // x0=7 (sv/dividend), x1=0 (q), x2=0 (r), x3=1 (s), x4=0 (tmp), x5=0 (growing counter)
     let raw_dm = [7u64, 0, 0, 1, 0, 0];
-    let init_dm: Vec<Nat> = ord_dm.iter().map(|&o| Nat::from_u64(raw_dm[o as usize])).collect();
+    let init_dm: Vec<Nat> = ord_dm
+        .iter()
+        .map(|&o| Nat::from_u64(raw_dm[o as usize]))
+        .collect();
     let sv_dm = ord_dm.iter().position(|&o| o == 0).unwrap();
     let cert_dm = prove_never_region_certificate(&ir_dm, &init_dm, sv_dm, Some(&pid_dm))
         .expect("DivModCall (2*q + r conservation) MUST prove Never");
@@ -338,7 +347,10 @@ fn structured_affine_drain_and_divmod_calls_live_lean_and_z3() {
     let (pid_h, ord_h) = encode(&nodes_half, &Limits::default()).unwrap();
     let ir_h = lower_tree(&decode(&pid_h, &Limits::default(), None).unwrap()).unwrap();
     let raw_h = [9u64, 0, 0, 1, 0, 0, 1];
-    let init_h: Vec<Nat> = ord_h.iter().map(|&o| Nat::from_u64(raw_h[o as usize])).collect();
+    let init_h: Vec<Nat> = ord_h
+        .iter()
+        .map(|&o| Nat::from_u64(raw_h[o as usize]))
+        .collect();
     let sv_h = ord_h.iter().position(|&o| o == 0).unwrap();
     let cert_h = prove_never_region_certificate(&ir_h, &init_h, sv_h, Some(&pid_h))
         .expect("DivModCall (halving x0' = x0/2 + 1) MUST prove Never");
@@ -378,7 +390,10 @@ fn adversarial_soundness_halting_and_tampered_certs_rejected() {
     let (pid_dec, ord_dec) = encode(&nodes_dec, &Limits::default()).unwrap();
     let ir_dec = lower_tree(&decode(&pid_dec, &Limits::default(), None).unwrap()).unwrap();
     let raw_dec = [5u64, 1, 1, 0, 0];
-    let init_dec: Vec<Nat> = ord_dec.iter().map(|&o| Nat::from_u64(raw_dec[o as usize])).collect();
+    let init_dec: Vec<Nat> = ord_dec
+        .iter()
+        .map(|&o| Nat::from_u64(raw_dec[o as usize]))
+        .collect();
     let sv_dec = ord_dec.iter().position(|&o| o == 0).unwrap();
     assert!(prove_never_region_certificate(&ir_dec, &init_dec, sv_dec, Some(&pid_dec)).is_none());
     assert!(try_prove_compositional_hier(&ir_dec, &init_dec, sv_dec).is_none());
@@ -503,9 +518,16 @@ fn census_depth1_frontier_1000_pid_window_closes_100_percent() {
     let primes = [2u64, 3, 5, 7, 11, 13, 17, 19, 23, 29];
     let summary = census_depth1_frontier(1_000_000_000_000, 1_000, &primes);
     assert_eq!(summary.scanned_pids, 1_000);
-    assert!(summary.total_hier >= 500, "expected >= 500 hier PIDs, got {}", summary.total_hier);
+    assert!(
+        summary.total_hier >= 500,
+        "expected >= 500 hier PIDs, got {}",
+        summary.total_hier
+    );
     assert_eq!(
-        summary.halted + summary.proved_basic + summary.proved_compositional_its + summary.open_cryptids.len(),
+        summary.halted
+            + summary.proved_basic
+            + summary.proved_compositional_its
+            + summary.open_cryptids.len(),
         summary.total_hier
     );
     assert!(

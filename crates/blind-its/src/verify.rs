@@ -61,7 +61,9 @@ pub fn verify_its_cert(
             };
             for (i, eq) in equalities.iter().enumerate() {
                 if eq.coeffs.len() != n {
-                    return Err(format!("FarkasPolyhedron equalities[{i}] dimension mismatch"));
+                    return Err(format!(
+                        "FarkasPolyhedron equalities[{i}] dimension mismatch"
+                    ));
                 }
             }
             for (i, iq) in ineqs.iter().enumerate() {
@@ -107,7 +109,9 @@ pub fn verify_its_cert(
             validate_conjunction(&inv_conj, n, "RankingTermination.inv")?;
             for (i, eq) in inv_equalities.iter().enumerate() {
                 if eq.coeffs.len() != n {
-                    return Err(format!("RankingTermination inv_equalities[{i}] dim mismatch"));
+                    return Err(format!(
+                        "RankingTermination inv_equalities[{i}] dim mismatch"
+                    ));
                 }
             }
             verify_invariant_base_and_step(its, inv_equalities, inv_ineqs, inv_mods)?;
@@ -137,7 +141,8 @@ pub fn verify_its_cert(
                 }
 
                 // Lower bound: R(x) >= lower_bound  <=>  (-ranking.coeffs) · x <= ranking.constant - lower_bound
-                let neg_w: Option<Vec<i64>> = ranking.coeffs.iter().map(|&c| c.checked_neg()).collect();
+                let neg_w: Option<Vec<i64>> =
+                    ranking.coeffs.iter().map(|&c| c.checked_neg()).collect();
                 let lb_rhs = ranking
                     .constant
                     .checked_sub(*lower_bound)
@@ -197,7 +202,9 @@ pub fn verify_its_cert(
                             let g1_back = its.rules[r1]
                                 .guard
                                 .compose_update(&its.rules[r0].update)
-                                .ok_or_else(|| "overflow composing guards in 1-step check".to_owned())?;
+                                .ok_or_else(|| {
+                                    "overflow composing guards in 1-step check".to_owned()
+                                })?;
                             let mut ineqs = inv_ineqs.clone();
                             ineqs.extend(its.rules[r0].guard.ineqs.iter().cloned());
                             ineqs.extend(g1_back.ineqs);
@@ -403,8 +410,9 @@ pub fn verify_its(its: &NondetIts, query: &ItsSafetyQuery) -> ItsVerdict {
                 }
             }
             ItsVerdict::Unknown {
-                reason: "no verified linear ranking function or finite-step termination proof found"
-                    .to_owned(),
+                reason:
+                    "no verified linear ranking function or finite-step termination proof found"
+                        .to_owned(),
             }
         }
     }
@@ -435,7 +443,10 @@ fn bfs_safety_counterexample(
             continue;
         }
         if is_unsafe(&init_pt) {
-            let init_i64: Vec<i64> = init_pt.iter().map(|&v| i64::try_from(v).ok()).collect::<Option<_>>()?;
+            let init_i64: Vec<i64> = init_pt
+                .iter()
+                .map(|&v| i64::try_from(v).ok())
+                .collect::<Option<_>>()?;
             return Some(ItsVerdict::Counterexample {
                 initial_state: init_i64,
                 steps: Vec::new(),
@@ -528,4 +539,3 @@ fn build_verified_cex(
         steps,
     })
 }
-

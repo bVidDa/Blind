@@ -1,0 +1,233 @@
+use super::*;
+
+impl LeanCtx<'_> {
+    pub(super) fn emit_periodic_orbit(&self, s: &mut String, po: &PeriodicOrbitCert) {
+        let (pfx, per, sv) = (po.prefix_steps, po.period, self.sv);
+        let anchor_ref = if pfx == 0 {
+            let _ = writeln!(s, "def orbitPeriod : Nat := {per}\n");
+            self.emit_prefix_pos_defs(s);
+            "initState"
+        } else {
+            let anchor = self.step_seq(self.initial, pfx).pop().unwrap();
+            let flds: Vec<String> = (0..self.width)
+                .map(|v| format!("x{v} := {}", anchor[v].to_decimal_string()))
+                .collect();
+            let _ = writeln!(s, "def prefixSteps : Nat := {pfx}\ndef orbitPeriod : Nat := {per}\ndef anchorState : State := {{ {} }}\n", flds.join(", "));
+            self.emit_prefix_pos(s, "prefixSteps");
+            let _ = writeln!(s, "theorem anchor_eq : runSteps prefixSteps initState = anchorState := by\n  decide\n");
+            "anchorState"
+        };
+        let _ = writeln!(s, "theorem anchor_cycle : runSteps orbitPeriod {anchor_ref} = {anchor_ref} := by\n  decide\n");
+        let _ = writeln!(s, "theorem anchor_iter (q : Nat) : runSteps (orbitPeriod * q) {anchor_ref} = {anchor_ref} := by\n  induction q with\n  | zero =>\n    rw [Nat.mul_zero]; rfl\n  | succ m ih =>\n    rw [Nat.mul_succ, Nat.add_comm, runSteps_add, anchor_cycle]\n    exact ih\n");
+        let _ = writeln!(s, "theorem cycle_pos (r : Nat) (hr : r < orbitPeriod) : (runSteps r {anchor_ref}).x{sv} > 0 :=\n  checkPrefixPos_sound orbitPeriod {anchor_ref} (by decide) r hr\n");
+        let _ = writeln!(s, "theorem tail_pos (d : Nat) : (runSteps d {anchor_ref}).x{sv} > 0 := by\n  have hpos : 0 < orbitPeriod := by unfold orbitPeriod; omega\n  have hdiv : d = orbitPeriod * (d / orbitPeriod) + d % orbitPeriod := (Nat.div_add_mod d orbitPeriod).symm\n  rw [hdiv, runSteps_add, anchor_iter]\n  exact cycle_pos (d % orbitPeriod) (Nat.mod_lt d hpos)\n");
+        if pfx == 0 {
+            let _ = writeln!(
+                s,
+                "theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0 :=\n  tail_pos t"
+            );
+        } else {
+            let _ = writeln!(s, "theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0 := by\n  by_cases h : t < prefixSteps\n  · exact prefix_pos t h\n  · have ht : t = prefixSteps + (t - prefixSteps) := by omega\n    rw [ht, runSteps_add, anchor_eq]\n    exact tail_pos (t - prefixSteps)");
+        }
+    }
+
+    pub(super) fn emit_positive_regime(&self, s: &mut String, reg: &PositiveRegimeCert) {
+        let (tr, per, core) = (
+            reg.transient_steps as usize,
+            reg.period as usize,
+            &reg.core_vars,
+        );
+        let (k, comp) = (core.len(), self.analyze_component(core));
+        let mut tracked = comp.ro_guards.clone();
+        for &v in core.iter().chain(core::iter::once(&self.sv)) {
+            if !tracked.contains(&v) {
+                tracked.push(v);
+            }
+        }
+        let _ = writeln!(s, "def transientSteps : Nat := {tr}\n");
+        if tr > 0 {
+            self.emit_prefix_pos(s, "transientSteps");
+        }
+        let id_sym: Vec<Vec<i64>> = (0..k)
+            .map(|i| {
+                let mut v = vec![0i64; k];
+                v[i] = 1;
+                v
+            })
+            .collect();
+        let (br1, l1_c, _) = self.trace_cone_pass(
+            &comp,
+            core,
+            reg.zero_mask,
+            reg.pos_mask,
+            &reg.ineqs,
+            &id_sym,
+        );
+        let mut cl = self.cone_clauses(
+            "st",
+            core,
+            &comp.ro_guards,
+            reg.zero_mask,
+            reg.pos_mask,
+            &reg.ineqs,
+        );
+        if !core.contains(&self.sv) {
+            cl.push(format!("st.x{} > 0", self.sv));
+        }
+        let _ = writeln!(s, "def regimeInv (st : State) : Prop :=\n  {}\n\ntheorem regime_init : regimeInv (runSteps transientSteps initState) := by\n  unfold regimeInv\n  decide\n", if cl.is_empty() { "True".into() } else { cl.join(" ∧ ") });
+        if per == 1 {
+            let _ = writeln!(s, "theorem regimeInv_stepPass (st : State) (h : regimeInv st) : regimeInv (stepPass st) := by\n  simp only [regimeInv] at h\n  unfold stepPass");
+            let _ = self.emit_linear_chain(s, &tracked, &br1, "st", "");
+            let _ = writeln!(s, "  simp only [regimeInv]\n  {}\n", and_omega(cl.len()));
+            emit_runsteps_ind(s, "regimeInv", "regimeInv");
+            let _ = writeln!(s, "theorem regimeInv_implies_pos (st : State) (h : regimeInv st) : st.x{} > 0 := by\n  simp only [regimeInv] at h; omega\n", self.sv);
+            self.emit_never_zero_prefixed(s, "transientSteps", tr, "exact regimeInv_implies_pos _ (regimeInv_runSteps t initState regime_init)", "exact regimeInv_implies_pos _ (regimeInv_runSteps (t - transientSteps) (runSteps transientSteps initState) regime_init)");
+        } else {
+            let (br2, _, _) =
+                self.trace_cone_pass(&comp, core, reg.zero_mask, reg.pos_mask, &reg.ineqs, &l1_c);
+            let _ = writeln!(s, "theorem regimeInv_step2 (st : State) (h : regimeInv st) : regimeInv (runSteps 2 st) := by\n  simp only [regimeInv] at h\n  change regimeInv (stepPass (stepPass st))\n  unfold stepPass");
+            let mid = self.emit_linear_chain(s, &tracked, &br1, "st", "p1_");
+            let _ = self.emit_linear_chain(s, &tracked, &br2, &mid, "p2_");
+            let _ = writeln!(s, "  simp only [regimeInv]\n  {}\n", and_omega(cl.len()));
+            emit_period_iter(s, "regimeInv_iter2", "regimeInv", "2", "regimeInv_step2");
+            let _ = writeln!(s, "theorem regimeInv_odd_pos (st : State) (h : regimeInv st) : (stepPass st).x{} > 0 := by\n  simp only [regimeInv] at h\n  unfold stepPass", self.sv);
+            let _ = self.emit_linear_chain(s, &tracked, &br1, "st", "");
+            let _ = writeln!(s, "  omega\n\ntheorem regimeInv_tail_pos (d : Nat) (st : State) (h : regimeInv st) : (runSteps d st).x{} > 0 := by\n  have hdiv : d = 2 * (d / 2) + d % 2 := (Nat.div_add_mod d 2).symm\n  rw [hdiv, runSteps_add]\n  have he := regimeInv_iter2 (d / 2) st h\n  have hm : d % 2 < 2 := Nat.mod_lt d (by omega)\n  revert hm; generalize d % 2 = rem; intro hm\n  match rem, hm with\n  | 0, _ => simp only [runSteps, regimeInv] at *; omega\n  | 1, _ => exact regimeInv_odd_pos _ he\n  | _ + 2, hm => omega\n", self.sv);
+            self.emit_never_zero_prefixed(s, "transientSteps", tr, "exact regimeInv_tail_pos t initState regime_init", "exact regimeInv_tail_pos (t - transientSteps) (runSteps transientSteps initState) regime_init");
+        }
+    }
+
+    fn emit_pass_mod_branch(
+        &self,
+        s: &mut String,
+        idx: usize,
+        gp: usize,
+        exprs: &[Vec<i64>],
+        nb: usize,
+        ind_n: usize,
+    ) {
+        let ind = " ".repeat(ind_n);
+        if idx == self.ops.len() {
+            let _ = writeln!(
+                s,
+                "{ind}simp only [passModInv, modM, modR]\n{ind}{}",
+                and_omega(nb)
+            );
+            return;
+        }
+        let (op, all_v, guards) = (
+            &self.ops[idx],
+            (0..self.width).collect::<Vec<_>>(),
+            dedup_guards(&self.ops[idx]),
+        );
+        let (prev, next) = (
+            if idx == 0 {
+                "st".into()
+            } else {
+                format!("s{idx}")
+            },
+            format!("s{}", idx + 1),
+        );
+        if gp == 0 {
+            let _ = writeln!(s, "{ind}unfold stepOp{idx} at h{idx}");
+        }
+        let finish = |s: &mut String, pad: &str, br: OpBranch, nx: &[Vec<i64>], ni: usize| {
+            let eqs = op_branch_eq_prop(op, self.width, &prev, &next, &all_v, br);
+            let _ = writeln!(s, "{pad}have h{idx}_eq : {eqs} := by rw [← h{idx}]; (try dsimp only); {}\n{pad}clear h{idx}", and_tac(all_v.len(), "rfl", "rfl"));
+            self.emit_pass_mod_branch(s, idx + 1, 0, nx, nb, ni);
+        };
+        if gp < guards.len() {
+            let g = guards[gp];
+            let g_zero = exprs[g].iter().all(|&c| c == 0);
+            let g_pos = exprs[g][self.sv] > 0 && exprs[g].iter().all(|&c| c >= 0);
+            let _ = writeln!(s, "{ind}split at h{idx}\n{ind}·");
+            if g_zero {
+                let _ = writeln!(s, "{ind}  omega");
+            } else {
+                self.emit_pass_mod_branch(s, idx, gp + 1, exprs, nb, ind_n + 2);
+            }
+            let _ = writeln!(s, "{ind}·");
+            if g_pos {
+                let _ = writeln!(s, "{ind}  omega");
+            } else {
+                finish(
+                    s,
+                    &format!("{ind}  "),
+                    OpBranch::Unchanged,
+                    exprs,
+                    ind_n + 2,
+                );
+            }
+            return;
+        }
+        let apply_t = |amt: &[i64], nx: &mut [Vec<i64>]| {
+            for &t in op.target_slice() {
+                for (d, &a) in nx[t as usize].iter_mut().zip(amt) {
+                    *d = d.saturating_add(a);
+                }
+            }
+        };
+        if op.nsrc == 1 || op.sources[0] == op.sources[1] {
+            let s0 = op.sources[0] as usize;
+            let mut nx = exprs.to_vec();
+            let amt = core::mem::replace(&mut nx[s0], vec![0i64; self.width]);
+            apply_t(&amt, &mut nx);
+            finish(s, &ind, OpBranch::FireOne(s0), &nx, ind_n);
+        } else {
+            let (a, b) = (op.sources[0] as usize, op.sources[1] as usize);
+            let _ = writeln!(s, "{ind}split at h{idx}");
+            for (sm, bg) in [(a, b), (b, a)] {
+                let mut nx = exprs.to_vec();
+                let amt = core::mem::replace(&mut nx[sm], vec![0i64; self.width]);
+                for (d, &v) in nx[bg].iter_mut().zip(&amt) {
+                    *d = d.saturating_sub(v);
+                }
+                apply_t(&amt, &mut nx);
+                let _ = writeln!(s, "{ind}·");
+                finish(
+                    s,
+                    &format!("{ind}  "),
+                    OpBranch::FireDelta(sm, bg),
+                    &nx,
+                    ind_n + 2,
+                );
+            }
+        }
+    }
+
+    pub(super) fn emit_pass_modular(
+        &self,
+        s: &mut String,
+        modulus: u64,
+        residue: u64,
+        support_zero_mask: u64,
+    ) {
+        let zeros: Vec<usize> = (0..self.width)
+            .filter(|&v| ((support_zero_mask >> v) & 1) != 0)
+            .collect();
+        let mut cl = vec![format!("st.x{} % modM = modR", self.sv)];
+        cl.extend(zeros.iter().map(|&v| format!("st.x{v} = 0")));
+        let _ = writeln!(s, "def modM : Nat := {modulus}\ndef modR : Nat := {residue}\n\ndef passModInv (st : State) : Prop :=\n  {}\n\ntheorem init_passMod : passModInv initState := by\n  simp only [passModInv, initState, modM, modR]\n  {}\n\ntheorem passModInv_stepPass (st : State) (h : passModInv st) : passModInv (stepPass st) := by\n  simp only [passModInv, modM, modR] at h\n  unfold stepPass", cl.join(" ∧ "), and_omega(cl.len()));
+        for i in 0..self.ops.len() {
+            let _ = writeln!(
+                s,
+                "  generalize h{i} : stepOp{i} {} = s{}",
+                if i == 0 { "st".into() } else { format!("s{i}") },
+                i + 1
+            );
+        }
+        let init_e: Vec<Vec<i64>> = (0..self.width)
+            .map(|v| {
+                let mut r = vec![0i64; self.width];
+                if ((support_zero_mask >> v) & 1) == 0 {
+                    r[v] = 1;
+                }
+                r
+            })
+            .collect();
+        self.emit_pass_mod_branch(s, 0, 0, &init_e, cl.len(), 2);
+        let _ = writeln!(s);
+        emit_runsteps_ind(s, "passModInv", "passModInv");
+        let _ = writeln!(s, "theorem never_zero (t : Nat) : (runSteps t initState).x{} > 0 := by\n  have hm := passModInv_runSteps t initState init_passMod\n  simp only [passModInv, modM, modR] at hm\n  omega", self.sv);
+    }
+}

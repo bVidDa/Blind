@@ -24,7 +24,9 @@ fn ratio_to_rat(r: &ExactRatio) -> Rat {
 }
 
 fn sum_leaf_densities(leaves: &[(String, ExactRatio)]) -> Rat {
-    leaves.iter().fold(Rat::zero(), |acc, (_, r)| acc.add(&ratio_to_rat(r)))
+    leaves
+        .iter()
+        .fold(Rat::zero(), |acc, (_, r)| acc.add(&ratio_to_rat(r)))
 }
 
 fn ordered_delta_ops(dim: usize) -> (Vec<CompactOp>, usize) {
@@ -42,7 +44,13 @@ fn decode_l0_pruned(pid: u64) -> (Vec<CompactOp>, usize) {
 }
 
 /// Count `(never_within_horizon, total)` over `{1..=bound}^width` via exact literal execution.
-fn brute_non_halting_box(ops: &[CompactOp], width: usize, sv: usize, bound: u64, horizon: usize) -> (u64, u64) {
+fn brute_non_halting_box(
+    ops: &[CompactOp],
+    width: usize,
+    sv: usize,
+    bound: u64,
+    horizon: usize,
+) -> (u64, u64) {
     let mut pt = vec![1u64; width];
     let (mut non_halt, mut total) = (0u64, 0u64);
     loop {
@@ -89,16 +97,34 @@ fn wave43_cartesian_factorization_and_order_dp_up_to_d12() {
     assert!(w[2].sub(&w[5]).is_pos());
 
     // 2. Directed cycle in order polytope -> measure 0 (`0/1`).
-    assert_eq!(order_polytope_linear_extensions(3, &[(0, 1), (1, 2), (2, 0)]), Nat::ZERO);
+    assert_eq!(
+        order_polytope_linear_extensions(3, &[(0, 1), (1, 2), (2, 0)]),
+        Nat::ZERO
+    );
     let cyc_hs = vec![
-        LinearHalfspace { coeffs: vec![1, -1, 0], rhs: 0 },
-        LinearHalfspace { coeffs: vec![0, 1, -1], rhs: 0 },
-        LinearHalfspace { coeffs: vec![-1, 0, 1], rhs: 0 },
+        LinearHalfspace {
+            coeffs: vec![1, -1, 0],
+            rhs: 0,
+        },
+        LinearHalfspace {
+            coeffs: vec![0, 1, -1],
+            rhs: 0,
+        },
+        LinearHalfspace {
+            coeffs: vec![-1, 0, 1],
+            rhs: 0,
+        },
     ];
-    assert_eq!(polytope_unit_cube_volume_exact(3, &cyc_hs), Some(Rat::zero()));
+    assert_eq!(
+        polytope_unit_cube_volume_exact(3, &cyc_hs),
+        Some(Rat::zero())
+    );
 
     // 3. 4D diamond poset: `x0 >= x1, x0 >= x2, x1 >= x3, x2 >= x3` -> e(P)=2, vol = 2/24 = 1/12.
-    assert_eq!(order_polytope_linear_extensions(4, &[(0, 1), (0, 2), (1, 3), (2, 3)]), Nat::from_u64(2));
+    assert_eq!(
+        order_polytope_linear_extensions(4, &[(0, 1), (0, 2), (1, 3), (2, 3)]),
+        Nat::from_u64(2)
+    );
 
     // 4. 10D alternating zigzag fence poset: `x0 >= x1 <= x2 >= ... <= x8 >= x9`.
     //    Euler zigzag number `A_10 = 50521` -> exact vol `50521 / 10! = 50521 / 3628800`.
@@ -115,17 +141,28 @@ fn wave43_cartesian_factorization_and_order_dp_up_to_d12() {
         fence10.push(LinearHalfspace { coeffs, rhs: 0 });
     }
     let t0 = Instant::now();
-    let (vol10, wit10) = polytope_volume_and_witness_decomp(10, &fence10, true).expect("d=10 fence");
+    let (vol10, wit10) =
+        polytope_volume_and_witness_decomp(10, &fence10, true).expect("d=10 fence");
     let dt10 = t0.elapsed();
     assert_eq!(vol10, rat(50_521, 3_628_800));
     let w10 = wit10.expect("d=10 witness");
     for h in &fence10 {
         let val = h.coeffs.iter().zip(&w10).fold(Rat::zero(), |a, (&ci, xi)| {
-            if ci == 0 { a } else { a.add(&Rat::from_i64(ci).mul(xi)) }
+            if ci == 0 {
+                a
+            } else {
+                a.add(&Rat::from_i64(ci).mul(xi))
+            }
         });
-        assert!(val.is_pos(), "witness must strictly satisfy every fence inequality");
+        assert!(
+            val.is_pos(),
+            "witness must strictly satisfy every fence inequality"
+        );
     }
-    assert!(dt10.as_millis() < 50, "d=10 order DP took too long: {dt10:?}");
+    assert!(
+        dt10.as_millis() < 50,
+        "d=10 order DP took too long: {dt10:?}"
+    );
 
     // 5. 10D separable (5 disjoint pairs) -> exact `1/32` in microseconds.
     let sep10: Vec<LinearHalfspace> = (0..5)
@@ -137,7 +174,10 @@ fn wave43_cartesian_factorization_and_order_dp_up_to_d12() {
         })
         .collect();
     let t1 = Instant::now();
-    assert_eq!(polytope_unit_cube_volume_exact(10, &sep10), Some(rat(1, 32)));
+    assert_eq!(
+        polytope_unit_cube_volume_exact(10, &sep10),
+        Some(rat(1, 32))
+    );
     assert!(t1.elapsed().as_millis() < 20);
 
     // 6. 12D pure chain (`1/12!`) and 12D separable (6 pairs -> `1/64`) + non-zero rhs 1D blocks.
@@ -149,7 +189,10 @@ fn wave43_cartesian_factorization_and_order_dp_up_to_d12() {
             LinearHalfspace { coeffs, rhs: 0 }
         })
         .collect();
-    assert_eq!(polytope_unit_cube_volume_exact(12, &chain12), Some(rat(1, 479_001_600)));
+    assert_eq!(
+        polytope_unit_cube_volume_exact(12, &chain12),
+        Some(rat(1, 479_001_600))
+    );
 
     let sep12: Vec<LinearHalfspace> = (0..6)
         .map(|p| {
@@ -159,12 +202,21 @@ fn wave43_cartesian_factorization_and_order_dp_up_to_d12() {
             LinearHalfspace { coeffs, rhs: 0 }
         })
         .collect();
-    assert_eq!(polytope_unit_cube_volume_exact(12, &sep12), Some(rat(1, 64)));
+    assert_eq!(
+        polytope_unit_cube_volume_exact(12, &sep12),
+        Some(rat(1, 64))
+    );
 
     // 2D separable affine box: `2*x0 >= 1` (`[1/2, 1]`) and `-3*x1 >= -2` (`[0, 2/3]`) -> `1/3`.
     let aff2 = vec![
-        LinearHalfspace { coeffs: vec![2, 0], rhs: 1 },
-        LinearHalfspace { coeffs: vec![0, -3], rhs: -2 },
+        LinearHalfspace {
+            coeffs: vec![2, 0],
+            rhs: 1,
+        },
+        LinearHalfspace {
+            coeffs: vec![0, -3],
+            rhs: -2,
+        },
     ];
     assert_eq!(polytope_unit_cube_volume_exact(2, &aff2), Some(rat(1, 3)));
 }
@@ -187,7 +239,10 @@ fn wave43_dim_frontier_d6_d7_separable_and_ordered_deltas() {
     }
     assert_eq!(sum_leaf_densities(&rep_sep6.leaf_densities), Rat::one());
     assert_eq!(ratio_to_rat(&rep_sep6.total_density), Rat::one());
-    assert_eq!(ratio_to_rat(rep_sep6.never_stop_density.as_ref().unwrap()), rat(1, 2));
+    assert_eq!(
+        ratio_to_rat(rep_sep6.never_stop_density.as_ref().unwrap()),
+        rat(1, 2)
+    );
     // Release latency target: < 500 us (allow small headroom in debug builds).
     if !cfg!(debug_assertions) {
         assert!(dt_sep6.as_micros() < 5_000, "d6 separable took {dt_sep6:?}");
@@ -198,20 +253,32 @@ fn wave43_dim_frontier_d6_d7_separable_and_ordered_deltas() {
     let rep6 = compute_cone_densities(&ops6, w6, Some(0)).expect("d6 ordered delta report");
     assert_eq!(rep6.dim, 6);
     assert_eq!(rep6.leaf_densities.len(), 13);
-    assert!(rep6.leaf_densities.iter().all(|(_, r)| ratio_to_rat(r).is_pos()));
+    assert!(rep6
+        .leaf_densities
+        .iter()
+        .all(|(_, r)| ratio_to_rat(r).is_pos()));
     assert_eq!(sum_leaf_densities(&rep6.leaf_densities), Rat::one());
     assert_eq!(ratio_to_rat(&rep6.total_density), Rat::one());
-    assert_eq!(ratio_to_rat(rep6.never_stop_density.as_ref().unwrap()), rat(1, 2));
+    assert_eq!(
+        ratio_to_rat(rep6.never_stop_density.as_ref().unwrap()),
+        rat(1, 2)
+    );
 
     // 3. `dim_frontier_d7_order`: `_ordered_delta_tree(7)` -> 21 Fibonacci leaves summing to `1/1`.
     let (ops7, w7) = ordered_delta_ops(7);
     let rep7 = compute_cone_densities(&ops7, w7, Some(0)).expect("d7 ordered delta report");
     assert_eq!(rep7.dim, 7);
     assert_eq!(rep7.leaf_densities.len(), 21);
-    assert!(rep7.leaf_densities.iter().all(|(_, r)| ratio_to_rat(r).is_pos()));
+    assert!(rep7
+        .leaf_densities
+        .iter()
+        .all(|(_, r)| ratio_to_rat(r).is_pos()));
     assert_eq!(sum_leaf_densities(&rep7.leaf_densities), Rat::one());
     assert_eq!(ratio_to_rat(&rep7.total_density), Rat::one());
-    assert_eq!(ratio_to_rat(rep7.never_stop_density.as_ref().unwrap()), rat(1, 2));
+    assert_eq!(
+        ratio_to_rat(rep7.never_stop_density.as_ref().unwrap()),
+        rat(1, 2)
+    );
 }
 
 #[test]
@@ -224,7 +291,11 @@ fn wave43_pid_1100_transient_step2_refinement_and_covered_regressions() {
     assert_eq!(sum_leaf_densities(&rep.leaf_densities), Rat::one());
     assert_eq!(ratio_to_rat(&rep.total_density), Rat::one());
     let nev = ratio_to_rat(rep.never_stop_density.as_ref().unwrap());
-    assert_eq!(nev, rat(5, 6), "PID 1100 must refine TransientMatrix from 1/2 to exact 5/6");
+    assert_eq!(
+        nev,
+        rat(5, 6),
+        "PID 1100 must refine TransientMatrix from 1/2 to exact 5/6"
+    );
 
     // Cross-check against exact brute lattice counting on `{1..12}^3` (`1728` points):
     // Halts iff `x0 + x2 <= x1` -> count = C(13, 3) = 286, Never = 1728 - 286 = 1442!
@@ -248,10 +319,21 @@ fn wave43_pid_1100_transient_step2_refinement_and_covered_regressions() {
         let r = compute_cone_densities(&ops, w, Some(0))
             .unwrap_or_else(|| panic!("expected ConeDensityReport for PID {pid}"));
         assert_eq!(r.dim, exp_dim, "dim mismatch for PID {pid}");
-        assert_eq!(sum_leaf_densities(&r.leaf_densities), Rat::one(), "leaf sum for PID {pid}");
-        assert_eq!(ratio_to_rat(&r.total_density), Rat::one(), "total density for PID {pid}");
+        assert_eq!(
+            sum_leaf_densities(&r.leaf_densities),
+            Rat::one(),
+            "leaf sum for PID {pid}"
+        );
+        assert_eq!(
+            ratio_to_rat(&r.total_density),
+            Rat::one(),
+            "total density for PID {pid}"
+        );
         let nd = ratio_to_rat(r.never_stop_density.as_ref().unwrap());
-        assert!(!nd.is_neg() && !nd.sub(&Rat::one()).is_pos(), "never_stop in [0,1] for PID {pid}");
+        assert!(
+            !nd.is_neg() && !nd.sub(&Rat::one()).is_pos(),
+            "never_stop in [0,1] for PID {pid}"
+        );
     }
 }
 
@@ -271,11 +353,21 @@ fn wave43_cyclic_feedback_fallback_and_soundness_audit() {
             .unwrap_or_else(|| panic!("cyclic fallback must cover PID {pid}"));
         assert!(!rep.leaf_densities.is_empty(), "PID {pid} must emit cones");
         assert!(
-            rep.leaf_densities.iter().all(|(_, r)| ratio_to_rat(r).is_pos()),
+            rep.leaf_densities
+                .iter()
+                .all(|(_, r)| ratio_to_rat(r).is_pos()),
             "every cone volume must be strictly positive for PID {pid}"
         );
-        assert_eq!(sum_leaf_densities(&rep.leaf_densities), Rat::one(), "leaf sum for PID {pid}");
-        assert_eq!(ratio_to_rat(&rep.total_density), Rat::one(), "total density for PID {pid}");
+        assert_eq!(
+            sum_leaf_densities(&rep.leaf_densities),
+            Rat::one(),
+            "leaf sum for PID {pid}"
+        );
+        assert_eq!(
+            ratio_to_rat(&rep.total_density),
+            Rat::one(),
+            "total density for PID {pid}"
+        );
 
         // Soundness check: certified `never_stop_density` must NEVER exceed the true non-halting
         // fraction observed on exact lattice grid `{1..=bound}^w` (within O(1/bound) boundary slack).

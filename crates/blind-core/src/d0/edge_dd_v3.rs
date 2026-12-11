@@ -125,7 +125,10 @@ impl Mask256 {
     #[inline]
     #[must_use]
     pub fn iter_ones(&self) -> Mask256Ones {
-        Mask256Ones { words: self.0, word_idx: 0 }
+        Mask256Ones {
+            words: self.0,
+            word_idx: 0,
+        }
     }
 
     #[must_use]
@@ -222,7 +225,12 @@ impl fmt::Display for EdgeDdV3Hash {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum EdgeNodeV3 {
     Terminal,
-    Branch { var: u32, guard_slot: u8, lo: EdgeRef, hi: EdgeRef },
+    Branch {
+        var: u32,
+        guard_slot: u8,
+        lo: EdgeRef,
+        hi: EdgeRef,
+    },
 }
 
 /// Serializable summary of an [`EdgeDdV3`].
@@ -295,8 +303,14 @@ impl EdgeDdV3 {
             fired.extend_from_slice(&cur.op.ops);
             match &self.nodes[cur.target as usize] {
                 EdgeNodeV3::Terminal => break,
-                EdgeNodeV3::Branch { guard_slot, lo, hi, .. } => {
-                    cur = if guard_mask.get(*guard_slot as usize) { hi } else { lo };
+                EdgeNodeV3::Branch {
+                    guard_slot, lo, hi, ..
+                } => {
+                    cur = if guard_mask.get(*guard_slot as usize) {
+                        hi
+                    } else {
+                        lo
+                    };
                 }
             }
         }
@@ -322,8 +336,14 @@ impl EdgeDdV3 {
             cur.op.apply_state_in_place(&mut state);
             match &self.nodes[cur.target as usize] {
                 EdgeNodeV3::Terminal => break,
-                EdgeNodeV3::Branch { guard_slot, lo, hi, .. } => {
-                    cur = if guard_mask.get(*guard_slot as usize) { hi } else { lo };
+                EdgeNodeV3::Branch {
+                    guard_slot, lo, hi, ..
+                } => {
+                    cur = if guard_mask.get(*guard_slot as usize) {
+                        hi
+                    } else {
+                        lo
+                    };
                 }
             }
         }
@@ -346,8 +366,9 @@ impl EdgeDdV3 {
         loop {
             for op in &cur.op.ops {
                 let s = op.sources[0] as usize;
-                let src_row: Vec<Nat> =
-                    (0..w).map(|c| core::mem::take(&mut dense[s * w + c])).collect();
+                let src_row: Vec<Nat> = (0..w)
+                    .map(|c| core::mem::take(&mut dense[s * w + c]))
+                    .collect();
                 for &t in op.target_slice() {
                     let ti = t as usize;
                     for (c, v) in src_row.iter().enumerate() {
@@ -359,8 +380,14 @@ impl EdgeDdV3 {
             }
             match &self.nodes[cur.target as usize] {
                 EdgeNodeV3::Terminal => break,
-                EdgeNodeV3::Branch { guard_slot, lo, hi, .. } => {
-                    cur = if guard_mask.get(*guard_slot as usize) { hi } else { lo };
+                EdgeNodeV3::Branch {
+                    guard_slot, lo, hi, ..
+                } => {
+                    cur = if guard_mask.get(*guard_slot as usize) {
+                        hi
+                    } else {
+                        lo
+                    };
                 }
             }
         }
@@ -404,11 +431,18 @@ impl EdgeDdV3Builder {
         let mut prefix = EdgeOp::identity();
         if common > 0 {
             prefix.ops.extend_from_slice(&lo.op.ops[..common]);
-            lo.op = EdgeOp { ops: SmallVec::from_slice(&lo.op.ops[common..]) };
-            hi.op = EdgeOp { ops: SmallVec::from_slice(&hi.op.ops[common..]) };
+            lo.op = EdgeOp {
+                ops: SmallVec::from_slice(&lo.op.ops[common..]),
+            };
+            hi.op = EdgeOp {
+                ops: SmallVec::from_slice(&hi.op.ops[common..]),
+            };
         }
         if lo == hi {
-            return Some(EdgeRef { op: prefix.then(&lo.op), target: lo.target });
+            return Some(EdgeRef {
+                op: prefix.then(&lo.op),
+                target: lo.target,
+            });
         }
         let guard_slot = *self.var_to_slot.get(&var)?;
         let key = (var, lo.clone(), hi.clone());
@@ -419,11 +453,19 @@ impl EdgeDdV3Builder {
                 return None;
             }
             let id = self.nodes.len() as u32;
-            self.nodes.push(EdgeNodeV3::Branch { var, guard_slot, lo, hi });
+            self.nodes.push(EdgeNodeV3::Branch {
+                var,
+                guard_slot,
+                lo,
+                hi,
+            });
             self.unique.insert(key, id);
             id
         };
-        Some(EdgeRef { op: prefix, target: id })
+        Some(EdgeRef {
+            op: prefix,
+            target: id,
+        })
     }
 
     fn finish(self, root: EdgeRef, ops_count: usize) -> EdgeDdV3 {
@@ -487,19 +529,33 @@ pub fn compile_edge_dd_v3(
             return None;
         }
         let mut b = EdgeDdV3Builder::new(width, guard_vars, cap);
-        let mut cur = EdgeRef { op: EdgeOp::identity(), target: EDGE_DD_V3_TERMINAL };
+        let mut cur = EdgeRef {
+            op: EdgeOp::identity(),
+            target: EDGE_DD_V3_TERMINAL,
+        };
         for op in ops.iter().rev() {
             let step_op = EdgeOp::single(*op);
             match op.nguard {
-                0 => cur = EdgeRef { op: step_op.then(&cur.op), target: cur.target },
+                0 => {
+                    cur = EdgeRef {
+                        op: step_op.then(&cur.op),
+                        target: cur.target,
+                    }
+                }
                 1 => {
-                    let hi = EdgeRef { op: step_op.then(&cur.op), target: cur.target };
+                    let hi = EdgeRef {
+                        op: step_op.then(&cur.op),
+                        target: cur.target,
+                    };
                     cur = b.mk(op.guards[0], cur, hi)?;
                 }
                 2 => {
                     let (g0, g1) = (op.guards[0], op.guards[1]);
                     let (v_hi, v_lo) = if g0 < g1 { (g0, g1) } else { (g1, g0) };
-                    let inner_hi = EdgeRef { op: step_op.then(&cur.op), target: cur.target };
+                    let inner_hi = EdgeRef {
+                        op: step_op.then(&cur.op),
+                        target: cur.target,
+                    };
                     let inner = b.mk(v_lo, cur.clone(), inner_hi)?;
                     cur = b.mk(v_hi, cur, inner)?;
                 }
@@ -566,7 +622,11 @@ fn build_dynamic_v3(
         for op in ops {
             if op.guard_slice().iter().all(|&g| pos[g as usize]) {
                 let s = op.sources[0] as usize;
-                fired.ops.push(CompactOp::from_slices(op.src_slice(), &[], op.target_slice()));
+                fired.ops.push(CompactOp::from_slices(
+                    op.src_slice(),
+                    &[],
+                    op.target_slice(),
+                ));
                 if pos[s] {
                     pos[s] = false;
                     for &t in op.target_slice() {
@@ -575,7 +635,10 @@ fn build_dynamic_v3(
                 }
             }
         }
-        return Some(EdgeRef { op: fired, target: EDGE_DD_V3_TERMINAL });
+        return Some(EdgeRef {
+            op: fired,
+            target: EDGE_DD_V3_TERMINAL,
+        });
     }
     let v = vars[idx];
     fixed[v as usize] = -1;
@@ -599,7 +662,9 @@ pub fn build_relu_layer_ops(k: usize) -> (Vec<CompactOp>, usize) {
 #[must_use]
 pub fn build_fanin_ops(k: usize) -> (Vec<CompactOp>, usize) {
     let sink = (2 * k) as u32;
-    let ops = (0..k).map(|i| make_d0_op(i as u32, &[(k + i) as u32], &[sink])).collect();
+    let ops = (0..k)
+        .map(|i| make_d0_op(i as u32, &[(k + i) as u32], &[sink]))
+        .collect();
     (ops, 2 * k + 1)
 }
 
@@ -653,8 +718,12 @@ fn try_decompile_v3_chain(ed: &EdgeDdV3) -> Option<Vec<CompactOp>> {
             }
         }
         if hi.op.is_identity() && hi.target != EDGE_DD_V3_TERMINAL && !written[g as usize] {
-            if let EdgeNodeV3::Branch { var: g2, lo: lo2, hi: hi2, .. } =
-                &ed.nodes[hi.target as usize]
+            if let EdgeNodeV3::Branch {
+                var: g2,
+                lo: lo2,
+                hi: hi2,
+                ..
+            } = &ed.nodes[hi.target as usize]
             {
                 let g2 = *g2;
                 if lo == lo2
@@ -788,163 +857,14 @@ pub fn decompile_edge_dd_v3_ops(ed: &EdgeDdV3) -> Vec<CompactOp> {
 /// Resynthesize an [`EdgeDdV3`] into a compact guarded D0 program ([`MatrixSynthesis`]).
 pub fn synthesize_v3(ed: &EdgeDdV3, max_ops: Option<usize>) -> Result<MatrixSynthesis, EvalError> {
     if ed.width == 0 {
-        return Err(EvalError::InvalidInput("EdgeDdV3 width must be >= 1".into()));
+        return Err(EvalError::InvalidInput(
+            "EdgeDdV3 width must be >= 1".into(),
+        ));
     }
     let raw_ops = decompile_edge_dd_v3_ops(ed);
     let (final_ops, final_width) = finalize_ops_with_clear_and_pad(&raw_ops, ed.width);
     encode_synthesis(final_ops, ed.width, final_width, max_ops)
 }
 
-// Pure-integer FIPS 180-4 SHA-256 for canonical 256-bit `EdgeDdV3Hash`
-const SHA256_K: [u32; 64] = [
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-];
-
-struct Sha256 {
-    state: [u32; 8],
-    buf: [u8; 64],
-    buf_len: usize,
-    total_len: u64,
-}
-
-impl Sha256 {
-    const fn new() -> Self {
-        Self {
-            state: [
-                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-                0x5be0cd19,
-            ],
-            buf: [0u8; 64],
-            buf_len: 0,
-            total_len: 0,
-        }
-    }
-
-    fn update(&mut self, mut data: &[u8]) {
-        self.total_len = self.total_len.wrapping_add(data.len() as u64);
-        if self.buf_len > 0 {
-            let take = (64 - self.buf_len).min(data.len());
-            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&data[..take]);
-            self.buf_len += take;
-            data = &data[take..];
-            if self.buf_len == 64 {
-                let block = self.buf;
-                self.compress(&block);
-                self.buf_len = 0;
-            }
-        }
-        while data.len() >= 64 {
-            let mut block = [0u8; 64];
-            block.copy_from_slice(&data[..64]);
-            self.compress(&block);
-            data = &data[64..];
-        }
-        if !data.is_empty() {
-            self.buf[..data.len()].copy_from_slice(data);
-            self.buf_len = data.len();
-        }
-    }
-
-    fn compress(&mut self, block: &[u8; 64]) {
-        let mut w = [0u32; 64];
-        for (i, chunk) in block.as_chunks::<4>().0.iter().enumerate() {
-            w[i] = u32::from_be_bytes(*chunk);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.state;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let t1 = h.wrapping_add(s1).wrapping_add(ch).wrapping_add(SHA256_K[i]).wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let t2 = s0.wrapping_add(maj);
-            h = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(t1);
-            d = c;
-            c = b;
-            b = a;
-            a = t1.wrapping_add(t2);
-        }
-        for (s, dv) in self.state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
-            *s = s.wrapping_add(dv);
-        }
-    }
-
-    fn finalize(mut self) -> [u8; 32] {
-        let bit_len = self.total_len.wrapping_mul(8);
-        self.update(&[0x80]);
-        if self.buf_len > 56 {
-            self.buf[self.buf_len..64].fill(0);
-            let block = self.buf;
-            self.compress(&block);
-            self.buf_len = 0;
-        }
-        self.buf[self.buf_len..56].fill(0);
-        self.buf[56..64].copy_from_slice(&bit_len.to_be_bytes());
-        let block = self.buf;
-        self.compress(&block);
-        let mut out = [0u8; 32];
-        for (i, word) in self.state.iter().enumerate() {
-            out[4 * i..4 * i + 4].copy_from_slice(&word.to_be_bytes());
-        }
-        out
-    }
-}
-
-fn hash_edge_ref_sha(h: &mut Sha256, e: &EdgeRef) {
-    h.update(&e.target.to_le_bytes());
-    h.update(&(e.op.ops.len() as u64).to_le_bytes());
-    for op in &e.op.ops {
-        h.update(&[op.nsrc, op.ntarget]);
-        for &v in op.src_slice() {
-            h.update(&v.to_le_bytes());
-        }
-        for &v in op.target_slice() {
-            h.update(&v.to_le_bytes());
-        }
-    }
-}
-
-fn compute_edge_dd_v3_hash(
-    width: usize,
-    guard_vars: &[u32],
-    nodes: &[EdgeNodeV3],
-    root: &EdgeRef,
-) -> EdgeDdV3Hash {
-    let mut h = Sha256::new();
-    h.update(b"blind-edge-dd-v3");
-    h.update(&(width as u64).to_le_bytes());
-    h.update(&(guard_vars.len() as u64).to_le_bytes());
-    for &g in guard_vars {
-        h.update(&g.to_le_bytes());
-    }
-    h.update(&(nodes.len() as u64).to_le_bytes());
-    hash_edge_ref_sha(&mut h, root);
-    for node in nodes {
-        match node {
-            EdgeNodeV3::Terminal => h.update(&[0]),
-            EdgeNodeV3::Branch { var, guard_slot, lo, hi } => {
-                h.update(&[1]);
-                h.update(&var.to_le_bytes());
-                h.update(&[*guard_slot]);
-                hash_edge_ref_sha(&mut h, lo);
-                hash_edge_ref_sha(&mut h, hi);
-            }
-        }
-    }
-    EdgeDdV3Hash(h.finalize())
-}
+mod hash;
+use hash::compute_edge_dd_v3_hash;

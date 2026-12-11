@@ -100,7 +100,10 @@ fn wave45_qw1_separable_12d_and_boundary_safety() {
         rat(1, 2)
     );
     if !cfg!(debug_assertions) {
-        assert!(dt.as_millis() < 5, "12D separable took {dt:?} (target < 5 ms)");
+        assert!(
+            dt.as_millis() < 5,
+            "12D separable took {dt:?} (target < 5 ms)"
+        );
     }
 
     // Order cycle pruning: 10D disjoint 3-cycles / pairwise comparisons must never emit incomplete total != 1.

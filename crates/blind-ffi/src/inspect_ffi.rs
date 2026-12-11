@@ -347,10 +347,7 @@ pub unsafe extern "C" fn blind_simd_census_l0_json(
     catch_unwind(AssertUnwindSafe(|| {
         let th = (threads > 0).then_some(threads as usize);
         let summary = blind_core::l0::run_l0_simd_census(start, count, th, collect_frontier != 0);
-        serialize_c_json(&SummaryResp {
-            ok: true,
-            summary,
-        })
+        serialize_c_json(&SummaryResp { ok: true, summary })
     }))
     .unwrap_or_else(|_| err_json("internal panic in blind_simd_census_l0_json"))
 }

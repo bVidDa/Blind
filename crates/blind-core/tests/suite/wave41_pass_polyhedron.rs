@@ -20,15 +20,38 @@ fn nat_dec(s: &str) -> Nat {
 }
 
 fn validate_lean4_body(body: &str, sv: usize, label: &str) {
-    for bad in ["axiom ", "\naxiom", "sorry", "admit", "import Mathlib", "native_decide", "unsafe "] {
-        assert!(!body.contains(bad), "[{label}] forbidden token `{bad}`:\n{body}");
+    for bad in [
+        "axiom ",
+        "\naxiom",
+        "sorry",
+        "admit",
+        "import Mathlib",
+        "native_decide",
+        "unsafe ",
+    ] {
+        assert!(
+            !body.contains(bad),
+            "[{label}] forbidden token `{bad}`:\n{body}"
+        );
     }
     let sig = format!("theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0");
     assert!(body.contains(&sig), "[{label}] missing `{sig}`:\n{body}");
-    assert!(body.contains("def Inv (st : State) : Prop :="), "[{label}] missing `def Inv`");
-    assert!(body.contains("theorem inv_init"), "[{label}] missing `inv_init`");
-    assert!(body.contains("theorem inv_step"), "[{label}] missing `inv_step`");
-    assert!(body.contains("theorem inv_pos"), "[{label}] missing `inv_pos`");
+    assert!(
+        body.contains("def Inv (st : State) : Prop :="),
+        "[{label}] missing `def Inv`"
+    );
+    assert!(
+        body.contains("theorem inv_init"),
+        "[{label}] missing `inv_init`"
+    );
+    assert!(
+        body.contains("theorem inv_step"),
+        "[{label}] missing `inv_step`"
+    );
+    assert!(
+        body.contains("theorem inv_pos"),
+        "[{label}] missing `inv_pos`"
+    );
     // Ensure `def Inv` contains ZERO Nat subtraction `-` (no underflow patterns!).
     let inv_line = body
         .lines()
@@ -46,10 +69,30 @@ fn validate_lean4_body(body: &str, sv: usize, label: &str) {
         for c in code.chars() {
             match c {
                 '(' | '{' | '[' | '⟨' => stack.push(c),
-                ')' => assert_eq!(stack.pop(), Some('('), "[{label}] unmatched `)` line {}", lineno + 1),
-                '}' => assert_eq!(stack.pop(), Some('{'), "[{label}] unmatched `}}` line {}", lineno + 1),
-                ']' => assert_eq!(stack.pop(), Some('['), "[{label}] unmatched `]` line {}", lineno + 1),
-                '⟩' => assert_eq!(stack.pop(), Some('⟨'), "[{label}] unmatched `⟩` line {}", lineno + 1),
+                ')' => assert_eq!(
+                    stack.pop(),
+                    Some('('),
+                    "[{label}] unmatched `)` line {}",
+                    lineno + 1
+                ),
+                '}' => assert_eq!(
+                    stack.pop(),
+                    Some('{'),
+                    "[{label}] unmatched `}}` line {}",
+                    lineno + 1
+                ),
+                ']' => assert_eq!(
+                    stack.pop(),
+                    Some('['),
+                    "[{label}] unmatched `]` line {}",
+                    lineno + 1
+                ),
+                '⟩' => assert_eq!(
+                    stack.pop(),
+                    Some('⟨'),
+                    "[{label}] unmatched `⟩` line {}",
+                    lineno + 1
+                ),
                 _ => {}
             }
         }
@@ -58,11 +101,26 @@ fn validate_lean4_body(body: &str, sv: usize, label: &str) {
 }
 
 fn validate_smt2_script(smt2: &str, label: &str) {
-    assert!(smt2.contains("(set-logic LIA)"), "[{label}] missing LIA logic");
+    assert!(
+        smt2.contains("(set-logic LIA)"),
+        "[{label}] missing LIA logic"
+    );
     assert!(smt2.contains("(define-fun Inv"), "[{label}] missing Inv");
-    assert_eq!(smt2.matches("(push 1)").count(), 3, "[{label}] expected 3 VCs");
-    assert_eq!(smt2.matches("(check-sat)").count(), 3, "[{label}] expected 3 check-sats");
-    assert_eq!(smt2.matches("(pop 1)").count(), 3, "[{label}] expected 3 pops");
+    assert_eq!(
+        smt2.matches("(push 1)").count(),
+        3,
+        "[{label}] expected 3 VCs"
+    );
+    assert_eq!(
+        smt2.matches("(check-sat)").count(),
+        3,
+        "[{label}] expected 3 check-sats"
+    );
+    assert_eq!(
+        smt2.matches("(pop 1)").count(),
+        3,
+        "[{label}] expected 3 pops"
+    );
 }
 
 fn assert_z3_unsat_all_vcs(smt2: &str, label: &str) {
@@ -115,7 +173,10 @@ print(",".join(out))
         panic!("[{label}] python z3 failed: {err}");
     }
     let statuses = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    assert_eq!(statuses, "unsat,unsat,unsat", "[{label}] Z3 VC statuses: {statuses}\n{smt2}");
+    assert_eq!(
+        statuses, "unsat,unsat,unsat",
+        "[{label}] Z3 VC statuses: {statuses}\n{smt2}"
+    );
 }
 
 fn t_weighted_2x_y_ops() -> Vec<CompactOp> {
@@ -202,7 +263,10 @@ fn bench1_weighted_2x_y_raw_and_canonical_pid_397687403363392() {
     let (pid, order) = encode(&tree, &Limits::l0()).unwrap();
     assert_eq!(pid.to_decimal_string(), "397687403363392");
     let raw_init = [100_000u64, 150_000, 1, 0];
-    let canon_init: Vec<Nat> = order.iter().map(|&orig| Nat::from_u64(raw_init[orig as usize])).collect();
+    let canon_init: Vec<Nat> = order
+        .iter()
+        .map(|&orig| Nat::from_u64(raw_init[orig as usize]))
+        .collect();
     let canon_sv = order.iter().position(|&orig| orig == 0).unwrap();
     let nodes = decode(&pid, &Limits::l0(), None).unwrap();
     let ir = lower_tree(&nodes).unwrap();
@@ -306,41 +370,62 @@ fn adversarial_soundness_halting_and_forged_certificates_rejected() {
 
     // 5. Forged certificate mutations on a real valid cert MUST ALL be rejected!
     let init = nats(&[100_000, 150_000, 1, 0]);
-    let good: PassLinearInvariantCert =
-        try_prove_never_pass_linear(&w_ops, 4, &init, 0).unwrap();
+    let good: PassLinearInvariantCert = try_prove_never_pass_linear(&w_ops, 4, &init, 0).unwrap();
     verify_pass_linear_cert(&w_ops, 4, &init, 0, &good).unwrap();
 
     // 5a. Forged denom == 0 on safety_witness
     let mut bad = good.clone();
     bad.safety_witness.denom = "0".into();
-    assert_eq!(verify_pass_linear_cert(&w_ops, 4, &init, 0, &bad), Err(ProofError::InvalidFarkasCertificate));
+    assert_eq!(
+        verify_pass_linear_cert(&w_ops, 4, &init, 0, &bad),
+        Err(ProofError::InvalidFarkasCertificate)
+    );
 
     // 5b. Forged denom == 0 on a feasible branch
     let mut bad = good.clone();
-    let feas_b = bad.step_witnesses.iter().position(|bw| bw[0].denom != "0").unwrap();
+    let feas_b = bad
+        .step_witnesses
+        .iter()
+        .position(|bw| bw[0].denom != "0")
+        .unwrap();
     bad.step_witnesses[feas_b][0].denom = "0".into();
     bad.step_witnesses[feas_b][0].slack = "1".into();
-    assert_eq!(verify_pass_linear_cert(&w_ops, 4, &init, 0, &bad), Err(ProofError::InvalidFarkasCertificate));
+    assert_eq!(
+        verify_pass_linear_cert(&w_ops, 4, &init, 0, &bad),
+        Err(ProofError::InvalidFarkasCertificate)
+    );
 
     // 5c. Negative multiplier string
     let mut bad = good.clone();
     bad.safety_witness.inv_mults[0] = "-1".into();
-    assert_eq!(verify_pass_linear_cert(&w_ops, 4, &init, 0, &bad), Err(ProofError::InvalidFarkasCertificate));
+    assert_eq!(
+        verify_pass_linear_cert(&w_ops, 4, &init, 0, &bad),
+        Err(ProofError::InvalidFarkasCertificate)
+    );
 
     // 5d. Missing branch in step_witnesses
     let mut bad = good.clone();
     bad.step_witnesses.pop();
-    assert_eq!(verify_pass_linear_cert(&w_ops, 4, &init, 0, &bad), Err(ProofError::InvalidFarkasCertificate));
+    assert_eq!(
+        verify_pass_linear_cert(&w_ops, 4, &init, 0, &bad),
+        Err(ProofError::InvalidFarkasCertificate)
+    );
 
     // 5e. Wrong slack
     let mut bad = good.clone();
     bad.safety_witness.slack = "999999999".into();
-    assert_eq!(verify_pass_linear_cert(&w_ops, 4, &init, 0, &bad), Err(ProofError::InvalidFarkasCertificate));
+    assert_eq!(
+        verify_pass_linear_cert(&w_ops, 4, &init, 0, &bad),
+        Err(ProofError::InvalidFarkasCertificate)
+    );
 
     // 5f. Wrong active_branches count
     let mut bad = good.clone();
     bad.active_branches += 1;
-    assert_eq!(verify_pass_linear_cert(&w_ops, 4, &init, 0, &bad), Err(ProofError::InvalidFarkasCertificate));
+    assert_eq!(
+        verify_pass_linear_cert(&w_ops, 4, &init, 0, &bad),
+        Err(ProofError::InvalidFarkasCertificate)
+    );
 
     // 5g. Reusing good cert against halting initial state
     assert_eq!(

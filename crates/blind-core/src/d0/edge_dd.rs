@@ -690,9 +690,9 @@ pub fn parse_edge_dd(expr: &str) -> Result<EdgeDd, EvalError> {
             if nodes.len() >= MAX_EDGE_DD_NODES {
                 return Err(EvalError::InvalidInput("EdgeDd exceeds node cap".into()));
             }
-            let (id_part, rest_node) = item
-                .split_once(":v")
-                .ok_or_else(|| EvalError::InvalidInput(format!("expected 'id:v...' in {item:?}")))?;
+            let (id_part, rest_node) = item.split_once(":v").ok_or_else(|| {
+                EvalError::InvalidInput(format!("expected 'id:v...' in {item:?}"))
+            })?;
             let id = parse_u32_tok(id_part, "node id")? as usize;
             if id != nodes.len() {
                 return Err(EvalError::InvalidInput(format!(
@@ -763,15 +763,10 @@ fn try_decompile_edge_dd_chain(ed: &EdgeDd) -> Option<Vec<CompactOp>> {
         };
         let g = *g;
         // Pattern 1: 1-guard diamond `lo.target == hi.target` and `hi.op` ends with `lo.op`.
-        if lo.target == hi.target
-            && hi.op.ops.len() >= lo.op.ops.len()
-            && !written[g as usize]
-        {
+        if lo.target == hi.target && hi.op.ops.len() >= lo.op.ops.len() && !written[g as usize] {
             let diff = hi.op.ops.len() - lo.op.ops.len();
             if hi.op.ops[diff..] == lo.op.ops[..]
-                && !hi.op.ops[..diff]
-                    .iter()
-                    .any(|o| op_writes_var(o, g))
+                && !hi.op.ops[..diff].iter().any(|o| op_writes_var(o, g))
             {
                 for op in &hi.op.ops[..diff] {
                     ops.push(make_d0_op(op.sources[0], &[g], op.target_slice()));

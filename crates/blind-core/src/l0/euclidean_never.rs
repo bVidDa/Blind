@@ -76,7 +76,9 @@ impl DescentRule {
         let mut core_delta: SmallVec<[LinExpr; MAX_CORE_VARS]> = SmallVec::new();
         let mut any_nonzero = false;
         for i in 0..k {
-            let d = gl.core[i].sub(&LinExpr::unit(i), k)?.mask_zeros(gl.cone.zero_mask, k);
+            let d = gl.core[i]
+                .sub(&LinExpr::unit(i), k)?
+                .mask_zeros(gl.cone.zero_mask, k);
             if (gl.cone.zero_mask >> i) & 1 != 0 && !d.is_zero(k) {
                 return None;
             }
@@ -98,12 +100,18 @@ impl DescentRule {
         let dec_pos = (0..k).any(|i| {
             (gl.cone.pos_mask >> i) & 1 != 0
                 && !core_delta[i].is_zero(k)
-                && matches!(gl.cone.classify_sign(&core_delta[i]), Sign::Neg | Sign::NonPos)
+                && matches!(
+                    gl.cone.classify_sign(&core_delta[i]),
+                    Sign::Neg | Sign::NonPos
+                )
         });
         if !dec_ineq && !dec_pos {
             return None;
         }
-        let (mut sink_u, mut sink_du) = (Vec::with_capacity(gl.sinks.len()), Vec::with_capacity(gl.sinks.len()));
+        let (mut sink_u, mut sink_du) = (
+            Vec::with_capacity(gl.sinks.len()),
+            Vec::with_capacity(gl.sinks.len()),
+        );
         for &s_expr in &gl.sinks {
             let u = s_expr.mask_zeros(gl.cone.zero_mask, k);
             let du = u.compose(&core_delta, k)?.mask_zeros(gl.cone.zero_mask, k);
@@ -113,7 +121,12 @@ impl DescentRule {
             sink_u.push(u);
             sink_du.push(du);
         }
-        Some(Self { cone: gl.cone.clone(), core_delta, sink_u, sink_du })
+        Some(Self {
+            cone: gl.cone.clone(),
+            core_delta,
+            sink_u,
+            sink_du,
+        })
     }
 
     fn exact_exit_steps(&self, core_x: &[Nat]) -> Option<Nat> {
@@ -121,17 +134,28 @@ impl DescentRule {
             return None;
         }
         let k = self.cone.k;
-        let deltas: SmallVec<[SignedInt; MAX_CORE_VARS]> =
-            self.core_delta.iter().map(|e| eval_linexpr_signed(e, core_x)).collect();
+        let deltas: SmallVec<[SignedInt; MAX_CORE_VARS]> = self
+            .core_delta
+            .iter()
+            .map(|e| eval_linexpr_signed(e, core_x))
+            .collect();
         let mut best_q: Option<Nat> = None;
         let mut consider = |val0: &Nat, step: &SignedInt, strict: bool| {
             if !step.is_negative() {
                 return;
             }
             let h = step.neg_ref().to_nat().unwrap();
-            let num = if strict { val0.sub_u64_checked(1).unwrap_or(Nat::ZERO) } else { val0.clone() };
+            let num = if strict {
+                val0.sub_u64_checked(1).unwrap_or(Nat::ZERO)
+            } else {
+                val0.clone()
+            };
             let q = num.div_rem(&h).0.add_u64(1);
-            best_q = Some(best_q.take().map_or_else(|| q.clone(), |p| p.min_ref(&q).clone()));
+            best_q = Some(
+                best_q
+                    .take()
+                    .map_or_else(|| q.clone(), |p| p.min_ref(&q).clone()),
+            );
         };
         for (i, d) in deltas.iter().enumerate().take(k) {
             consider(&core_x[i], d, (self.cone.pos_mask >> i) & 1 != 0);
@@ -165,8 +189,11 @@ impl DescentRule {
         if !self.cone.matches_nat(&core_x) {
             return Ok(false);
         }
-        let deltas: SmallVec<[SignedInt; MAX_CORE_VARS]> =
-            self.core_delta.iter().map(|e| eval_linexpr_signed(e, &core_x)).collect();
+        let deltas: SmallVec<[SignedInt; MAX_CORE_VARS]> = self
+            .core_delta
+            .iter()
+            .map(|e| eval_linexpr_signed(e, &core_x))
+            .collect();
         let q_m1 = q.sub_u64_checked(1).unwrap();
         let (q_m1_s, q_s) = (SignedInt::from_nat(&q_m1), SignedInt::from_nat(q));
 
@@ -174,10 +201,16 @@ impl DescentRule {
         let mut x_prev: SmallVec<[Nat; MAX_CORE_VARS]> = SmallVec::with_capacity(k);
         let mut x_end: SmallVec<[Nat; MAX_CORE_VARS]> = SmallVec::with_capacity(k);
         for i in 0..k {
-            let Some(vp) = SignedInt::from_nat(&core_x[i]).add_ref(&q_m1_s.mul_ref(&deltas[i])).to_nat() else {
+            let Some(vp) = SignedInt::from_nat(&core_x[i])
+                .add_ref(&q_m1_s.mul_ref(&deltas[i]))
+                .to_nat()
+            else {
                 return Ok(false);
             };
-            let Some(ve) = SignedInt::from_nat(&core_x[i]).add_ref(&q_s.mul_ref(&deltas[i])).to_nat() else {
+            let Some(ve) = SignedInt::from_nat(&core_x[i])
+                .add_ref(&q_s.mul_ref(&deltas[i]))
+                .to_nat()
+            else {
                 return Ok(false);
             };
             budget.check_value_bits(ve.bit_len())?;
@@ -215,9 +248,20 @@ impl DescentRule {
 
 #[derive(Clone, Debug)]
 enum EucLeafKind {
-    Periodic { transient: usize, period: usize, latched_mask: u8 },
-    LinearMatrix { transient: usize, matrix: NatMatrix },
-    Descent { transient: usize, rule: Box<DescentRule>, sawtooth: bool },
+    Periodic {
+        transient: usize,
+        period: usize,
+        latched_mask: u8,
+    },
+    LinearMatrix {
+        transient: usize,
+        matrix: NatMatrix,
+    },
+    Descent {
+        transient: usize,
+        rule: Box<DescentRule>,
+        sawtooth: bool,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -244,10 +288,29 @@ fn is_leaf_terminal_periodic(
         for (cone, hist) in cur {
             let st = hist.last().unwrap();
             let (_, pm) = state_sign_masks(&cone, st, k);
-            if find_hist_periodic(&cone, st, &hist[..hist.len() - 1], k, never_src_mask & pm).is_some() { continue; }
-            if step == 4 { return false; }
+            if find_hist_periodic(&cone, st, &hist[..hist.len() - 1], k, never_src_mask & pm)
+                .is_some()
+            {
+                continue;
+            }
+            if step == 4 {
+                return false;
+            }
             let mut stepped = Vec::new();
-            if step_symbolic_ops(ops, 0, 0, ci, si, cone, st.clone(), vec![LinExpr::ZERO; sink_len], &mut stepped, 8).is_none() {
+            if step_symbolic_ops(
+                ops,
+                0,
+                0,
+                ci,
+                si,
+                cone,
+                st.clone(),
+                vec![LinExpr::ZERO; sink_len],
+                &mut stepped,
+                8,
+            )
+            .is_none()
+            {
                 return false;
             }
             for o in stepped {
@@ -255,10 +318,14 @@ fn is_leaf_terminal_periodic(
                 h2.push(o.core);
                 next.push((o.cone, h2));
             }
-            if next.len() > 12 { return false; }
+            if next.len() > 12 {
+                return false;
+            }
         }
         cur = next;
-        if cur.is_empty() { return true; }
+        if cur.is_empty() {
+            return true;
+        }
     }
     false
 }
@@ -278,8 +345,12 @@ fn is_leaf_sawtooth_reset(
         let zm = d_leaf.cone.zero_mask;
         (0..k).all(|i| {
             let rm = r_core[i].mask_zeros(zm, k);
-            let Some(rd) = rm.compose(&d_leaf.core, k) else { return false; };
-            let Some(rr) = rm.compose(r_core, k) else { return false; };
+            let Some(rd) = rm.compose(&d_leaf.core, k) else {
+                return false;
+            };
+            let Some(rr) = rm.compose(r_core, k) else {
+                return false;
+            };
             d_leaf.cone.exprs_equal(&rd, &rm)
                 && (cone.exprs_equal(&rr, &rm) || d_leaf.cone.exprs_equal(&rr, &rm))
                 && ((zm >> i) & 1 == 0 || matches!(cone.classify_sign(&r_core[i]), Sign::Zero))
@@ -289,7 +360,20 @@ fn is_leaf_sawtooth_reset(
         return true;
     }
     let mut step2 = Vec::new();
-    if step_symbolic_ops(ops, 0, 0, ci, si, gl.cone.clone(), gl.core.clone(), vec![LinExpr::ZERO; sink_len], &mut step2, 6).is_none() {
+    if step_symbolic_ops(
+        ops,
+        0,
+        0,
+        ci,
+        si,
+        gl.cone.clone(),
+        gl.core.clone(),
+        vec![LinExpr::ZERO; sink_len],
+        &mut step2,
+        6,
+    )
+    .is_none()
+    {
         return false;
     }
     !step2.is_empty()
@@ -299,12 +383,20 @@ fn is_leaf_sawtooth_reset(
         })
 }
 
-fn compile_euclidean_component(ops: &[CompactOp], width: usize, build_matrices: bool) -> Option<EuclideanPlan> {
-    if ops.is_empty() || width == 0 { return None; }
+fn compile_euclidean_component(
+    ops: &[CompactOp],
+    width: usize,
+    build_matrices: bool,
+) -> Option<EuclideanPlan> {
+    if ops.is_empty() || width == 0 {
+        return None;
+    }
     let _guard = WorkBudgetReset::new(EUC_WORK_BUDGET);
     let (core_vars, sink_vars, never_src_mask) = split_core_and_sinks(ops, width);
     let k = core_vars.len();
-    if k == 0 || k > 6 { return None; }
+    if k == 0 || k > 6 {
+        return None;
+    }
     let (ci, si) = build_var_indices(width, &core_vars, &sink_vars);
     let init_core: SmallVec<[LinExpr; MAX_CORE_VARS]> = (0..k).map(LinExpr::unit).collect();
     let mut active = vec![(Cone::all(k), vec![init_core])];
@@ -316,41 +408,95 @@ fn compile_euclidean_component(ops: &[CompactOp], width: usize, build_matrices: 
         for (cone, hist) in active {
             let mut stepped = Vec::new();
             step_symbolic_ops(
-                ops, 0, 0, &ci, &si, cone, hist.last().unwrap().clone(),
-                vec![LinExpr::ZERO; sink_vars.len()], &mut stepped,
-                MAX_EUC_CONES.saturating_sub(certified.len() + next_active.len()).max(1),
+                ops,
+                0,
+                0,
+                &ci,
+                &si,
+                cone,
+                hist.last().unwrap().clone(),
+                vec![LinExpr::ZERO; sink_vars.len()],
+                &mut stepped,
+                MAX_EUC_CONES
+                    .saturating_sub(certified.len() + next_active.len())
+                    .max(1),
             )?;
             for out in stepped {
-                if work_budget_exhausted() { return None; }
+                if work_budget_exhausted() {
+                    return None;
+                }
                 let (zm, pm) = state_sign_masks(&out.cone, &out.core, k);
                 let latched_now = never_src_mask & pm;
-                if let Some((prev, latched_mask)) = find_hist_periodic(&out.cone, &out.core, &hist, k, latched_now) {
-                    certified.push((out.cone, EucLeafKind::Periodic { transient: prev, period: t - prev, latched_mask }));
+                if let Some((prev, latched_mask)) =
+                    find_hist_periodic(&out.cone, &out.core, &hist, k, latched_now)
+                {
+                    certified.push((
+                        out.cone,
+                        EucLeafKind::Periodic {
+                            transient: prev,
+                            period: t - prev,
+                            latched_mask,
+                        },
+                    ));
                     continue;
                 }
                 if t <= MAX_EUC_UNROLL {
                     let mut cert_kind = None;
                     for pm_try in [pm, latched_now] {
                         let g_core: SmallVec<[LinExpr; MAX_CORE_VARS]> = (0..k)
-                            .map(|i| if (zm >> i) & 1 != 0 { LinExpr::ZERO } else { LinExpr::unit(i) })
+                            .map(|i| {
+                                if (zm >> i) & 1 != 0 {
+                                    LinExpr::ZERO
+                                } else {
+                                    LinExpr::unit(i)
+                                }
+                            })
                             .collect();
                         let mut gen = Vec::new();
-                        if step_symbolic_ops(ops, 0, 0, &ci, &si, Cone::from_masks(k, zm, pm_try), g_core, vec![LinExpr::ZERO; sink_vars.len()], &mut gen, 8).is_none() {
+                        if step_symbolic_ops(
+                            ops,
+                            0,
+                            0,
+                            &ci,
+                            &si,
+                            Cone::from_masks(k, zm, pm_try),
+                            g_core,
+                            vec![LinExpr::ZERO; sink_vars.len()],
+                            &mut gen,
+                            8,
+                        )
+                        .is_none()
+                        {
                             continue;
                         }
                         if let Some(gl) = gen.iter().find(|gl| {
                             state_enters_cone(&gl.cone, &gl.core, &gl.cone)
                                 && state_enters_cone(&out.cone, &out.core, &gl.cone)
-                                && gl.core.iter().chain(&gl.sinks).all(|e| e.mask_zeros(gl.cone.zero_mask, k).c[..k].iter().all(|&c| c >= 0))
+                                && gl.core.iter().chain(&gl.sinks).all(|e| {
+                                    e.mask_zeros(gl.cone.zero_mask, k).c[..k]
+                                        .iter()
+                                        .all(|&c| c >= 0)
+                                })
                         }) {
                             let matrix = if build_matrices {
-                                let mc: Vec<_> = gl.core.iter().map(|e| e.mask_zeros(gl.cone.zero_mask, k)).collect();
-                                let ms: Vec<_> = gl.sinks.iter().map(|e| e.mask_zeros(gl.cone.zero_mask, k)).collect();
+                                let mc: Vec<_> = gl
+                                    .core
+                                    .iter()
+                                    .map(|e| e.mask_zeros(gl.cone.zero_mask, k))
+                                    .collect();
+                                let ms: Vec<_> = gl
+                                    .sinks
+                                    .iter()
+                                    .map(|e| e.mask_zeros(gl.cone.zero_mask, k))
+                                    .collect();
                                 build_full_nat_matrix(width, &core_vars, &sink_vars, &mc, &ms)?
                             } else {
                                 NatMatrix::from_dense(0, 0, Vec::new())
                             };
-                            cert_kind = Some(EucLeafKind::LinearMatrix { transient: t, matrix });
+                            cert_kind = Some(EucLeafKind::LinearMatrix {
+                                transient: t,
+                                matrix,
+                            });
                             break;
                         }
                         let desc_cands: Vec<(usize, DescentRule)> = gen
@@ -364,23 +510,51 @@ fn compile_euclidean_component(ops: &[CompactOp], width: usize, build_matrices: 
                             let mut any_saw = false;
                             let all_ok = gen.iter().enumerate().all(|(i, gl)| {
                                 i == di
-                                    || is_leaf_terminal_periodic(ops, &ci, &si, k, sink_vars.len(), never_src_mask, gl)
-                                    || (is_leaf_sawtooth_reset(ops, &ci, &si, k, sink_vars.len(), never_src_mask, d_leaf, gl) && { any_saw = true; true })
+                                    || is_leaf_terminal_periodic(
+                                        ops,
+                                        &ci,
+                                        &si,
+                                        k,
+                                        sink_vars.len(),
+                                        never_src_mask,
+                                        gl,
+                                    )
+                                    || (is_leaf_sawtooth_reset(
+                                        ops,
+                                        &ci,
+                                        &si,
+                                        k,
+                                        sink_vars.len(),
+                                        never_src_mask,
+                                        d_leaf,
+                                        gl,
+                                    ) && {
+                                        any_saw = true;
+                                        true
+                                    })
                             });
                             if all_ok {
                                 used_descent = true;
-                                cert_kind = Some(EucLeafKind::Descent { transient: t, rule: Box::new(rule), sawtooth: any_saw });
+                                cert_kind = Some(EucLeafKind::Descent {
+                                    transient: t,
+                                    rule: Box::new(rule),
+                                    sawtooth: any_saw,
+                                });
                                 break;
                             }
                         }
-                        if pm_try == latched_now { break; }
+                        if pm_try == latched_now {
+                            break;
+                        }
                     }
                     if let Some(kind) = cert_kind {
                         certified.push((out.cone, kind));
                         continue;
                     }
                 }
-                if t > MAX_EUC_UNROLL { return None; }
+                if t > MAX_EUC_UNROLL {
+                    return None;
+                }
                 let mut h2 = hist.clone();
                 h2.push(out.core);
                 next_active.push((out.cone, h2));
@@ -391,7 +565,12 @@ fn compile_euclidean_component(ops: &[CompactOp], width: usize, build_matrices: 
         }
         active = next_active;
         if active.is_empty() {
-            return used_descent.then_some(EuclideanPlan { core_vars, sink_vars, never_src_mask, leaves: certified });
+            return used_descent.then_some(EuclideanPlan {
+                core_vars,
+                sink_vars,
+                never_src_mask,
+                leaves: certified,
+            });
         }
     }
     None
@@ -402,9 +581,13 @@ fn compile_euclidean_component(ops: &[CompactOp], width: usize, build_matrices: 
 #[must_use]
 pub fn is_euclidean_component_closed(ops: &[CompactOp], width: usize) -> bool {
     let pruned = prune_dead_at_cut(ops, width);
-    if pruned.is_empty() { return false; }
+    if pruned.is_empty() {
+        return false;
+    }
     let ro = find_ro_guards(&pruned, width);
-    if ro.len() > MAX_EUC_RO_GUARDS { return false; }
+    if ro.len() > MAX_EUC_RO_GUARDS {
+        return false;
+    }
     if ro.is_empty() {
         return compile_euclidean_component(&pruned, width, false).is_some();
     }
@@ -414,7 +597,11 @@ pub fn is_euclidean_component_closed(ops: &[CompactOp], width: usize) -> bool {
         if sub.is_empty() || !matches!(classify_l0_topology(&sub, width), L0Topology::GeneralL0) {
             continue;
         }
-        if compile_euclidean_component(&sub, width, false).is_some() { any_euc = true; } else { return false; }
+        if compile_euclidean_component(&sub, width, false).is_some() {
+            any_euc = true;
+        } else {
+            return false;
+        }
     }
     any_euc
 }
@@ -425,17 +612,29 @@ fn run_descent_jump(
     ctx: &mut EvalStepper<'_>,
 ) -> Result<Option<EvalResult>, EvalError> {
     let cx = core_vec(&plan.core_vars, &ctx.state);
-    if !rule.cone.matches_nat(&cx) { return Ok(None); }
+    if !rule.cone.matches_nat(&cx) {
+        return Ok(None);
+    }
     let q_exit_opt = rule.exact_exit_steps(&cx);
-    let q = q_exit_opt.as_ref().map_or_else(|| ctx.rem.clone(), |qe| qe.min_ref(&ctx.rem).clone());
-    if q.is_zero() { return Ok(None); }
+    let q = q_exit_opt
+        .as_ref()
+        .map_or_else(|| ctx.rem.clone(), |qe| qe.min_ref(&ctx.rem).clone());
+    if q.is_zero() {
+        return Ok(None);
+    }
     if let Some(sv) = ctx.sv {
         if let Some(ci) = plan.core_vars.iter().position(|&v| v == sv) {
             let d_sv = eval_linexpr_signed(&rule.core_delta[ci], &cx);
             if d_sv.is_negative() {
                 let (k_hit, rem_hit) = cx[ci].div_rem(&d_sv.neg_ref().to_nat().unwrap());
                 if rem_hit.is_zero() && !k_hit.is_zero() && k_hit <= q {
-                    if !rule.apply_steps(&plan.core_vars, &plan.sink_vars, &mut ctx.state, &k_hit, ctx.budget)? {
+                    if !rule.apply_steps(
+                        &plan.core_vars,
+                        &plan.sink_vars,
+                        &mut ctx.state,
+                        &k_hit,
+                        ctx.budget,
+                    )? {
                         return Ok(None);
                     }
                     ctx.done = ctx.done.add_ref(&k_hit);
@@ -449,7 +648,13 @@ fn run_descent_jump(
             }
         }
     }
-    if !rule.apply_steps(&plan.core_vars, &plan.sink_vars, &mut ctx.state, &q, ctx.budget)? {
+    if !rule.apply_steps(
+        &plan.core_vars,
+        &plan.sink_vars,
+        &mut ctx.state,
+        &q,
+        ctx.budget,
+    )? {
         return Ok(None);
     }
     ctx.done = ctx.done.add_ref(&q);
@@ -467,79 +672,146 @@ pub fn try_eval_euclidean(
     stop_variable: Option<usize>,
     budget: &BitBudget,
 ) -> Result<Option<EvalResult>, EvalError> {
-    if ops.is_empty() || width == 0 || steps.is_zero() { return Ok(None); }
+    if ops.is_empty() || width == 0 || steps.is_zero() {
+        return Ok(None);
+    }
     if stop_variable.is_some_and(|sv| sv < width && initial[sv].is_zero()) {
-        return Ok(Some(EvalResult { values: initial.to_vec(), steps: Nat::ZERO, first_zero: StopResult::Found(Nat::ZERO), terminated: true }));
+        return Ok(Some(EvalResult {
+            values: initial.to_vec(),
+            steps: Nat::ZERO,
+            first_zero: StopResult::Found(Nat::ZERO),
+            terminated: true,
+        }));
     }
     let eff = resolve_ro_guards_for_state(ops, width, initial);
     if eff.is_empty() {
-        return Ok(Some(EvalResult { values: initial.to_vec(), steps: steps.clone(), first_zero: StopResult::Never, terminated: false }));
+        return Ok(Some(EvalResult {
+            values: initial.to_vec(),
+            steps: steps.clone(),
+            first_zero: StopResult::Never,
+            terminated: false,
+        }));
     }
-    let Some(plan) = compile_euclidean_component(&eff, width, true) else { return Ok(None); };
+    let Some(plan) = compile_euclidean_component(&eff, width, true) else {
+        return Ok(None);
+    };
     let cx0 = core_vec(&plan.core_vars, initial);
-    let Some((_, kind)) = plan.leaves.iter().find(|(c, _)| c.matches_nat(&cx0)) else { return Ok(None); };
+    let Some((_, kind)) = plan.leaves.iter().find(|(c, _)| c.matches_nat(&cx0)) else {
+        return Ok(None);
+    };
     let mut ctx = EvalStepper::new(&eff, initial, steps, stop_variable, budget);
     let trans = match kind {
         EucLeafKind::Periodic { transient, .. }
         | EucLeafKind::LinearMatrix { transient, .. }
         | EucLeafKind::Descent { transient, .. } => *transient,
     };
-    if let Some(hit) = ctx.step_n(trans)? { return Ok(Some(hit)); }
-    if ctx.rem.is_zero() { return Ok(Some(ctx.finish(false))); }
+    if let Some(hit) = ctx.step_n(trans)? {
+        return Ok(Some(hit));
+    }
+    if ctx.rem.is_zero() {
+        return Ok(Some(ctx.finish(false)));
+    }
 
     match kind {
         EucLeafKind::LinearMatrix { matrix, .. } => {
             let tail = eval_nat_matrix(matrix, &ctx.state, &ctx.rem, stop_variable, budget)?;
             Ok(Some(ctx.offset_tail(tail)))
         }
-        EucLeafKind::Periodic { period, latched_mask, .. } => {
-            ctx.eval_periodic_tail(&plan.core_vars, &plan.sink_vars, *period, *latched_mask)
-        }
+        EucLeafKind::Periodic {
+            period,
+            latched_mask,
+            ..
+        } => ctx.eval_periodic_tail(&plan.core_vars, &plan.sink_vars, *period, *latched_mask),
         EucLeafKind::Descent { rule, sawtooth, .. } => {
-            if let Some(res) = run_descent_jump(&plan, rule, &mut ctx)? { return Ok(Some(res)); }
-            if ctx.rem.is_zero() { return Ok(Some(ctx.finish(false))); }
+            if let Some(res) = run_descent_jump(&plan, rule, &mut ctx)? {
+                return Ok(Some(res));
+            }
+            if ctx.rem.is_zero() {
+                return Ok(Some(ctx.finish(false)));
+            }
             let mut history = vec![ctx.state.clone()];
             let mut saw_anchor = None;
             for _ in 0..5 {
-                if ctx.rem.is_zero() { return Ok(Some(ctx.finish(false))); }
-                if let Some(hit) = ctx.step_one()? { return Ok(Some(hit)); }
+                if ctx.rem.is_zero() {
+                    return Ok(Some(ctx.finish(false)));
+                }
+                if let Some(hit) = ctx.step_one()? {
+                    return Ok(Some(hit));
+                }
                 let lat = latched_pos_mask(&plan.core_vars, plan.never_src_mask, &ctx.state);
-                if let Some(pi) = (0..history.len()).rev().find(|&i| core_matches_masked(&plan.core_vars, &ctx.state, &history[i], lat)) {
+                if let Some(pi) = (0..history.len())
+                    .rev()
+                    .find(|&i| core_matches_masked(&plan.core_vars, &ctx.state, &history[i], lat))
+                {
                     let p = history.len() - pi;
                     let (q, r) = ctx.rem.div_rem_u64(p as u64);
                     if !q.is_zero() {
-                        add_linear_accs(&plan.core_vars, &plan.sink_vars, lat, &mut ctx.state, &history[pi], &q, budget)?;
+                        add_linear_accs(
+                            &plan.core_vars,
+                            &plan.sink_vars,
+                            lat,
+                            &mut ctx.state,
+                            &history[pi],
+                            &q,
+                            budget,
+                        )?;
                         ctx.done = ctx.done.add_ref(&q.mul_ref(&Nat::from_u64(p as u64)));
                         ctx.rem = Nat::from_u64(r);
                     }
-                    if let Some(hit) = ctx.step_n(r as usize)? { return Ok(Some(hit)); }
+                    if let Some(hit) = ctx.step_n(r as usize)? {
+                        return Ok(Some(hit));
+                    }
                     return Ok(Some(ctx.finish(true)));
                 }
                 history.push(ctx.state.clone());
-                if *sawtooth && rule.cone.matches_nat(&core_vec(&plan.core_vars, &ctx.state)) {
+                if *sawtooth
+                    && rule
+                        .cone
+                        .matches_nat(&core_vec(&plan.core_vars, &ctx.state))
+                {
                     saw_anchor = Some((ctx.state.clone(), ctx.done.clone()));
                     break;
                 }
             }
             if let Some((anchor_st, anchor_done)) = saw_anchor {
-                if let Some(res) = run_descent_jump(&plan, rule, &mut ctx)? { return Ok(Some(res)); }
+                if let Some(res) = run_descent_jump(&plan, rule, &mut ctx)? {
+                    return Ok(Some(res));
+                }
                 for _ in 0..4 {
-                    if ctx.rem.is_zero() { return Ok(Some(ctx.finish(false))); }
-                    if let Some(hit) = ctx.step_one()? { return Ok(Some(hit)); }
+                    if ctx.rem.is_zero() {
+                        return Ok(Some(ctx.finish(false)));
+                    }
+                    if let Some(hit) = ctx.step_one()? {
+                        return Ok(Some(hit));
+                    }
                     let lat = latched_pos_mask(&plan.core_vars, plan.never_src_mask, &ctx.state);
                     if core_matches_masked(&plan.core_vars, &ctx.state, &anchor_st, lat) {
                         let lap = ctx.done.sub_checked(&anchor_done).unwrap();
                         if !lap.is_zero() {
                             let (n_laps, r_rem) = ctx.rem.div_rem(&lap);
                             if !n_laps.is_zero() {
-                                add_linear_accs(&plan.core_vars, &plan.sink_vars, lat, &mut ctx.state, &anchor_st, &n_laps, budget)?;
+                                add_linear_accs(
+                                    &plan.core_vars,
+                                    &plan.sink_vars,
+                                    lat,
+                                    &mut ctx.state,
+                                    &anchor_st,
+                                    &n_laps,
+                                    budget,
+                                )?;
                                 ctx.done = ctx.done.add_ref(&n_laps.mul_ref(&lap));
                                 ctx.rem = r_rem;
                             }
                             if !ctx.rem.is_zero() {
-                                if let Some(res) = run_descent_jump(&plan, rule, &mut ctx)? { return Ok(Some(res)); }
-                                let Some(r_u64) = ctx.rem.to_u64().filter(|&r| r <= 8) else { return Ok(None); };
-                                if let Some(hit) = ctx.step_n(r_u64 as usize)? { return Ok(Some(hit)); }
+                                if let Some(res) = run_descent_jump(&plan, rule, &mut ctx)? {
+                                    return Ok(Some(res));
+                                }
+                                let Some(r_u64) = ctx.rem.to_u64().filter(|&r| r <= 8) else {
+                                    return Ok(None);
+                                };
+                                if let Some(hit) = ctx.step_n(r_u64 as usize)? {
+                                    return Ok(Some(hit));
+                                }
                             }
                             return Ok(Some(ctx.finish(true)));
                         }
@@ -551,145 +823,5 @@ pub fn try_eval_euclidean(
     }
 }
 
-/// Discover an independently verifiable `EuclideanNeverCert` proving `state[stop_var] > 0` forever.
-#[must_use]
-pub fn try_prove_never_euclidean(
-    ops: &[CompactOp],
-    width: usize,
-    initial: &[Nat],
-    stop_var: usize,
-) -> Option<EuclideanNeverCert> {
-    if width == 0 || initial.len() != width || stop_var >= width || initial[stop_var].is_zero() {
-        return None;
-    }
-    let eff = resolve_ro_guards_for_state(&component_for_var(ops, width, stop_var)?, width, initial);
-    if eff.is_empty() || !matches!(classify_l0_topology(&eff, width), L0Topology::GeneralL0) { return None; }
-    let plan = compile_euclidean_component(&eff, width, false)?;
-    let cx0 = core_vec(&plan.core_vars, initial);
-    let (_, EucLeafKind::Descent { transient, rule, sawtooth }) =
-        plan.leaves.iter().find(|(c, _)| c.matches_nat(&cx0))? else { return None; };
-    let budget = BitBudget::unbounded();
-    let mut state = initial.to_vec();
-    if !step_lit_pos(&eff, &mut state, stop_var, *transient) { return None; }
-    let s0_saved = state.clone();
-    let q1 = rule.exact_exit_steps(&core_vec(&plan.core_vars, &state)).unwrap_or(Nat::ZERO);
-    if !q1.is_zero()
-        && (!rule.apply_steps(&plan.core_vars, &plan.sink_vars, &mut state, &q1, &budget).ok()? || state[stop_var].is_zero())
-    {
-        return None;
-    }
-    let spec = EuclideanConeSpec {
-        core_vars: plan.core_vars.to_vec(), zero_mask: rule.cone.zero_mask,
-        pos_mask: rule.cone.pos_mask, ineqs: cone_to_ineqs_vec(&rule.cone),
-    };
-    let mut hist = vec![state.clone()];
-    for post in 1u8..=6 {
-        step_ops_nat(&eff, &mut state);
-        if state[stop_var].is_zero() { return None; }
-        let lat = latched_pos_mask(&plan.core_vars, plan.never_src_mask, &state);
-        if post <= 4 && core_matches_masked(&plan.core_vars, &state, &s0_saved, lat) {
-            let cert = EuclideanNeverCert {
-                stop_var, transient_steps: *transient as u8, descent: spec,
-                terminal: EuclideanTerminalKind::SawtoothCycle { post_steps_1: post, post_steps_2: None },
-                descent_steps: q1.to_decimal_string(),
-            };
-            return verify_euclidean_never_cert(ops, width, initial, &cert).then_some(cert);
-        }
-        if let Some(pi) = (0..hist.len()).rev().find(|&i| core_matches_masked(&plan.core_vars, &state, &hist[i], lat)) {
-            let period = hist.len() - pi;
-            if pi <= 4 && (1..=3).contains(&period) {
-                let cert = EuclideanNeverCert {
-                    stop_var, transient_steps: *transient as u8, descent: spec,
-                    terminal: EuclideanTerminalKind::Periodic { post_steps: pi as u8, period: period as u8 },
-                    descent_steps: q1.to_decimal_string(),
-                };
-                return verify_euclidean_never_cert(ops, width, initial, &cert).then_some(cert);
-            }
-        }
-        hist.push(state.clone());
-        if *sawtooth && post <= 4 && rule.cone.matches_nat(&core_vec(&plan.core_vars, &state)) {
-            let anchor = state.clone();
-            let q2 = rule.exact_exit_steps(&core_vec(&plan.core_vars, &anchor))?;
-            if !rule.apply_steps(&plan.core_vars, &plan.sink_vars, &mut state, &q2, &budget).ok()? || state[stop_var].is_zero() {
-                return None;
-            }
-            for p2 in 1u8..=4 {
-                step_ops_nat(&eff, &mut state);
-                if state[stop_var].is_zero() { return None; }
-                let lat2 = latched_pos_mask(&plan.core_vars, plan.never_src_mask, &state);
-                if core_matches_masked(&plan.core_vars, &state, &anchor, lat2) {
-                    let cert = EuclideanNeverCert {
-                        stop_var, transient_steps: *transient as u8, descent: spec,
-                        terminal: EuclideanTerminalKind::SawtoothCycle { post_steps_1: post, post_steps_2: Some(p2) },
-                        descent_steps: q1.to_decimal_string(),
-                    };
-                    return verify_euclidean_never_cert(ops, width, initial, &cert).then_some(cert);
-                }
-            }
-            return None;
-        }
-    }
-    None
-}
-
-/// Completely independent micro-verifier for `EuclideanNeverCert`.
-#[must_use]
-pub fn verify_euclidean_never_cert(
-    ops: &[CompactOp],
-    width: usize,
-    initial: &[Nat],
-    cert: &EuclideanNeverCert,
-) -> bool {
-    let sv = cert.stop_var;
-    if width == 0 || initial.len() != width || sv >= width || initial[sv].is_zero() || cert.transient_steps > 4 {
-        return false;
-    }
-    let Some(comp) = component_for_var(ops, width, sv) else { return false; };
-    let eff = resolve_ro_guards_for_state(&comp, width, initial);
-    if eff.is_empty() { return false; }
-    let _guard = WorkBudgetReset::new(EUC_WORK_BUDGET);
-    let (core_vars, sink_vars, never_src_mask) = split_core_and_sinks(&eff, width);
-    if cert.descent.core_vars != core_vars.as_slice() { return false; }
-    let k = core_vars.len();
-    let Some(cone) = cone_from_spec(k, cert.descent.zero_mask, cert.descent.pos_mask, &cert.descent.ineqs) else { return false; };
-    let Some(leaf) = step_cone_single_leaf(&eff, width, &core_vars, &sink_vars, &cone) else { return false; };
-    let Some(rule) = DescentRule::from_pass_out(&leaf, k) else { return false; };
-    let Ok(q_cert) = Nat::from_decimal_str(&cert.descent_steps) else { return false; };
-    let budget = BitBudget::unbounded();
-    let mut state = initial.to_vec();
-    if !step_lit_pos(&eff, &mut state, sv, cert.transient_steps as usize) { return false; }
-    let s0_saved = state.clone();
-    if !q_cert.is_zero()
-        && (!matches!(rule.apply_steps(&core_vars, &sink_vars, &mut state, &q_cert, &budget), Ok(true)) || state[sv].is_zero())
-    {
-        return false;
-    }
-    let check_match = |now: &[Nat], target: &[Nat]| -> bool {
-        let lat = latched_pos_mask(&core_vars, never_src_mask, target);
-        core_matches_masked(&core_vars, now, target, lat) && sink_vars.iter().all(|&s| now[s] >= target[s])
-    };
-    match cert.terminal {
-        EuclideanTerminalKind::Periodic { post_steps, period } => {
-            if post_steps > 4 || !(1..=3).contains(&period) || !step_lit_pos(&eff, &mut state, sv, post_steps as usize) {
-                return false;
-            }
-            let anchor = state.clone();
-            step_lit_pos(&eff, &mut state, sv, period as usize) && check_match(&state, &anchor)
-        }
-        EuclideanTerminalKind::SawtoothCycle { post_steps_1, post_steps_2 } => {
-            if post_steps_1 == 0 || post_steps_1 > 4 || !step_lit_pos(&eff, &mut state, sv, post_steps_1 as usize) { return false; }
-            match post_steps_2 {
-                None => check_match(&state, &s0_saved),
-                Some(p2) => {
-                    if p2 == 0 || p2 > 4 { return false; }
-                    let anchor = state.clone();
-                    let Some(q2) = rule.exact_exit_steps(&core_vec(&core_vars, &anchor)) else { return false; };
-                    matches!(rule.apply_steps(&core_vars, &sink_vars, &mut state, &q2, &budget), Ok(true))
-                        && !state[sv].is_zero()
-                        && step_lit_pos(&eff, &mut state, sv, p2 as usize)
-                        && check_match(&state, &anchor)
-                }
-            }
-        }
-    }
-}
+mod certificate;
+pub use certificate::{try_prove_never_euclidean, verify_euclidean_never_cert};

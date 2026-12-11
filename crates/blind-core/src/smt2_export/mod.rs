@@ -10,8 +10,8 @@ mod flat;
 mod hier;
 mod hier_its;
 
-pub(crate) use flat::{emit_inductive_smt2_module, SmtInvariantSpec};
 pub use flat::export_smt2_theorem;
+pub(crate) use flat::{emit_inductive_smt2_module, SmtInvariantSpec};
 pub use hier::export_smt2_region_theorem;
 
 use blind_bigint::SignedInt;

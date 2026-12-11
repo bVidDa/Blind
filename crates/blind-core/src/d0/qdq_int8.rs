@@ -45,7 +45,15 @@ impl QdqLayer {
         round_half_up: bool,
         apply_relu: bool,
     ) -> Self {
-        Self::new(weights, bias, shift, round_half_up, apply_relu, INT8_CLAMP_MIN, INT8_CLAMP_MAX)
+        Self::new(
+            weights,
+            bias,
+            shift,
+            round_half_up,
+            apply_relu,
+            INT8_CLAMP_MIN,
+            INT8_CLAMP_MAX,
+        )
     }
 
     #[must_use]
@@ -58,7 +66,15 @@ impl QdqLayer {
         clamp_min: i64,
         clamp_max: i64,
     ) -> Self {
-        Self { weights, bias, shift, round_half_up, apply_relu, clamp_min, clamp_max }
+        Self {
+            weights,
+            bias,
+            shift,
+            round_half_up,
+            apply_relu,
+            clamp_min,
+            clamp_max,
+        }
     }
 
     #[inline]
@@ -95,7 +111,9 @@ impl QdqNetwork {
     #[inline]
     #[must_use]
     pub fn output_dim(&self) -> usize {
-        self.layers.last().map_or(self.input_bounds.len(), QdqLayer::out_dim)
+        self.layers
+            .last()
+            .map_or(self.input_bounds.len(), QdqLayer::out_dim)
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -116,7 +134,9 @@ impl QdqNetwork {
                 return Err(format!("layer {l} invalid shift/clamp parameters"));
             }
             if layer.weights.iter().any(|r| r.len() != prev_dim) {
-                return Err(format!("layer {l} input dim mismatch (expected {prev_dim})"));
+                return Err(format!(
+                    "layer {l} input dim mismatch (expected {prev_dim})"
+                ));
             }
             prev_dim = layer.weights.len();
         }
@@ -183,7 +203,11 @@ pub const fn shift_qdq(acc: i128, shift: u32, round_half_up: bool) -> i128 {
     if shift == 0 {
         acc
     } else {
-        let offset = if round_half_up { 1i128 << (shift - 1) } else { 0 };
+        let offset = if round_half_up {
+            1i128 << (shift - 1)
+        } else {
+            0
+        };
         (acc + offset) >> shift
     }
 }
@@ -221,7 +245,11 @@ const fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
 #[inline]
 fn div_ceil_pos(num: i128, denom: i128) -> i128 {
     let q = num.div_euclid(denom);
-    if num.rem_euclid(denom) == 0 { q } else { q + 1 }
+    if num.rem_euclid(denom) == 0 {
+        q
+    } else {
+        q + 1
+    }
 }
 
 /// Exact integer affine form `denom * z >= / <= sum_i coeffs[i] * x_i + constant` (`denom >= 1`).
@@ -234,13 +262,21 @@ struct SymBound {
 
 impl SymBound {
     fn constant(val: i128, n_in: usize) -> Self {
-        Self { denom: 1, coeffs: vec![0; n_in], constant: val }
+        Self {
+            denom: 1,
+            coeffs: vec![0; n_in],
+            constant: val,
+        }
     }
 
     fn input(idx: usize, n_in: usize) -> Self {
         let mut coeffs = vec![0; n_in];
         coeffs[idx] = 1;
-        Self { denom: 1, coeffs, constant: 0 }
+        Self {
+            denom: 1,
+            coeffs,
+            constant: 0,
+        }
     }
 
     fn normalize(&mut self) {
@@ -273,12 +309,15 @@ impl SymBound {
         let Some(new_d) = self.denom.checked_mul(m1).filter(|&d| d <= MAX_SYM_DENOM) else {
             return false;
         };
-        let Some(wm2) = weight.checked_mul(m2) else { return false; };
-        let Some(new_const) = self
-            .constant
-            .checked_mul(m1)
-            .and_then(|c1| other.constant.checked_mul(wm2).and_then(|c2| c1.checked_add(c2)))
-        else {
+        let Some(wm2) = weight.checked_mul(m2) else {
+            return false;
+        };
+        let Some(new_const) = self.constant.checked_mul(m1).and_then(|c1| {
+            other
+                .constant
+                .checked_mul(wm2)
+                .and_then(|c2| c1.checked_add(c2))
+        }) else {
             return false;
         };
         let mut new_coeffs = Vec::with_capacity(self.coeffs.len());
@@ -298,15 +337,27 @@ impl SymBound {
         true
     }
 
-    fn try_scale_affine(&self, num_scale: i128, extra_const: i128, extra_denom: i128) -> Option<Self> {
-        let new_d = self.denom.checked_mul(extra_denom).filter(|&d| d <= MAX_SYM_DENOM)?;
+    fn try_scale_affine(
+        &self,
+        num_scale: i128,
+        extra_const: i128,
+        extra_denom: i128,
+    ) -> Option<Self> {
+        let new_d = self
+            .denom
+            .checked_mul(extra_denom)
+            .filter(|&d| d <= MAX_SYM_DENOM)?;
         let ec = extra_const.checked_mul(self.denom)?;
         let new_const = self.constant.checked_mul(num_scale)?.checked_add(ec)?;
         let mut new_coeffs = Vec::with_capacity(self.coeffs.len());
         for &a in &self.coeffs {
             new_coeffs.push(a.checked_mul(num_scale)?);
         }
-        let mut out = Self { denom: new_d, coeffs: new_coeffs, constant: new_const };
+        let mut out = Self {
+            denom: new_d,
+            coeffs: new_coeffs,
+            constant: new_const,
+        };
         out.normalize();
         Some(out)
     }
@@ -358,73 +409,16 @@ struct EvalBoxResult {
 }
 
 fn pruned_result(margin: i128) -> EvalBoxResult {
-    EvalBoxResult { pruned: true, min_margin: margin, guide_sym: None, best_neuron_split: None }
+    EvalBoxResult {
+        pruned: true,
+        min_margin: margin,
+        guide_sym: None,
+        best_neuron_split: None,
+    }
 }
 
-/// Exact integer Feasibility-Based Bound Tightening for `sum_i a_i * x_i + c <= rhs`.
-fn fbbt_tighten_le(coeffs: &[i128], constant: i128, rhs: i128, box_bounds: &mut [(i128, i128)]) -> bool {
-    let mut min_all = constant;
-    for (&a, &(lo, hi)) in coeffs.iter().zip(box_bounds.iter()) {
-        if a != 0 {
-            let Some(term) = a.checked_mul(if a > 0 { lo } else { hi }) else { return true; };
-            let Some(next) = min_all.checked_add(term) else { return true; };
-            min_all = next;
-        }
-    }
-    if min_all > rhs {
-        return false;
-    }
-    for (&a, bnd) in coeffs.iter().zip(box_bounds.iter_mut()) {
-        if a == 0 {
-            continue;
-        }
-        let Some(self_min) = a.checked_mul(if a > 0 { bnd.0 } else { bnd.1 }) else { continue; };
-        let Some(slack) = min_all.checked_sub(self_min).and_then(|r| rhs.checked_sub(r)) else {
-            continue;
-        };
-        if a > 0 {
-            bnd.1 = bnd.1.min(slack.div_euclid(a));
-        } else if let (Some(ns), Some(pa)) = (slack.checked_neg(), a.checked_neg()) {
-            bnd.0 = bnd.0.max(div_ceil_pos(ns, pa));
-        }
-        if bnd.0 > bnd.1 {
-            return false;
-        }
-    }
-    true
-}
-
-fn find_override(overrides: &[(usize, usize, i128, i128)], layer: usize, neuron: usize) -> Option<(i128, i128)> {
-    overrides.iter().find(|&&(l, n, _, _)| l == layer && n == neuron).map(|&(_, _, lo, hi)| (lo, hi))
-}
-
-fn merge_override(
-    overrides: &[(usize, usize, i128, i128)],
-    layer: usize,
-    neuron: usize,
-    add_lo: Option<i128>,
-    add_hi: Option<i128>,
-) -> Option<QOverrides> {
-    let mut out = overrides.to_vec();
-    if let Some(entry) = out.iter_mut().find(|e| e.0 == layer && e.1 == neuron) {
-        if let Some(lo) = add_lo {
-            entry.2 = entry.2.max(lo);
-        }
-        if let Some(hi) = add_hi {
-            entry.3 = entry.3.min(hi);
-        }
-        if entry.2 > entry.3 {
-            return None;
-        }
-    } else {
-        let (lo, hi) = (add_lo.unwrap_or(i128::MIN / 4), add_hi.unwrap_or(i128::MAX / 4));
-        if lo > hi {
-            return None;
-        }
-        out.push((layer, neuron, lo, hi));
-    }
-    Some(out)
-}
+mod bounds;
+use bounds::{fbbt_tighten_le, find_override, merge_override};
 
 #[allow(clippy::too_many_lines)]
 fn analyze_box(
@@ -452,7 +446,8 @@ fn analyze_box(
         for (o_idx, row) in layer.weights.iter().enumerate() {
             let b = layer.bias[o_idx] as i128;
             let (mut acc_lo, mut acc_hi) = (b, b);
-            let (mut acc_sym_lo, mut acc_sym_hi) = (SymBound::constant(b, n_in), SymBound::constant(b, n_in));
+            let (mut acc_sym_lo, mut acc_sym_hi) =
+                (SymBound::constant(b, n_in), SymBound::constant(b, n_in));
             let (mut sym_lo_ok, mut sym_hi_ok) = (true, true);
 
             for (&w_i64, st) in row.iter().zip(prev.iter()) {
@@ -553,9 +548,18 @@ fn analyze_box(
             let (r_lo, r_hi, r_sym_lo, r_sym_hi) = if !layer.apply_relu || q_lo >= 0 {
                 (q_lo, q_hi, q_sym_lo, q_sym_hi)
             } else if q_hi <= 0 {
-                (0, 0, SymBound::constant(0, n_in), SymBound::constant(0, n_in))
+                (
+                    0,
+                    0,
+                    SymBound::constant(0, n_in),
+                    SymBound::constant(0, n_in),
+                )
             } else {
-                let sl = if q_hi >= -q_lo { q_sym_lo } else { SymBound::constant(0, n_in) };
+                let sl = if q_hi >= -q_lo {
+                    q_sym_lo
+                } else {
+                    SymBound::constant(0, n_in)
+                };
                 let sh = q_hi
                     .checked_mul(q_lo)
                     .and_then(i128::checked_neg)
@@ -566,9 +570,19 @@ fn analyze_box(
 
             // Clamp relaxation `clamp(r, cmin, cmax)`
             let (y_lo, y_hi, y_sym_lo, y_sym_hi) = if r_hi <= cmin {
-                (cmin, cmin, SymBound::constant(cmin, n_in), SymBound::constant(cmin, n_in))
+                (
+                    cmin,
+                    cmin,
+                    SymBound::constant(cmin, n_in),
+                    SymBound::constant(cmin, n_in),
+                )
             } else if r_lo >= cmax {
-                (cmax, cmax, SymBound::constant(cmax, n_in), SymBound::constant(cmax, n_in))
+                (
+                    cmax,
+                    cmax,
+                    SymBound::constant(cmax, n_in),
+                    SymBound::constant(cmax, n_in),
+                )
             } else if r_lo >= cmin && r_hi <= cmax {
                 (r_lo, r_hi, r_sym_lo, r_sym_hi)
             } else if r_lo < cmin && r_hi <= cmax {
@@ -598,7 +612,12 @@ fn analyze_box(
                     .unwrap_or_else(|| SymBound::constant(r_lo, n_in));
                 (r_lo, cmax, sl, sh)
             } else {
-                (cmin, cmax, SymBound::constant(cmin, n_in), SymBound::constant(cmax, n_in))
+                (
+                    cmin,
+                    cmax,
+                    SymBound::constant(cmin, n_in),
+                    SymBound::constant(cmax, n_in),
+                )
             };
 
             let lo = y_sym_lo
@@ -610,12 +629,21 @@ fn analyze_box(
             if lo > hi {
                 return pruned_result(1);
             }
-            next_layer.push(NeuronState { lo, hi, sym_lo: y_sym_lo, sym_hi: y_sym_hi });
+            next_layer.push(NeuronState {
+                lo,
+                hi,
+                sym_lo: y_sym_lo,
+                sym_hi: y_sym_hi,
+            });
         }
         prev = next_layer;
     }
 
-    let mut worst_margin = if unsafe_prop.clauses.is_empty() { 0 } else { i128::MAX };
+    let mut worst_margin = if unsafe_prop.clauses.is_empty() {
+        0
+    } else {
+        i128::MAX
+    };
     let mut guide_sym: Option<SymBound> = None;
     for clause in &unsafe_prop.clauses {
         let mut ibp_min = 0i128;
@@ -655,16 +683,26 @@ fn analyze_box(
     }
 }
 
-fn check_candidate(net: &QdqNetwork, unsafe_prop: &QdqUnsafeProperty, cand: &[i64]) -> Option<QdqVerdict> {
+fn check_candidate(
+    net: &QdqNetwork,
+    unsafe_prop: &QdqUnsafeProperty,
+    cand: &[i64],
+) -> Option<QdqVerdict> {
     if cand.len() != net.input_bounds.len()
-        || cand.iter().zip(net.input_bounds.iter()).any(|(&x, &(lo, hi))| x < lo || x > hi)
+        || cand
+            .iter()
+            .zip(net.input_bounds.iter())
+            .any(|(&x, &(lo, hi))| x < lo || x > hi)
     {
         return None;
     }
     let output = eval_qdq_network(net, cand);
     unsafe_prop
         .is_unsafe_output(&output)
-        .then(|| QdqVerdict::Counterexample { input: cand.to_vec(), output })
+        .then(|| QdqVerdict::Counterexample {
+            input: cand.to_vec(),
+            output,
+        })
 }
 
 fn probe_box_counterexample(
@@ -674,7 +712,10 @@ fn probe_box_counterexample(
     guide_sym: Option<&SymBound>,
     probe_corners: bool,
 ) -> Option<QdqVerdict> {
-    let mid: Vec<i64> = box_bounds.iter().map(|&(lo, hi)| (lo + (hi - lo) / 2) as i64).collect();
+    let mid: Vec<i64> = box_bounds
+        .iter()
+        .map(|&(lo, hi)| (lo + (hi - lo) / 2) as i64)
+        .collect();
     if let Some(cex) = check_candidate(net, unsafe_prop, &mid) {
         return Some(cex);
     }
@@ -725,7 +766,9 @@ impl PartialOrd for BabNode {
 }
 impl Ord for BabNode {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.priority.cmp(&other.priority).then_with(|| other.seq.cmp(&self.seq))
+        self.priority
+            .cmp(&other.priority)
+            .then_with(|| other.seq.cmp(&self.seq))
     }
 }
 
@@ -737,11 +780,18 @@ pub fn verify_qdq_int8(
     max_splits: usize,
 ) -> QdqVerdict {
     if net.validate().is_err()
-        || unsafe_prop.clauses.iter().any(|c| c.coeffs.len() != net.output_dim())
+        || unsafe_prop
+            .clauses
+            .iter()
+            .any(|c| c.coeffs.len() != net.output_dim())
     {
         return QdqVerdict::Unknown { visited_regions: 0 };
     }
-    let root_box: BoxBounds = net.input_bounds.iter().map(|&(lo, hi)| (lo as i128, hi as i128)).collect();
+    let root_box: BoxBounds = net
+        .input_bounds
+        .iter()
+        .map(|&(lo, hi)| (lo as i128, hi as i128))
+        .collect();
     let root_eval = analyze_box(net, unsafe_prop, &root_box, &[]);
     if root_eval.pruned {
         return QdqVerdict::Safe {
@@ -750,9 +800,13 @@ pub fn verify_qdq_int8(
             smt2: Some(export_qdq_smt2(net, unsafe_prop)),
         };
     }
-    if let Some(cex) =
-        probe_box_counterexample(net, unsafe_prop, &root_box, root_eval.guide_sym.as_ref(), true)
-    {
+    if let Some(cex) = probe_box_counterexample(
+        net,
+        unsafe_prop,
+        &root_box,
+        root_eval.guide_sym.as_ref(),
+        true,
+    ) {
         return cex;
     }
 
@@ -775,9 +829,13 @@ pub fn verify_qdq_int8(
         }
         let mut children: Vec<(BoxBounds, QOverrides)> = Vec::with_capacity(2);
         if let Some(sp) = node.best_split {
-            if let Some(left_ov) =
-                merge_override(&node.q_overrides, sp.layer, sp.neuron, None, Some(sp.threshold))
-            {
+            if let Some(left_ov) = merge_override(
+                &node.q_overrides,
+                sp.layer,
+                sp.neuron,
+                None,
+                Some(sp.threshold),
+            ) {
                 let mut left_box = node.box_bounds.clone();
                 let ok = sp.threshold.checked_mul(sp.q_sym_lo.denom).is_none_or(|r| {
                     fbbt_tighten_le(&sp.q_sym_lo.coeffs, sp.q_sym_lo.constant, r, &mut left_box)
@@ -791,9 +849,16 @@ pub fn verify_qdq_int8(
                 merge_override(&node.q_overrides, sp.layer, sp.neuron, Some(right_lo), None)
             {
                 let mut right_box = node.box_bounds.clone();
-                let nc: Option<Vec<i128>> = sp.q_sym_hi.coeffs.iter().map(|&c| c.checked_neg()).collect();
+                let nc: Option<Vec<i128>> = sp
+                    .q_sym_hi
+                    .coeffs
+                    .iter()
+                    .map(|&c| c.checked_neg())
+                    .collect();
                 let nk = sp.q_sym_hi.constant.checked_neg();
-                let nr = right_lo.checked_mul(sp.q_sym_hi.denom).and_then(i128::checked_neg);
+                let nr = right_lo
+                    .checked_mul(sp.q_sym_hi.denom)
+                    .and_then(i128::checked_neg);
                 let ok = match (nc, nk, nr) {
                     (Some(c), Some(k), Some(r)) => fbbt_tighten_le(&c, k, r, &mut right_box),
                     _ => true,
@@ -863,106 +928,5 @@ pub fn verify_qdq_int8(
     }
 }
 
-fn fmt_smt_int(v: i128) -> String {
-    if v < 0 { format!("(- {})", v.unsigned_abs()) } else { v.to_string() }
-}
-
-fn fmt_smt_sum(terms: &[String]) -> String {
-    match terms.len() {
-        0 => "0".into(),
-        1 => terms[0].clone(),
-        _ => format!("(+ {})", terms.join(" ")),
-    }
-}
-
-fn fmt_smt_term(coeff: i64, var: &str) -> String {
-    match coeff {
-        1 => var.to_string(),
-        -1 => format!("(- {var})"),
-        c => format!("(* {} {var})", fmt_smt_int(c as i128)),
-    }
-}
-
-/// Export an exact pure `(set-logic QF_LIA)` SMT-LIB2 script encoding `net` and `unsafe_prop`.
-#[must_use]
-pub fn export_qdq_smt2(net: &QdqNetwork, unsafe_prop: &QdqUnsafeProperty) -> String {
-    let mut s = String::from(
-        "; Blind Wave 47 Exact Zero-Float Signed INT8 QDQ Verification Query\n(set-logic QF_LIA)\n",
-    );
-    let mut prev_vars = Vec::with_capacity(net.input_bounds.len());
-    for (i, &(lo, hi)) in net.input_bounds.iter().enumerate() {
-        let v = format!("x_{i}");
-        let _ = writeln!(s, "(declare-const {v} Int)");
-        let _ = writeln!(
-            s,
-            "(assert (and (>= {v} {}) (<= {v} {})))",
-            fmt_smt_int(lo as i128),
-            fmt_smt_int(hi as i128)
-        );
-        prev_vars.push(v);
-    }
-
-    for (l, layer) in net.layers.iter().enumerate() {
-        let mut next_vars = Vec::with_capacity(layer.weights.len());
-        let (d_shift, round_off) = (1i128 << layer.shift, layer.round_offset());
-        let (cmin, cmax) = (fmt_smt_int(layer.clamp_min as i128), fmt_smt_int(layer.clamp_max as i128));
-        for (o, row) in layer.weights.iter().enumerate() {
-            let (acc_v, q_v, r_v, y_v) = (
-                format!("acc_{l}_{o}"),
-                format!("q_{l}_{o}"),
-                format!("r_{l}_{o}"),
-                format!("y_{l}_{o}"),
-            );
-            let mut terms = Vec::new();
-            if layer.bias[o] != 0 {
-                terms.push(fmt_smt_int(layer.bias[o] as i128));
-            }
-            for (&w, pv) in row.iter().zip(prev_vars.iter()) {
-                if w != 0 {
-                    terms.push(fmt_smt_term(w, pv));
-                }
-            }
-            let _ = writeln!(s, "(declare-const {acc_v} Int)");
-            let _ = writeln!(s, "(assert (= {acc_v} {}))", fmt_smt_sum(&terms));
-            let _ = writeln!(s, "(declare-const {q_v} Int)");
-            if layer.shift == 0 {
-                let _ = writeln!(s, "(assert (= {q_v} {acc_v}))");
-            } else if round_off == 0 {
-                let _ = writeln!(s, "(assert (= {q_v} (div {acc_v} {})))", fmt_smt_int(d_shift));
-            } else {
-                let _ = writeln!(
-                    s,
-                    "(assert (= {q_v} (div (+ {acc_v} {}) {})))",
-                    fmt_smt_int(round_off),
-                    fmt_smt_int(d_shift)
-                );
-            }
-            let _ = writeln!(s, "(declare-const {r_v} Int)");
-            if layer.apply_relu {
-                let _ = writeln!(s, "(assert (= {r_v} (ite (< {q_v} 0) 0 {q_v})))");
-            } else {
-                let _ = writeln!(s, "(assert (= {r_v} {q_v}))");
-            }
-            let _ = writeln!(s, "(declare-const {y_v} Int)");
-            let _ = writeln!(
-                s,
-                "(assert (= {y_v} (ite (< {r_v} {cmin}) {cmin} (ite (> {r_v} {cmax}) {cmax} {r_v}))))"
-            );
-            next_vars.push(y_v);
-        }
-        prev_vars = next_vars;
-    }
-
-    for clause in &unsafe_prop.clauses {
-        let terms: Vec<String> = clause
-            .coeffs
-            .iter()
-            .zip(prev_vars.iter())
-            .filter(|&(&c, _)| c != 0)
-            .map(|(&c, yv)| fmt_smt_term(c, yv))
-            .collect();
-        let _ = writeln!(s, "(assert (<= {} {}))", fmt_smt_sum(&terms), fmt_smt_int(clause.rhs as i128));
-    }
-    s.push_str("(check-sat)\n");
-    s
-}
+mod smt2;
+pub use smt2::export_qdq_smt2;

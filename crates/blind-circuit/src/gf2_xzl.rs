@@ -82,7 +82,12 @@ fn build_circuit_from_xzl(
         } else {
             let (lhs, rhs) = if a < b { (a, b) } else { (b, a) };
             let dst = regs.len();
-            ops.push(Gf2XorOp { dst, lhs, rhs, mask });
+            ops.push(Gf2XorOp {
+                dst,
+                lhs,
+                rhs,
+                mask,
+            });
             regs.push(mask);
             mask_to_reg.insert(mask, dst);
             dst
@@ -123,7 +128,10 @@ fn build_circuit_from_xzl(
     let output_map = target_rows
         .iter()
         .enumerate()
-        .map(|(r, &target_mask)| Gf2Output { target_mask, reg: Some(cur[r]) })
+        .map(|(r, &target_mask)| Gf2Output {
+            target_mask,
+            reg: Some(cur[r]),
+        })
         .collect();
     let xor_count = ops.len();
     compact_gf2_circuit(&Gf2Circuit {
@@ -188,7 +196,11 @@ fn run_xzl_raw(
     best_known: usize,
 ) -> Option<XzlCancelOut> {
     let mut rows = work_rows.to_vec();
-    let mut cols_m = if two_sided { transpose_row_masks(n, &rows) } else { Vec::new() };
+    let mut cols_m = if two_sided {
+        transpose_row_masks(n, &rows)
+    } else {
+        Vec::new()
+    };
     let mut total_wt: u32 = rows.iter().map(|r| r.count_ones()).sum();
     let max_steps = best_known.min((total_wt as usize).saturating_add(n));
     let mut row_ops: Vec<(usize, usize)> = Vec::with_capacity(max_steps.min(256));
@@ -204,9 +216,25 @@ fn run_xzl_raw(
         }
         let (mut max_gain, mut seen_best) = (i32::MIN, 0u64);
         cands.clear();
-        scan_xzl_side(&rows, false, last_move, &mut rng, &mut max_gain, &mut seen_best, &mut cands);
+        scan_xzl_side(
+            &rows,
+            false,
+            last_move,
+            &mut rng,
+            &mut max_gain,
+            &mut seen_best,
+            &mut cands,
+        );
         if two_sided {
-            scan_xzl_side(&cols_m, true, last_move, &mut rng, &mut max_gain, &mut seen_best, &mut cands);
+            scan_xzl_side(
+                &cols_m,
+                true,
+                last_move,
+                &mut rng,
+                &mut max_gain,
+                &mut seen_best,
+                &mut cands,
+            );
         }
 
         let chosen = if max_gain <= 0 && stall_steps >= 4 {
@@ -227,7 +255,11 @@ fn run_xzl_raw(
             (cands[0].0, cands[0].1, cands[0].2)
         } else if tie_mode == 2 {
             let unit_cands: Vec<_> = cands.iter().copied().filter(|c| c.4).collect();
-            let pool = if !unit_cands.is_empty() { &unit_cands } else { &cands };
+            let pool = if !unit_cands.is_empty() {
+                &unit_cands
+            } else {
+                &cands
+            };
             let pick = pool[(rng.next_u64() as usize) % pool.len()];
             (pick.0, pick.1, pick.2)
         } else {
@@ -308,7 +340,11 @@ fn run_xzl_raw(
             row_ops.push((i, j));
         }
         last_move = Some((is_col, i, j));
-        stall_steps = if total_wt < old_total { 0 } else { stall_steps + 1 };
+        stall_steps = if total_wt < old_total {
+            0
+        } else {
+            stall_steps + 1
+        };
     }
     Some((col_ops, rows, row_ops))
 }
@@ -476,7 +512,11 @@ fn run_xzl_beam(
                 }
                 scored.push((g + nb, pos_cnt + neg_nw, rng.next_u64(), i, j));
             }
-            scored.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)).then_with(|| a.2.cmp(&b.2)));
+            scored.sort_unstable_by(|a, b| {
+                b.0.cmp(&a.0)
+                    .then_with(|| b.1.cmp(&a.1))
+                    .then_with(|| a.2.cmp(&b.2))
+            });
 
             let mut pushed = 0usize;
             for &(_, _, tie, i, j) in &scored {
@@ -522,7 +562,12 @@ fn run_xzl_beam(
                     -next_g,
                     new_sq,
                     tie,
-                    BeamNode { rows: new_rows, ops: new_ops, total_wt: new_wt, wt_sq: new_sq },
+                    BeamNode {
+                        rows: new_rows,
+                        ops: new_ops,
+                        total_wt: new_wt,
+                        wt_sq: new_sq,
+                    },
                 ));
                 pushed += 1;
             }
@@ -531,9 +576,16 @@ fn run_xzl_beam(
             return None;
         }
         next_cands.sort_unstable_by(|a, b| {
-            a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| b.2.cmp(&a.2)).then_with(|| a.3.cmp(&b.3))
+            a.0.cmp(&b.0)
+                .then_with(|| a.1.cmp(&b.1))
+                .then_with(|| b.2.cmp(&a.2))
+                .then_with(|| a.3.cmp(&b.3))
         });
-        beam = next_cands.into_iter().take(beam_width).map(|t| t.4).collect();
+        beam = next_cands
+            .into_iter()
+            .take(beam_width)
+            .map(|t| t.4)
+            .collect();
     }
     None
 }
@@ -668,7 +720,11 @@ pub(crate) fn run_peel_bp_trial(
         if cur_max_wt <= target_wt && step >= extra_steps {
             break;
         }
-        let mut eff_min = if cur_max_wt <= target_wt { base_min.max(1) } else { base_min };
+        let mut eff_min = if cur_max_wt <= target_wt {
+            base_min.max(1)
+        } else {
+            base_min
+        };
         cands.clear();
         for attempt in 0..2 {
             let (mut max_g, mut seen) = (eff_min - 1, 0u64);
@@ -690,7 +746,9 @@ pub(crate) fn run_peel_bp_trial(
                             max_g = g;
                             let keep = max_g.saturating_sub(1).max(eff_min);
                             cands.retain(|&(ci, cj)| {
-                                (cur[ci].count_ones() as i32) - ((cur[ci] ^ cur[cj]).count_ones() as i32) >= keep
+                                (cur[ci].count_ones() as i32)
+                                    - ((cur[ci] ^ cur[cj]).count_ones() as i32)
+                                    >= keep
                             });
                             seen = cands.len() as u64 + 1;
                             cands.push((i, j));
@@ -772,7 +830,16 @@ pub(crate) fn run_peel_bp_trial(
     if peeled.is_empty() || cur.iter().map(|r| r.count_ones()).max().unwrap_or(0) > 10 {
         return None;
     }
-    finish_peeled_with_bp(rows, cols, orig_rows, &cur, &peeled, bp_mode, rng.next_u64(), best_known)
+    finish_peeled_with_bp(
+        rows,
+        cols,
+        orig_rows,
+        &cur,
+        &peeled,
+        bp_mode,
+        rng.next_u64(),
+        best_known,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -825,7 +892,12 @@ fn finish_peeled_with_bp(
                 } else {
                     let (lhs, rhs) = if a < b { (a, b) } else { (b, a) };
                     let dst = regs.len();
-                    ops.push(Gf2XorOp { dst, lhs, rhs, mask });
+                    ops.push(Gf2XorOp {
+                        dst,
+                        lhs,
+                        rhs,
+                        mask,
+                    });
                     regs.push(mask);
                     mask_to_reg.insert(mask, dst);
                     Some(dst)

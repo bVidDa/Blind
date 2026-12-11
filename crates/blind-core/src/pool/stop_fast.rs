@@ -561,9 +561,15 @@ pub(crate) fn try_first_zero_fast(
     // widening whenever an exact finite countdown ends within `eff_steps`.
     let bgt = pool.config().bit_budget;
     if plan.all_ops_reachable(initial) && eff_steps.bit_len() <= 256 {
-        if let Some(out) =
-            try_fast_probe_stop(&plan.pruned_ops, w, initial, eff_steps, stop_var, &bgt, None)?
-        {
+        if let Some(out) = try_fast_probe_stop(
+            &plan.pruned_ops,
+            w,
+            initial,
+            eff_steps,
+            stop_var,
+            &bgt,
+            None,
+        )? {
             return Ok(out);
         }
     }

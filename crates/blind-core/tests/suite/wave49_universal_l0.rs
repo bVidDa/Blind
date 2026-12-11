@@ -31,8 +31,18 @@ fn compile_minsky_lockstep_parity_and_conservation() {
     for (label, (num_regs, prog), init_regs, expected_regs) in [
         ("add(5, 7)", minsky_add_machine(), [5u64, 7], [0u64, 12]),
         ("add(0, 9)", minsky_add_machine(), [0u64, 9], [0u64, 9]),
-        ("double(6, 1)", minsky_double_machine(), [6u64, 1], [0u64, 13]),
-        ("double(0, 4)", minsky_double_machine(), [0u64, 4], [0u64, 4]),
+        (
+            "double(6, 1)",
+            minsky_double_machine(),
+            [6u64, 1],
+            [0u64, 13],
+        ),
+        (
+            "double(0, 4)",
+            minsky_double_machine(),
+            [0u64, 4],
+            [0u64, 4],
+        ),
     ] {
         let compiled = compile_minsky_to_l0(num_regs, &prog).expect(label);
         assert_eq!(compiled.guard_count, 0, "[{label}] must be guardless");
@@ -49,7 +59,11 @@ fn compile_minsky_lockstep_parity_and_conservation() {
         let mut tipl_state = compiled.initial_state(&nats(&init_regs)).unwrap();
         let full_ref = eval_minsky_reference(&prog, &nats(&init_regs), 1000).unwrap();
         assert!(full_ref.halted, "[{label}] reference should halt");
-        assert_eq!(full_ref.regs, nats(&expected_regs), "[{label}] reference output");
+        assert_eq!(
+            full_ref.regs,
+            nats(&expected_regs),
+            "[{label}] reference output"
+        );
 
         for step in 0..=full_ref.steps + 3 {
             let ref_at_t = eval_minsky_reference(&prog, &nats(&init_regs), step).unwrap();
@@ -83,7 +97,10 @@ fn compile_minsky_lockstep_parity_and_conservation() {
         let eval = pool
             .evaluate(&pool_ir, &init_st, &Nat::from_u64(10_000), None)
             .unwrap();
-        assert!(compiled.is_halted(&eval.values), "[{label}] Pool::evaluate did not halt");
+        assert!(
+            compiled.is_halted(&eval.values),
+            "[{label}] Pool::evaluate did not halt"
+        );
         assert_eq!(
             compiled.extract_regs(&eval.values),
             nats(&expected_regs),
@@ -95,7 +112,10 @@ fn compile_minsky_lockstep_parity_and_conservation() {
 #[test]
 fn universal_l0_executes_multiple_subprograms_on_single_fixed_pid() {
     let univ = build_universal_l0().expect("build universal L0");
-    assert_eq!(univ.compiled.guard_count, 0, "PID_universal(L0) must have 0 guards");
+    assert_eq!(
+        univ.compiled.guard_count, 0,
+        "PID_universal(L0) must have 0 guards"
+    );
     assert!(univ.compiled.pid_bits > 0);
     assert_eq!(univ.compiled.ops.len(), univ.compiled.ops_count);
 
@@ -113,19 +133,34 @@ fn universal_l0_executes_multiple_subprograms_on_single_fixed_pid() {
     // 6 distinct real sub-programs executed on the SINGLE FIXED universal_ir:
     let cases = [
         // Program 1: x -> x + 3  (N = 2^4 * 3 = 48 -> 2^7 = 128)
-        ("add_const_3(x=4)", fractran_add_const_3(), 16u64 * 3, 128u64),
+        (
+            "add_const_3(x=4)",
+            fractran_add_const_3(),
+            16u64 * 3,
+            128u64,
+        ),
         // Program 2: x -> 2 * x  (N = 3^5 = 243 -> 2^10 = 1024)
         ("double(x=5)", fractran_double(), 243, 1024),
         // Program 3: subtraction x - y  (N = 2^7 * 3^3 = 3456 -> 2^4 = 16)
         ("sub(7, 3)", fractran_sub(), 128 * 27, 16),
         // Program 4: multi-fraction back-looping addition x + y  (N = 5^3 * 2^2 = 500 -> 3^5 = 243)
-        ("add_two_stage(3, 2)", fractran_add_two_stage(), 125 * 4, 243),
+        (
+            "add_two_stage(3, 2)",
+            fractran_add_two_stage(),
+            125 * 4,
+            243,
+        ),
         // Program 5a: Collatz even step divmod 2  (N = 2^6 = 64 -> 3^3 = 27)
         ("collatz_div2(x=6)", fractran_collatz_even_div2(), 64, 27),
         // Program 5b: Collatz odd parity divmod 2  (N = 2^7 = 128 -> 3^3 * 2^1 = 54)
         ("collatz_div2(x=7)", fractran_collatz_even_div2(), 128, 54),
         // Program 6: 2-fraction 2*x + 1  (N = 3^3 * 5 = 135 -> 2^7 = 128)
-        ("double_plus_one(x=3)", fractran_double_plus_one(), 27 * 5, 128),
+        (
+            "double_plus_one(x=3)",
+            fractran_double_plus_one(),
+            27 * 5,
+            128,
+        ),
     ];
 
     for (label, fracs, init_n_u64, expected_n_u64) in cases {
@@ -145,8 +180,14 @@ fn universal_l0_executes_multiple_subprograms_on_single_fixed_pid() {
         init_regs[univ.program_reg] = encoded_p.clone();
         let m_res = eval_minsky_reference(&univ.program, &init_regs, 2_000_000).expect(label);
         assert!(m_res.halted, "[{label}] Minsky reference did not halt");
-        assert_eq!(m_res.regs[univ.state_reg], expected_n, "[{label}] Minsky output mismatch");
-        assert_eq!(m_res.regs[univ.program_reg], encoded_p, "[{label}] Minsky clobbered P");
+        assert_eq!(
+            m_res.regs[univ.state_reg], expected_n,
+            "[{label}] Minsky output mismatch"
+        );
+        assert_eq!(
+            m_res.regs[univ.program_reg], encoded_p,
+            "[{label}] Minsky clobbered P"
+        );
 
         // 3. Pool::evaluate on the SINGLE FIXED PID_universal(L0)!
         let tipl_init = univ
@@ -166,8 +207,7 @@ fn universal_l0_executes_multiple_subprograms_on_single_fixed_pid() {
             "[{label}] Pool::evaluate output mismatch"
         );
         assert_eq!(
-            eval.values[univ.compiled.reg_vars[univ.program_reg]],
-            encoded_p,
+            eval.values[univ.compiled.reg_vars[univ.program_reg]], encoded_p,
             "[{label}] Pool::evaluate clobbered program register P"
         );
         assert_eq!(univ.compiled.control_token_sum(&eval.values), Nat::ONE);
@@ -212,7 +252,10 @@ fn assert_clean_universal_lean4(src: &str, label: &str) {
         "theorem stepPass_simulates_minsky",
         "theorem runSteps_simulates_minsky",
     ] {
-        assert!(src.contains(req), "[{label}] missing required theorem `{req}`");
+        assert!(
+            src.contains(req),
+            "[{label}] missing required theorem `{req}`"
+        );
     }
 }
 

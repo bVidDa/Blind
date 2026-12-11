@@ -296,8 +296,7 @@ pub fn detect_macro_step(
         let mut delta = Vec::with_capacity(width);
         let mut has_drain = false;
         for v in 0..width {
-            let d = SignedInt::from_nat(&states[p][v])
-                .sub_ref(&SignedInt::from_nat(&states[0][v]));
+            let d = SignedInt::from_nat(&states[p][v]).sub_ref(&SignedInt::from_nat(&states[0][v]));
             if d.is_negative() {
                 has_drain = true;
             }
@@ -306,8 +305,7 @@ pub fn detect_macro_step(
         if !has_drain {
             continue;
         }
-        if let Some(accel) =
-            verify_block_symbolically(ops, width, &states[0], &states[p], p, delta)
+        if let Some(accel) = verify_block_symbolically(ops, width, &states[0], &states[p], p, delta)
         {
             return Some(accel);
         }

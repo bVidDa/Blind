@@ -68,12 +68,7 @@ fn build_cached_template<const W: usize>(
     })
 }
 
-fn verify_hier_prefix(
-    ir: &RegionIr,
-    init_encoded: &[Nat],
-    out_enc: usize,
-    seq: &[Nat],
-) -> bool {
+fn verify_hier_prefix(ir: &RegionIr, init_encoded: &[Nat], out_enc: usize, seq: &[Nat]) -> bool {
     if init_encoded[out_enc] != seq[0] {
         return false;
     }

@@ -276,7 +276,10 @@ impl Rat {
     #[must_use]
     pub fn round_nearest(&self) -> SignedInt {
         let two = SignedInt::from_i64(2);
-        let num = self.num.mul_ref(&two).add_ref(&SignedInt::from_nat(&self.den));
+        let num = self
+            .num
+            .mul_ref(&two)
+            .add_ref(&SignedInt::from_nat(&self.den));
         let den = SignedInt::from_nat(&self.den).mul_ref(&two);
         num.div_floor(&den)
     }
@@ -762,8 +765,12 @@ impl EhrhartPoly {
     /// Evaluate `E_P(r)` at an exact nonnegative `Nat`.
     pub fn eval_nat(&self, r: &Nat) -> Result<Nat, String> {
         let val = self.eval_signed(&SignedInt::from_nat(r))?;
-        val.to_nat()
-            .ok_or_else(|| format!("negative Ehrhart value {val} at r={}", r.to_decimal_string()))
+        val.to_nat().ok_or_else(|| {
+            format!(
+                "negative Ehrhart value {val} at r={}",
+                r.to_decimal_string()
+            )
+        })
     }
 
     /// Evaluate `E_P(r)` at `u64`.

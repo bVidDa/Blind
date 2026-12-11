@@ -24,9 +24,20 @@ fn smt_its_lin(coeffs: &[i64]) -> String {
 }
 
 fn smt_its_inv_body(cert: &ItsCert) -> Option<String> {
-    let fmt_eq = |eq: &ItsLinIneq| format!("(= {} {})", smt_its_lin(&eq.coeffs), fmt_int(i128::from(eq.rhs)));
-    let fmt_iq =
-        |iq: &ItsLinIneq| format!("(<= {} {})", smt_its_lin(&iq.coeffs), fmt_int(i128::from(iq.rhs)));
+    let fmt_eq = |eq: &ItsLinIneq| {
+        format!(
+            "(= {} {})",
+            smt_its_lin(&eq.coeffs),
+            fmt_int(i128::from(eq.rhs))
+        )
+    };
+    let fmt_iq = |iq: &ItsLinIneq| {
+        format!(
+            "(<= {} {})",
+            smt_its_lin(&iq.coeffs),
+            fmt_int(i128::from(iq.rhs))
+        )
+    };
     let fmt_mg = |mg: &ItsModGuard| {
         format!(
             "(= (mod {} {}) {})",
@@ -151,7 +162,8 @@ fn emit_call_body_vc(
                     for &z in &zs {
                         viols.push(format!("(not (= (stepBody_{cid}_{z} {x_vars}) 0))"));
                     }
-                    let mut noop_pre: Vec<String> = zs.iter().map(|&z| format!("(= x{z} 0)")).collect();
+                    let mut noop_pre: Vec<String> =
+                        zs.iter().map(|&z| format!("(= x{z} 0)")).collect();
                     let diff_v: Vec<String> = (0..width)
                         .map(|v| format!("(not (= (stepBody_{cid}_{v} {x_vars}) x{v}))"))
                         .collect();
@@ -214,7 +226,12 @@ fn emit_call_body_vc(
             );
         }
         CallSummaryKind::DivModCall(dm) => {
-            let (d, q, r, sv) = (dm.divisor, dm.quotient_var, dm.remainder_var, dm.complement_var);
+            let (d, q, r, sv) = (
+                dm.divisor,
+                dm.quotient_var,
+                dm.remainder_var,
+                dm.complement_var,
+            );
             let mut fixed_map = vec![None; width];
             for &(v, c) in &dm.fixed_vars {
                 fixed_map[v] = Some(c);
@@ -309,7 +326,11 @@ pub(super) fn emit_smt2_hier_its(
     let _ = writeln!(s, "; VC1 (Base / Prefix): prefix_steps={pfx}\n(push 1)");
     if pfx == 0 {
         let init_args = (0..width)
-            .map(|v| initial.get(v).map_or_else(|| "0".into(), Nat::to_decimal_string))
+            .map(|v| {
+                initial
+                    .get(v)
+                    .map_or_else(|| "0".into(), Nat::to_decimal_string)
+            })
             .collect::<Vec<_>>()
             .join(" ");
         let _ = writeln!(s, "(assert (not (Inv {init_args})))");
@@ -469,12 +490,21 @@ pub(super) fn emit_smt2_hier_its(
                         }
                     }
                     CallSummaryKind::DivModCall(dm) => {
-                        let (d, q, r, comp) =
-                            (dm.divisor, dm.quotient_var, dm.remainder_var, dm.complement_var);
+                        let (d, q, r, comp) = (
+                            dm.divisor,
+                            dm.quotient_var,
+                            dm.remainder_var,
+                            dm.complement_var,
+                        );
                         for &(fv, fc) in &dm.fixed_vars {
                             violations.push(format!("(not (= {} {fc}))", cur[fv]));
                         }
-                        violations.push(format!("(not (= (+ {} {}) {}))", cur[r], cur[comp], d - 1));
+                        violations.push(format!(
+                            "(not (= (+ {} {}) {}))",
+                            cur[r],
+                            cur[comp],
+                            d - 1
+                        ));
                         let mut fixed_map = vec![None; width];
                         for &(v, c) in &dm.fixed_vars {
                             fixed_map[v] = Some(c);
@@ -503,7 +533,12 @@ pub(super) fn emit_smt2_hier_its(
                         ));
                         rel.push(format!("(= c{t}_{timer} 0)"));
                         for v in 0..width {
-                            if fixed_map[v].is_some() || v == q || v == r || v == comp || v == *timer {
+                            if fixed_map[v].is_some()
+                                || v == q
+                                || v == r
+                                || v == comp
+                                || v == *timer
+                            {
                                 continue;
                             }
                             if *counter == Some(v) {

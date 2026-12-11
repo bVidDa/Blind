@@ -1,8 +1,7 @@
 use blind_bigint::{BitBudget, Nat, SignedInt};
 use blind_codec::{decode, Limits};
 use blind_core::d0::edge_dd::{
-    compile_edge_dd, count_relevant_guard_vars, format_edge_dd, parse_edge_dd,
-    resynthesize_edge_dd,
+    compile_edge_dd, count_relevant_guard_vars, format_edge_dd, parse_edge_dd, resynthesize_edge_dd,
 };
 use blind_core::d0::{synthesize_matrix, NatMatrix};
 use blind_core::inspect::GrowthLaw;
@@ -162,7 +161,10 @@ fn wave43_edge_dd_dynamic_dag_general_resynthesis_exact_io() {
             // All auxiliary variables must be cleanly zeroed at cut!
             for (vi, val) in got.values.iter().enumerate() {
                 if !syn.indexmap.contains(&(vi as u32)) {
-                    assert!(val.is_zero(), "aux var {vi} not zeroed at mask={mask} t={t}");
+                    assert!(
+                        val.is_zero(),
+                        "aux var {vi} not zeroed at mask={mask} t={t}"
+                    );
                 }
             }
         }
@@ -185,7 +187,11 @@ fn wave43_inspect_jordan_chain_polynomial_degree_propagation() {
         let j = jordan_mat(w, 1);
         let syn = synthesize_matrix(&j, None).unwrap();
         let cert = pool.inspect(&syn.pid, &d0, None).unwrap();
-        let laws: Vec<GrowthLaw> = cert.components.iter().map(|c| c.growth_law.clone()).collect();
+        let laws: Vec<GrowthLaw> = cert
+            .components
+            .iter()
+            .map(|c| c.growth_law.clone())
+            .collect();
         assert!(
             laws.contains(&want_law),
             "Jordan J_{w}(1) expected {want_law:?}, got {laws:?}"
@@ -205,7 +211,10 @@ fn wave43_inspect_jordan_chain_polynomial_degree_propagation() {
     let j0 = jordan_mat(4, 0);
     let syn0 = synthesize_matrix(&j0, None).unwrap();
     let cert0 = pool.inspect(&syn0.pid, &d0, None).unwrap();
-    assert!(cert0.components.iter().all(|c| c.growth_law == GrowthLaw::Zero));
+    assert!(cert0
+        .components
+        .iter()
+        .all(|c| c.growth_law == GrowthLaw::Zero));
 
     // Zero SCC fed by Polynomial(2) upstream inherits Polynomial(2) without incrementing!
     // x2' = x2 (Const), x1' = x1 + x2 (Affine), x0' = x0 + x1 (Poly(2)), x3' = x0 (Zero SCC -> Poly(2)).
@@ -243,7 +252,11 @@ fn wave43_inspect_jordan_chain_polynomial_degree_propagation() {
     );
     let cert_ep = pool.inspect_ir(&ir_exp_perm, None, None).unwrap();
     for v in [0usize, 1, 2] {
-        let comp = cert_ep.components.iter().find(|c| c.vars.contains(&v)).unwrap();
+        let comp = cert_ep
+            .components
+            .iter()
+            .find(|c| c.vars.contains(&v))
+            .unwrap();
         assert_eq!(comp.growth_law, GrowthLaw::Exponential);
     }
 }
@@ -283,7 +296,11 @@ fn wave43_scc_berkowitz_and_cyclotomic_power_rows_14_16_20_24() {
 
     let m14 = mat_from_u64(n14, &d14);
     let dense14: Vec<Vec<SignedInt>> = (0..n14)
-        .map(|r| (0..n14).map(|c| SignedInt::from_nat(m14.get(r, c))).collect())
+        .map(|r| {
+            (0..n14)
+                .map(|c| SignedInt::from_nat(m14.get(r, c)))
+                .collect()
+        })
         .collect();
     assert_eq!(berkowitz_charpoly_nat(&m14), berkowitz_charpoly(&dense14));
     let spec14 = analyze_rational_spectrum(&m14).expect("14x14 must analyze");
@@ -389,7 +406,13 @@ fn edge_dd_resynth_guard_role_disjointness_regression() {
         let ops = ir.flat_ops().unwrap();
         for mask in 0u64..(1u64 << ed.width) {
             let st_ed: Vec<Nat> = (0..ed.width)
-                .map(|v| if (mask >> v) & 1 != 0 { Nat::from_u64((v + 2) as u64) } else { Nat::ZERO })
+                .map(|v| {
+                    if (mask >> v) & 1 != 0 {
+                        Nat::from_u64((v + 2) as u64)
+                    } else {
+                        Nat::ZERO
+                    }
+                })
                 .collect();
             let st_ed_out = ed.apply_state(&st_ed, &BitBudget::default()).unwrap();
             let mut st_syn = vec![Nat::ZERO; ir.width.max(syn.width)];
@@ -402,7 +425,10 @@ fn edge_dd_resynth_guard_role_disjointness_regression() {
                 .iter()
                 .map(|&idx| st_syn[idx as usize].clone())
                 .collect();
-            assert_eq!(got_prin, st_ed_out, "I/O mismatch for {expr} on mask {mask}");
+            assert_eq!(
+                got_prin, st_ed_out,
+                "I/O mismatch for {expr} on mask {mask}"
+            );
         }
     }
 }

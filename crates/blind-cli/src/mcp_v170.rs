@@ -117,7 +117,10 @@ fn parse_qdq_layer_val(v: &Value, idx: usize) -> Result<QdqLayer, String> {
         .ok_or_else(|| format!("layers[{idx}].weights must be a 2D integer array"))?;
     let mut weights = Vec::with_capacity(w_arr.len());
     for (r, row) in w_arr.iter().enumerate() {
-        weights.push(parse_i64_slice_val(row, &format!("layers[{idx}].weights[{r}]"))?);
+        weights.push(parse_i64_slice_val(
+            row,
+            &format!("layers[{idx}].weights[{r}]"),
+        )?);
     }
     let bias = parse_i64_slice_val(
         v.get("bias")
@@ -203,7 +206,9 @@ pub(crate) fn handle_verify_qdq_int8(args: &Value) -> Result<Value, String> {
         .and_then(|p| p.get("clauses"))
         .or_else(|| spec_val.get("clauses"))
         .and_then(Value::as_array)
-        .ok_or_else(|| "missing required field 'unsafe_property.clauses' or 'clauses'".to_string())?;
+        .ok_or_else(|| {
+            "missing required field 'unsafe_property.clauses' or 'clauses'".to_string()
+        })?;
     let mut clauses = Vec::with_capacity(clauses_arr.len());
     for (idx, cv) in clauses_arr.iter().enumerate() {
         let coeffs = parse_i64_slice_val(

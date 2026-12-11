@@ -388,7 +388,11 @@ fn handle_tool_call(state: &mut McpState, req_id: Value, params: &Value) -> Valu
     }
 }
 
-pub(crate) fn parse_nat_field(args: &Value, key: &str, default: Option<&str>) -> Result<Nat, String> {
+pub(crate) fn parse_nat_field(
+    args: &Value,
+    key: &str,
+    default: Option<&str>,
+) -> Result<Nat, String> {
     match args.get(key) {
         Some(Value::String(s)) => Nat::from_decimal_str(s.trim()),
         Some(Value::Number(n)) => n
@@ -838,5 +842,11 @@ fn handle_lookup_succinct_store(args: &Value) -> Result<Value, String> {
     };
     let cid = args.get("cid").and_then(Value::as_u64).map(|v| v as usize);
     let lim = parse_limits(args)?;
-    lookup_succinct_query(std::path::Path::new(path_str), hash, pid.as_deref(), cid, &lim)
+    lookup_succinct_query(
+        std::path::Path::new(path_str),
+        hash,
+        pid.as_deref(),
+        cid,
+        &lim,
+    )
 }

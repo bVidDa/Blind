@@ -103,7 +103,11 @@ fn wave49_monotonicity_9_of_9_cryptids_and_soundness_property_50_monotone() {
         classify_ops_monotonicity(&guarded_unwiped, 3),
         MonotonicityClass::ZeroTestCapable
     );
-    let delta_wiped = vec![op(&[0, 1], &[], &[2]), op(&[0], &[], &[]), op(&[1], &[], &[])];
+    let delta_wiped = vec![
+        op(&[0, 1], &[], &[2]),
+        op(&[0], &[], &[]),
+        op(&[1], &[], &[]),
+    ];
     assert_eq!(
         classify_ops_monotonicity(&delta_wiped, 3),
         MonotonicityClass::MonotoneSubTuring
@@ -351,7 +355,10 @@ fn wave49_quotient_cache_duality_detection_via_pool() {
     let ir_b = pool.analyze(&pid_b, &lim, None).unwrap();
     let qh_a = compute_quotient_hash(&ir_a);
     let qh_b = compute_quotient_hash(&ir_b);
-    assert_eq!(qh_a, qh_b, "Semantically dual PIDs must share exact quotient_hash");
+    assert_eq!(
+        qh_a, qh_b,
+        "Semantically dual PIDs must share exact quotient_hash"
+    );
 
     // Also build a third distinct L0 delta duality pair (with a dead trailing delta op):
     let (pid_c, _) = encode(
@@ -425,7 +432,10 @@ fn wave49_quotient_cache_duality_detection_via_pool() {
     );
     assert!(matches!(
         r4,
-        QuotientLookupResult::Hit { new_duality: true, .. }
+        QuotientLookupResult::Hit {
+            new_duality: true,
+            ..
+        }
     ));
 
     let stats = pool.quotient_cache().stats();
@@ -450,7 +460,11 @@ fn wave49_quotient_cache_duality_detection_via_pool() {
 fn wave49_macro_step_minsky_100k_and_zero_test_bouncer_parity() {
     // 1. Minsky counter-drain loop: drain r0 = 100_000 into r1 in ONE exact O(1) macro-step!
     let prog = [
-        MinskyInstr::JzDec { reg: 0, next_nz: 1, next_z: 2 },
+        MinskyInstr::JzDec {
+            reg: 0,
+            next_nz: 1,
+            next_z: 2,
+        },
         MinskyInstr::Inc { reg: 1, next: 0 },
         MinskyInstr::Halt,
     ];
@@ -472,7 +486,13 @@ fn wave49_macro_step_minsky_100k_and_zero_test_bouncer_parity() {
     assert_eq!(accel.max_blocks, Nat::from_u64(100_000));
     assert_eq!(accel.total_steps, Nat::from_u64(200_000));
 
-    let res_100k = macro_step_eval(&mach.ops, mach.width, &init_100k, &Nat::from_u64(200_005), None);
+    let res_100k = macro_step_eval(
+        &mach.ops,
+        mach.width,
+        &init_100k,
+        &Nat::from_u64(200_005),
+        None,
+    );
     assert_eq!(
         res_100k.macro_jumps, 1,
         "c = 100_000 Minsky loop must drain in EXACTLY 1 macro-step jump!"
@@ -504,7 +524,13 @@ fn wave49_macro_step_minsky_100k_and_zero_test_bouncer_parity() {
     for _ in 0..1_005 {
         step_ops_nat(&mach.ops, &mut oracle);
     }
-    let fast_500 = macro_step_eval(&mach.ops, mach.width, &init_500, &Nat::from_u64(1_005), None);
+    let fast_500 = macro_step_eval(
+        &mach.ops,
+        mach.width,
+        &init_500,
+        &Nat::from_u64(1_005),
+        None,
+    );
     assert_eq!(fast_500.state, oracle);
     assert_eq!(fast_500.macro_jumps, 1);
 
@@ -512,13 +538,7 @@ fn wave49_macro_step_minsky_100k_and_zero_test_bouncer_parity() {
     //    (halts at x0 == 0 on step 17,187 after multiple linear sweep epochs!).
     let (ops_735, w_735) = decode_l0_ops(7_354_741);
     let init_735 = nats(&[18, 2, 2, 2]);
-    let fast_bouncer = macro_step_eval(
-        &ops_735,
-        w_735,
-        &init_735,
-        &Nat::from_u64(20_000),
-        Some(0),
-    );
+    let fast_bouncer = macro_step_eval(&ops_735, w_735, &init_735, &Nat::from_u64(20_000), Some(0));
     assert!(
         fast_bouncer.macro_jumps > 0,
         "PID 7354741 bouncer must trigger MacroStep jumps across linear sweeps"
@@ -559,7 +579,10 @@ fn wave49_28bit_four_stage_funnel_screen() {
     );
     assert!(rep.stage1_monotone_fast > 0);
     assert!(rep.stage1_zero_test > 0);
-    assert_eq!(rep.stage2_frontier_survivors as usize, rep.frontier_pids.len());
+    assert_eq!(
+        rep.stage2_frontier_survivors as usize,
+        rep.frontier_pids.len()
+    );
     assert_eq!(
         rep.stage3_unique_quotients + (rep.stage3_cache_hits as usize),
         rep.frontier_pids.len()

@@ -3,9 +3,7 @@ use blind_codec::{decode, Limits};
 use blind_core::d0::edge_dd::{
     compile_edge_dd, count_relevant_guard_vars, format_edge_dd, parse_edge_dd, resynthesize_edge_dd,
 };
-use blind_core::d0::edge_dd_v3::{
-    leaf_matrix_v3, synthesize_v3, EdgeDdV3, MAX_EDGE_DD_V3_GUARDS,
-};
+use blind_core::d0::edge_dd_v3::{leaf_matrix_v3, synthesize_v3, EdgeDdV3, MAX_EDGE_DD_V3_GUARDS};
 use blind_core::d0::{
     canonical_search_matrix, canonical_search_signed, compile_leaf_matrix, format_leaf_matrix,
     parse_leaf_matrix, shortest_matrix_word, synthesize_leaf_matrix, synthesize_matrix_dag,

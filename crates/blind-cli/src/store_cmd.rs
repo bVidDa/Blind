@@ -118,7 +118,8 @@ pub(crate) fn lookup_succinct_query(
         let elapsed_us = t_q.elapsed().as_secs_f64() * 1_000_000.0;
         (Some(hash16_hex(&key)), hit, Some(elapsed_us))
     } else if let Some(pid_s) = pid {
-        let pid_nat = Nat::from_decimal_str(pid_s.trim()).map_err(|e| format!("invalid pid: {e}"))?;
+        let pid_nat =
+            Nat::from_decimal_str(pid_s.trim()).map_err(|e| format!("invalid pid: {e}"))?;
         let key = behavioral_hash_program(&pid_nat, limits).map_err(|e| e.to_string())?;
         let t_q = Instant::now();
         let hit = store.lookup_hash(&key);
@@ -152,8 +153,7 @@ pub(crate) fn run_store_cmd(args: StoreArgs) -> Result<(), Box<dyn std::error::E
             let lim = build_limits(a.l0, a.d0, a.depth, a.deltas)?;
             let start = Nat::from_decimal_str(a.start.trim())?;
             let t0 = Instant::now();
-            let stats =
-                build_succinct_store_from_range(&a.out, &start, a.count, &lim, &a.mode)?;
+            let stats = build_succinct_store_from_range(&a.out, &start, a.count, &lim, &a.mode)?;
             let elapsed_ms = t0.elapsed().as_secs_f64() * 1_000.0;
             if a.json {
                 println!(
@@ -183,13 +183,8 @@ pub(crate) fn run_store_cmd(args: StoreArgs) -> Result<(), Box<dyn std::error::E
         }
         StoreCommands::LookupSuccinct(a) => {
             let lim = build_limits(a.l0, a.d0, a.depth, a.deltas)?;
-            let out = lookup_succinct_query(
-                &a.store,
-                a.hash.as_deref(),
-                a.pid.as_deref(),
-                a.cid,
-                &lim,
-            )?;
+            let out =
+                lookup_succinct_query(&a.store, a.hash.as_deref(), a.pid.as_deref(), a.cid, &lim)?;
             if a.json {
                 println!("{}", serde_json::to_string_pretty(&out)?);
             } else {

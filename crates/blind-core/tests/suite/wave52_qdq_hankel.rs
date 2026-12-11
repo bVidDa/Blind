@@ -9,9 +9,7 @@ use blind_core::l0::seq_hankel::{
     add_mod_p, hankel_fast_screen, hankel_fast_screen_nat, inv_mod_p, mul_mod_p, nat_mod_p,
     signed_mod_p, sub_mod_p, HANKEL_MOD_P,
 };
-use blind_core::l0::{
-    synthesize_program_for_sequence, SeqSynthMethod, SynthesizedSequenceProgram,
-};
+use blind_core::l0::{synthesize_program_for_sequence, SeqSynthMethod, SynthesizedSequenceProgram};
 use blind_core::literal::eval_region_literal;
 use blind_core::Pool;
 use blind_ir::lower_tree;
@@ -202,7 +200,10 @@ fn wave52_qdq_lean4_ibp_2layer_signed_shift2_and_live_lean() {
     let lean_src = export_qdq_lean4(&net, &safe_prop, 64)
         .expect("export_qdq_lean4 must succeed for Safe 2-layer IBP net");
     let ms = audit_and_verify_lean4(&lean_src, "2layer_ibp_shift2");
-    eprintln!("[wave52] live lean.exe 2-layer IBP shift=2: {ms} ms ({} lines)", lean_src.lines().count());
+    eprintln!(
+        "[wave52] live lean.exe 2-layer IBP shift=2: {ms} ms ({} lines)",
+        lean_src.lines().count()
+    );
 
     // Negative rounding exactness: y = (-1 + x) >> 1 over x in [-4, 0]
     let net_floor = QdqNetwork {
@@ -252,13 +253,7 @@ fn wave52_qdq_lean4_bab_mixed_sign_cancellation_and_live_lean() {
                 false,
                 true,
             ),
-            QdqLayer::int8(
-                vec![vec![1, -1, -1, 1]],
-                vec![0],
-                0,
-                false,
-                false,
-            ),
+            QdqLayer::int8(vec![vec![1, -1, -1, 1]], vec![0], 0, false, false),
         ],
     };
 
@@ -511,9 +506,15 @@ fn wave52_birkhoff_b4_deg9_and_deg10_tipl_synthesis() {
         let exp = Nat::from_u64(exp_u64);
         assert_eq!(birkhoff_b4_ehrhart(&rn), exp);
         let lit = eval_region_literal(&ir, &init, &rn, None, &bgt).unwrap();
-        assert_eq!(lit.values[prog.output_var], exp, "literal B_4 mismatch at r={r}");
+        assert_eq!(
+            lit.values[prog.output_var], exp,
+            "literal B_4 mismatch at r={r}"
+        );
         let fast = pool.evaluate(&ir, &init, &rn, None).unwrap();
-        assert_eq!(fast.values[prog.output_var], exp, "pool B_4 mismatch at r={r}");
+        assert_eq!(
+            fast.values[prog.output_var], exp,
+            "pool B_4 mismatch at r={r}"
+        );
     }
 
     // Evaluate H_4(10^12) in Pool::evaluate and verify exact 105-digit integer in < 1 ms!
@@ -524,7 +525,9 @@ fn wave52_birkhoff_b4_deg9_and_deg10_tipl_synthesis() {
         "970017636701763668430475837742505075837742506462874779545746208112880973015873021888888888892500000000001"
     );
     // Warm up plan cache once, then measure exact Pool::evaluate latency for H_4(10^12)
-    let _warm = pool.evaluate(&ir, &init, &Nat::from_u64(1_000), None).unwrap();
+    let _warm = pool
+        .evaluate(&ir, &init, &Nat::from_u64(1_000), None)
+        .unwrap();
     let t0 = Instant::now();
     let got_1e12 = pool.evaluate(&ir, &init, &r_1e12, None).unwrap();
     let eval_us = t0.elapsed().as_micros();
@@ -550,7 +553,10 @@ fn wave52_birkhoff_b4_deg9_and_deg10_tipl_synthesis() {
     for r in [12u64, 15, 25, 1_000_000_000] {
         let rn = Nat::from_u64(r);
         let got = pool.evaluate(&ir10, &init10, &rn, None).unwrap();
-        assert_eq!(got.values[prog10.output_var], binom_nat(&rn.add_u64(10), 10));
+        assert_eq!(
+            got.values[prog10.output_var],
+            binom_nat(&rn.add_u64(10), 10)
+        );
     }
 
     // Negative controls: perturbed B_4 and underdetermined 10-term B_4 MUST NOT synthesize!

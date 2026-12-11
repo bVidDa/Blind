@@ -45,20 +45,49 @@ struct AuxPool {
 
 impl AuxPool {
     fn new(raw_init: Vec<Nat>) -> Self {
-        Self { next_var: raw_init.len() as u32, raw_init, c_a: None, t1: None, t2: None, t3: None }
+        Self {
+            next_var: raw_init.len() as u32,
+            raw_init,
+            c_a: None,
+            t1: None,
+            t2: None,
+            t3: None,
+        }
     }
     fn alloc(&mut self, slot: &mut Option<u32>, init: u64) -> u32 {
-        if let Some(v) = *slot { return v; }
+        if let Some(v) = *slot {
+            return v;
+        }
         let v = self.next_var;
         self.next_var += 1;
         self.raw_init.push(Nat::from_u64(init));
         *slot = Some(v);
         v
     }
-    fn ca(&mut self) -> u32 { let mut s = self.c_a; let v = self.alloc(&mut s, 1); self.c_a = s; v }
-    fn t1(&mut self) -> u32 { let mut s = self.t1; let v = self.alloc(&mut s, 0); self.t1 = s; v }
-    fn t2(&mut self) -> u32 { let mut s = self.t2; let v = self.alloc(&mut s, 0); self.t2 = s; v }
-    fn t3(&mut self) -> u32 { let mut s = self.t3; let v = self.alloc(&mut s, 0); self.t3 = s; v }
+    fn ca(&mut self) -> u32 {
+        let mut s = self.c_a;
+        let v = self.alloc(&mut s, 1);
+        self.c_a = s;
+        v
+    }
+    fn t1(&mut self) -> u32 {
+        let mut s = self.t1;
+        let v = self.alloc(&mut s, 0);
+        self.t1 = s;
+        v
+    }
+    fn t2(&mut self) -> u32 {
+        let mut s = self.t2;
+        let v = self.alloc(&mut s, 0);
+        self.t2 = s;
+        v
+    }
+    fn t3(&mut self) -> u32 {
+        let mut s = self.t3;
+        let v = self.alloc(&mut s, 0);
+        self.t3 = s;
+        v
+    }
 }
 
 fn push_row(ops: &mut Vec<Row>, srcs: &[u32], guards: &[u32], tgts: &[u32]) -> Result<(), String> {
@@ -67,7 +96,8 @@ fn push_row(ops: &mut Vec<Row>, srcs: &[u32], guards: &[u32], tgts: &[u32]) -> R
         SmallVec::<[u32; 2]>::from_slice(guards),
         SmallVec::<[u32; 2]>::from_slice(tgts),
     );
-    row.validate_disjoint().map_err(|e| format!("internal lowering role clash: {e}"))?;
+    row.validate_disjoint()
+        .map_err(|e| format!("internal lowering role clash: {e}"))?;
     ops.push(row);
     Ok(())
 }
@@ -75,16 +105,29 @@ fn push_row(ops: &mut Vec<Row>, srcs: &[u32], guards: &[u32], tgts: &[u32]) -> R
 /// Fan out a binary fire-token `start_tok in {0, 1}` into `restore_ca` (optional) and every token
 /// in `out_tokens` (including duplicates), using only `start_tok` and one alternate aux register.
 fn emit_fanout(
-    ops: &mut Vec<Row>, pool: &mut AuxPool, start_tok: u32, alt_kind: u8, restore_ca: Option<u32>, out_tokens: &[u32],
+    ops: &mut Vec<Row>,
+    pool: &mut AuxPool,
+    start_tok: u32,
+    alt_kind: u8,
+    restore_ca: Option<u32>,
+    out_tokens: &[u32],
 ) -> Result<(), String> {
     let mut rem: Vec<u32> = Vec::with_capacity(out_tokens.len() + 1);
-    if let Some(ca) = restore_ca { rem.push(ca); }
+    if let Some(ca) = restore_ca {
+        rem.push(ca);
+    }
     rem.extend_from_slice(out_tokens);
-    if rem.is_empty() { return push_row(ops, &[start_tok], &[], &[]); }
+    if rem.is_empty() {
+        return push_row(ops, &[start_tok], &[], &[]);
+    }
     let (mut cur, mut alt_opt) = (start_tok, None);
     loop {
-        if rem.len() == 1 { return push_row(ops, &[cur], &[], &[rem[0]]); }
-        if rem.len() == 2 && rem[0] != rem[1] { return push_row(ops, &[cur], &[], &[rem[0], rem[1]]); }
+        if rem.len() == 1 {
+            return push_row(ops, &[cur], &[], &[rem[0]]);
+        }
+        if rem.len() == 2 && rem[0] != rem[1] {
+            return push_row(ops, &[cur], &[], &[rem[0], rem[1]]);
+        }
         let alt = alt_opt.unwrap_or_else(|| if alt_kind == 2 { pool.t2() } else { pool.t3() });
         let t0 = rem.remove(0);
         push_row(ops, &[cur], &[], &[alt, t0])?;
@@ -93,11 +136,19 @@ fn emit_fanout(
     }
 }
 
-fn aggregate_arc_map(arcs: &[(String, u64)], place_idx: &HashMap<String, u32>, tr_name: &str) -> Result<BTreeMap<u32, u64>, String> {
+fn aggregate_arc_map(
+    arcs: &[(String, u64)],
+    place_idx: &HashMap<String, u32>,
+    tr_name: &str,
+) -> Result<BTreeMap<u32, u64>, String> {
     let (mut map, mut total) = (BTreeMap::new(), 0u64);
     for (p, w) in arcs {
-        let &pid = place_idx.get(p).ok_or_else(|| format!("transition '{tr_name}' references unknown place '{p}'"))?;
-        if *w == 0 { continue; }
+        let &pid = place_idx
+            .get(p)
+            .ok_or_else(|| format!("transition '{tr_name}' references unknown place '{p}'"))?;
+        if *w == 0 {
+            continue;
+        }
         total = total.checked_add(*w).filter(|&t| t <= MAX_TRANSITION_TOKENS)
             .ok_or_else(|| format!("transition '{tr_name}' exceeds max token stoichiometry ({MAX_TRANSITION_TOKENS})"))?;
         *map.entry(pid).or_insert(0) += *w;
@@ -106,7 +157,12 @@ fn aggregate_arc_map(arcs: &[(String, u64)], place_idx: &HashMap<String, u32>, t
 }
 
 fn finish_multi_extract(
-    ops: &mut Vec<Row>, pool: &mut AuxPool, ca: u32, t1: u32, consumed: &[u32], out_tokens: &[u32],
+    ops: &mut Vec<Row>,
+    pool: &mut AuxPool,
+    ca: u32,
+    t1: u32,
+    consumed: &[u32],
+    out_tokens: &[u32],
 ) -> Result<(), String> {
     let t2 = pool.t2();
     for i in 1..consumed.len() {
@@ -119,9 +175,15 @@ fn finish_multi_extract(
 }
 
 fn lower_transition(
-    ops: &mut Vec<Row>, pool: &mut AuxPool, guards: &[u32], consumed: &[u32], out_tokens: &[u32],
+    ops: &mut Vec<Row>,
+    pool: &mut AuxPool,
+    guards: &[u32],
+    consumed: &[u32],
+    out_tokens: &[u32],
 ) -> Result<(), String> {
-    if consumed.is_empty() && out_tokens.is_empty() { return Ok(()); }
+    if consumed.is_empty() && out_tokens.is_empty() {
+        return Ok(());
+    }
     let (ca, t1) = (pool.ca(), pool.t1());
 
     // Multi-guard (> 2 read-arcs): chain guards 2 at a time into a single binary token.
@@ -134,11 +196,17 @@ fn lower_transition(
             push_row(ops, &[live], &[], &[ca])?;
             core::mem::swap(&mut live, &mut other);
         }
-        if consumed.is_empty() { return emit_fanout(ops, pool, live, 3, Some(ca), out_tokens); }
+        if consumed.is_empty() {
+            return emit_fanout(ops, pool, live, 3, Some(ca), out_tokens);
+        }
         push_row(ops, &[consumed[0], live], &[], &[other])?;
         push_row(ops, &[live], &[], &[ca])?;
-        if consumed.len() == 1 { return emit_fanout(ops, pool, other, 3, Some(ca), out_tokens); }
-        if other != t1 { push_row(ops, &[other], &[], &[t1])?; }
+        if consumed.len() == 1 {
+            return emit_fanout(ops, pool, other, 3, Some(ca), out_tokens);
+        }
+        if other != t1 {
+            push_row(ops, &[other], &[], &[t1])?;
+        }
         return finish_multi_extract(ops, pool, ca, t1, consumed, out_tokens);
     }
 
@@ -163,7 +231,11 @@ fn lower_transition(
             push_row(ops, &[p, ca], guards, &[t1])?;
             return push_row(ops, &[t1], &[], &[ca, out_tokens[0]]);
         }
-        if out_tokens.len() == 2 && out_tokens[0] == out_tokens[1] && out_tokens[0] != p && !guards.contains(&out_tokens[0]) {
+        if out_tokens.len() == 2
+            && out_tokens[0] == out_tokens[1]
+            && out_tokens[0] != p
+            && !guards.contains(&out_tokens[0])
+        {
             push_row(ops, &[p, ca], guards, &[t1, out_tokens[0]])?;
             return push_row(ops, &[t1], &[], &[ca, out_tokens[0]]);
         }
@@ -172,8 +244,10 @@ fn lower_transition(
     }
 
     // Case 2 fast path: K == 2 (`2*p -> out` or `p0 + p1 -> out`) with 0..=2 distinct targets != p1.
-    if consumed.len() == 2 && out_tokens.len() <= 2
-        && (out_tokens.len() < 2 || out_tokens[0] != out_tokens[1]) && !out_tokens.contains(&consumed[1])
+    if consumed.len() == 2
+        && out_tokens.len() <= 2
+        && (out_tokens.len() < 2 || out_tokens[0] != out_tokens[1])
+        && !out_tokens.contains(&consumed[1])
     {
         let ((p0, p1), t2) = ((consumed[0], consumed[1]), pool.t2());
         push_row(ops, &[p0, ca], guards, &[t1])?;
@@ -189,15 +263,26 @@ fn lower_transition(
 
 /// Lower a Petri net / SBML reaction network into a canonical, role-disjoint TIPL `L0` program
 /// with exact single-firing round-robin semantics and canonical encoded `pid`.
-pub fn lower_petri_net_to_tipl(places: &[(String, Nat)], transitions: &[PetriTransition]) -> Result<LoweredPetri, String> {
-    if places.is_empty() { return Err("petri net must have at least one place".into()); }
-    if transitions.is_empty() { return Err("petri net must have at least one transition".into()); }
+pub fn lower_petri_net_to_tipl(
+    places: &[(String, Nat)],
+    transitions: &[PetriTransition],
+) -> Result<LoweredPetri, String> {
+    if places.is_empty() {
+        return Err("petri net must have at least one place".into());
+    }
+    if transitions.is_empty() {
+        return Err("petri net must have at least one transition".into());
+    }
     let mut place_idx: HashMap<String, u32> = HashMap::with_capacity(places.len());
     let mut raw_init: Vec<Nat> = Vec::with_capacity(places.len() + 4);
     for (name, mark) in places {
-        if name.is_empty() { return Err("place name must be non-empty".into()); }
+        if name.is_empty() {
+            return Err("place name must be non-empty".into());
+        }
         let id = raw_init.len() as u32;
-        if place_idx.insert(name.clone(), id).is_some() { return Err(format!("duplicate place name '{name}'")); }
+        if place_idx.insert(name.clone(), id).is_some() {
+            return Err(format!("duplicate place name '{name}'"));
+        }
         raw_init.push(mark.clone());
     }
 
@@ -210,28 +295,47 @@ pub fn lower_petri_net_to_tipl(places: &[(String, Nat)], transitions: &[PetriTra
             let w_post = post.get(&p).copied().unwrap_or(0);
             if w_pre == 1 && w_post >= 1 {
                 guards.push(p);
-                for _ in 0..(w_post - 1) { out_tokens.push(p); }
+                for _ in 0..(w_post - 1) {
+                    out_tokens.push(p);
+                }
             } else {
-                for _ in 0..w_pre { consumed.push(p); }
-                for _ in 0..w_post { out_tokens.push(p); }
+                for _ in 0..w_pre {
+                    consumed.push(p);
+                }
+                for _ in 0..w_post {
+                    out_tokens.push(p);
+                }
             }
         }
         for (&p, &w_post) in &post {
-            if !pre.contains_key(&p) { for _ in 0..w_post { out_tokens.push(p); } }
+            if !pre.contains_key(&p) {
+                for _ in 0..w_post {
+                    out_tokens.push(p);
+                }
+            }
         }
         lower_transition(&mut rows, &mut pool, &guards, &consumed, &out_tokens)?;
     }
-    if rows.is_empty() { return Err("petri net produced zero active TIPL operations".into()); }
+    if rows.is_empty() {
+        return Err("petri net produced zero active TIPL operations".into());
+    }
 
     let nodes: Vec<Node> = rows.into_iter().map(Node::Ordinary).collect();
     let lim = Limits::l0();
     let (pid, order) = encode(&nodes, &lim).map_err(|e| format!("encode error: {e}"))?;
     let canon_nodes = decode(&pid, &lim, None).map_err(|e| format!("decode error: {e}"))?;
     let width = order.len();
-    let (mut initial, mut orig_to_canon) = (Vec::with_capacity(width), HashMap::with_capacity(width));
+    let (mut initial, mut orig_to_canon) =
+        (Vec::with_capacity(width), HashMap::with_capacity(width));
     for (ci, &ov) in order.iter().enumerate() {
         orig_to_canon.insert(ov, ci);
-        initial.push(pool.raw_init.get(ov as usize).cloned().unwrap_or(Nat::ZERO).to_decimal_string());
+        initial.push(
+            pool.raw_init
+                .get(ov as usize)
+                .cloned()
+                .unwrap_or(Nat::ZERO)
+                .to_decimal_string(),
+        );
     }
     let mut place_to_var = BTreeMap::new();
     for (name, _) in places {
@@ -239,10 +343,20 @@ pub fn lower_petri_net_to_tipl(places: &[(String, Nat)], transitions: &[PetriTra
             place_to_var.insert(name.clone(), ci);
         }
     }
-    let ops: Vec<(Vec<u32>, Vec<u32>, Vec<u32>)> = canon_nodes.into_iter().map(|n| match n {
-        Node::Ordinary(r) => (r.sources.to_vec(), r.guards.to_vec(), r.targets.to_vec()),
-        Node::Call { .. } => unreachable!("L0 program has no Call nodes"),
-    }).collect();
+    let ops: Vec<(Vec<u32>, Vec<u32>, Vec<u32>)> = canon_nodes
+        .into_iter()
+        .map(|n| match n {
+            Node::Ordinary(r) => (r.sources.to_vec(), r.guards.to_vec(), r.targets.to_vec()),
+            Node::Call { .. } => unreachable!("L0 program has no Call nodes"),
+        })
+        .collect();
     let ops_count = ops.len();
-    Ok(LoweredPetri { pid: pid.to_decimal_string(), width, ops_count, initial, place_to_var, ops })
+    Ok(LoweredPetri {
+        pid: pid.to_decimal_string(),
+        width,
+        ops_count,
+        initial,
+        place_to_var,
+        ops,
+    })
 }

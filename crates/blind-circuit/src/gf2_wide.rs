@@ -95,12 +95,20 @@ impl Gf2CircuitWide {
             ops: self
                 .ops
                 .iter()
-                .map(|op| Gf2XorOp { dst: op.dst, lhs: op.lhs, rhs: op.rhs, mask: op.mask as u64 })
+                .map(|op| Gf2XorOp {
+                    dst: op.dst,
+                    lhs: op.lhs,
+                    rhs: op.rhs,
+                    mask: op.mask as u64,
+                })
                 .collect(),
             output_map: self
                 .output_map
                 .iter()
-                .map(|o| Gf2Output { target_mask: o.target_mask as u64, reg: o.reg })
+                .map(|o| Gf2Output {
+                    target_mask: o.target_mask as u64,
+                    reg: o.reg,
+                })
                 .collect(),
             xor_count: self.xor_count,
             proved_optimal: self.proved_optimal,
@@ -110,22 +118,51 @@ impl Gf2CircuitWide {
 
 /// Independently simulates a [`Gf2CircuitWide`] using exact `u128` bitmasks (`cols <= 128`)
 /// and verifies all structural DAG invariants and bit-exact row agreement with `matrix`.
-pub fn verify_gf2_circuit_wide(
-    matrix: &[Vec<u8>],
-    circuit: &Gf2CircuitWide,
-) -> Result<(), String> {
-    if matrix.len() != circuit.rows { return Err(format!("matrix rows {} != circuit.rows {}", matrix.len(), circuit.rows)); }
-    if circuit.cols > 128 { return Err(format!("circuit.cols {} exceeds maximum 128", circuit.cols)); }
-    if circuit.xor_count != circuit.ops.len() { return Err(format!("xor_count mismatch: declared {}, actual {}", circuit.xor_count, circuit.ops.len())); }
-    if circuit.output_map.len() != circuit.rows { return Err(format!("output_map length {} != rows {}", circuit.output_map.len(), circuit.rows)); }
+pub fn verify_gf2_circuit_wide(matrix: &[Vec<u8>], circuit: &Gf2CircuitWide) -> Result<(), String> {
+    if matrix.len() != circuit.rows {
+        return Err(format!(
+            "matrix rows {} != circuit.rows {}",
+            matrix.len(),
+            circuit.rows
+        ));
+    }
+    if circuit.cols > 128 {
+        return Err(format!("circuit.cols {} exceeds maximum 128", circuit.cols));
+    }
+    if circuit.xor_count != circuit.ops.len() {
+        return Err(format!(
+            "xor_count mismatch: declared {}, actual {}",
+            circuit.xor_count,
+            circuit.ops.len()
+        ));
+    }
+    if circuit.output_map.len() != circuit.rows {
+        return Err(format!(
+            "output_map length {} != rows {}",
+            circuit.output_map.len(),
+            circuit.rows
+        ));
+    }
 
     let mut target_masks = Vec::with_capacity(matrix.len());
     for (r_idx, row) in matrix.iter().enumerate() {
-        if row.len() != circuit.cols { return Err(format!("matrix row[{r_idx}] len {} != circuit.cols {}", row.len(), circuit.cols)); }
+        if row.len() != circuit.cols {
+            return Err(format!(
+                "matrix row[{r_idx}] len {} != circuit.cols {}",
+                row.len(),
+                circuit.cols
+            ));
+        }
         let mut mask = 0u128;
         for (c_idx, &bit) in row.iter().enumerate() {
-            if bit > 1 { return Err(format!("matrix[{r_idx}][{c_idx}] = {bit} is not in GF(2) ({{0, 1}})")); }
-            if bit == 1 { mask |= 1u128 << c_idx; }
+            if bit > 1 {
+                return Err(format!(
+                    "matrix[{r_idx}][{c_idx}] = {bit} is not in GF(2) ({{0, 1}})"
+                ));
+            }
+            if bit == 1 {
+                mask |= 1u128 << c_idx;
+            }
         }
         target_masks.push(mask);
     }
@@ -134,21 +171,47 @@ pub fn verify_gf2_circuit_wide(
     regs.reserve(circuit.ops.len());
     for (idx, op) in circuit.ops.iter().enumerate() {
         let expected_dst = circuit.cols + idx;
-        if op.dst != expected_dst { return Err(format!("op[{idx}] dst={} expected {expected_dst}", op.dst)); }
-        if op.lhs >= op.rhs || op.rhs >= expected_dst { return Err(format!("op[{idx}] invalid operands: lhs={}, rhs={}, dst={expected_dst}", op.lhs, op.rhs)); }
+        if op.dst != expected_dst {
+            return Err(format!("op[{idx}] dst={} expected {expected_dst}", op.dst));
+        }
+        if op.lhs >= op.rhs || op.rhs >= expected_dst {
+            return Err(format!(
+                "op[{idx}] invalid operands: lhs={}, rhs={}, dst={expected_dst}",
+                op.lhs, op.rhs
+            ));
+        }
         let val = regs[op.lhs] ^ regs[op.rhs];
-        if val != op.mask { return Err(format!("op[{idx}] mask mismatch: simulated 0x{val:x}, recorded 0x{:x}", op.mask)); }
+        if val != op.mask {
+            return Err(format!(
+                "op[{idx}] mask mismatch: simulated 0x{val:x}, recorded 0x{:x}",
+                op.mask
+            ));
+        }
         regs.push(val);
     }
 
     for (i, (&expected, out)) in target_masks.iter().zip(&circuit.output_map).enumerate() {
-        if out.target_mask != expected { return Err(format!("output[{i}] target_mask 0x{:x} != matrix row mask 0x{expected:x}", out.target_mask)); }
+        if out.target_mask != expected {
+            return Err(format!(
+                "output[{i}] target_mask 0x{:x} != matrix row mask 0x{expected:x}",
+                out.target_mask
+            ));
+        }
         let actual = match out.reg {
             None => 0u128,
             Some(r) if r < regs.len() => regs[r],
-            Some(r) => return Err(format!("output[{i}] register {r} out of range (len={})", regs.len())),
+            Some(r) => {
+                return Err(format!(
+                    "output[{i}] register {r} out of range (len={})",
+                    regs.len()
+                ))
+            }
         };
-        if actual != expected { return Err(format!("output[{i}] value mismatch: produced 0x{actual:x}, expected 0x{expected:x}")); }
+        if actual != expected {
+            return Err(format!(
+                "output[{i}] value mismatch: produced 0x{actual:x}, expected 0x{expected:x}"
+            ));
+        }
     }
     Ok(())
 }
@@ -158,7 +221,10 @@ fn parse_matrix_wide(matrix: &[Vec<u8>]) -> (usize, Vec<u128>) {
         return (0, Vec::new());
     }
     let cols = matrix[0].len();
-    assert!(cols <= 128, "gf2_wide supports at most 128 columns (got {cols})");
+    assert!(
+        cols <= 128,
+        "gf2_wide supports at most 128 columns (got {cols})"
+    );
     let mut masks = Vec::with_capacity(matrix.len());
     for (r, row) in matrix.iter().enumerate() {
         assert_eq!(row.len(), cols, "matrix row {r} len != cols {cols}");
@@ -239,7 +305,12 @@ pub fn compact_gf2_circuit_wide(circuit: &Gf2CircuitWide) -> Gf2CircuitWide {
                 } else {
                     let (lhs, rhs) = if ra < rb { (ra, rb) } else { (rb, ra) };
                     let dst = dedup_regs.len();
-                    dedup_ops.push(Gf2XorOpWide { dst, lhs, rhs, mask });
+                    dedup_ops.push(Gf2XorOpWide {
+                        dst,
+                        lhs,
+                        rhs,
+                        mask,
+                    });
                     dedup_regs.push(mask);
                     mask_to_reg.insert(mask, dst);
                     Some(dst)
@@ -248,8 +319,11 @@ pub fn compact_gf2_circuit_wide(circuit: &Gf2CircuitWide) -> Gf2CircuitWide {
         };
     }
 
-    let mapped_outs: Vec<Option<usize>> =
-        circuit.output_map.iter().map(|o| o.reg.and_then(|r| remap[r])).collect();
+    let mapped_outs: Vec<Option<usize>> = circuit
+        .output_map
+        .iter()
+        .map(|o| o.reg.and_then(|r| remap[r]))
+        .collect();
     let d_total = n + dedup_ops.len();
     let mut live = vec![false; d_total];
     for &opt_r in &mapped_outs {
@@ -273,7 +347,12 @@ pub fn compact_gf2_circuit_wide(circuit: &Gf2CircuitWide) -> Gf2CircuitWide {
         }
         let (a, b) = (final_map[op.lhs], final_map[op.rhs]);
         let (lhs, rhs) = if a < b { (a, b) } else { (b, a) };
-        new_ops.push(Gf2XorOpWide { dst: next_reg, lhs, rhs, mask: op.mask });
+        new_ops.push(Gf2XorOpWide {
+            dst: next_reg,
+            lhs,
+            rhs,
+            mask: op.mask,
+        });
         final_map[op.dst] = next_reg;
         next_reg += 1;
     }
@@ -284,7 +363,11 @@ pub fn compact_gf2_circuit_wide(circuit: &Gf2CircuitWide) -> Gf2CircuitWide {
         .zip(&mapped_outs)
         .map(|(o, &mr)| Gf2OutputWide {
             target_mask: o.target_mask,
-            reg: if o.target_mask == 0 { None } else { mr.map(|r| final_map[r]) },
+            reg: if o.target_mask == 0 {
+                None
+            } else {
+                mr.map(|r| final_map[r])
+            },
         })
         .collect();
     let xor_count = new_ops.len();
@@ -301,7 +384,10 @@ pub fn compact_gf2_circuit_wide(circuit: &Gf2CircuitWide) -> Gf2CircuitWide {
 /// Exact DAG Transposition Duality (Tellegen's Theorem) in `u128` (`rows <= 128, cols <= 128`).
 pub fn transpose_gf2_circuit_wide(circuit: &Gf2CircuitWide) -> Gf2CircuitWide {
     let (m, n) = (circuit.rows, circuit.cols);
-    assert!(m <= 128 && n <= 128, "transpose_gf2_circuit_wide requires rows, cols <= 128");
+    assert!(
+        m <= 128 && n <= 128,
+        "transpose_gf2_circuit_wide requires rows, cols <= 128"
+    );
 
     let total_nodes = n + circuit.ops.len();
     let mut incoming: Vec<Vec<usize>> = vec![Vec::new(); total_nodes];
@@ -358,7 +444,12 @@ pub fn transpose_gf2_circuit_wide(circuit: &Gf2CircuitWide) -> Gf2CircuitWide {
             } else {
                 let (lhs, rhs) = if a < b { (a, b) } else { (b, a) };
                 let dst = trans_regs.len();
-                trans_ops.push(Gf2XorOpWide { dst, lhs, rhs, mask });
+                trans_ops.push(Gf2XorOpWide {
+                    dst,
+                    lhs,
+                    rhs,
+                    mask,
+                });
                 trans_regs.push(mask);
                 trans_depth.push(1 + trans_depth[lhs].max(trans_depth[rhs]));
                 mask_to_reg.insert(mask, dst);
@@ -585,7 +676,12 @@ fn run_paar_wide(
         } else {
             let (lhs, rhs) = if a < b { (a, b) } else { (b, a) };
             let id = regs.len();
-            ops.push(Gf2XorOpWide { dst: id, lhs, rhs, mask });
+            ops.push(Gf2XorOpWide {
+                dst: id,
+                lhs,
+                rhs,
+                mask,
+            });
             regs.push(mask);
             depths.push(new_d);
             mask_to_reg.insert(mask, id);
@@ -630,7 +726,12 @@ fn run_paar_wide(
             } else {
                 let (lhs, rhs) = if a < b { (a, b) } else { (b, a) };
                 let dst = regs.len();
-                ops.push(Gf2XorOpWide { dst, lhs, rhs, mask });
+                ops.push(Gf2XorOpWide {
+                    dst,
+                    lhs,
+                    rhs,
+                    mask,
+                });
                 regs.push(mask);
                 depths.push(1 + depths[lhs].max(depths[rhs]));
                 mask_to_reg.insert(mask, dst);
@@ -653,246 +754,8 @@ fn run_paar_wide(
     })
 }
 
-fn build_wide_from_xzl(
-    n: usize,
-    target_rows: &[u128],
-    col_ops: &[(usize, usize)],
-    perm_rows: &[u128],
-    row_ops: &[(usize, usize)],
-    invert: bool,
-) -> Gf2CircuitWide {
-    let mut regs: Vec<u128> = Vec::with_capacity(n + col_ops.len() + row_ops.len());
-    let mut mask_to_reg: FxHashMap<u128, usize> = FxHashMap::default();
-    let mut ops: Vec<Gf2XorOpWide> = Vec::with_capacity(col_ops.len() + row_ops.len());
-    for j in 0..n {
-        let m = 1u128 << j;
-        regs.push(m);
-        mask_to_reg.insert(m, j);
-    }
-    let mut emit_xor = |a: usize, b: usize| -> usize {
-        let mask = regs[a] ^ regs[b];
-        if let Some(&existing) = mask_to_reg.get(&mask) {
-            existing
-        } else {
-            let (lhs, rhs) = if a < b { (a, b) } else { (b, a) };
-            let dst = regs.len();
-            ops.push(Gf2XorOpWide { dst, lhs, rhs, mask });
-            regs.push(mask);
-            mask_to_reg.insert(mask, dst);
-            dst
-        }
-    };
-
-    let mut cur: Vec<usize> = (0..n).collect();
-    if !invert {
-        for &(i, j) in col_ops {
-            let dst = emit_xor(cur[j], cur[i]);
-            cur[j] = dst;
-        }
-        let mut perm_cur: Vec<usize> =
-            perm_rows.iter().map(|&m| cur[m.trailing_zeros() as usize]).collect();
-        for &(i, j) in row_ops.iter().rev() {
-            let dst = emit_xor(perm_cur[i], perm_cur[j]);
-            perm_cur[i] = dst;
-        }
-        cur = perm_cur;
-    } else {
-        for &(i, j) in row_ops {
-            let dst = emit_xor(cur[i], cur[j]);
-            cur[i] = dst;
-        }
-        let mut perm_cur = vec![0usize; n];
-        for (r, &m) in perm_rows.iter().enumerate() {
-            perm_cur[m.trailing_zeros() as usize] = cur[r];
-        }
-        for &(i, j) in col_ops.iter().rev() {
-            let dst = emit_xor(perm_cur[j], perm_cur[i]);
-            perm_cur[j] = dst;
-        }
-        cur = perm_cur;
-    }
-
-    let output_map = target_rows
-        .iter()
-        .enumerate()
-        .map(|(r, &target_mask)| Gf2OutputWide { target_mask, reg: Some(cur[r]) })
-        .collect();
-    let xor_count = ops.len();
-    compact_gf2_circuit_wide(&Gf2CircuitWide {
-        rows: n,
-        cols: n,
-        ops,
-        output_map,
-        xor_count,
-        proved_optimal: false,
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
-fn scan_xzl_wide_side(
-    arr: &[u128],
-    is_col: bool,
-    last_move: Option<(bool, usize, usize)>,
-    rng: &mut SplitMix64,
-    max_gain: &mut i32,
-    seen_best: &mut u64,
-    cands: &mut Vec<(bool, usize, usize, i32, bool)>,
-) {
-    const CAP: usize = 32;
-    for (i, &ai) in arr.iter().enumerate() {
-        let wi = ai.count_ones() as i32;
-        if wi <= 1 {
-            continue;
-        }
-        for (j, &aj) in arr.iter().enumerate() {
-            if i == j || last_move == Some((is_col, i, j)) {
-                continue;
-            }
-            let nw = (ai ^ aj).count_ones() as i32;
-            let gain = wi - nw;
-            let is_unit = nw == 1;
-            if gain > *max_gain {
-                *max_gain = gain;
-                *seen_best = 1;
-                cands.clear();
-                cands.push((is_col, i, j, gain, is_unit));
-            } else if gain == *max_gain {
-                *seen_best += 1;
-                if cands.len() < CAP {
-                    cands.push((is_col, i, j, gain, is_unit));
-                } else {
-                    let slot = (rng.next_u64() % *seen_best) as usize;
-                    if slot < CAP {
-                        cands[slot] = (is_col, i, j, gain, is_unit);
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn run_xzl_wide_trial(
-    n: usize,
-    work_rows: &[u128],
-    target_rows: &[u128],
-    two_sided: bool,
-    invert: bool,
-    seed: u64,
-    best_known: usize,
-) -> Option<Gf2CircuitWide> {
-    let mut rows = work_rows.to_vec();
-    let mut cols_m = if two_sided { transpose_masks_wide(n, &rows) } else { Vec::new() };
-    let mut total_wt: u32 = rows.iter().map(|r| r.count_ones()).sum();
-    let max_steps = best_known.min((total_wt as usize).saturating_add(n));
-    let (mut row_ops, mut col_ops) = (Vec::new(), Vec::new());
-    let mut rng = SplitMix64::new(seed);
-    let mut last_move: Option<(bool, usize, usize)> = None;
-    let mut stall_steps = 0usize;
-    let mut cands: Vec<(bool, usize, usize, i32, bool)> = Vec::with_capacity(32);
-
-    while total_wt > n as u32 {
-        if row_ops.len() + col_ops.len() >= max_steps {
-            return None;
-        }
-        let (mut max_gain, mut seen_best) = (i32::MIN, 0u64);
-        cands.clear();
-        scan_xzl_wide_side(&rows, false, last_move, &mut rng, &mut max_gain, &mut seen_best, &mut cands);
-        if two_sided {
-            scan_xzl_wide_side(&cols_m, true, last_move, &mut rng, &mut max_gain, &mut seen_best, &mut cands);
-        }
-
-        let chosen = if max_gain <= 0 && stall_steps >= 4 {
-            let mut piv = None;
-            for c in 0..n {
-                let bit = 1u128 << c;
-                let mut r_list: Vec<usize> = (0..n).filter(|&r| (rows[r] & bit) != 0).collect();
-                if r_list.len() >= 2 {
-                    r_list.sort_unstable_by_key(|&r| rows[r].count_ones());
-                    piv = Some((false, r_list[1], r_list[0]));
-                    break;
-                }
-            }
-            piv?
-        } else if cands.is_empty() {
-            return None;
-        } else if cands.len() == 1 {
-            (cands[0].0, cands[0].1, cands[0].2)
-        } else {
-            let mut best_score = (i32::MIN, i32::MIN, i32::MIN);
-            let mut best_choice = (cands[0].0, cands[0].1, cands[0].2);
-            let mut ties = 0u64;
-            for &(is_col, i, j, gain, is_unit) in &cands {
-                let arr = if is_col { &cols_m } else { &rows };
-                let cand_vec = arr[i] ^ arr[j];
-                let cw = cand_vec.count_ones() as i32;
-                let mut next_best = i32::MIN;
-                let mut bonus = i32::from(is_unit) * 4;
-                for (k, &ak) in arr.iter().enumerate() {
-                    if k == i {
-                        continue;
-                    }
-                    let wk = ak.count_ones() as i32;
-                    let w_xor = (cand_vec ^ ak).count_ones() as i32;
-                    if cw > 1 {
-                        next_best = next_best.max(cw - w_xor);
-                        bonus += if w_xor == 1 { 2 } else { i32::from(cw > w_xor) };
-                    }
-                    if wk > 1 {
-                        next_best = next_best.max(wk - w_xor);
-                        bonus += if w_xor == 1 { 2 } else { i32::from(wk > w_xor) };
-                    }
-                }
-                let score = (gain + next_best.max(0), bonus, -cw);
-                if score > best_score {
-                    best_score = score;
-                    best_choice = (is_col, i, j);
-                    ties = 1;
-                } else if score == best_score {
-                    ties += 1;
-                    if rng.next_u64().is_multiple_of(ties) {
-                        best_choice = (is_col, i, j);
-                    }
-                }
-            }
-            best_choice
-        };
-
-        let (is_col, i, j) = chosen;
-        let old_total = total_wt;
-        if is_col {
-            let old_w = cols_m[i].count_ones();
-            let cj = cols_m[j];
-            cols_m[i] ^= cj;
-            total_wt = total_wt - old_w + cols_m[i].count_ones();
-            let bit_i = 1u128 << i;
-            let mut m = cj;
-            while m != 0 {
-                let r = m.trailing_zeros() as usize;
-                rows[r] ^= bit_i;
-                m &= m - 1;
-            }
-            col_ops.push((i, j));
-        } else {
-            let old_w = rows[i].count_ones();
-            let rj = rows[j];
-            rows[i] ^= rj;
-            total_wt = total_wt - old_w + rows[i].count_ones();
-            if two_sided {
-                let bit_i = 1u128 << i;
-                let mut m = rj;
-                while m != 0 {
-                    let c = m.trailing_zeros() as usize;
-                    cols_m[c] ^= bit_i;
-                    m &= m - 1;
-                }
-            }
-            row_ops.push((i, j));
-        }
-        last_move = Some((is_col, i, j));
-        stall_steps = if total_wt < old_total { 0 } else { stall_steps + 1 };
-    }
-    Some(build_wide_from_xzl(n, target_rows, &col_ops, &rows, &row_ops, invert))
-}
+mod xzl;
+use xzl::run_xzl_wide_trial;
 
 /// Synthesizes a wide `GF(2)` XOR circuit (`cols <= 128`, e.g., Whirlpool 64x64 and 128x128).
 pub fn synthesize_gf2_wide(matrix: &[Vec<u8>], opts: Gf2SynthOptions) -> Gf2CircuitWide {
@@ -930,35 +793,73 @@ pub fn synthesize_gf2_wide(matrix: &[Vec<u8>], opts: Gf2SynthOptions) -> Gf2Circ
 
     let paar_trials = opts.num_trials.clamp(1, 6);
     for t in 0..paar_trials {
-        let tseed = opts.seed.wrapping_add((t as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-        accept(run_paar_wide(rows, cols, &row_masks, opts.max_depth, t > 0, tseed), &mut best, &mut best_count);
+        let tseed = opts
+            .seed
+            .wrapping_add((t as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        accept(
+            run_paar_wide(rows, cols, &row_masks, opts.max_depth, t > 0, tseed),
+            &mut best,
+            &mut best_count,
+        );
     }
     let can_transpose = opts.try_transpose && rows <= 128 && cols <= 128;
     if can_transpose {
         let tm = transpose_matrix(matrix);
         let (tc, t_masks) = parse_matrix_wide(&tm);
         for t in 0..(paar_trials / 2).max(1) {
-            let tseed = (opts.seed ^ 0x55AA_CC33_1177_99EE).wrapping_add((t as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let tseed = (opts.seed ^ 0x55AA_CC33_1177_99EE)
+                .wrapping_add((t as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
             let dual = run_paar_wide(cols, tc, &t_masks, None, t > 0, tseed);
-            accept(transpose_gf2_circuit_wide(&dual), &mut best, &mut best_count);
+            accept(
+                transpose_gf2_circuit_wide(&dual),
+                &mut best,
+                &mut best_count,
+            );
         }
     }
     if opts.max_depth.is_none() && rows == cols {
         if let Some(inv_rows) = invert_gf2_wide(cols, &row_masks) {
             let t_rows = transpose_masks_wide(cols, &row_masks);
             let inv_t_rows = transpose_masks_wide(cols, &inv_rows);
-            let xzl_trials = if cols <= 64 { opts.num_trials.clamp(6, 24) } else { opts.num_trials.clamp(2, 6) };
+            let xzl_trials = if cols <= 64 {
+                opts.num_trials.clamp(6, 24)
+            } else {
+                opts.num_trials.clamp(2, 6)
+            };
             for t in 0..xzl_trials {
-                let tseed = (opts.seed ^ 0xBEEF_CAFE_1234_5678).wrapping_add((t as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                let tseed = (opts.seed ^ 0xBEEF_CAFE_1234_5678)
+                    .wrapping_add((t as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
                 let cand = match t % 6 {
-                    0 => run_xzl_wide_trial(cols, &row_masks, &row_masks, false, false, tseed, best_count),
-                    1 => run_xzl_wide_trial(cols, &t_rows, &t_rows, false, false, tseed, best_count).map(|c| transpose_gf2_circuit_wide(&c)),
-                    2 => run_xzl_wide_trial(cols, &inv_rows, &row_masks, false, true, tseed, best_count),
-                    3 => run_xzl_wide_trial(cols, &inv_t_rows, &t_rows, false, true, tseed, best_count).map(|c| transpose_gf2_circuit_wide(&c)),
-                    4 => run_xzl_wide_trial(cols, &row_masks, &row_masks, true, false, tseed, best_count),
-                    _ => run_xzl_wide_trial(cols, &inv_rows, &row_masks, true, true, tseed, best_count),
+                    0 => run_xzl_wide_trial(
+                        cols, &row_masks, &row_masks, false, false, tseed, best_count,
+                    ),
+                    1 => {
+                        run_xzl_wide_trial(cols, &t_rows, &t_rows, false, false, tseed, best_count)
+                            .map(|c| transpose_gf2_circuit_wide(&c))
+                    }
+                    2 => run_xzl_wide_trial(
+                        cols, &inv_rows, &row_masks, false, true, tseed, best_count,
+                    ),
+                    3 => run_xzl_wide_trial(
+                        cols,
+                        &inv_t_rows,
+                        &t_rows,
+                        false,
+                        true,
+                        tseed,
+                        best_count,
+                    )
+                    .map(|c| transpose_gf2_circuit_wide(&c)),
+                    4 => run_xzl_wide_trial(
+                        cols, &row_masks, &row_masks, true, false, tseed, best_count,
+                    ),
+                    _ => run_xzl_wide_trial(
+                        cols, &inv_rows, &row_masks, true, true, tseed, best_count,
+                    ),
                 };
-                if let Some(c) = cand { accept(c, &mut best, &mut best_count); }
+                if let Some(c) = cand {
+                    accept(c, &mut best, &mut best_count);
+                }
             }
         }
     }
@@ -968,8 +869,11 @@ pub fn synthesize_gf2_wide(matrix: &[Vec<u8>], opts: Gf2SynthOptions) -> Gf2Circ
         circuit = local_rewrite_gf2_circuit_wide(&circuit, opts.max_depth);
         if can_transpose && circuit.xor_count > 0 {
             let dual = local_rewrite_gf2_circuit_wide(&transpose_gf2_circuit_wide(&circuit), None);
-            let back = local_rewrite_gf2_circuit_wide(&transpose_gf2_circuit_wide(&dual), opts.max_depth);
-            if back.xor_count < circuit.xor_count && opts.max_depth.is_none_or(|md| back.max_depth() <= md) {
+            let back =
+                local_rewrite_gf2_circuit_wide(&transpose_gf2_circuit_wide(&dual), opts.max_depth);
+            if back.xor_count < circuit.xor_count
+                && opts.max_depth.is_none_or(|md| back.max_depth() <= md)
+            {
                 circuit = back;
             }
         }

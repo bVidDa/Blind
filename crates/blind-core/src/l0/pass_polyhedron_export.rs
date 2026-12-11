@@ -9,47 +9,89 @@ use crate::l0::pass_polyhedron::{parse_signed_dec, PassLinearIneq, PassLinearInv
 use crate::smt2_export::{emit_inductive_smt2_module, SmtInvariantSpec};
 
 #[derive(Clone, Copy)]
-enum OpBranch { Unchanged, FireOne(usize), FireDelta(usize, usize) }
+enum OpBranch {
+    Unchanged,
+    FireOne(usize),
+    FireDelta(usize, usize),
+}
 
 fn dedup_guards(op: &CompactOp) -> Vec<usize> {
     let mut out = Vec::new();
-    for &g in op.guard_slice() { if !out.contains(&(g as usize)) { out.push(g as usize); } }
+    for &g in op.guard_slice() {
+        if !out.contains(&(g as usize)) {
+            out.push(g as usize);
+        }
+    }
     out
 }
 
 fn target_mults(op: &CompactOp, width: usize) -> Vec<usize> {
     let mut m = vec![0usize; width];
-    for &t in op.target_slice() { if (t as usize) < width { m[t as usize] += 1; } }
+    for &t in op.target_slice() {
+        if (t as usize) < width {
+            m[t as usize] += 1;
+        }
+    }
     m
 }
 
 fn op_branch_eq_prop(op: &CompactOp, width: usize, prev: &str, next: &str, br: OpBranch) -> String {
     let mults = target_mults(op, width);
-    let sc = |v: usize, m: usize| match m { 0 => "0".into(), 1 => format!("{prev}.x{v}"), k => format!("{k} * {prev}.x{v}") };
+    let sc = |v: usize, m: usize| match m {
+        0 => "0".into(),
+        1 => format!("{prev}.x{v}"),
+        k => format!("{k} * {prev}.x{v}"),
+    };
     let add = |d: usize, s: usize, m: usize| match m {
-        0 => format!("{prev}.x{d}"), 1 => format!("{prev}.x{d} + {prev}.x{s}"), k => format!("{prev}.x{d} + {k} * {prev}.x{s}"),
+        0 => format!("{prev}.x{d}"),
+        1 => format!("{prev}.x{d} + {prev}.x{s}"),
+        k => format!("{prev}.x{d} + {k} * {prev}.x{s}"),
     };
     let mut up = Vec::new();
     match br {
         OpBranch::Unchanged => {}
-        OpBranch::FireOne(src) => for (v, &m) in mults.iter().enumerate() {
-            if v == src && m != 1 { up.push((v, sc(src, m))); } else if v != src && m > 0 { up.push((v, add(v, src, m))); }
-        },
-        OpBranch::FireDelta(sm, bg) => for (v, &m) in mults.iter().enumerate() {
-            if v == sm && m != 1 { up.push((v, sc(sm, m))); }
-            else if v == bg && m == 0 { up.push((v, format!("{prev}.x{bg} - {prev}.x{sm}"))); }
-            else if v == bg && m >= 2 { up.push((v, add(bg, sm, m - 1))); }
-            else if v != sm && v != bg && m > 0 { up.push((v, add(v, sm, m))); }
-        },
+        OpBranch::FireOne(src) => {
+            for (v, &m) in mults.iter().enumerate() {
+                if v == src && m != 1 {
+                    up.push((v, sc(src, m)));
+                } else if v != src && m > 0 {
+                    up.push((v, add(v, src, m)));
+                }
+            }
+        }
+        OpBranch::FireDelta(sm, bg) => {
+            for (v, &m) in mults.iter().enumerate() {
+                if v == sm && m != 1 {
+                    up.push((v, sc(sm, m)));
+                } else if v == bg && m == 0 {
+                    up.push((v, format!("{prev}.x{bg} - {prev}.x{sm}")));
+                } else if v == bg && m >= 2 {
+                    up.push((v, add(bg, sm, m - 1)));
+                } else if v != sm && v != bg && m > 0 {
+                    up.push((v, add(v, sm, m)));
+                }
+            }
+        }
     }
     (0..width)
-        .map(|v| format!("{next}.x{v} = {}", up.iter().find(|&&(u, _)| u == v).map_or_else(|| format!("{prev}.x{v}"), |(_, e)| e.clone())))
+        .map(|v| {
+            format!(
+                "{next}.x{v} = {}",
+                up.iter()
+                    .find(|&&(u, _)| u == v)
+                    .map_or_else(|| format!("{prev}.x{v}"), |(_, e)| e.clone())
+            )
+        })
         .collect::<Vec<_>>()
         .join(" ∧ ")
 }
 
 fn and_tac(n: usize, single: &str, elem: &str) -> String {
-    match n { 0 => "trivial".into(), 1 => single.into(), k => format!("exact ⟨{}⟩", vec![elem; k].join(", ")) }
+    match n {
+        0 => "trivial".into(),
+        1 => single.into(),
+        k => format!("exact ⟨{}⟩", vec![elem; k].join(", ")),
+    }
 }
 
 /// Format `coeffs · st >= rhs` over `Nat` with ZERO subtraction (no `Nat` underflow).
@@ -58,40 +100,97 @@ fn fmt_lean4_nat_ineq(st: &str, ineq: &PassLinearIneq) -> String {
     let (mut lhs_t, mut rhs_t) = (Vec::new(), Vec::new());
     for (v, &c) in ineq.coeffs.iter().enumerate() {
         if c > 0 {
-            lhs_t.push(if c == 1 { format!("{st}.x{v}") } else { format!("{c} * {st}.x{v}") });
+            lhs_t.push(if c == 1 {
+                format!("{st}.x{v}")
+            } else {
+                format!("{c} * {st}.x{v}")
+            });
         } else if c < 0 {
             let m = c.unsigned_abs();
-            rhs_t.push(if m == 1 { format!("{st}.x{v}") } else { format!("{m} * {st}.x{v}") });
+            rhs_t.push(if m == 1 {
+                format!("{st}.x{v}")
+            } else {
+                format!("{m} * {st}.x{v}")
+            });
         }
     }
-    if rhs_s.is_negative() { lhs_t.push(rhs_s.neg_ref().to_nat().unwrap_or(Nat::ZERO).to_decimal_string()); }
-    else if rhs_s.is_positive() { rhs_t.push(rhs_s.to_nat().unwrap_or(Nat::ZERO).to_decimal_string()); }
-    let lhs = if lhs_t.is_empty() { "0".into() } else { lhs_t.join(" + ") };
-    let rhs = if rhs_t.is_empty() { "0".into() } else { rhs_t.join(" + ") };
+    if rhs_s.is_negative() {
+        lhs_t.push(
+            rhs_s
+                .neg_ref()
+                .to_nat()
+                .unwrap_or(Nat::ZERO)
+                .to_decimal_string(),
+        );
+    } else if rhs_s.is_positive() {
+        rhs_t.push(rhs_s.to_nat().unwrap_or(Nat::ZERO).to_decimal_string());
+    }
+    let lhs = if lhs_t.is_empty() {
+        "0".into()
+    } else {
+        lhs_t.join(" + ")
+    };
+    let rhs = if rhs_t.is_empty() {
+        "0".into()
+    } else {
+        rhs_t.join(" + ")
+    };
     format!("{lhs} >= {rhs}")
 }
 
-fn apply_sym(exprs: &[Vec<SignedInt>], sm: usize, bg: Option<usize>, tgts: &[u32]) -> Vec<Vec<SignedInt>> {
+fn apply_sym(
+    exprs: &[Vec<SignedInt>],
+    sm: usize,
+    bg: Option<usize>,
+    tgts: &[u32],
+) -> Vec<Vec<SignedInt>> {
     let mut nx = exprs.to_vec();
     let amt = core::mem::replace(&mut nx[sm], vec![SignedInt::ZERO; exprs.len()]);
-    if let Some(b) = bg { for (d, a) in nx[b].iter_mut().zip(&amt) { *d = d.sub_ref(a); } }
-    for &t in tgts { for (d, a) in nx[t as usize].iter_mut().zip(&amt) { *d = d.add_ref(a); } }
+    if let Some(b) = bg {
+        for (d, a) in nx[b].iter_mut().zip(&amt) {
+            *d = d.sub_ref(a);
+        }
+    }
+    for &t in tgts {
+        for (d, a) in nx[t as usize].iter_mut().zip(&amt) {
+            *d = d.add_ref(a);
+        }
+    }
     nx
 }
 
 #[allow(clippy::too_many_arguments)]
 fn emit_lean4_step_branch(
-    s: &mut String, ops: &[CompactOp], width: usize, idx: usize, gp: usize,
-    exprs: &[Vec<SignedInt>], n_ineqs: usize, ind_n: usize,
+    s: &mut String,
+    ops: &[CompactOp],
+    width: usize,
+    idx: usize,
+    gp: usize,
+    exprs: &[Vec<SignedInt>],
+    n_ineqs: usize,
+    ind_n: usize,
 ) {
     let ind = " ".repeat(ind_n);
     if idx == ops.len() {
-        let _ = writeln!(s, "{ind}simp only [Inv]\n{ind}{}", and_tac(n_ineqs, "omega", "by omega"));
+        let _ = writeln!(
+            s,
+            "{ind}simp only [Inv]\n{ind}{}",
+            and_tac(n_ineqs, "omega", "by omega")
+        );
         return;
     }
     let (op, guards) = (&ops[idx], dedup_guards(&ops[idx]));
-    let (prev, next) = (if idx == 0 { "st".into() } else { format!("s{idx}") }, format!("s{}", idx + 1));
-    if gp == 0 { let _ = writeln!(s, "{ind}unfold stepOp{idx} at h{idx}"); }
+    let (prev, next) = (
+        if idx == 0 {
+            "st".into()
+        } else {
+            format!("s{idx}")
+        },
+        format!("s{}", idx + 1),
+    );
+    if gp == 0 {
+        let _ = writeln!(s, "{ind}unfold stepOp{idx} at h{idx}");
+    }
     let finish = |s: &mut String, pad: &str, br: OpBranch, nx: &[Vec<SignedInt>], ni: usize| {
         let eqs = op_branch_eq_prop(op, width, &prev, &next, br);
         let _ = writeln!(s, "{pad}have h{idx}_eq : {eqs} := by rw [← h{idx}]; (try dsimp only); {}\n{pad}clear h{idx}", and_tac(width, "rfl", "rfl"));
@@ -100,22 +199,56 @@ fn emit_lean4_step_branch(
     if gp < guards.len() {
         let all_np = exprs[guards[gp]].iter().all(|x| !x.is_positive());
         let _ = writeln!(s, "{ind}split at h{idx}\n{ind}·");
-        if all_np { let _ = writeln!(s, "{ind}  omega"); } else { emit_lean4_step_branch(s, ops, width, idx, gp + 1, exprs, n_ineqs, ind_n + 2); }
+        if all_np {
+            let _ = writeln!(s, "{ind}  omega");
+        } else {
+            emit_lean4_step_branch(s, ops, width, idx, gp + 1, exprs, n_ineqs, ind_n + 2);
+        }
         let _ = writeln!(s, "{ind}·");
-        finish(s, &format!("{ind}  "), OpBranch::Unchanged, exprs, ind_n + 2);
+        finish(
+            s,
+            &format!("{ind}  "),
+            OpBranch::Unchanged,
+            exprs,
+            ind_n + 2,
+        );
         return;
     }
     if op.nsrc == 1 || op.sources[0] == op.sources[1] {
         let s0 = op.sources[0] as usize;
-        finish(s, &ind, OpBranch::FireOne(s0), &apply_sym(exprs, s0, None, op.target_slice()), ind_n);
+        finish(
+            s,
+            &ind,
+            OpBranch::FireOne(s0),
+            &apply_sym(exprs, s0, None, op.target_slice()),
+            ind_n,
+        );
     } else {
         let (a, b) = (op.sources[0] as usize, op.sources[1] as usize);
-        let ba_nonneg = exprs[b].iter().zip(&exprs[a]).all(|(x, y)| !x.sub_ref(y).is_negative());
+        let ba_nonneg = exprs[b]
+            .iter()
+            .zip(&exprs[a])
+            .all(|(x, y)| !x.sub_ref(y).is_negative());
         let _ = writeln!(s, "{ind}split at h{idx}\n{ind}·");
-        finish(s, &format!("{ind}  "), OpBranch::FireDelta(a, b), &apply_sym(exprs, a, Some(b), op.target_slice()), ind_n + 2);
+        finish(
+            s,
+            &format!("{ind}  "),
+            OpBranch::FireDelta(a, b),
+            &apply_sym(exprs, a, Some(b), op.target_slice()),
+            ind_n + 2,
+        );
         let _ = writeln!(s, "{ind}·");
-        if ba_nonneg { let _ = writeln!(s, "{ind}  omega"); }
-        else { finish(s, &format!("{ind}  "), OpBranch::FireDelta(b, a), &apply_sym(exprs, b, Some(a), op.target_slice()), ind_n + 2); }
+        if ba_nonneg {
+            let _ = writeln!(s, "{ind}  omega");
+        } else {
+            finish(
+                s,
+                &format!("{ind}  "),
+                OpBranch::FireDelta(b, a),
+                &apply_sym(exprs, b, Some(a), op.target_slice()),
+                ind_n + 2,
+            );
+        }
     }
 }
 
@@ -124,9 +257,17 @@ fn emit_lean4_step_branch(
 /// and `theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0`).
 #[must_use]
 pub fn emit_lean4_pass_linear_body(
-    ops: &[CompactOp], width: usize, _initial: &[Nat], sv: usize, cert: &PassLinearInvariantCert,
+    ops: &[CompactOp],
+    width: usize,
+    _initial: &[Nat],
+    sv: usize,
+    cert: &PassLinearInvariantCert,
 ) -> String {
-    let (mut s, tr, n_ineqs) = (String::with_capacity(4096), cert.prefix_steps, cert.inequalities.len());
+    let (mut s, tr, n_ineqs) = (
+        String::with_capacity(4096),
+        cert.prefix_steps,
+        cert.inequalities.len(),
+    );
     if tr > 0 {
         let _ = writeln!(
             s,
@@ -144,18 +285,45 @@ pub fn emit_lean4_pass_linear_body(
                checkPrefixPos_sound prefixSteps initState (by decide) t ht\n"
         );
     }
-    let clauses: Vec<String> = cert.inequalities.iter().map(|i| fmt_lean4_nat_ineq("st", i)).collect();
-    let _ = writeln!(s, "def Inv (st : State) : Prop :=\n  {}\n", if clauses.is_empty() { "True".into() } else { clauses.join(" ∧ ") });
+    let clauses: Vec<String> = cert
+        .inequalities
+        .iter()
+        .map(|i| fmt_lean4_nat_ineq("st", i))
+        .collect();
+    let _ = writeln!(
+        s,
+        "def Inv (st : State) : Prop :=\n  {}\n",
+        if clauses.is_empty() {
+            "True".into()
+        } else {
+            clauses.join(" ∧ ")
+        }
+    );
     if tr == 0 {
-        let _ = writeln!(s, "theorem inv_init : Inv initState := by\n  simp only [Inv, initState]\n  {}\n", and_tac(n_ineqs, "omega", "by omega"));
+        let _ = writeln!(
+            s,
+            "theorem inv_init : Inv initState := by\n  simp only [Inv, initState]\n  {}\n",
+            and_tac(n_ineqs, "omega", "by omega")
+        );
     } else {
         let _ = writeln!(s, "theorem inv_init : Inv (runSteps prefixSteps initState) := by\n  unfold Inv\n  decide\n");
     }
     let _ = writeln!(s, "theorem inv_step (st : State) (h : Inv st) : Inv (stepPass st) := by\n  simp only [Inv] at h\n  unfold stepPass");
     for i in 0..ops.len() {
-        let _ = writeln!(s, "  generalize h{i} : stepOp{i} {} = s{}", if i == 0 { "st".into() } else { format!("s{i}") }, i + 1);
+        let _ = writeln!(
+            s,
+            "  generalize h{i} : stepOp{i} {} = s{}",
+            if i == 0 { "st".into() } else { format!("s{i}") },
+            i + 1
+        );
     }
-    let init_e: Vec<Vec<SignedInt>> = (0..width).map(|v| { let mut r = vec![SignedInt::ZERO; width]; r[v] = SignedInt::ONE; r }).collect();
+    let init_e: Vec<Vec<SignedInt>> = (0..width)
+        .map(|v| {
+            let mut r = vec![SignedInt::ZERO; width];
+            r[v] = SignedInt::ONE;
+            r
+        })
+        .collect();
     emit_lean4_step_branch(&mut s, ops, width, 0, 0, &init_e, n_ineqs, 2);
     let _ = writeln!(
         s,
@@ -178,22 +346,44 @@ pub fn emit_lean4_pass_linear_body(
 }
 
 fn fmt_smt2_ineq(ineq: &PassLinearIneq) -> String {
-    let parts: Vec<String> = ineq.coeffs.iter().enumerate().filter(|&(_, &c)| c != 0).map(|(v, &c)| match c {
-        1 => format!("x{v}"),
-        -1 => format!("(- x{v})"),
-        k if k > 0 => format!("(* {k} x{v})"),
-        k => format!("(* (- {}) x{v})", k.unsigned_abs()),
-    }).collect();
-    let lhs = match parts.len() { 0 => "0".into(), 1 => parts[0].clone(), _ => format!("(+ {})", parts.join(" ")) };
-    let rhs = ineq.rhs.strip_prefix('-').map_or_else(|| ineq.rhs.clone(), |r| format!("(- {r})"));
+    let parts: Vec<String> = ineq
+        .coeffs
+        .iter()
+        .enumerate()
+        .filter(|&(_, &c)| c != 0)
+        .map(|(v, &c)| match c {
+            1 => format!("x{v}"),
+            -1 => format!("(- x{v})"),
+            k if k > 0 => format!("(* {k} x{v})"),
+            k => format!("(* (- {}) x{v})", k.unsigned_abs()),
+        })
+        .collect();
+    let lhs = match parts.len() {
+        0 => "0".into(),
+        1 => parts[0].clone(),
+        _ => format!("(+ {})", parts.join(" ")),
+    };
+    let rhs = ineq
+        .rhs
+        .strip_prefix('-')
+        .map_or_else(|| ineq.rhs.clone(), |r| format!("(- {r})"));
     format!("(>= {lhs} {rhs})")
 }
 
 pub(crate) fn build_pass_linear_smt2_spec(cert: &PassLinearInvariantCert) -> SmtInvariantSpec {
     let clauses: Vec<String> = cert.inequalities.iter().map(fmt_smt2_ineq).collect();
-    let inv_body = match clauses.len() { 0 => "true".into(), 1 => clauses[0].clone(), _ => format!("(and {})", clauses.join(" ")) };
+    let inv_body = match clauses.len() {
+        0 => "true".into(),
+        1 => clauses[0].clone(),
+        _ => format!("(and {})", clauses.join(" ")),
+    };
     SmtInvariantSpec {
-        axiom_label: format!("PassLinearInvariant(prefix={}, ineqs={}, active_branches={})", cert.prefix_steps, cert.inequalities.len(), cert.active_branches),
+        axiom_label: format!(
+            "PassLinearInvariant(prefix={}, ineqs={}, active_branches={})",
+            cert.prefix_steps,
+            cert.inequalities.len(),
+            cert.active_branches
+        ),
         prefix_steps: cert.prefix_steps,
         stride: 1,
         inv_body,
@@ -205,7 +395,18 @@ pub(crate) fn build_pass_linear_smt2_spec(cert: &PassLinearInvariantCert) -> Smt
 /// (3 VCs: Base/Prefix, Inductive Step, Safety — all expected `unsat`).
 #[must_use]
 pub fn emit_smt2_pass_linear_spec(
-    ops: &[CompactOp], width: usize, initial: &[Nat], sv: usize, cert: &PassLinearInvariantCert,
+    ops: &[CompactOp],
+    width: usize,
+    initial: &[Nat],
+    sv: usize,
+    cert: &PassLinearInvariantCert,
 ) -> String {
-    emit_inductive_smt2_module(ops, width, initial, sv, None, &build_pass_linear_smt2_spec(cert))
+    emit_inductive_smt2_module(
+        ops,
+        width,
+        initial,
+        sv,
+        None,
+        &build_pass_linear_smt2_spec(cert),
+    )
 }

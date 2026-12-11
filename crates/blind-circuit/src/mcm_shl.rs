@@ -32,8 +32,22 @@ struct RawOp {
 
 impl RawOp {
     #[inline]
-    fn new(lhs_val: i64, lhs_shift: u32, rhs_val: i64, rhs_shift: u32, sign: i8, value: i64) -> Self {
-        Self { lhs_val, lhs_shift, rhs_val, rhs_shift, sign, value }
+    fn new(
+        lhs_val: i64,
+        lhs_shift: u32,
+        rhs_val: i64,
+        rhs_shift: u32,
+        sign: i8,
+        value: i64,
+    ) -> Self {
+        Self {
+            lhs_val,
+            lhs_shift,
+            rhs_val,
+            rhs_shift,
+            sign,
+            value,
+        }
     }
 }
 
@@ -76,7 +90,11 @@ fn checked_shl_pos(val: i128, shift: u32) -> Option<i128> {
         return None;
     }
     let res = val.checked_shl(shift)?;
-    if (res >> shift) == val && res > 0 { Some(res) } else { None }
+    if (res >> shift) == val && res > 0 {
+        Some(res)
+    } else {
+        None
+    }
 }
 
 /// Attempts to form odd `target > 0` in 1 strictly-left-shift op from `basis`.
@@ -110,7 +128,9 @@ fn find_lshift_op_for_target(basis: &[i64], target: i64, max_shift: u32) -> Opti
                 let x = x_val as i128;
                 let y = y_val as i128;
                 for s in 1..=s_max {
-                    let Some(x_sh) = checked_shl_pos(x, s) else { break };
+                    let Some(x_sh) = checked_shl_pos(x, s) else {
+                        break;
+                    };
                     if x_sh + y == t {
                         return Some(RawOp::new(x_val, s, y_val, 0, 1, target));
                     }
@@ -146,7 +166,11 @@ fn can_make_a_op(basis: &[i64], target: i64, max_shift: u32) -> bool {
             if diff > 0 && odd_part_u128(diff) == t {
                 return true;
             }
-            let pairs = if a_val == b_val { [(a, b), (0, 0)] } else { [(a, b), (b, a)] };
+            let pairs = if a_val == b_val {
+                [(a, b), (0, 0)]
+            } else {
+                [(a, b), (b, a)]
+            };
             for (x, y) in pairs {
                 if x == 0 {
                     continue;
@@ -200,7 +224,9 @@ fn gen_lshift_succs(
                 let x = x_val as i128;
                 let y = y_val as i128;
                 for s in 1..=s_max {
-                    let Some(x_sh) = checked_shl_pos(x, s) else { break };
+                    let Some(x_sh) = checked_shl_pos(x, s) else {
+                        break;
+                    };
                     let sum = x_sh + y;
                     if sum <= cap {
                         try_push(sum, RawOp::new(x_val, s, y_val, 0, 1, sum as i64));
@@ -252,7 +278,11 @@ fn gen_a_op_succs(basis: &[i64], basis_set: &FxHashSet<i64>, cfg: SearchCfg) -> 
             if diff > 0 {
                 try_push(odd_part_u128(diff));
             }
-            let pairs = if a_val == b_val { [(a, b), (0, 0)] } else { [(a, b), (b, a)] };
+            let pairs = if a_val == b_val {
+                [(a, b), (0, 0)]
+            } else {
+                [(a, b), (b, a)]
+            };
             for (x, y) in pairs {
                 if x == 0 {
                     continue;
@@ -329,7 +359,9 @@ fn backward_1_candidates(
         }
 
         for s in 1..=s_max {
-            let Some(a_sh) = checked_shl_pos(a, s) else { break };
+            let Some(a_sh) = checked_shl_pos(a, s) else {
+                break;
+            };
             add(t + a_sh);
             let d = (t - a_sh).abs();
             if d > 0 {
@@ -342,7 +374,9 @@ fn backward_1_candidates(
 
         if allow_rshift {
             for r in 1..=(s_max + 2).min(MAX_SAFE_SHIFT) {
-                let Some(t_sh) = checked_shl_pos(t, r) else { break };
+                let Some(t_sh) = checked_shl_pos(t, r) else {
+                    break;
+                };
                 if t_sh > cap + a {
                     break;
                 }
@@ -441,7 +475,13 @@ fn idfs_lshift(
     let mut cur_ops = ops.to_vec();
 
     let ops_before = cur_ops.len();
-    absorb_lshift_targets(&mut cur_basis, &mut cur_set, &mut cur_rem, &mut cur_ops, cfg.max_shift);
+    absorb_lshift_targets(
+        &mut cur_basis,
+        &mut cur_set,
+        &mut cur_rem,
+        &mut cur_ops,
+        cfg.max_shift,
+    );
     let used = cur_ops.len() - ops_before;
     if used > budget {
         return None;
@@ -567,7 +607,14 @@ fn exists_a_op_within(
     for w in gen_a_op_succs(&cur_basis, &cur_set, cfg) {
         cur_basis.push(w);
         cur_set.insert(w);
-        let res = exists_a_op_within(&cur_basis, &cur_set, &cur_rem, rem_budget - 1, cfg, nodes_left)?;
+        let res = exists_a_op_within(
+            &cur_basis,
+            &cur_set,
+            &cur_rem,
+            rem_budget - 1,
+            cfg,
+            nodes_left,
+        )?;
         cur_set.remove(&w);
         cur_basis.pop();
         if res {
@@ -577,227 +624,8 @@ fn exists_a_op_within(
     Ok(false)
 }
 
-fn csd_weight(mut n: u64) -> u32 {
-    let mut w = 0u32;
-    while n > 0 {
-        if (n & 1) == 1 {
-            w += 1;
-            n = if (n & 3) == 3 { (n >> 1) + 1 } else { n >> 1 };
-        } else {
-            n >>= 1;
-        }
-    }
-    w
-}
-
-/// Emits a strictly-left-shift CSD chain for odd `target >= 3`, respecting `max_shift`.
-fn emit_csd_target(
-    basis: &mut Vec<i64>,
-    basis_set: &mut FxHashSet<i64>,
-    ops: &mut Vec<RawOp>,
-    target: i64,
-    max_shift: u32,
-) {
-    if basis_set.contains(&target) {
-        return;
-    }
-    let mut digits: Vec<(u32, i8)> = Vec::new();
-    let mut n = target as u64;
-    let mut pos = 0u32;
-    while n > 0 {
-        if (n & 1) == 1 {
-            if (n & 3) == 3 {
-                digits.push((pos, -1));
-                n = (n >> 1) + 1;
-            } else {
-                digits.push((pos, 1));
-                n >>= 1;
-            }
-        } else {
-            n >>= 1;
-        }
-        pos += 1;
-    }
-
-    let &(msb_pos, _) = digits.last().expect("positive target has CSD digits");
-    let mut cur_val: i128 = 1;
-    let mut cur_bit = msb_pos;
-
-    for &(d_pos, d_sign) in digits.iter().rev().skip(1) {
-        let mut gap = cur_bit - d_pos;
-        while gap > max_shift {
-            let (step, sh) = if max_shift == 0 {
-                (1u32, 0u32)
-            } else {
-                let s = max_shift.min(gap - 1).max(1);
-                (s, s - 1)
-            };
-            let next_val = cur_val << step;
-            let next_i64 = next_val as i64;
-            if basis_set.insert(next_i64) {
-                ops.push(RawOp::new(cur_val as i64, sh, cur_val as i64, sh, 1, next_i64));
-                basis.push(next_i64);
-            }
-            cur_val = next_val;
-            gap -= step;
-        }
-
-        let next_val = if d_sign == 1 { (cur_val << gap) + 1 } else { (cur_val << gap) - 1 };
-        let next_i64 = next_val as i64;
-        if basis_set.insert(next_i64) {
-            ops.push(RawOp::new(cur_val as i64, gap, 1, 0, d_sign, next_i64));
-            basis.push(next_i64);
-        }
-        cur_val = next_val;
-        cur_bit = d_pos;
-    }
-    debug_assert_eq!(cur_val as i64, target);
-}
-
-fn can_pair_with_new(basis: &[i64], new_w: i64, target: i64, max_shift: u32) -> bool {
-    let w = new_w as i128;
-    let t = target as i128;
-    let s_max = max_shift.min(MAX_SAFE_SHIFT);
-
-    for s in 1..=s_max {
-        let Some(w_sh) = checked_shl_pos(w, s) else { break };
-        if w_sh + w == t || w_sh - w == t {
-            return true;
-        }
-        if w_sh - w > t {
-            break;
-        }
-    }
-
-    for &a_val in basis {
-        let a = a_val as i128;
-        for (x, y) in [(w, a), (a, w)] {
-            for s in 1..=s_max {
-                let Some(x_sh) = checked_shl_pos(x, s) else { break };
-                if x_sh + y == t || (x_sh - y).abs() == t {
-                    return true;
-                }
-                if x_sh > t + y {
-                    break;
-                }
-            }
-        }
-    }
-    false
-}
-
-/// Pure-integer Hcub-style heuristic synthesizer (strictly left-shift).
-fn synthesize_hcub(req_odds: &[i64], max_shift: u32) -> Vec<RawOp> {
-    let mut basis: Vec<i64> = vec![1];
-    let mut basis_set: FxHashSet<i64> = FxHashSet::default();
-    basis_set.insert(1);
-    let mut rem: Vec<i64> = req_odds.to_vec();
-    let mut ops: Vec<RawOp> = Vec::new();
-
-    let max_target = req_odds.iter().copied().max().unwrap_or(1);
-    let cfg = SearchCfg { max_shift, val_cap: search_value_cap(max_target, max_shift) };
-    let use_graph = max_shift >= 1 && max_target <= (1i64 << 40);
-
-    while !rem.is_empty() {
-        absorb_lshift_targets(&mut basis, &mut basis_set, &mut rem, &mut ops, max_shift);
-        if rem.is_empty() {
-            break;
-        }
-
-        if !use_graph || basis.len() > 40 {
-            let next_t = rem.remove(0);
-            emit_csd_target(&mut basis, &mut basis_set, &mut ops, next_t, max_shift);
-            continue;
-        }
-
-        let succs = gen_lshift_succs(&basis, &basis_set, cfg);
-        if succs.is_empty() {
-            let next_t = rem.remove(0);
-            emit_csd_target(&mut basis, &mut basis_set, &mut ops, next_t, max_shift);
-            continue;
-        }
-
-        let mut bwd_hits: FxHashMap<i64, u64> = FxHashMap::default();
-        for &t in &rem {
-            let mut local: FxHashSet<i64> = FxHashSet::default();
-            backward_1_candidates(&basis, &basis_set, t, cfg, false, &mut local);
-            for w in local {
-                *bwd_hits.entry(w).or_insert(0) += 1;
-            }
-        }
-
-        // Phase 1: direct distance-2 candidates (w in succs ∩ backward_1).
-        let mut best_cand: Option<(u64, i64, RawOp)> = None;
-        for &(w, op_w) in &succs {
-            if let Some(&hits) = bwd_hits.get(&w) {
-                let mut sb = basis.clone();
-                let mut ss = basis_set.clone();
-                let mut sr = rem.clone();
-                let mut so = Vec::new();
-                sb.push(w);
-                ss.insert(w);
-                absorb_lshift_targets(&mut sb, &mut ss, &mut sr, &mut so, max_shift);
-                let absorbed = (rem.len() - sr.len()) as u64;
-                let mut dist2_bonus = 0u64;
-                for &t in &sr {
-                    let mut loc = FxHashSet::default();
-                    backward_1_candidates(&sb, &ss, t, cfg, false, &mut loc);
-                    if loc.iter().any(|c| find_lshift_op_for_target(&sb, *c, max_shift).is_some()) {
-                        dist2_bonus += 1;
-                    }
-                }
-                let score = absorbed * 1_000_000 + hits * 10_000 + dist2_bonus * 1_000;
-                if best_cand.is_none_or(|(bs, bw, _)| score > bs || (score == bs && w < bw)) {
-                    best_cand = Some((score, w, op_w));
-                }
-            }
-        }
-
-        if let Some((_, w, op_w)) = best_cand {
-            basis.push(w);
-            basis_set.insert(w);
-            ops.push(op_w);
-            continue;
-        }
-
-        // Phase 2: Hcub distance-3 overlap.
-        let bwd_vec: Vec<i64> = bwd_hits.keys().copied().collect();
-        let mut best_d3: Option<(u64, i64, RawOp)> = None;
-        for &(w, op_w) in &succs[..succs.len().min(600)] {
-            let mut hits_d3 = 0u64;
-            for &bw in &bwd_vec {
-                if can_pair_with_new(&basis, w, bw, max_shift) {
-                    hits_d3 += bwd_hits[&bw];
-                }
-            }
-            if hits_d3 > 0 {
-                let score = hits_d3 * 1_000;
-                if best_d3.is_none_or(|(bs, bw, _)| score > bs || (score == bs && w < bw)) {
-                    best_d3 = Some((score, w, op_w));
-                }
-            }
-        }
-
-        if let Some((_, w, op_w)) = best_d3 {
-            basis.push(w);
-            basis_set.insert(w);
-            ops.push(op_w);
-            continue;
-        }
-
-        // Phase 3: CSD fallback for lowest-CSD-weight remaining target.
-        let best_idx = rem
-            .iter()
-            .enumerate()
-            .min_by_key(|&(_, &t)| (csd_weight(t as u64), t))
-            .map(|(i, _)| i)
-            .unwrap_or(0);
-        let next_t = rem.remove(best_idx);
-        emit_csd_target(&mut basis, &mut basis_set, &mut ops, next_t, max_shift);
-    }
-
-    ops
-}
+mod heuristics;
+use heuristics::synthesize_hcub;
 
 fn finalize_circuit(
     targets: &[i64],
@@ -831,24 +659,37 @@ fn finalize_circuit(
         .map(|&t| {
             let (odd, tz, sign) = canonicalize_target(t);
             if t == 0 {
-                McmOutput { target: 0, reg: None, shift: 0, sign: 0 }
+                McmOutput {
+                    target: 0,
+                    reg: None,
+                    shift: 0,
+                    sign: 0,
+                }
             } else {
-                McmOutput { target: t, reg: Some(val_to_reg[&(odd as i64)]), shift: tz, sign }
+                McmOutput {
+                    target: t,
+                    reg: Some(val_to_reg[&(odd as i64)]),
+                    shift: tz,
+                    sign,
+                }
             }
         })
         .collect();
 
     let op_count = ops.len();
-    McmCircuit { targets: targets.to_vec(), max_shift, ops, output_map, op_count, proved_optimal }
+    McmCircuit {
+        targets: targets.to_vec(),
+        max_shift,
+        ops,
+        output_map,
+        op_count,
+        proved_optimal,
+    }
 }
 
 /// Synthesizes a Multiple Constant Multiplication (MCM) circuit with free left shifts
 /// (`0 <= shift <= max_shift`) and 1-cost signed add/sub gates.
-pub fn synthesize_mcm_shl(
-    targets: &[i64],
-    max_shift: u32,
-    max_ops: Option<usize>,
-) -> McmCircuit {
+pub fn synthesize_mcm_shl(targets: &[i64], max_shift: u32, max_ops: Option<usize>) -> McmCircuit {
     let mut odd_set: FxHashSet<i64> = FxHashSet::default();
     for &t in targets {
         let (odd, _, _) = canonicalize_target(t);
@@ -870,7 +711,10 @@ pub fn synthesize_mcm_shl(
     }
 
     let max_target = *req_odds.last().unwrap_or(&1);
-    let cfg = SearchCfg { max_shift, val_cap: search_value_cap(max_target, max_shift) };
+    let cfg = SearchCfg {
+        max_shift,
+        val_cap: search_value_cap(max_target, max_shift),
+    };
     let default_exact_cap = (lb + 3).min(7);
     let search_cap = max_ops
         .map(|m| m.min(best_ops.len().saturating_sub(1)))
@@ -886,15 +730,35 @@ pub fn synthesize_mcm_shl(
 
         for budget in lb..=search_cap {
             let mut nodes = EXACT_NODE_BUDGET;
-            if let Some(sol) = idfs_lshift(&init_basis, &init_set, &req_odds, &[], budget, cfg, &mut nodes) {
+            if let Some(sol) = idfs_lshift(
+                &init_basis,
+                &init_set,
+                &req_odds,
+                &[],
+                budget,
+                cfg,
+                &mut nodes,
+            ) {
                 best_ops = sol;
                 break;
             }
             if nodes > 0 {
                 let mut a_nodes = EXACT_NODE_BUDGET;
-                let a_shift = max_shift.max((64 - (max_target as u64).leading_zeros()) + 2).min(20);
-                let a_cfg = SearchCfg { max_shift: a_shift, val_cap: i64::MAX / 4 };
-                if let Ok(false) = exists_a_op_within(&init_basis, &init_set, &req_odds, budget, a_cfg, &mut a_nodes) {
+                let a_shift = max_shift
+                    .max((64 - (max_target as u64).leading_zeros()) + 2)
+                    .min(20);
+                let a_cfg = SearchCfg {
+                    max_shift: a_shift,
+                    val_cap: i64::MAX / 4,
+                };
+                if let Ok(false) = exists_a_op_within(
+                    &init_basis,
+                    &init_set,
+                    &req_odds,
+                    budget,
+                    a_cfg,
+                    &mut a_nodes,
+                ) {
                     proved_below = budget + 1;
                 }
             }

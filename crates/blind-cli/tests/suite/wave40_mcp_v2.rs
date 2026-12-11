@@ -28,7 +28,12 @@ impl McpSession {
             .expect("spawn blind mcp");
         let stdin = child.stdin.take().expect("stdin");
         let stdout = BufReader::new(child.stdout.take().expect("stdout"));
-        Self { child, stdin, stdout, next_id: 1 }
+        Self {
+            child,
+            stdin,
+            stdout,
+            next_id: 1,
+        }
     }
 
     fn rpc(&mut self, method: &str, params: Value) -> Value {
@@ -38,7 +43,10 @@ impl McpSession {
         writeln!(self.stdin, "{req}").expect("write rpc");
         self.stdin.flush().expect("flush rpc");
         let mut line = String::new();
-        assert!(self.stdout.read_line(&mut line).expect("read rpc") > 0, "unexpected EOF");
+        assert!(
+            self.stdout.read_line(&mut line).expect("read rpc") > 0,
+            "unexpected EOF"
+        );
         let resp: Value = serde_json::from_str(line.trim()).expect("valid jsonrpc");
         assert_eq!(resp["jsonrpc"], "2.0");
         assert_eq!(resp["id"], id);
@@ -46,19 +54,30 @@ impl McpSession {
     }
 
     fn call_tool(&mut self, name: &str, arguments: Value) -> Value {
-        let resp = self.rpc("tools/call", json!({ "name": name, "arguments": arguments }));
+        let resp = self.rpc(
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        );
         assert!(resp.get("error").is_none(), "rpc error on {name}: {resp}");
         let res = &resp["result"];
         assert_eq!(res["isError"], false, "tool {name} errored: {res}");
-        serde_json::from_str(res["content"][0]["text"].as_str().expect("text")).expect("payload json")
+        serde_json::from_str(res["content"][0]["text"].as_str().expect("text"))
+            .expect("payload json")
     }
 
     fn call_tool_err(&mut self, name: &str, arguments: Value) -> String {
-        let resp = self.rpc("tools/call", json!({ "name": name, "arguments": arguments }));
+        let resp = self.rpc(
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        );
         let res = &resp["result"];
-        assert_eq!(res["isError"], true, "expected isError=true for {name}: {res}");
+        assert_eq!(
+            res["isError"], true,
+            "expected isError=true for {name}: {res}"
+        );
         let payload: Value =
-            serde_json::from_str(res["content"][0]["text"].as_str().expect("text")).expect("err json");
+            serde_json::from_str(res["content"][0]["text"].as_str().expect("text"))
+                .expect("err json");
         payload["error"].as_str().expect("error string").to_string()
     }
 
@@ -103,18 +122,34 @@ fn mcp_v2_resources_and_13_tools_contract() {
     );
 
     // 3. resources/read -> all 4 valid + unknown URI -> -32602
-    let guide = mcp.rpc("resources/read", json!({ "uri": "blind://guide/ai_researcher" }));
+    let guide = mcp.rpc(
+        "resources/read",
+        json!({ "uri": "blind://guide/ai_researcher" }),
+    );
     assert_eq!(guide["result"]["contents"][0]["mimeType"], "text/markdown");
     let gtxt = guide["result"]["contents"][0]["text"].as_str().unwrap();
     assert!(gtxt.contains("blind_conjecture_check") && gtxt.contains("blind_hunt_frontier"));
 
     let grammar = mcp.rpc("resources/read", json!({ "uri": "blind://grammar/xd" }));
-    assert_eq!(grammar["result"]["contents"][0]["mimeType"], "text/markdown");
-    assert!(grammar["result"]["contents"][0]["text"].as_str().unwrap().contains("CALL"));
+    assert_eq!(
+        grammar["result"]["contents"][0]["mimeType"],
+        "text/markdown"
+    );
+    assert!(grammar["result"]["contents"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("CALL"));
 
-    let atoms_r = mcp.rpc("resources/read", json!({ "uri": "blind://catalog/atoms_top15" }));
-    assert_eq!(atoms_r["result"]["contents"][0]["mimeType"], "application/json");
-    let atoms_j: Value = serde_json::from_str(atoms_r["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+    let atoms_r = mcp.rpc(
+        "resources/read",
+        json!({ "uri": "blind://catalog/atoms_top15" }),
+    );
+    assert_eq!(
+        atoms_r["result"]["contents"][0]["mimeType"],
+        "application/json"
+    );
+    let atoms_j: Value =
+        serde_json::from_str(atoms_r["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(atoms_j["top_15_atoms"].as_array().unwrap().len(), 15);
     let mol_pids: Vec<&str> = atoms_j["nonlinear_chemistry_molecules"]
         .as_array()
@@ -123,22 +158,52 @@ fn mcp_v2_resources_and_13_tools_contract() {
         .filter_map(|m| m["pid"].as_str())
         .collect();
     assert_eq!(mol_pids.len(), 7);
-    for exp in ["8", "2576", "1322934", "22557103", "206303292823069", "4710139446108747", "10150205800709887758982029692211129"] {
+    for exp in [
+        "8",
+        "2576",
+        "1322934",
+        "22557103",
+        "206303292823069",
+        "4710139446108747",
+        "10150205800709887758982029692211129",
+    ] {
         assert!(mol_pids.contains(&exp), "missing molecule PID {exp}");
     }
 
-    let cryp_r = mcp.rpc("resources/read", json!({ "uri": "blind://catalog/open_cryptids" }));
-    assert_eq!(cryp_r["result"]["contents"][0]["mimeType"], "application/json");
-    let cryp_j: Value = serde_json::from_str(cryp_r["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
-    let cpids: Vec<&str> = cryp_j["cryptids"].as_array().unwrap().iter().filter_map(|c| c["pid"].as_str()).collect();
+    let cryp_r = mcp.rpc(
+        "resources/read",
+        json!({ "uri": "blind://catalog/open_cryptids" }),
+    );
+    assert_eq!(
+        cryp_r["result"]["contents"][0]["mimeType"],
+        "application/json"
+    );
+    let cryp_j: Value =
+        serde_json::from_str(cryp_r["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+    let cpids: Vec<&str> = cryp_j["cryptids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["pid"].as_str())
+        .collect();
     assert_eq!(cpids.len(), 10);
-    for exp in ["1223239", "1741759", "1908943", "3342217", "6686005", "7354737", "7354741", "7900273", "9451340", "10061672"] {
+    for exp in [
+        "1223239", "1741759", "1908943", "3342217", "6686005", "7354737", "7354741", "7900273",
+        "9451340", "10061672",
+    ] {
         assert!(cpids.contains(&exp), "missing cryptid PID {exp}");
     }
 
-    let pack_r = mcp.rpc("resources/read", json!({ "uri": "blind://cryptids/open_pack" }));
-    assert_eq!(pack_r["result"]["contents"][0]["mimeType"], "application/json");
-    let pack_j: Value = serde_json::from_str(pack_r["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+    let pack_r = mcp.rpc(
+        "resources/read",
+        json!({ "uri": "blind://cryptids/open_pack" }),
+    );
+    assert_eq!(
+        pack_r["result"]["contents"][0]["mimeType"],
+        "application/json"
+    );
+    let pack_j: Value =
+        serde_json::from_str(pack_r["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(pack_j["engine_version"], "1.6.0");
     assert_eq!(pack_j["reaudit_summary"]["v150_open_survivors"], 98);
     assert_eq!(pack_j["reaudit_summary"]["v160_closed_survivors"], 96);
@@ -158,14 +223,28 @@ fn mcp_v2_resources_and_13_tools_contract() {
         .collect();
     assert_eq!(names.len(), 22);
     for exp in [
-        "blind_evaluate", "blind_first_zero", "blind_inspect", "blind_search_sequence",
-        "blind_census", "blind_synth_matrix", "blind_prove_never", "blind_synthesize_sequence",
-        "lookup_succinct_store", "blind_compile_xd", "blind_conjecture_check",
-        "blind_hunt_frontier", "blind_export_formal", "blind_verify_its",
-        "blind_verify_qdq_int8", "blind_decide_skolem",
-        "blind_synthesize_mcm_shl", "blind_synthesize_gf2_xor",
-        "blind_build_universal_l0", "blind_ehrhart_hrep",
-        "blind_census_depth1", "blind_fuse_relays",
+        "blind_evaluate",
+        "blind_first_zero",
+        "blind_inspect",
+        "blind_search_sequence",
+        "blind_census",
+        "blind_synth_matrix",
+        "blind_prove_never",
+        "blind_synthesize_sequence",
+        "lookup_succinct_store",
+        "blind_compile_xd",
+        "blind_conjecture_check",
+        "blind_hunt_frontier",
+        "blind_export_formal",
+        "blind_verify_its",
+        "blind_verify_qdq_int8",
+        "blind_decide_skolem",
+        "blind_synthesize_mcm_shl",
+        "blind_synthesize_gf2_xor",
+        "blind_build_universal_l0",
+        "blind_ehrhart_hrep",
+        "blind_census_depth1",
+        "blind_fuse_relays",
     ] {
         assert!(names.contains(&exp), "missing MCP tool {exp}");
     }
@@ -185,13 +264,20 @@ fn mcp_v2_compile_conjecture_hunt_and_formal_export() {
     assert_eq!(d_flat["op_count"], 3);
     assert_eq!(d_flat["engine_class"], "ParametricClosedL0");
     assert_eq!(d_flat["roundtrip_ok"], true);
-    assert_eq!(d_flat["canonical_source"], "x0 -> x1, x2; x2 -> x0; (x0, x1) -> x2");
+    assert_eq!(
+        d_flat["canonical_source"],
+        "x0 -> x1, x2; x2 -> x0; (x0, x1) -> x2"
+    );
 
-    let c_flat = mcp.call_tool("blind_compile_xd", json!({ "source": d_flat["canonical_source"], "l0": true }));
+    let c_flat = mcp.call_tool(
+        "blind_compile_xd",
+        json!({ "source": d_flat["canonical_source"], "l0": true }),
+    );
     assert_eq!(c_flat["pid"], "1223239");
     assert_eq!(c_flat["roundtrip_ok"], true);
 
-    let hier_src = "x0 -> x1, x2\n# guarded delta\n(x1, x2) [if x3>0] -> x0; CALL (x0 -> 0) { x1 -> x2 }";
+    let hier_src =
+        "x0 -> x1, x2\n# guarded delta\n(x1, x2) [if x3>0] -> x0; CALL (x0 -> 0) { x1 -> x2 }";
     let c_hier = mcp.call_tool("blind_compile_xd", json!({ "source": hier_src }));
     assert_eq!(c_hier["depth"], 1);
     assert_eq!(c_hier["width"], 4);
@@ -199,11 +285,17 @@ fn mcp_v2_compile_conjecture_hunt_and_formal_export() {
     let d_hier = mcp.call_tool("blind_compile_xd", json!({ "pid": c_hier["pid"] }));
     assert_eq!(d_hier["canonical_source"], c_hier["canonical_source"]);
 
-    let c_79 = mcp.call_tool("blind_compile_xd", json!({ "source": "x0 -> x1; CALL (x1 -> 0) { x0 -> x2; (x2, x3) -> x0 }" }));
+    let c_79 = mcp.call_tool(
+        "blind_compile_xd",
+        json!({ "source": "x0 -> x1; CALL (x1 -> 0) { x0 -> x2; (x2, x3) -> x0 }" }),
+    );
     assert_eq!(c_79["pid"], "7900273");
     assert_eq!(c_79["depth"], 1);
     assert_eq!(c_79["roundtrip_ok"], true);
-    let c_xd = mcp.call_tool("blind_compile_xd", json!({ "source": "(0||1) [1 (0||2) (2,3||0)]" }));
+    let c_xd = mcp.call_tool(
+        "blind_compile_xd",
+        json!({ "source": "(0||1) [1 (0||2) (2,3||0)]" }),
+    );
     assert_eq!(c_xd["pid"], "7900273");
 
     // 2. blind_conjecture_check: falsification on PID 1223239 + source mode on PID 2 + cap check
@@ -215,7 +307,12 @@ fn mcp_v2_compile_conjecture_hunt_and_formal_export() {
     assert_eq!(fals["verdict"], "FALSIFIED");
     assert_eq!(fals["counterexample"]["input"], json!([1, 3, 1]));
     assert_eq!(fals["counterexample"]["step"], "3");
-    assert!(fals["axioms_used"]["EuclideanDivisibility"].as_u64().unwrap() >= 1);
+    assert!(
+        fals["axioms_used"]["EuclideanDivisibility"]
+            .as_u64()
+            .unwrap()
+            >= 1
+    );
 
     let conf = mcp.call_tool(
         "blind_conjecture_check",
@@ -259,7 +356,11 @@ fn mcp_v2_compile_conjecture_hunt_and_formal_export() {
     assert_eq!(exp_flat["verified"], true);
     assert_eq!(exp_flat["axiom"], "EuclideanDivisibility");
     let lean_flat = exp_flat["lean4"].as_str().expect("flat lean4");
-    assert!(lean_flat.contains("theorem never_zero") && !lean_flat.contains("axiom ") && !lean_flat.contains("sorry"));
+    assert!(
+        lean_flat.contains("theorem never_zero")
+            && !lean_flat.contains("axiom ")
+            && !lean_flat.contains("sorry")
+    );
     let smt_flat = exp_flat["smt2"].as_str().expect("flat smt2");
     assert!(smt_flat.contains("(set-logic LIA)") && smt_flat.contains("(check-sat)"));
 

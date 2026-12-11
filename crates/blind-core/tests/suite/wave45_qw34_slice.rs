@@ -27,20 +27,41 @@ fn decode_l0(pid: u64) -> (Vec<CompactOp>, usize) {
 }
 
 fn audit_lean4_zero_axiom(src: &str, sv: usize, label: &str) {
-    assert!(src.contains("namespace BlindCert"), "[{label}] missing namespace");
-    assert!(src.contains("end BlindCert"), "[{label}] missing end namespace");
+    assert!(
+        src.contains("namespace BlindCert"),
+        "[{label}] missing namespace"
+    );
+    assert!(
+        src.contains("end BlindCert"),
+        "[{label}] missing end namespace"
+    );
     let sig = format!("theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0");
     assert!(src.contains(&sig), "[{label}] missing never_zero signature");
     for (lineno, raw) in src.lines().enumerate() {
         let code = raw.split("--").next().unwrap_or("");
-        assert!(!code.contains("axiom "), "[{label}] axiom on line {}: {raw}", lineno + 1);
-        assert!(!code.contains("sorry"), "[{label}] sorry on line {}: {raw}", lineno + 1);
-        assert!(!code.contains("admit"), "[{label}] admit on line {}: {raw}", lineno + 1);
+        assert!(
+            !code.contains("axiom "),
+            "[{label}] axiom on line {}: {raw}",
+            lineno + 1
+        );
+        assert!(
+            !code.contains("sorry"),
+            "[{label}] sorry on line {}: {raw}",
+            lineno + 1
+        );
+        assert!(
+            !code.contains("admit"),
+            "[{label}] admit on line {}: {raw}",
+            lineno + 1
+        );
     }
 }
 
 fn audit_smt2_balanced(src: &str, label: &str) {
-    assert!(src.contains("(set-logic LIA)"), "[{label}] missing (set-logic LIA)");
+    assert!(
+        src.contains("(set-logic LIA)"),
+        "[{label}] missing (set-logic LIA)"
+    );
     assert_eq!(
         src.matches("(set-logic LIA)").count(),
         1,
@@ -49,7 +70,10 @@ fn audit_smt2_balanced(src: &str, label: &str) {
     let pushes = src.matches("(push 1)").count();
     let checks = src.matches("(check-sat)").count();
     let pops = src.matches("(pop 1)").count();
-    assert!(pushes >= 1 && pushes == checks && checks == pops, "[{label}] push/check/pop mismatch");
+    assert!(
+        pushes >= 1 && pushes == checks && checks == pops,
+        "[{label}] push/check/pop mismatch"
+    );
     let mut depth = 0i64;
     for (lineno, raw) in src.lines().enumerate() {
         let code = raw.split(';').next().unwrap_or("");
@@ -127,18 +151,33 @@ fn sink_slice_seals_12315829_and_13015669_with_exports_and_negative_controls() {
             stop_var: 0,
             initial: init.iter().map(Nat::to_decimal_string).collect(),
             ops_count: ops.len(),
-            axiom: ProofAxiom::SinkProjected { kept_vars: kept, inner: Box::new(inner) },
+            axiom: ProofAxiom::SinkProjected {
+                kept_vars: kept,
+                inner: Box::new(inner),
+            },
         };
         verify_proof_certificate(ops, w, init, &cert)
     };
     // Drop guard x4 on 13015669!
     assert_eq!(
-        forge(&ops13, w13, &nats(&[1, 6, 4, 1, 2, 0]), vec![0, 1, 2, 3], inner_ok.clone()),
+        forge(
+            &ops13,
+            w13,
+            &nats(&[1, 6, 4, 1, 2, 0]),
+            vec![0, 1, 2, 3],
+            inner_ok.clone()
+        ),
         Err(ProofError::InvalidSinkSliceCertificate)
     );
     // Drop source x3 on 12315829!
     assert_eq!(
-        forge(&ops12, w12, &init12, vec![0, 1, 2], ProofAxiom::NoReachableConsumer),
+        forge(
+            &ops12,
+            w12,
+            &init12,
+            vec![0, 1, 2],
+            ProofAxiom::NoReachableConsumer
+        ),
         Err(ProofError::InvalidSinkSliceCertificate)
     );
     // Unsorted / duplicate / missing stop_var / full width / growth witness inner!
@@ -160,7 +199,9 @@ fn sink_slice_seals_12315829_and_13015669_with_exports_and_negative_controls() {
             w12,
             &init12,
             vec![0, 1, 2, 3],
-            ProofAxiom::SemigroupGrowthWitness { growth: "Bounded".into() }
+            ProofAxiom::SemigroupGrowthWitness {
+                growth: "Bounded".into()
+            }
         ),
         Err(ProofError::InvalidSinkSliceCertificate)
     );
@@ -208,7 +249,10 @@ fn eval_lowered(
     let nodes = decode(&pid, &Limits::l0(), None).unwrap();
     let ir = lower_tree(&nodes).unwrap();
     let ops = ir.flat_ops().unwrap().to_vec();
-    let mut st: Vec<Nat> = initial.iter().map(|s| Nat::from_decimal_str(s).unwrap()).collect();
+    let mut st: Vec<Nat> = initial
+        .iter()
+        .map(|s| Nat::from_decimal_str(s).unwrap())
+        .collect();
     for _ in 0..steps {
         step_ops_nat(&ops, &mut st);
     }
@@ -242,11 +286,22 @@ fn qw3_petri_producer_consumer_and_enzymatic_dimer_and_edge_cases() {
     assert_eq!(st_pc[pc.place_to_var["Buffer"]], Nat::from_u64(5));
     assert_eq!(st_pc[pc.place_to_var["ConsReady"]], Nat::from_u64(100));
     assert_eq!(st_pc[pc.place_to_var["Done"]], Nat::from_u64(11));
-    let init_pc: Vec<Nat> = pc.initial.iter().map(|s| Nat::from_decimal_str(s).unwrap()).collect();
+    let init_pc: Vec<Nat> = pc
+        .initial
+        .iter()
+        .map(|s| Nat::from_decimal_str(s).unwrap())
+        .collect();
     let sv_done = pc.place_to_var["Done"];
     let cert_pc = prove_never_certificate(&ops_pc, w_pc, &init_pc, sv_done, None).unwrap();
-    audit_lean4_zero_axiom(&export_lean4_theorem(&ops_pc, w_pc, &init_pc, &cert_pc), sv_done, "pc");
-    audit_smt2_balanced(&export_smt2_theorem(&ops_pc, w_pc, &init_pc, &cert_pc), "pc");
+    audit_lean4_zero_axiom(
+        &export_lean4_theorem(&ops_pc, w_pc, &init_pc, &cert_pc),
+        sv_done,
+        "pc",
+    );
+    audit_smt2_balanced(
+        &export_smt2_theorem(&ops_pc, w_pc, &init_pc, &cert_pc),
+        "pc",
+    );
 
     // 2. BioModels Enzymatic Dimer (stoichiometry 2 `2*Monomer -> Dimer` + `Dimer -> 2*Monomer` + read-arc).
     let dm_places = vec![
@@ -276,20 +331,33 @@ fn qw3_petri_producer_consumer_and_enzymatic_dimer_and_edge_cases() {
     assert_eq!(st_dm[dm.place_to_var["Monomer"]], Nat::from_u64(12));
     assert_eq!(st_dm[dm.place_to_var["Dimer"]], Nat::from_u64(4));
     assert_eq!(st_dm[dm.place_to_var["Active"]], Nat::from_u64(17));
-    let init_dm: Vec<Nat> = dm.initial.iter().map(|s| Nat::from_decimal_str(s).unwrap()).collect();
+    let init_dm: Vec<Nat> = dm
+        .initial
+        .iter()
+        .map(|s| Nat::from_decimal_str(s).unwrap())
+        .collect();
     for query in ["Active", "Dimer"] {
         let sv = dm.place_to_var[query];
         let cert = prove_never_certificate(&ops_dm, w_dm, &init_dm, sv, None)
             .unwrap_or_else(|| panic!("expected Never proof for {query}"));
-        audit_lean4_zero_axiom(&export_lean4_theorem(&ops_dm, w_dm, &init_dm, &cert), sv, query);
+        audit_lean4_zero_axiom(
+            &export_lean4_theorem(&ops_dm, w_dm, &init_dm, &cert),
+            sv,
+            query,
+        );
         audit_smt2_balanced(&export_smt2_theorem(&ops_dm, w_dm, &init_dm, &cert), query);
     }
 
     // Boundary: Monomer=1, Dimer=0 must NOT fire 2*Monomer -> Dimer!
     let dm_edge = lower_petri_net_to_tipl(
-        &[("Monomer".into(), Nat::from_u64(1)), ("Dimer".into(), Nat::ZERO), ("Active".into(), Nat::from_u64(2))],
+        &[
+            ("Monomer".into(), Nat::from_u64(1)),
+            ("Dimer".into(), Nat::ZERO),
+            ("Active".into(), Nat::from_u64(2)),
+        ],
         &dm_tr,
-    ).unwrap();
+    )
+    .unwrap();
     let (_, _, st_edge) = eval_lowered(&dm_edge.pid, &dm_edge.initial, 5);
     assert_eq!(st_edge[dm_edge.place_to_var["Monomer"]], Nat::from_u64(1));
     assert_eq!(st_edge[dm_edge.place_to_var["Dimer"]], Nat::ZERO);
@@ -301,16 +369,39 @@ fn qw3_petri_producer_consumer_and_enzymatic_dimer_and_edge_cases() {
         inputs: vec![("X".into(), 3)],
         outputs: vec![("Y".into(), 1)],
     }];
-    for (x0, exp_x, exp_y) in [(0u64, 0u64, 0u64), (1, 1, 0), (2, 2, 0), (3, 0, 1), (5, 2, 1)] {
-        let lo = lower_petri_net_to_tipl(&[("X".into(), Nat::from_u64(x0)), ("Y".into(), Nat::ZERO)], &tri_tr).unwrap();
+    for (x0, exp_x, exp_y) in [
+        (0u64, 0u64, 0u64),
+        (1, 1, 0),
+        (2, 2, 0),
+        (3, 0, 1),
+        (5, 2, 1),
+    ] {
+        let lo = lower_petri_net_to_tipl(
+            &[("X".into(), Nat::from_u64(x0)), ("Y".into(), Nat::ZERO)],
+            &tri_tr,
+        )
+        .unwrap();
         let (_, _, st) = eval_lowered(&lo.pid, &lo.initial, 1);
-        assert_eq!(st[lo.place_to_var["X"]], Nat::from_u64(exp_x), "k=3 X0={x0}");
-        assert_eq!(st[lo.place_to_var["Y"]], Nat::from_u64(exp_y), "k=3 X0={x0}");
+        assert_eq!(
+            st[lo.place_to_var["X"]],
+            Nat::from_u64(exp_x),
+            "k=3 X0={x0}"
+        );
+        assert_eq!(
+            st[lo.place_to_var["Y"]],
+            Nat::from_u64(exp_y),
+            "k=3 X0={x0}"
+        );
     }
     let inf = lower_petri_net_to_tipl(
         &[("Out".into(), Nat::from_u64(2))],
-        &[PetriTransition { name: "inflow".into(), inputs: vec![], outputs: vec![("Out".into(), 1)] }],
-    ).unwrap();
+        &[PetriTransition {
+            name: "inflow".into(),
+            inputs: vec![],
+            outputs: vec![("Out".into(), 1)],
+        }],
+    )
+    .unwrap();
     let (_, _, st_inf) = eval_lowered(&inf.pid, &inf.initial, 7);
     assert_eq!(st_inf[inf.place_to_var["Out"]], Nat::from_u64(9));
 
@@ -319,6 +410,11 @@ fn qw3_petri_producer_consumer_and_enzymatic_dimer_and_edge_cases() {
     assert!(lower_petri_net_to_tipl(&pc_places, &[]).is_err());
     assert!(lower_petri_net_to_tipl(
         &[("A".into(), Nat::ONE)],
-        &[PetriTransition { name: "bad".into(), inputs: vec![("Missing".into(), 1)], outputs: vec![] }]
-    ).is_err());
+        &[PetriTransition {
+            name: "bad".into(),
+            inputs: vec![("Missing".into(), 1)],
+            outputs: vec![]
+        }]
+    )
+    .is_err());
 }
