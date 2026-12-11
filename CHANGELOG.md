@@ -7,7 +7,8 @@ Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENC
 
 - Fixed STOP evaluation under tight integer budgets. For PID `293` with input `(1, 0, 1, 1, 0)`, horizon 9 and STOP on coordinate 0, `first_zero_until` finds step 1 even with a one-bit budget. Full evaluation requires two bits to return `(0, 1, 0, 2, 1)` and raises a budget error at one bit.
 - Enforced instruction limits on cached analyses, protected D0 support lookups from immediate eviction and rejected malformed delta operands before octagon transfer.
-- Corrected SQLite payload totals after incremental writes, rollback and external commits. Normal-mode writes now keep WAL and the configured synchronization level active. Existing v5 caches remain compatible. See the [measured write cost](docs/BENCHMARKS.md#unreleased-sqlite-maintenance-measurements).
+- Corrected SQLite payload totals after incremental saves, direct writes, rollback and external commits. Stale LRU entries now preserve pending writes and ephemeral flags.
+- Restored single-transaction first saves and compacted new v5 caches. Existing v5 files remain readable and writable. Normal mode stages new files privately and initializes an empty WAL separately from fact writes. Full synchronization is unchanged. See [measurements](docs/BENCHMARKS.md#sqlite-maintenance-comparison) and [durability limits](docs/adr/0015-compact-sqlite-snapshots.md).
 - Fixed high-bit loss when aligning dyadic weights, released ctypes pools retained by the `.xd` cache and reported the active Python backend after automatic fallback.
 - Made live Lean tests portable and kept strict latency checks in optimized builds. Split long Rust modules while preserving their public imports.
 
