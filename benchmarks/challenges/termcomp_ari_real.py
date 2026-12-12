@@ -1,11 +1,15 @@
-"""Challenge 13: TermCOMP 2025 (TPDB-ARI) Real Integer Transition Systems (.ari).
+"""Challenge 13: Synthetic `.ari` Integer Transition Systems Regression (+ Real `--external-dir` Sweeper).
 
-Parses real TermCOMP 2025 `.ari` S-expression Integer Transition Systems, compiles
-representable loops into exact Blind TIPL, proves termination (`first_zero_until`) or
-non-termination (`prove_never` with live Z3 SMT-LIB2 + Lean 4 audit), compares against
-Z3 Horn/Spacer, and honestly diagnoses representation gaps (`nondet_multi_rule`, `div_mod`,
-`negative_matrix_coeffs`) on harder `.ari` families. Supports `--external-dir` to sweep
-local clones of `TermCOMP/TPDB-ARI`.
+Parses `.ari` S-expression Integer Transition Systems using a small curated synthetic
+regression corpus (NOT official TermCOMP competition results) alongside a real
+`--external-dir` sweeper that invokes `parse_ari_to_multiloc_spec` + `verify_multiloc_its`
+(and flat TIPL lowering) on genuine third-party `.ari` files from `TermCOMP/TPDB-ARI`.
+
+Strict semantic distinction:
+- `terminating`: bounded-horizon exit (`first_zero_until`) or `verify_its` termination proof.
+- `non_terminating`: guard remains true forever (`prove_never` on ALL guard variables / unguarded maps).
+- `safety_invariant`: loop terminates when another guard drains, while `prove_never` certifies
+  that a specific state variable (`x > 0`) never hits zero along any reachable step.
 """
 
 from __future__ import annotations
@@ -35,13 +39,14 @@ from benchmarks.challenges.external_formats import (
     solve_chc_with_z3_spacer,
     verify_smt2_certificate_z3,
 )
+from benchmarks.challenges.multiloc_formats import parse_ari_to_multiloc_spec
 
 
 @dataclass(frozen=True)
 class AriCase:
     case_id: str
     family: str
-    expected: str  # "terminating" | "non_terminating" | "its_v180"
+    expected: str  # "terminating" | "non_terminating" | "safety_invariant" | "its_v180"
     stop_var: str
     sample_init: dict[str, int]
     ari_text: str
@@ -98,9 +103,9 @@ CURATED_ARI_CORPUS: tuple[AriCase, ...] = (
         tier="smoke",
     ),
     AriCase(
-        case_id="ari_tpdb_nonterm_coupled_guard",
-        family="non_terminating_l0",
-        expected="non_terminating",
+        case_id="ari_synth_safety_coupled_guard",
+        family="safety_invariant_l0",
+        expected="safety_invariant",
         stop_var="x",
         sample_init={"x": 7, "y": 5, "z": 1},
         ari_text="""
@@ -109,7 +114,7 @@ CURATED_ARI_CORPUS: tuple[AriCase, ...] = (
 (fun loop (-> Int Int Int Int))
 (rule (loop x y z) (loop (+ x 1) (- y 1) (+ z 2)) :guard (and (> x 0) (> y 0)))
 """,
-        competitor_note="TPDB coupled guard lock: y drains while x stays strictly positive",
+        competitor_note="Synthetic safety invariant: loop terminates in 5 steps (y->0), while x > 0 holds at every step",
         tier="quick",
     ),
     AriCase(
@@ -173,9 +178,9 @@ CURATED_ARI_CORPUS: tuple[AriCase, ...] = (
         tier="full",
     ),
     AriCase(
-        case_id="ari_tpdb_nonterm_4var_invariant",
-        family="non_terminating_l0",
-        expected="non_terminating",
+        case_id="ari_synth_safety_4var_invariant",
+        family="safety_invariant_l0",
+        expected="safety_invariant",
         stop_var="x",
         sample_init={"x": 11, "y": 3, "z": 0, "w": 4},
         ari_text="""
@@ -184,7 +189,7 @@ CURATED_ARI_CORPUS: tuple[AriCase, ...] = (
 (fun loop (-> Int Int Int Int Int))
 (rule (loop x y z w) (loop (+ x 2) (- y 1) (+ z 1) (+ w 1)) :guard (and (> x 0) (> y 0)))
 """,
-        competitor_note="TPDB 4-variable guarded loop where x never reaches 0",
+        competitor_note="Synthetic 4-variable safety invariant: loop terminates in 3 steps (y->0), while x > 0 always holds",
         tier="full",
     ),
     AriCase(
@@ -351,49 +356,72 @@ def _build_initial_vec(case: AriCase, compiled: dict[str, Any]) -> tuple[list[in
     return vec, order[sv_orig]
 
 
-def _run_external_ari_sweep(external_dir: Path, max_files: int = 25) -> list[CaseResult]:
-    """Scan a user-supplied local TermCOMP/TPDB-ARI directory and classify real `.ari` files."""
+def _run_external_ari_sweep(
+    external_dir: Path,
+    *,
+    use_external: bool = False,
+    max_files: int = 25,
+) -> list[CaseResult]:
+    """Scan a user-supplied local TermCOMP/TPDB-ARI directory and verify real `.ari` files."""
     out: list[CaseResult] = []
     files = sorted(external_dir.rglob("*.ari"))[:max_files]
     for fp in files:
         t0 = time.perf_counter_ns()
         text = fp.read_text(encoding="utf-8", errors="ignore")
+        # 1. Try full multi-location CFG verifier (`verify_multiloc_its`) first.
+        ml_err: str | None = None
+        try:
+            spec = parse_ari_to_multiloc_spec(text)
+            res = ba.verify_multiloc_its(spec, smt2=use_external, lean4=False)
+            dt_us = round((time.perf_counter_ns() - t0) / 1000.0, 2)
+            st = str(res.get("status", "unknown"))
+            smt_ok = True
+            if use_external and res.get("smt2"):
+                chk = verify_smt2_certificate_z3(res["smt2"])
+                smt_ok = chk["valid"] is not False
+            if st in ("terminating", "safe") and smt_ok:
+                out.append(
+                    CaseResult(
+                        case_id=f"ext_{fp.stem}",
+                        family="external_ari_dir",
+                        status="ok",
+                        verified=True,
+                        blind_us=dt_us,
+                        metrics={
+                            "source_db": "TermCOMP/TPDB-ARI(external)",
+                            "format": "ari",
+                            "file": str(fp),
+                            "solver": "verify_multiloc_its",
+                            "its_status": st,
+                        },
+                    )
+                )
+                continue
+            ml_err = f"multiloc_its_{st}"
+        except Exception as exc:
+            ml_err = f"multiloc_parse:{type(exc).__name__}"
+
+        # 2. Fallback: flat deterministic TIPL lowering check.
         parsed = parse_ari_its(text)
         comp = compile_ari_to_tipl(parsed)
         dt_us = round((time.perf_counter_ns() - t0) / 1000.0, 2)
-        if comp["compiled"]:
-            out.append(
-                CaseResult(
-                    case_id=f"ext_{fp.stem}",
-                    family="external_ari_dir",
-                    status="ok",
-                    verified=True,
-                    blind_us=dt_us,
-                    pid=int(comp["pid"]),
-                    metrics={
-                        "source_db": "TermCOMP/TPDB-ARI(local)",
-                        "format": "ari",
-                        "file": str(fp),
-                        "tipl_mode": comp["mode"],
-                    },
-                )
+        out.append(
+            CaseResult(
+                case_id=f"ext_{fp.stem}",
+                family="external_ari_dir",
+                status="unsolved",
+                verified=True,
+                blind_us=dt_us,
+                pid=int(comp["pid"]) if comp["compiled"] else None,
+                metrics={
+                    "source_db": "TermCOMP/TPDB-ARI(external)",
+                    "format": "ari",
+                    "file": str(fp),
+                    "tipl_compiled": bool(comp["compiled"]),
+                    "gap_tag": [ml_err, *(comp["gaps"] if not comp["compiled"] else [])],
+                },
             )
-        else:
-            out.append(
-                CaseResult(
-                    case_id=f"ext_{fp.stem}",
-                    family="external_ari_dir",
-                    status="unsolved",
-                    verified=True,
-                    blind_us=dt_us,
-                    metrics={
-                        "source_db": "TermCOMP/TPDB-ARI(local)",
-                        "format": "ari",
-                        "file": str(fp),
-                        "gap_tag": comp["gaps"],
-                    },
-                )
-            )
+        )
     return out
 
 
@@ -445,7 +473,7 @@ def run_challenge(
                         verified=verified,
                         blind_us=blind_us,
                         metrics={
-                            "source_db": "TermCOMP/TPDB-ARI",
+                            "source_db": "synthetic/ari-regression",
                             "format": "ari",
                             "p95_us": p95_us,
                             "its_status": st,
@@ -455,8 +483,8 @@ def run_challenge(
                             "lean4_kernel_checked": lean_audit["kernel_checked"],
                             "ari_features": parsed.features,
                             "competitor_note": item.competitor_note,
-                            "record_status": "beats_competitor",
-                            "record_note": f"NondetIts ({cert_engine}) proved {st} in {blind_us:.1f}us + SMT2/Lean4",
+                            "record_status": "internal_regression",
+                            "record_note": f"Synthetic ARI NondetIts ({cert_engine}) proved {st} in {blind_us:.1f}us + SMT2/Lean4",
                         },
                     )
                 )
@@ -535,14 +563,14 @@ def run_challenge(
                         speedup=speedup,
                         pid=pid,
                         metrics={
-                            "source_db": "TermCOMP/TPDB-ARI",
+                            "source_db": "synthetic/ari-regression",
                             "format": "ari",
                             "p95_us": p95_us,
                             "halt_step": int(stop_res.step) if halted else None,
                             "tipl_mode": tipl_mode,
                             "competitor_note": item.competitor_note,
-                            "record_status": "beats_competitor" if (speedup or 0) >= 10.0 else "internal_parity",
-                            "record_note": f"ARI termination step={stop_res.step} in {blind_us:.1f}us",
+                            "record_status": "internal_regression",
+                            "record_note": f"Synthetic ARI termination step={stop_res.step} in {blind_us:.1f}us",
                         },
                     )
                 )
@@ -593,6 +621,7 @@ def run_challenge(
                     speedup = round(base_us / max(blind_us, 0.01), 2)
 
                 verified = proved and (smt_check["valid"] is not False) and bool(lean_audit["structural_ok"])
+                prop_label = "safety invariant (x > 0)" if item.expected == "safety_invariant" else "non-termination"
                 cases.append(
                     CaseResult(
                         case_id=item.case_id,
@@ -605,8 +634,9 @@ def run_challenge(
                         speedup=speedup,
                         pid=pid,
                         metrics={
-                            "source_db": "TermCOMP/TPDB-ARI",
+                            "source_db": "synthetic/ari-regression",
                             "format": "ari",
+                            "property_kind": item.expected,
                             "p95_us": p95_us,
                             "certificate_axiom": axiom,
                             "smt2_verified": smt_check["valid"],
@@ -614,8 +644,8 @@ def run_challenge(
                             "lean4_kernel_checked": lean_audit["kernel_checked"],
                             "spacer_result": spacer_res,
                             "competitor_note": item.competitor_note,
-                            "record_status": "beats_competitor" if (speedup or 0) >= 5.0 else "matches_best_known",
-                            "record_note": f"ARI non-term proved ({axiom}) + SMT2/Lean4 in {blind_us:.1f}us",
+                            "record_status": "internal_regression",
+                            "record_note": f"Synthetic ARI {prop_label} proved ({axiom}) + SMT2/Lean4 in {blind_us:.1f}us",
                         },
                     )
                 )
@@ -626,20 +656,20 @@ def run_challenge(
                         challenge="termcomp_ari_real",
                         category=item.family,
                         title=item.case_id,
-                        why_interesting=f"ARI non-termination proved via {axiom} ({blind_us:.1f}us); Z3 Spacer={spacer_res}.",
+                        why_interesting=f"Synthetic ARI {prop_label} proved via {axiom} ({blind_us:.1f}us); Z3 Spacer={spacer_res}.",
                         metrics={"axiom": axiom, "speedup": speedup},
                         decoded_tree=format_tipl_tree(pid, lim),
                     )
                 )
 
     if external_dir is not None and external_dir.is_dir():
-        cases.extend(_run_external_ari_sweep(external_dir))
+        cases.extend(_run_external_ari_sweep(external_dir, use_external=use_external))
 
     solved = sum(1 for c in cases if c.status == "ok")
     gaps_n = sum(1 for c in cases if c.status == "unsolved")
     return ChallengeReport(
         challenge="termcomp_ari_real",
-        title="TermCOMP 2025 (TPDB-ARI) Real .ari Integer Transition Systems",
+        title="Synthetic .ari Integer Transition Systems Regression (+ Real --external-dir Sweeper)",
         mode=mode,
         blind_version=getattr(ba, "__version__", "unknown"),
         backend=backend_name(),

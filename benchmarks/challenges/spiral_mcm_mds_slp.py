@@ -1,14 +1,13 @@
-"""Challenge 15: SPIRAL MCM/CMM + Cryptographic MDS Matrices + OEIS A003313 Addition Chains.
+"""Challenge 15: SPIRAL MCM/CMM + Cryptographic MDS Matrices + OEIS A003313 Regression.
 
-Evaluates Blind's exact linear Straight-Line Program (SLP) synthesis (`synthesize_matrix`,
-`synthesize_signed_matrix`) against real published hardware & cryptography targets:
-- OEIS A003313 shortest addition chains (including Scholz-Brauer stress integers)
-- SPIRAL Multiple Constant Multiplication (MCM) / Constant Matrix Multiplication (CMM) DSP blocks
-- Real cryptographic diffusion matrices (Midori, SKINNY, PRESENT, AES MixColumns integer lifts vs GF(2) XOR records)
+Evaluates Blind's exact SLP synthesizers (`synthesize_matrix`, `synthesize_signed_matrix`,
+`synthesize_mcm_shl`, `synthesize_gf2_xor`) on standard published hardware/crypto matrices:
+- OEIS A003313 addition chains & SPIRAL MCM/CMM DSP blocks
+- Cryptographic diffusion matrices (Midori, SKINNY, AES MixColumns 32x32 GF(2))
 
-Honest capability-gap tagging clearly separates exact optimal matches over Z/N from
-`shl_shift` (CSD/Hcub shift-add) and `xor_gf2` (XOR over F_2) targets needed to beat
-hardware/crypto SOTA directly.
+Note: On FIPS-197 AES MixColumns (32x32), Blind's Boyar-Peralta/XZL heuristic finds 94 XORs
+with a zero-axiom Lean 4 `BitVec 32` equivalence proof; published heuristic SOTA is 91 XORs
+(Maximov 2019) and 92 XORs (Xiang-Zeng-Lin, ToSC 2020).
 """
 
 from __future__ import annotations
@@ -378,8 +377,8 @@ def run_challenge(
                         "published_best_ops": item.published_best_ops,
                         "lean4_structural_ok": lean_audit["structural_ok"],
                         "external_competitor": item.competitor,
-                        "record_status": "beats_competitor" if xor_n <= (item.published_best_ops or xor_n) else "matches_best_known",
-                        "record_note": f"GF(2) XOR={xor_n} (naive={naive_xor}, optimal={rep_g.get('proved_optimal')}) + Lean 4",
+                        "record_status": "matches_best_known" if (item.published_best_ops is not None and xor_n <= item.published_best_ops) else "internal_regression",
+                        "record_note": f"GF(2) XOR={xor_n} (naive={naive_xor}, published_sota={item.published_best_ops}, optimal={rep_g.get('proved_optimal')}) + Lean 4",
                     },
                 )
             )

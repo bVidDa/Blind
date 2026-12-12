@@ -183,6 +183,52 @@ class TestChallengeBenchmarks(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertIn("unknown challenge", buf.getvalue())
 
+    def test_external_dir_sweepers_solve_real_smt2_and_ari_files(self) -> None:
+        from benchmarks.challenges import chccomp_lia_lin, termcomp_ari_real
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            (tmp / "real_safe.smt2").write_text(
+                """(set-logic HORN)
+(declare-fun inv (Int Int) Bool)
+(assert (forall ((x Int) (y Int)) (=> (and (= x 10) (= y 11)) (inv x y))))
+(assert (forall ((x Int) (y Int) (xp Int) (yp Int))
+  (=> (and (inv x y) (> x 0) (= xp (- x 1)) (= yp (- y 1))) (inv xp yp))))
+(assert (forall ((x Int) (y Int)) (=> (and (inv x y) (<= y 0)) false)))
+(check-sat)
+""",
+                encoding="utf-8",
+            )
+            (tmp / "real_term.ari").write_text(
+                """(format LCTRS)
+(theory Ints)
+(fun loop (-> Int Int Int))
+(rule (loop x y) (loop (- x 1) (+ y 1)) :guard (and (> x 0) (>= y 0)))
+(rule (loop x y) (loop (+ x 1) (- y 2)) :guard (and (>= x 0) (> y 0)))
+""",
+                encoding="utf-8",
+            )
+            chc_res = chccomp_lia_lin._sweep_external_chc_dir(tmp, use_external=False)
+            self.assertEqual(len(chc_res), 1)
+            self.assertEqual(chc_res[0].status, "ok")
+            self.assertEqual(chc_res[0].metrics["solver"], "verify_multiloc_its")
+
+            ari_res = termcomp_ari_real._run_external_ari_sweep(tmp, use_external=False)
+            self.assertEqual(len(ari_res), 1)
+            self.assertEqual(ari_res[0].status, "ok")
+            self.assertEqual(ari_res[0].metrics["solver"], "verify_multiloc_its")
+
+    def test_termcomp_ari_no_terminating_loop_mislabeled_non_terminating(self) -> None:
+        from benchmarks.challenges import termcomp_ari_real
+
+        by_id = {c.case_id: c for c in termcomp_ari_real.CURATED_ARI_CORPUS}
+        self.assertEqual(by_id["ari_synth_safety_coupled_guard"].expected, "safety_invariant")
+        self.assertEqual(by_id["ari_synth_safety_4var_invariant"].expected, "safety_invariant")
+        for c in termcomp_ari_real.CURATED_ARI_CORPUS:
+            if c.expected == "non_terminating":
+                # Guarded draining variables (- y 1) must not be labeled non-terminating.
+                self.assertNotIn("(- y 1)", c.ari_text)
+
 
 if __name__ == "__main__":
     unittest.main()

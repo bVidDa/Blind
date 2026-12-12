@@ -1,12 +1,11 @@
-"""Challenge 19: VNN-COMP 2024/2025 (.vnnlib / ONNX) & Exact INT8 Quantized ReLU Verification.
+"""Challenge 19: Synthetic `.vnnlib` / Separable `EdgeDd` & Bit-Exact Signed INT8 QDQ Regression.
 
-Parses genuine VNN-COMP `.vnnlib` S-expression safety properties (ACAS-Xu advisory bounds,
-NN4Sys monotonic controller properties, and INT8 quantized ReLU fanin/cascade/layer graphs
-with k = 8, 12, 16, 24, 32 active ReLU gates -> up to 2^32 linear regions), compiles them
-into Blind v1.6.0 `EdgeDd` v2 (`leaf_matrix_info` + `leaf_matrix(..., synthesize=True)`),
-verifies exact I/O equivalence across guard regimes, benchmarks against exact Z3 LIA/MILP
-INT8 verification, and honestly diagnoses non-monotone negative-weight deep INT8 rounding
-gaps (`edgedd_signed_deep_int8_relu`). Supports `--external-dir` for local VNN-COMP repos.
+Tests two distinct engines on small synthetic INT8 benchmarks (NOT official VNN-COMP rankings):
+1. `EdgeDd` (ROBDD-style decision diagram over `k <= 256` independent/low-entanglement guarded
+   transfers, where `k` independent switches compress to `k + 1` nodes by standard ROBDD reduction).
+2. `verify_qdq_int8` (bit-exact zero-float IBP + Branch-and-Bound over coupled multi-layer
+   signed INT8 QDQ networks with Lean 4.36.0 `BlindQdq` proofs).
+Supports `--external-dir` to parse local `.vnnlib` files.
 """
 
 from __future__ import annotations
@@ -266,7 +265,7 @@ def run_challenge(
                             "lean4_structural_ok": lean_audit["structural_ok"],
                             "lean4_kernel_checked": lean_audit["kernel_checked"],
                             "p95_us": p95_us,
-                            "record_status": "beats_competitor",
+                            "record_status": "internal_regression",
                             "record_note": (
                                 f"Bit-exact signed INT8 QDQ Safe ({qres.get('method')}) in {blind_us:.1f}us + Lean 4.36.0"
                             ),
@@ -355,8 +354,8 @@ def run_challenge(
                         "parsed_vnnlib_inputs": spec.num_inputs,
                         "z3_safety_check": z3_status,
                         "p95_us": p95_us,
-                        "record_status": "beats_competitor" if (item.k_relus >= 16 and (speedup or 0) >= 5.0) else "matches_best_known",
-                        "record_note": f"2^{item.k_relus} linear regions compressed into {nodes} EdgeDd nodes in {blind_us:.1f}us ({speedup}x vs Z3)",
+                        "record_status": "internal_regression",
+                        "record_note": f"{item.k_relus} separable guarded transfers compressed into {nodes} EdgeDd ROBDD nodes in {blind_us:.1f}us",
                     },
                 )
             )
@@ -367,7 +366,7 @@ def run_challenge(
                     challenge="vnncomp_onnx_int8_relu",
                     category=item.family,
                     title=f"{item.case_id} (k={item.k_relus}, {nodes} nodes)",
-                    why_interesting=f"Compresses 2^{item.k_relus} INT8 ReLU regions into {nodes} EdgeDd nodes in {blind_us:.1f}us ({speedup}x vs Z3).",
+                    why_interesting=f"ROBDD compression of {item.k_relus} separable guarded transfers into {nodes} EdgeDd nodes in {blind_us:.1f}us.",
                     metrics={"k": item.k_relus, "nodes": nodes, "speedup": speedup},
                     decoded_tree=format_tipl_tree(pid, d0, max_ops=8),
                 )
@@ -378,7 +377,7 @@ def run_challenge(
 
     return ChallengeReport(
         challenge="vnncomp_onnx_int8_relu",
-        title="VNN-COMP 2024/2025 (.vnnlib / ONNX) & Exact INT8 ReLU Verification",
+        title="Synthetic .vnnlib / Separable EdgeDd & Signed INT8 QDQ Regression",
         mode=mode,
         blind_version=getattr(ba, "__version__", "unknown"),
         backend=backend_name(),

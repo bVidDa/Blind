@@ -1,15 +1,13 @@
-"""Challenge 20: bbchallenge BB(6) Holdouts + google-deepmind/cryptids + Lean 4 Kernel Audit.
+"""Challenge 20: bbchallenge BB(6) Counter Simulators + 20M-Window L0 Frontier + Lean 4 Kernel Audit.
 
-Combines two high-impact external frontiers:
-1. Real `bbchallenge` / `google-deepmind/cryptids` Collatz-like counter machines
-   (Antihydra BB(6) deterministic prefix & exact parity step simulator, Hydra BB(6),
-   Skelet-style bouncer counter reduction, plus our own 20M-PID frontier: solved depth=1
-   `PID 7,900,273` MOD, CRN `1,259,781,511`, and the 2 remaining open 24b survivors
-   `PID 12,315,829` & `13,015,669`).
-2. Real `Comparator`-style Lean 4 (`split_spec=True`, `parametric=True`) & live Z3 SMT-LIB2
-   certificate verification, plus live Lean 4 kernel execution whenever `lean` is installed
-   on PATH or `~/.elan/bin` (with 100% honest reporting of `kernel_available` vs
-   `structural_ok`).
+Combines two test suites:
+1. Counter-machine simulators for `bbchallenge` Collatz-like holdouts (Antihydra BB(6),
+   Hydra BB(6)) alongside Blind's sampled 20M-PID L0 frontier (4 x 5M windows across 24-27
+   bits on 3 fixed probe seeds, not an exhaustive universal-input proof of all 125.8M PIDs):
+   depth=1 `PID 7,900,273` MOD, CRN `1,259,781,511`, and `PID 12,315,829` & `13,015,669`.
+2. `Comparator`-style Lean 4 (`split_spec=True`, `parametric=True`) & live Z3 SMT-LIB2
+   certificate verification, with live Lean 4 kernel execution whenever `lean` is installed
+   on PATH or `~/.elan/bin` (reporting `kernel_available` vs `structural_ok`).
 """
 
 from __future__ import annotations

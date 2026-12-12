@@ -8,7 +8,7 @@ Covers:
 4. `blind_discover` auto-detection of multi-location ITS JSON and L0 PID `prime_decompose` summary.
 5. Live `blind ui` HTTP server tests across Studio v3 static assets, `/api/health`, and all 5 new
    POST endpoints (`/api/prime-sieve`, `/api/prove`, `/api/its`, `/api/circuit`, `/api/ehrhart`).
-6. Live stdio MCP v2 server test (`version == "1.9.0"`, `26` tools, calling all 4 new MCP tools).
+6. Live stdio MCP v2 server test (`version == "1.9.1"`, `26` tools, calling all 4 new MCP tools).
 7. `benchmarks/challenges/multiloc_formats.py` `.ari` and `.smt2` -> `verify_multiloc_its` roundtrip.
 """
 
@@ -206,7 +206,7 @@ def _run_ctypes_probe(script: str) -> dict[str, Any]:
 
 class Wave56V190Tests(unittest.TestCase):
     def test_version_and_exports(self) -> None:
-        self.assertEqual(ba.__version__, "1.9.0")
+        self.assertEqual(ba.__version__, "1.9.1")
         for name in (
             "prime_decompose",
             "hunt_prime_frontier",
@@ -455,7 +455,7 @@ print(json.dumps(out, sort_keys=True))
             self.assertEqual(code, 200)
             health = json.loads(raw)
             self.assertEqual((health["ok"], health["backend"], health["has_discover"]), (True, "rust-cli", False))
-            self.assertEqual(health["version"], "1.9.0")
+            self.assertEqual(health["version"], "1.9.1")
 
             # 1. POST /api/prime-sieve
             code, _, raw = _http_req(f"{base}/api/prime-sieve", {"pid": "16777232", "include_asymptotic": True})
@@ -528,7 +528,7 @@ print(json.dumps(out, sort_keys=True))
                 "params": {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {},
-                    "clientInfo": {"name": "w56-test", "version": "1.9.0"},
+                    "clientInfo": {"name": "w56-test", "version": "1.9.1"},
                 },
             },
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
@@ -579,7 +579,7 @@ print(json.dumps(out, sort_keys=True))
             check=True,
         )
         resps = {r["id"]: r for r in (json.loads(line) for line in proc.stdout.splitlines() if line.strip())}
-        self.assertEqual(resps[1]["result"]["serverInfo"]["version"], "1.9.0")
+        self.assertEqual(resps[1]["result"]["serverInfo"]["version"], "1.9.1")
         names = [t["name"] for t in resps[2]["result"]["tools"]]
         self.assertEqual(len(names), 26)
         for tname in (

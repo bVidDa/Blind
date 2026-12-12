@@ -3,6 +3,15 @@
 All notable changes to **Blind** are documented in this file.
 Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
+## [1.9.1] - 2026-12-12
+
+Maintenance release (no new wave; benchmark rigor, semantic bugfixes & external sweeper wiring):
+
+- **Fixed `termcomp_ari_real.py` non-termination vs safety labeling bug:** Two guarded regression loops (`ari_synth_safety_coupled_guard`, `ari_synth_safety_4var_invariant`) that decrement `y` to `0` under `:guard (and (> x 0) (> y 0))` terminate in 5 and 3 steps; they are now properly classified as `safety_invariant` (`x > 0` holds at every reachable step) rather than `non_terminating`, with a regression guard in `tests/test_challenge_benchmarks.py`.
+- **Wired real `--external-dir` verification in `chccomp_lia_lin.py` and `termcomp_ari_real.py`:** `_sweep_external_chc_dir` and `_run_external_ari_sweep` now invoke `parse_chc_to_multiloc_spec` / `parse_ari_to_multiloc_spec` + `verify_multiloc_its` on genuine external `.smt2` and `.ari` files instead of returning hardcoded `"unsolved"` / compile-only statuses.
+- **Documentation & benchmark precision cleanup:** Clearly separated internal synthetic regression benchmarks from official competition corpora across `benchmarks/challenges/` and `README.md` (accurately qualifying the `4 x 5M` 3-seed L0 frontier scan, AES `94` XORs vs `91–92` published heuristic SOTA with Lean 4 `BitVec 32` proofs, classical Birkhoff `B_4`, separable ROBDD `EdgeDd` vs coupled `verify_qdq_int8`, and `min(c, q)` 1-token zero-test in guardless `L0`).
+- **Version Bump:** Bumped workspace crates (`Cargo.toml`), `pyproject.toml`, `blind_tipl.__version__`, and MCP/UI version strings to **`1.9.1`**.
+
 ## [1.9.0] - 2026-12-12
 
 Waves 53–56 + `dev1.9.0-RC1` (`rc0.1`/`rc0.2`): 3-Level Prime PID Sieve (`99.05%` 28-bit Frontier Filter), `MultiLocIts` CFG Verification Engine, Hybrid `L1 -> L0` Stuttering Flattening & `HierarchicalMultiLocIts`, Cross-Level `L1`/`L2`/`L3` Mazurkiewicz Hoisting (`111x` speedup), Deterministic Parallel `blind-circuit` (`7.7x` AES) & `blind-ehrhart` (`3.4x` `B_4`), Blind Studio v3, GIL-Free Heavy `AnalyzedProgram` Eval, 26 MCP Tools & `76/76` Live Lean 4.36.0 Kernel Verification.

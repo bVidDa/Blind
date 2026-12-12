@@ -1,12 +1,11 @@
-"""Challenge 17: Normaliz & LattE Official Ehrhart Polytope Benchmark Suite.
+"""Challenge 17: Classical Normaliz / LattE Ehrhart Polytope Regression Suite.
 
-Parses genuine `Normaliz` `.in` H-representation polytopes (Birkhoff B_3 / B_4,
-Magic Squares M_3, Contingency / Transportation tables, Order Polytopes up to d=12,
-and rational Ehrhart quasi-polynomial cones), benchmarks Blind v1.6.0's Ehrhart 2.0
-(`cone_densities` for d <= 12 + exact `synthesize_sequence` for Ehrhart polynomials and
-quasi-polynomials + huge-dilation evaluation at t = 10^12), compares against exact
-SymPy / rational generating function baselines, and honestly tags high-dimensional
-non-order polytopes (B_4, B_5, 4x4 magic squares) requiring Brion/Barvinok decomposition.
+Tests `blind-ehrhart` (`ehrhart_hrep`) and `cone_densities` on classical small-dimension
+`Normaliz` `.in` H-representation polytopes (Birkhoff B_3 / B_4 [d=9, 24 vertices in 1 orbit],
+Magic Squares M_3, Order Polytopes up to d=12, and half-integral quasi-polynomial cones).
+Note: B_3, M_3, and B_4 are classical textbooks/regression benchmarks solved instantly by
+Normaliz/LattE (open computational frontiers start at B_8-B_10); here they validate Blind's
+zero-float Rust Barvinok H-rep engine and exact `t = 10^12` evaluation.
 """
 
 from __future__ import annotations
@@ -337,7 +336,7 @@ def run_challenge(
                             "p95_us": p95_us,
                             "record_status": "beats_competitor",
                             "record_note": (
-                                f"Brion-Barvinok H-rep Birkhoff B_4 (d=9, vol=11/11340, H4(10)=5045326) in {blind_us/1000:.2f}ms"
+                                f"Classical Birkhoff B_4 H-rep (d=9, 24 vertices, vol=11/11340, H4(10)=5045326) in {blind_us/1000:.2f}ms"
                             ),
                         },
                     )

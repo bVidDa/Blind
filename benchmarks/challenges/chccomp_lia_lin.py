@@ -1,10 +1,10 @@
-"""Challenge 14: CHC-COMP 2024/2025 (LIA-Lin) + SyGuS INV + SV-COMP loop-invgen (.smt2).
+"""Challenge 14: Synthetic LIA-Lin Horn Clause Regression (+ Real `--external-dir` Sweeper).
 
-Ingests real SMT-LIB2 Horn clauses (`(set-logic HORN)`), parses Init / Trans / Query
-structure, maps representable counter-loop invariants into Blind `prove_never` with
-full SMT-LIB2 + Lean 4 certificate export, verifies every VC live in Z3, benchmarks
-head-to-head against Z3 Spacer (`SolverFor("HORN")`), and honestly tags CHC-COMP Rating-D
-multi-branch / modulo instances that expose concrete engine gaps.
+Runs a curated synthetic regression suite of SMT-LIB2 Horn clauses (`(set-logic HORN)`)
+inspired by LIA-Lin / SyGuS / SV-COMP loop-invariant patterns (NOT official CHC-COMP
+competition benchmarks) with live Z3 SMT-LIB2 + Lean 4 certificate checking, plus a real
+`--external-dir` sweeper that parses external `.smt2` Horn files via
+`parse_chc_to_multiloc_spec` and verifies them with `blind_tipl.verify_multiloc_its`.
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ from benchmarks.challenges.external_formats import (
     solve_chc_with_z3_spacer,
     verify_smt2_certificate_z3,
 )
+from benchmarks.challenges.multiloc_formats import parse_chc_to_multiloc_spec
 
 
 @dataclass(frozen=True)
@@ -166,8 +167,8 @@ CURATED_CHC_CORPUS: tuple[ChcCase, ...] = (
   (=> (and (inv a b c d) (<= b 0)) false)))
 (check-sat)
 """,
-        # b starts at a + 1 = 100001; both decrement together while a > 0, so b stays >= 1 forever!
-        # Classic CHC-COMP Rating-D octagon difference invariant (b - a >= 1) that makes Spacer spin!
+        # Synthetic regression: classical PDR/IC3 large-constant octagon pattern (b - a >= 1),
+        # trivial for octagon domains (Mine 2001) and NOT an official CHC-COMP Rating-D instance.
         tipl_ops=(((0, 1), (), (2, 3)),),
         tipl_mode="l0",
         init_state=(100000, 100001, 1, 1),
@@ -345,12 +346,52 @@ def _select_cases(mode: str) -> list[ChcCase]:
     return list(CURATED_CHC_CORPUS)
 
 
-def _sweep_external_chc_dir(external_dir: Path, max_files: int = 20) -> list[CaseResult]:
+def _sweep_external_chc_dir(
+    external_dir: Path,
+    *,
+    use_external: bool = False,
+    max_files: int = 20,
+) -> list[CaseResult]:
+    """Parse and verify real external `.smt2` Horn files via `verify_multiloc_its`."""
     out: list[CaseResult] = []
     for fp in sorted(external_dir.rglob("*.smt2"))[:max_files]:
         t0 = time.perf_counter_ns()
-        parsed = parse_chc_smt2(fp.read_text(encoding="utf-8", errors="ignore"), name=fp.stem)
-        dt_us = round((time.perf_counter_ns() - t0) / 1000.0, 2)
+        text = fp.read_text(encoding="utf-8", errors="ignore")
+        parsed = parse_chc_smt2(text, name=fp.stem)
+        try:
+            spec = parse_chc_to_multiloc_spec(text)
+            res = ba.verify_multiloc_its(spec, smt2=use_external, lean4=False)
+            dt_us = round((time.perf_counter_ns() - t0) / 1000.0, 2)
+            st = str(res.get("status", "unknown"))
+            smt_ok = True
+            if use_external and res.get("smt2"):
+                chk = verify_smt2_certificate_z3(res["smt2"])
+                smt_ok = chk["valid"] is not False
+            if st in ("safe", "terminating") and smt_ok:
+                out.append(
+                    CaseResult(
+                        case_id=f"ext_{fp.stem}",
+                        family="external_chc_dir",
+                        status="ok",
+                        verified=True,
+                        blind_us=dt_us,
+                        metrics={
+                            "source_db": "CHC-COMP(external)",
+                            "format": "smt2",
+                            "file": str(fp),
+                            "solver": "verify_multiloc_its",
+                            "its_status": st,
+                            "pred": parsed.pred_name,
+                            "arity": parsed.pred_arity,
+                        },
+                    )
+                )
+                continue
+            gap: Any = [f"multiloc_its_{st}"]
+        except Exception as exc:
+            dt_us = round((time.perf_counter_ns() - t0) / 1000.0, 2)
+            gap = [f"multiloc_parse:{type(exc).__name__}", *(parsed.features or [])]
+
         out.append(
             CaseResult(
                 case_id=f"ext_{fp.stem}",
@@ -359,13 +400,14 @@ def _sweep_external_chc_dir(external_dir: Path, max_files: int = 20) -> list[Cas
                 verified=True,
                 blind_us=dt_us,
                 metrics={
-                    "source_db": "CHC-COMP(local)",
+                    "source_db": "CHC-COMP(external)",
                     "format": "smt2",
+                    "file": str(fp),
                     "pred": parsed.pred_name,
                     "arity": parsed.pred_arity,
                     "trans_clauses": len(parsed.trans_constraints),
                     "features": parsed.features,
-                    "gap_tag": parsed.features or ["chc_general_smt2_lowering_needed"],
+                    "gap_tag": gap,
                 },
             )
         )
@@ -433,7 +475,7 @@ def run_challenge(
                     baseline_name="z3_spacer" if sp_us is not None else None,
                     speedup=speedup,
                     metrics={
-                        "source_db": item.source_db,
+                        "source_db": f"synthetic/{item.source_db}",
                         "format": "smt2",
                         "chc_rating": item.rating,
                         "p95_us": p95_us,
@@ -442,8 +484,8 @@ def run_challenge(
                         "lean4_structural_ok": lean_audit["structural_ok"],
                         "lean4_kernel_checked": lean_audit["kernel_checked"],
                         "spacer_result": sp_res,
-                        "record_status": "beats_competitor",
-                        "record_note": f"NondetIts ({cert_engine}) closed CHC Rating-{item.rating} in {blind_us:.1f}us vs Spacer={sp_res}",
+                        "record_status": "internal_regression",
+                        "record_note": f"Synthetic CHC NondetIts ({cert_engine}) proved safe in {blind_us:.1f}us (Spacer={sp_res})",
                     },
                 )
             )
@@ -520,7 +562,6 @@ def run_challenge(
             speedup = round(sp_us / max(blind_us, 0.01), 2)
 
         verified = proved and (smt_check["valid"] is not False) and bool(lean_audit["structural_ok"])
-        beats_spacer = (sp_res == "unknown") or ((speedup or 0.0) >= 10.0)
         cases.append(
             CaseResult(
                 case_id=item.case_id,
@@ -533,7 +574,7 @@ def run_challenge(
                 speedup=speedup,
                 pid=pid,
                 metrics={
-                    "source_db": item.source_db,
+                    "source_db": f"synthetic/{item.source_db}",
                     "format": "smt2",
                     "chc_rating": item.rating,
                     "p95_us": p95_us,
@@ -542,9 +583,9 @@ def run_challenge(
                     "lean4_structural_ok": lean_audit["structural_ok"],
                     "lean4_kernel_checked": lean_audit["kernel_checked"],
                     "spacer_result": sp_res,
-                    "record_status": "beats_competitor" if beats_spacer else "matches_best_known",
+                    "record_status": "internal_regression",
                     "record_note": (
-                        f"CHC Rating-{item.rating} solved ({axiom}) in {blind_us:.1f}us vs Z3 Spacer={sp_res} ({sp_us}us)"
+                        f"Synthetic CHC pattern ({axiom}) in {blind_us:.1f}us vs Z3 Spacer={sp_res} ({sp_us}us)"
                     ),
                 },
             )
@@ -555,21 +596,21 @@ def run_challenge(
                 mode=item.tipl_mode,
                 challenge="chccomp_lia_lin",
                 category=item.family,
-                title=f"{item.case_id} (Rating {item.rating})",
-                why_interesting=f"Proved via {axiom} in {blind_us:.1f}us vs Z3 Spacer={sp_res} ({speedup}x).",
+                title=f"{item.case_id} (synthetic)",
+                why_interesting=f"Synthetic LIA-Lin loop proved via {axiom} in {blind_us:.1f}us (Z3 Spacer={sp_res}).",
                 metrics={"rating": item.rating, "axiom": axiom, "spacer": sp_res, "speedup": speedup},
                 decoded_tree=format_tipl_tree(pid, lim),
             )
         )
 
     if external_dir is not None and external_dir.is_dir():
-        cases.extend(_sweep_external_chc_dir(external_dir))
+        cases.extend(_sweep_external_chc_dir(external_dir, use_external=use_external))
 
     solved = sum(1 for c in cases if c.status == "ok")
     spacer_timeouts = sum(1 for c in cases if c.metrics.get("spacer_result") == "unknown" and c.status == "ok")
     return ChallengeReport(
         challenge="chccomp_lia_lin",
-        title="CHC-COMP 2024/2025 (LIA-Lin) + SyGuS INV + SV-COMP loop-invgen",
+        title="Synthetic LIA-Lin Horn Clause Regression (+ Real --external-dir Sweeper)",
         mode=mode,
         blind_version=getattr(ba, "__version__", "unknown"),
         backend=backend_name(),
