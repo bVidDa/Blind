@@ -26,6 +26,9 @@ use super::gf2_xzl::{
 use super::{Gf2Circuit, Gf2Output, Gf2XorOp};
 
 pub use super::gf2_depth::run_bp_depth_bounded;
+pub use super::gf2_rewrite_v3::{
+    optimize_gf2_circuit_v3, optimize_gf2_wide_v3, synthesize_gf2_v3, Gf2RewriteV3Options,
+};
 pub use super::gf2_xzl::xzl_synthesize;
 
 /// Configuration options for [`super::synthesize_gf2_xor_v2`] and [`synthesize_gf2_xor_opt`].

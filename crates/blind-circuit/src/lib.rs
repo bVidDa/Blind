@@ -7,14 +7,20 @@
 //! - [`gf2_opt`]: CRYPTO/ToSC `GF(2)` XOR record hunter (Tellegen DAG transposition duality,
 //!   Xiang–Zeng–Lin lookahead cancellation, multi-start parallel RNBP/A1, exact Kraft depth bound,
 //!   and local rewriting + prefix rip-up LNS).
+//! - [`gf2_rewrite_v3`]: Wave 59A post-synthesis `GF(2)` algebraic rewriter (`u64` + `u128`),
+//!   exact internal-window MITM, two-sided peel+BP, and guided Tellegen ping-pong.
+//! - [`certify_external`]: Universal external `GF(2)` circuit verifier & standalone Lean 4.36.0
+//!   proof certifier (`cols <= 128`).
 //! - [`gf2_wide`]: Wide `u128` `GF(2)` synthesis & verification (`cols <= 128`, e.g., Whirlpool
 //!   `64x64` and `128x128`).
 //! - [`lean4_circuit`]: Standalone zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.36.0
 //!   circuit equivalence proof exporter (`namespace BlindCircuit`).
 
+pub mod certify_external;
 mod gf2_depth;
 pub mod gf2_lns_par;
 pub mod gf2_opt;
+pub mod gf2_rewrite_v3;
 pub mod gf2_wide;
 pub mod gf2_xor;
 mod gf2_xzl;
@@ -23,10 +29,17 @@ pub mod mcm_shl;
 
 use serde::{Deserialize, Serialize};
 
+pub use certify_external::{
+    certify_aes_mixcolumns_92_xor, certify_gf2_circuit, ExternalCertResult,
+    AES_MIXCOLUMNS_92_XOR_OPS, AES_MIXCOLUMNS_92_XOR_OUTPUTS, FIPS197_AES_MIXCOLUMNS_ROWS,
+};
 pub use gf2_lns_par::optimize_gf2_circuit_par;
 pub use gf2_opt::{
     compact_gf2_circuit, local_rewrite_gf2_circuit, optimize_gf2_circuit, synthesize_gf2_xor_opt,
     transpose_gf2_circuit, transpose_matrix, Gf2SynthOptions,
+};
+pub use gf2_rewrite_v3::{
+    optimize_gf2_circuit_v3, optimize_gf2_wide_v3, synthesize_gf2_v3, Gf2RewriteV3Options,
 };
 pub use gf2_wide::{
     compact_gf2_circuit_wide, local_rewrite_gf2_circuit_wide, synthesize_gf2_wide,
