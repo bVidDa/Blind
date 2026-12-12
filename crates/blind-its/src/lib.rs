@@ -6,6 +6,7 @@
 
 mod engines;
 pub mod export;
+pub mod multiloc;
 mod ranking;
 mod solver;
 mod solver_search;
@@ -14,6 +15,11 @@ pub mod verify;
 use serde::{Deserialize, Serialize};
 
 pub use export::{export_its_lean4, export_its_smt2};
+pub use multiloc::{
+    export_multiloc_lean4, export_multiloc_smt2, verify_multiloc_cert, verify_multiloc_its,
+    MultiLocCert, MultiLocIts, MultiLocMode, MultiLocReport, MultiLocRule, MultiLocSafetyQuery,
+    MultiLocSpec, MultiLocVerdict,
+};
 pub use verify::{verify_its, verify_its_cert};
 
 /// Exact affine linear expression `sum_i coeffs[i] * x_i + constant` over `Z^n`.
