@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blind Studio v3 — Local Exact Math &amp; Formal Proof Lab</title>
+  <link rel="stylesheet" href="/ui_studio.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-wrap">
+      <div class="brand">BLIND <span class="brand-accent">STUDIO v3</span></div>
+      <span id="serverModePill" class="badge badge-muted">Local Loopback · 100% Offline</span>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Blind Studio Modules">
+      <button class="tab active" type="button" role="tab" aria-selected="true" data-tab="prime">1. Prime PID Explorer</button>
+      <button class="tab" type="button" role="tab" aria-selected="false" data-tab="proof">2. Proof &amp; Verification Lab</button>
+      <button class="tab" type="button" role="tab" aria-selected="false" data-tab="studio">3. Circuit &amp; Polytope Studio</button>
+      <button class="tab" type="button" role="tab" aria-selected="false" data-tab="discover">4. Universal Discover</button>
+    </nav>
+    <div class="header-actions">
+      <button id="themeToggle" class="btn-ghost" type="button" aria-label="Toggle color theme">Light Theme</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- TAB 1: PRIME PID EXPLORER -->
+    <section id="panel-prime" class="panel active" role="tabpanel" data-endpoint="/api/prime-sieve">
+      <div class="panel-head">
+        <div>
+          <h1>Prime PID Sieve &amp; Exact Rewrite Algebra</h1>
+          <p class="subtitle">
+            Reduce any L0 Program ID through strict &#8469;&#7424;-exact normalization, tensor prime factorization
+            P&#8321; &#8855; P&#8322;, passive-sink / const-guard bifurcation, and asymptotic conjugacy tagging.
+          </p>
+        </div>
+        <div class="badge-group">
+          <span class="badge badge-strict">StrictEq</span>
+          <span class="badge badge-prime">CorePrime</span>
+          <span class="badge badge-warn">Asymptotic</span>
+        </div>
+      </div>
+
+      <div class="control-card">
+        <div class="form-row">
+          <label class="field field-grow">
+            <span>L0 Program ID (decimal)</span>
+            <input id="primePidInput" type="text" value="16777232" placeholder="e.g. 16777232 or 12315829" autocomplete="off">
+          </label>
+          <label class="check-field"><input id="primeAsympChk" type="checkbox" checked><span>Include Level 3 Asymptotic Tag</span></label>
+          <button id="primeRunBtn" class="btn-primary" type="button">Run Prime Sieve</button>
+        </div>
+        <div class="preset-bar">
+          <span class="preset-label">Presets:</span>
+          <div id="primePresets" class="chip-row"></div>
+        </div>
+      </div>
+      <div id="primeOut" class="output-area"></div>
+    </section>
+
+    <!-- TAB 2: PROOF & VERIFICATION LAB -->
+    <section id="panel-proof" class="panel" role="tabpanel">
+      <div class="panel-head">
+        <div>
+          <h1>Proof &amp; Verification Lab</h1>
+          <p class="subtitle">
+            Generate machine-checked Never-Stop certificates for TIPL PIDs or verify Multi-Location ITS
+            CFGs with zero-axiom Lean 4.36.0 and pure LIA SMT-LIB2 exports.
+          </p>
+        </div>
+        <div class="badge-group">
+          <span class="badge badge-z3">Z3 · SMT-LIB2</span>
+          <span class="badge badge-lean">Lean 4.36.0</span>
+        </div>
+      </div>
+
+      <div class="subtabs" role="tablist" aria-label="Proof Modes">
+        <button class="subtab active" type="button" data-subgroup="proof" data-subtab="pid" data-endpoint="/api/prove">PID Never-Stop Prover</button>
+        <button class="subtab" type="button" data-subgroup="proof" data-subtab="its" data-endpoint="/api/its">Multi-Location ITS Verifier</button>
+      </div>
+
+      <div id="proof-sub-pid" class="subpanel active control-card">
+        <div class="form-row">
+          <label class="field"><span>PID</span><input id="provePidInput" type="text" value="8" autocomplete="off"></label>
+          <label class="field">
+            <span>Mode</span>
+            <select id="proveModeSelect">
+              <option value="l0">L0 (flat)</option>
+              <option value="d0">D0 (delta-free)</option>
+              <option value="full">Full (hierarchical)</option>
+            </select>
+          </label>
+          <label class="field field-grow"><span>Initial State (comma-separated &#8469;)</span><input id="proveInitInput" type="text" value="10, 4, 0" autocomplete="off"></label>
+          <label class="field field-sm"><span>Stop Var</span><input id="proveStopInput" type="number" min="0" value="0"></label>
+        </div>
+        <div class="form-row">
+          <label class="check-field"><input id="proveSmt2Chk" type="checkbox" checked><span>Export SMT-LIB2</span></label>
+          <label class="check-field"><input id="proveLean4Chk" type="checkbox" checked><span>Export Lean 4.36.0</span></label>
+          <button id="proveRunBtn" class="btn-primary" type="button">Prove Never-Stop</button>
+        </div>
+        <div class="preset-bar"><span class="preset-label">Presets:</span><div id="provePresets" class="chip-row"></div></div>
+      </div>
+
+      <div id="proof-sub-its" class="subpanel control-card">
+        <div class="preset-bar"><span class="preset-label">ITS Presets:</span><div id="itsPresets" class="chip-row"></div></div>
+        <label class="field">
+          <span>Multi-Location ITS / NondetIts JSON Spec</span>
+          <textarea id="itsJsonInput" rows="10" spellcheck="false"></textarea>
+        </label>
+        <div class="form-row">
+          <label class="check-field"><input id="itsSmt2Chk" type="checkbox" checked><span>Export SMT-LIB2</span></label>
+          <label class="check-field"><input id="itsLean4Chk" type="checkbox" checked><span>Export Lean 4.36.0</span></label>
+          <button id="itsRunBtn" class="btn-primary" type="button">Verify ITS</button>
+        </div>
+      </div>
+      <div id="proofOut" class="output-area"></div>
+    </section>
+
+    <!-- TAB 3: CIRCUIT & POLYTOPE STUDIO -->
+    <section id="panel-studio" class="panel" role="tabpanel">
+      <div class="panel-head">
+        <div>
+          <h1>Circuit &amp; Polytope Studio</h1>
+          <p class="subtitle">
+            Synthesize GF(2) XOR linear layers, compute exact Brion-Barvinok H-rep Ehrhart polynomials,
+            or compile Matrices, LeafMatrices (ROBDD), and DB Reverse Lookups.
+          </p>
+        </div>
+        <div class="badge-group">
+          <span class="badge badge-gf2">GF(2)</span>
+          <span class="badge badge-barvinok">Barvinok</span>
+          <span class="badge badge-lean">Lean 4</span>
+        </div>
+      </div>
+
+      <div class="subtabs" role="tablist" aria-label="Studio Engines">
+        <button class="subtab active" type="button" data-subgroup="studio" data-subtab="circuit" data-endpoint="/api/circuit">GF(2) XOR Circuits</button>
+        <button class="subtab" type="button" data-subgroup="studio" data-subtab="ehrhart" data-endpoint="/api/ehrhart">Barvinok Ehrhart</button>
+        <button class="subtab" type="button" data-subgroup="studio" data-subtab="matrix" data-endpoint="/api/synth-matrix">Matrix &rarr; PID</button>
+        <button class="subtab" type="button" data-subgroup="studio" data-subtab="leaf" data-endpoint="/api/synth-leaf">LeafMatrix &rarr; ROBDD</button>
+        <button class="subtab" type="button" data-subgroup="studio" data-subtab="lookup" data-endpoint="/api/reverse-lookup">DB Reverse Lookup</button>
+      </div>
+
+      <div id="studio-sub-circuit" class="subpanel active control-card">
+        <div class="preset-bar"><span class="preset-label">Presets:</span><div id="circuitPresets" class="chip-row"></div></div>
+        <label class="field">
+          <span>Binary Matrix over GF(2) (JSON 2D array of 0/1)</span>
+          <textarea id="circuitMatrixInput" rows="6" spellcheck="false"></textarea>
+        </label>
+        <div class="form-row">
+          <label class="field field-sm"><span>Max Depth (opt)</span><input id="circuitDepthInput" type="number" min="1" placeholder="auto"></label>
+          <label class="field field-sm"><span>Trials (opt)</span><input id="circuitTrialsInput" type="number" min="1" placeholder="default"></label>
+          <label class="check-field"><input id="circuitLean4Chk" type="checkbox" checked><span>Export Lean 4</span></label>
+          <button id="circuitRunBtn" class="btn-primary" type="button">Synthesize GF(2) Circuit</button>
+        </div>
+      </div>
+
+      <div id="studio-sub-ehrhart" class="subpanel control-card">
+        <div class="preset-bar"><span class="preset-label">Presets:</span><div id="ehrhartPresets" class="chip-row"></div></div>
+        <div class="form-row">
+          <label class="field">
+            <span>Polytope Source</span>
+            <select id="ehrhartKindSelect">
+              <option value="birkhoff_3">Birkhoff B&#8323; (n=3)</option>
+              <option value="birkhoff_4">Birkhoff B&#8324; (n=4)</option>
+              <option value="magic_3">Magic Squares M&#8323; (n=3)</option>
+              <option value="normaliz">Custom Normaliz .in</option>
+            </select>
+          </label>
+          <label class="field field-grow"><span>Evaluate at dilation r (optional integer)</span><input id="ehrhartEvalRInput" type="text" value="10" placeholder="e.g. 10 or 1000000000000"></label>
+          <button id="ehrhartRunBtn" class="btn-primary" type="button">Compute Ehrhart</button>
+        </div>
+        <label id="ehrhartNormWrap" class="field hidden">
+          <span>Normaliz .in Definition</span>
+          <textarea id="ehrhartNormInput" rows="7" spellcheck="false"></textarea>
+        </label>
+      </div>
+
+      <div id="studio-sub-matrix" class="subpanel control-card">
+        <div class="preset-bar"><span class="preset-label">Presets:</span><div id="matrixPresets" class="chip-row"></div></div>
+        <div class="form-row">
+          <label class="check-field"><input id="matrixSignedChk" type="checkbox"><span>Signed L0 max(0, A&middot;x) (/api/synth-signed)</span></label>
+          <label class="field">
+            <span>Search Mode</span>
+            <select id="matrixModeSelect">
+              <option value="std">Standard</option>
+              <option value="shortest">Shortest Word</option>
+              <option value="canonical">Canonical Search</option>
+            </select>
+          </label>
+          <button id="matrixRunBtn" class="btn-primary" type="button">Synthesize Matrix PID</button>
+        </div>
+        <label class="field">
+          <span>Square Matrix JSON (1&times;1 .. 16&times;16)</span>
+          <textarea id="matrixJsonInput" rows="4" spellcheck="false">[[0, 1], [1, 1]]</textarea>
+        </label>
+      </div>
+
+      <div id="studio-sub-leaf" class="subpanel control-card">
+        <div class="form-row">
+          <label class="field">
+            <span>Input Kind</span>
+            <select id="leafModeSelect">
+              <option value="expr">Closed lm(...) Expr</option>
+              <option value="pid">Compile from PID</option>
+            </select>
+          </label>
+          <label id="leafD0Wrap" class="check-field hidden"><input id="leafD0Chk" type="checkbox" checked><span>D0 limits</span></label>
+          <button id="leafRunBtn" class="btn-primary" type="button">Compile ROBDD &amp; Synthesize</button>
+        </div>
+        <label id="leafExprWrap" class="field">
+          <span>LeafMatrix Expression</span>
+          <textarea id="leafExprInput" rows="4" spellcheck="false">lm(width=2) { if v0 ? [[0,1],[1,1]] : [[0,0],[0,0]] }</textarea>
+        </label>
+        <label id="leafPidWrap" class="field hidden"><span>PID</span><input id="leafPidInput" type="text" value="7"></label>
+      </div>
+
+      <div id="studio-sub-lookup" class="subpanel control-card">
+        <div class="form-row">
+          <label class="field">
+            <span>Hash Kind</span>
+            <select id="lookupKindSelect">
+              <option value="auto">Auto (Matrix or Leaf)</option>
+              <option value="matrix">MatrixHash</option>
+              <option value="leaf">LeafMatrixHash</option>
+            </select>
+          </label>
+          <label class="field field-grow"><span>Hash (32 hex characters)</span><input id="lookupHashInput" type="text" placeholder="0123456789abcdef0123456789abcdef" autocomplete="off"></label>
+          <button id="lookupRunBtn" class="btn-primary" type="button">Reverse Lookup</button>
+        </div>
+      </div>
+      <div id="studioOut" class="output-area"></div>
+    </section>
+
+    <!-- TAB 4: UNIVERSAL DISCOVER -->
+    <section id="panel-discover" class="panel" role="tabpanel" data-endpoint="/api/discover">
+      <div class="panel-head">
+        <div>
+          <h1>Universal Discover</h1>
+          <p class="subtitle">
+            Paste any raw artifact (PID, integer sequence, Normaliz .in, ITS / MultiLoc JSON, Petri net,
+            INT8 QDQ JSON, or bbchallenge TM). Dispatches to Python /api/discover or Rust CLI endpoints.
+          </p>
+        </div>
+        <div class="badge-group">
+          <span class="badge badge-strict">Auto-Detect</span>
+          <span class="badge badge-z3">Z3</span>
+          <span class="badge badge-lean">Lean 4</span>
+        </div>
+      </div>
+
+      <div class="control-card">
+        <div class="preset-bar"><span class="preset-label">Examples:</span><div id="discoverPresets" class="chip-row"></div></div>
+        <label class="field">
+          <span>Raw Artifact Input</span>
+          <textarea id="discoverInput" rows="8" spellcheck="false" placeholder="Paste a PID, sequence, Normaliz .in, JSON spec, or bbchallenge TM..."></textarea>
+        </label>
+        <div class="form-row">
+          <label class="field">
+            <span>Format Hint</span>
+            <select id="discoverFormatSelect">
+              <option value="auto">Auto-detect</option>
+              <option value="pid">TIPL PID</option>
+              <option value="sequence">Integer Sequence</option>
+              <option value="normaliz">Normaliz .in</option>
+              <option value="its">ITS JSON</option>
+              <option value="qdq">QDQ INT8 JSON</option>
+              <option value="petri">Petri Net JSON</option>
+              <option value="bbchallenge">bbchallenge TM</option>
+            </select>
+          </label>
+          <label class="check-field"><input id="discoverSmt2Chk" type="checkbox" checked><span>SMT-LIB2</span></label>
+          <label class="check-field"><input id="discoverLean4Chk" type="checkbox" checked><span>Lean 4.36.0</span></label>
+          <button id="discoverRunBtn" class="btn-primary" type="button">Discover &amp; Verify</button>
+        </div>
+      </div>
+      <div id="discoverOut" class="output-area"></div>
+    </section>
+  </main>
+
+  <script src="/ui_studio.js" defer></script>
+</body>
+</html>
