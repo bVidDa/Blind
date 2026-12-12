@@ -25,6 +25,7 @@ from blind_tipl.observatory_api import (
     limits_for_mode as _limits_for_mode,
     parse_int as _parse_int,
 )
+from blind_tipl.studio_api import handle_discover as _handle_discover
 
 _LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 _STATIC_DIR = Path(__file__).resolve().with_name("static")
@@ -278,6 +279,10 @@ class ObservatoryState:
             },
         }
 
+    def discover(self, body: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            return _handle_discover(body)
+
 
 def load_frontier_data(path: Path | None = None, v2_path: Path | None = None) -> dict[str, Any]:
     target = _FRONTIER_PATH if path is None else path
@@ -376,6 +381,7 @@ def _make_handler(state: ObservatoryState, frontier_path: Path | None = None):
                     "has_active_lab": has_active,
                     "has_frontier_data": (_FRONTIER_PATH if frontier_path is None else frontier_path).exists(),
                     "has_frontier_v2": _FRONTIER_V2_PATH.exists(),
+                    "has_discover": True,
                 })
             elif path == "/api/frontier":
                 self._json(HTTPStatus.OK, load_frontier_data(frontier_path))
@@ -395,6 +401,7 @@ def _make_handler(state: ObservatoryState, frontier_path: Path | None = None):
                 "/api/molecule/compose": state.v2.molecule_compose,
                 "/api/challenge/step": state.v2.challenge_step,
                 "/api/export": state.v2.export_program,
+                "/api/discover": state.discover,
             }
             fn = routes.get(urlparse(self.path).path)
             if fn is None:
