@@ -3,33 +3,17 @@
 All notable changes to **Blind** are documented in this file.
 Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
-## [1.9.0-rc1.3] - 2026-12-12
+## [1.9.2] - 2026-12-12
 
-Internal RC2 checkpoint on top of rc1.2. The published package version stays at 1.9.1.
+Merged `dev1.9.0-RC2` (`rc1.1` + `rc1.2` + `rc1.3`): Compact `PortSignature` (`128 -> 40 B`), Grouped `SequenceAtlas.query_orbit_batch` (`5.3x–47.5x`), Certified `SparsePeriod` Binary D0 Powers (`74x–195x` warm), Batch Sequence Synthesis (`10.9x`), Atomic `ActiveScientist` Validation & Core Performance Polish ([ADR 0018](docs/adr/0018-sequence-batches.md), [ADR 0019](docs/adr/0019-compact-ports-orbit-batches-and-periods.md)).
 
-- Compact port sets use inline masks for narrow regions and one packed index buffer for wide regions. SQLite v5 keeps the same ordered lists. Rust clients reading `PortSignature` vectors should switch to `reads()`, `consumes()`, `writes()` and `write_only()`, which yield `u32` values.
-- Added ordered `SequenceAtlas.query_orbit_batch` in Rust, PyO3 and ctypes. Bounded queries share trajectories while preserving all prediction buckets, exact weights and stable ties.
-- Added exact periodic powers for eligible binary D0 transitions with transient coordinates. Certificates count toward the power-plan cache and are regenerated from canonical matrices. STOP and reverse PID links retain their existing paths.
-- Skip unit-weight partial laps, avoid impossible nontrivial spectral periods on reduced cores and propagate L0 reachability in both directions. Count retained ladder storage even after a budget error.
-- Skip redundant canonical cache probes and avoid a PyO3 GIL handoff on uncontended analysis of small PIDs without instruction limits.
-- Reuse the checked short evaluator for bounded flat delta calls without a local stop, including exact replay if a u64 addition overflows.
-- Reuse exact Fibonacci doubling for powers whose polynomial is a monomial multiple of `x² - x - 1`. This avoids a large coefficient ladder during hierarchical evaluation.
-
-## [1.9.0-rc1.2] - 2026-12-12
-
-Internal RC2 checkpoint on top of rc1.1. The published package version stays at 1.9.1.
-
-- Added ordered batch synthesis for related sequences through Rust, PyO3 and ctypes. The optional compilation cache holds at most four verified D0 templates and expires at the end of each batch. Every prefix is checked independently.
-- ActiveScientist predictions and consecutive OEIS and Ehrhart checks advance from the complete previous state after one initial jump. Isolated horizons and timed synthesis calls retain their original semantics.
-- PyO3 fills the state buffer in place and builds result tuples without a temporary vector of Python objects.
-- Documented scoped SequenceAtlas reuse and added `benchmarks/sequence_batches.py` for reproducible comparisons.
-
-## [1.9.0-rc1.1] - 2026-12-12
-
-Internal RC2 checkpoint on top of 1.9.1. The published package version stays at 1.9.1.
-
-- ActiveScientist uses the synthesized program's encoding limits and checks the descriptor before registration. A failed prediction leaves the hypothesis registry unchanged.
-- Observatory preserves the encoding and large decimal inputs through the Microscope handoff. The CLI reports the actual synthesis mode for both canonical and D0 programs.
+- **Compact `PortSignature` & `RegionIr` (`rc1.3`, Rust API note):** Narrow regions (`width <= 64`) store inline bitmasks only (`PortSignature` `128 -> 40 B`, `RegionIr` `192 -> 104 B`, `-20.9%` pool-accounted RAM on 200 PIDs), while wide or non-canonical regions pack one index buffer preserving exact SQLite v5 wire order. **Rust consumers** reading the former `PortSignature.{reads,consumes,writes,write_only}` vectors should migrate to the iterator methods `reads()`, `consumes()`, `writes()`, and `write_only()` (yielding `u32` by value).
+- **Grouped `SequenceAtlas.query_orbit_batch` (`rc1.3`):** Added ordered multi-prefix orbit search across Rust, PyO3, and `ctypes` (64-row FFI chunking, up to 32 live prefixes per block), sharing trajectories while preserving all prediction buckets, exact dyadic weights, and stable tie-breaking (`5.3x` Rust, `24.1x` PyO3, `47.5x` `ctypes`, `-95.8%` query heap peak).
+- **Certified `SparsePeriod` Binary D0 Powers (`rc1.3`):** Added exact $M^p = I + N$ ($1 \le p \le 8$, nilpotent $N$) periodic power plans for eligible binary D0 matrices (`17 <= width <= 64`) with zero rows, preserving full transient contributions, tight `BitBudget` fallbacks, and SQLite v5 compatibility (`74x–195x` warm at $T \approx 10^9$).
+- **Batch Sequence Synthesis & Consecutive Sampling (`rc1.2`):** Added ordered `synthesize_sequences` across Rust, PyO3, and `ctypes` with a scoped 4-slot (`<= 8 KiB`) verified D0 template cache (`10.9x` on 32 related seeds), full-state consecutive sampling in `ActiveScientist` / OEIS / Ehrhart checks, and zero-temporary-vector PyO3 state tuple conversion.
+- **Atomic `ActiveScientist` Registration & Mode Preservation (`rc1.1`):** Preserved synthesized program `limits_mode` across `ActiveScientist`, Observatory -> Microscope handoffs (including large decimals `> 2^53`), CLI, and MCP descriptions; validate descriptors and compute predictions before registering hypotheses so failed predictions leave the registry unchanged.
+- **Core Hot-Path Polish (`rc1.3`):** Reused exact Fibonacci doubling for $x^m(x^2-x-1)$ characteristic polynomials, reused checked short flat-delta evaluation for bounded nested delta calls (with exact `Nat` replay on `u64` overflow), skipped unit-weight partial laps / impossible spectral periods / redundant canonical cache probes, propagated L0 reachability bidirectionally, and avoided PyO3 GIL handoff on uncontended small-PID (`<= 16`-bit) analyses.
+- **Version Bump:** Bumped workspace crates (`Cargo.toml`), `pyproject.toml`, `blind_tipl.__version__`, and MCP/UI version strings to **`1.9.2`**.
 
 ## [1.9.1] - 2026-12-12
 

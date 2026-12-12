@@ -202,8 +202,8 @@ was `xd_triangular_100k` (2.60 to 2.65 µs). A follow-up across 16 process
 pairs timed 31 blocks of 100 calls per case in the hierarchy suite. The
 increase did not reproduce (2.501 vs 2.396 µs, rc1.1 followed by rc1.2).
 A separate D0 and L0 control timed 31 blocks of 250 calls after warmup,
-alternating 48 process pairs. PID 7 took 0.333 vs 0.356 µs and quadratic
-induction took 7.441 vs 7.468 µs. No case in that control had a higher
+alternating 48 process pairs. PID 7 took 0.356 vs 0.333 µs and quadratic
+induction took 7.468 vs 7.441 µs (rc1.1 followed by rc1.2). No case in that control had a higher
 median. These local results cannot guarantee a speedup for every input or host.
 
 Both bindings reproduced 1,252 scalar descriptors from rc1.1 across four
