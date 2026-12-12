@@ -1,0 +1,114 @@
+<#
+.SYNOPSIS
+Fast parallel build & test orchestrator for Blind.
+
+.DESCRIPTION
+Splits Rust tests into a fast parallel pass (for ~97% of tests, including Lean 4 / Z3)
+and a short serial pass (`--test-threads=1`) strictly for microsecond-latency checks,
+then executes Python tests in parallel via `scripts/run_py_tests.py`.
+
+.EXAMPLE
+.\scripts\fast_check.ps1 -Mode Quick
+.\scripts\fast_check.ps1 -Mode Release -Backends both
+.\scripts\fast_check.ps1 -Mode Full
+#>
+[CmdletBinding()]
+param(
+    [ValidateSet("Quick", "Release", "Full")]
+    [string]$Mode = "Release",
+    [ValidateSet("pyo3", "ctypes", "both")]
+    [string]$Backends = "both",
+    [switch]$SkipBuild,
+    [int]$PyJobs = 8
+)
+
+$ErrorActionPreference = "Stop"
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+Set-Location $RepoRoot
+
+$Timings = [System.Collections.Generic.List[object]]::new()
+function Invoke-Step {
+    param([string]$Label, [scriptblock]$Body)
+    Write-Host "`n>>> $Label" -ForegroundColor Cyan
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    & $Body
+    if ($LASTEXITCODE -ne 0) {
+        throw "Step '$Label' failed with exit code $LASTEXITCODE"
+    }
+    $sw.Stop()
+    $Timings.Add([pscustomobject]@{ Step = $Label; Seconds = [math]::Round($sw.Elapsed.TotalSeconds, 2) })
+}
+
+$SerialCoreFilters = @(
+    "wave26_algebraic_ring",
+    "wave21_hier_comp",
+    "wave55_hier_hoist",
+    "l0_pair_phases",
+    "hierarchy_l2_compose",
+    "hierarchy_wave20"
+)
+
+if ($Mode -eq "Quick") {
+    Invoke-Step "Rust fast-test (parallel)" {
+        cargo test --profile fast-test --workspace
+    }
+    Invoke-Step "Python tests (parallel, pyo3)" {
+        python -B scripts/run_py_tests.py --backend pyo3 --jobs $PyJobs
+    }
+} else {
+    if (-not $SkipBuild) {
+        Invoke-Step "Cargo build --release --workspace + sync _core.pyd" {
+            cargo build --release --workspace
+            if ($LASTEXITCODE -ne 0) { return }
+            Copy-Item -LiteralPath target\release\_core.dll -Destination python\blind_tipl\_core.pyd -Force
+        }
+    }
+
+    Invoke-Step "Rust non-core crates --release (parallel)" {
+        cargo test --release -p blind-bigint -p blind-codec -p blind-ir -p blind-its -p blind-circuit -p blind-ehrhart -p blind-store -p blind-ffi -p blind-cli -p blind-py
+    }
+
+    Invoke-Step "Rust blind-core functional/Lean/Z3 --release (parallel)" {
+        $skipArgs = @()
+        foreach ($f in $SerialCoreFilters) {
+            $skipArgs += "--skip"
+            $skipArgs += $f
+        }
+        cargo test --release -p blind-core -- @skipArgs
+    }
+
+    Invoke-Step "Rust blind-core latency-sensitive tests --release (serial)" {
+        foreach ($f in $SerialCoreFilters) {
+            cargo test --release -p blind-core --test suite $f -- --test-threads=1
+            if ($LASTEXITCODE -ne 0) { return }
+        }
+    }
+
+    Invoke-Step "Python tests (parallel, $Backends)" {
+        python -B scripts/run_py_tests.py --backend $Backends --jobs $PyJobs
+    }
+
+    if ($Mode -eq "Full") {
+        Invoke-Step "Rust 100k SQLite v5 WAL audit" {
+            cargo test --release -p blind-store --test suite scale_100k_pids_sqlite_v5_wal_audit -- --ignored --test-threads=1
+        }
+        Invoke-Step "cargo fmt --check + clippy -D warnings + wasm32 + ruff" {
+            cargo fmt --check
+            if ($LASTEXITCODE -ne 0) { return }
+            cargo clippy --workspace --all-targets -- -D warnings
+            if ($LASTEXITCODE -ne 0) { return }
+            cargo check -p blind-core -p blind-its -p blind-circuit -p blind-ehrhart --target wasm32-unknown-unknown
+            if ($LASTEXITCODE -ne 0) { return }
+            ruff check python tests scripts benchmarks
+        }
+        Invoke-Step "Lean 4.36.0 full kernel corpus (76/76)" {
+            $env:PYTHONPATH = "$RepoRoot\python;$RepoRoot"
+            python -B scripts/verify_lean4_kernel.py
+        }
+    }
+}
+
+Write-Host "`n=== Timing Summary ($Mode) ===" -ForegroundColor Green
+$Timings | Format-Table -AutoSize
+$total = ($Timings | Measure-Object -Property Seconds -Sum).Sum
+Write-Host ("Total wall: {0:N2}s" -f $total) -ForegroundColor Green

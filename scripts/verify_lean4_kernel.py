@@ -323,8 +323,48 @@ def _build_its_cases() -> list[LeanCertCase]:
 
 
 def build_certificate_corpus(*, quick: bool = False) -> list[LeanCertCase]:
-    """Generate 61 Lean 4 formal certificates spanning every proof family in Blind v1.8.0."""
-    cases: list[LeanCertCase] = []
+    """Generate 76 Lean 4 formal certificates (or 12 fast representative certs when `quick=True`)."""
+    if quick:
+        cases: list[LeanCertCase] = [
+            _prove_flat_case("farkas_pid2", "FarkasDual", 2, [10, 4], 0, quick=True),
+            _prove_flat_case("octagon_pid2761", "OctagonInvariant", 2761, [10, 2, 2], 0, quick=True),
+            _prove_flat_case("periodic_orbit_pid7354737_p9", "PeriodicOrbit", 7_354_737, [5, 7, 11, 13], 0, quick=True),
+            _prove_flat_case(
+                "hier_pid7900273_mod",
+                "Hierarchical(depth>=1)",
+                7_900_273,
+                [2, 1, 3, 7],
+                2,
+                limits=None,
+                quick=True,
+            ),
+            _prove_flat_case(
+                "split_bundle_farkas_pid2",
+                "ComparatorSplit(Spec+Proof)",
+                2,
+                [10, 4],
+                0,
+                parametric=True,
+                split_spec=True,
+                quick=True,
+            ),
+        ]
+        bb_cert = prove_tm_holdout_nonhalt(BB_MINI_SUITE["bb6_counter_bouncer_linear"], smt2=False, lean4=True)
+        if not bb_cert["proven_nonhalt"] or not bb_cert.get("lean4"):
+            raise RuntimeError(f"bb_bridge quick case failed: {bb_cert['status']}")
+        cases.append(
+            LeanCertCase(
+                name="bb48_bb6_counter_bouncer_linear",
+                family="BBBridge::LinearBouncer",
+                lean_src=bb_cert["lean4"],
+                quick=True,
+            )
+        )
+        cases.extend(build_v180_cases(LeanCertCase, _prove_flat_case, _encode_and_prove, quick=True))
+        cases.extend(build_v190_cases(LeanCertCase, _prove_flat_case, _encode_and_prove, quick=True))
+        return cases
+
+    cases = []
 
     # 1. Flat FarkasDual (2)
     cases.append(_prove_flat_case("farkas_pid2", "FarkasDual", 2, [10, 4], 0, quick=True))
@@ -744,6 +784,7 @@ def run_verification(
     *,
     quick: bool = False,
     jobs: int | None = None,
+    limit: int | None = None,
     verbose: bool = True,
 ) -> tuple[list[LeanVerifyResult], str]:
     """Run real-kernel Lean 4 verification across the Blind certificate corpus."""
@@ -756,6 +797,8 @@ def run_verification(
     lean_version = ver_proc.stdout.strip().splitlines()[0]
 
     cases = build_certificate_corpus(quick=quick)
+    if limit is not None and limit > 0:
+        cases = cases[:limit]
     eff_jobs = _default_jobs() if jobs is None else jobs
     wall_t0 = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix="blind_lean4_") as td:
@@ -791,10 +834,16 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Parallel Lean 4 worker count (default: min(12, cpu_count)).",
     )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Optional cap on number of certificates to check (useful for CLI smoke tests).",
+    )
     args = parser.parse_args(argv)
 
     try:
-        results, _ = run_verification(quick=args.quick, jobs=args.jobs, verbose=True)
+        results, _ = run_verification(quick=args.quick, jobs=args.jobs, limit=args.limit, verbose=True)
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

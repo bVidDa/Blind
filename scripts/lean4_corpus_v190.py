@@ -57,6 +57,8 @@ def build_v190_cases(
     case_cls: Callable[..., Any],
     prove_flat_fn: Callable[..., Any],
     encode_and_prove_fn: Callable[..., Any],
+    *,
+    quick: bool = False,
 ) -> list[Any]:
     """Generate 15 Wave 54A/54B Lean 4.36.0 certificates across MultiLocIts, FlattenedL1, and HierMultiLoc."""
     cases: list[Any] = []
@@ -91,6 +93,19 @@ def build_v190_cases(
             quick=True,
         )
     )
+    if quick:
+        cases.append(
+            prove_flat_fn(
+                "w54b_hml_pid342709206928087_sv0",
+                "HierMultiLocIts::TimerRestore",
+                342_709_206_928_087,
+                [2, 3, 5, 7, 11],
+                0,
+                limits=None,
+                quick=True,
+            )
+        )
+        return cases
 
     # 25. Wave 54A MultiLocIts::PerLocFarkasPolyhedron (1)
     cases.append(

@@ -235,13 +235,13 @@ class Wave48SeqAndBBBridgeTests(unittest.TestCase):
         lean_bin = lean_verifier.find_lean_executable()
         if lean_bin is None:
             self.skipTest("lean.exe not available")
-        results, _ = lean_verifier.run_verification(quick=True, jobs=4, verbose=False)
+        results, _ = lean_verifier.run_verification(quick=True, verbose=False)
         self.assertGreaterEqual(len(results), 8)
         failures = [r for r in results if not r.passed]
         self.assertEqual(failures, [], f"Lean 4 quick failures: {failures}")
 
         proc = subprocess.run(
-            [sys.executable, str(SCRIPTS_DIR / "verify_lean4_kernel.py"), "--quick"],
+            [sys.executable, str(SCRIPTS_DIR / "verify_lean4_kernel.py"), "--quick", "--limit", "1"],
             capture_output=True,
             text=True,
             check=False,

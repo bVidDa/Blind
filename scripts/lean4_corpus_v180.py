@@ -111,16 +111,36 @@ def build_v180_cases(
     case_cls: Callable[..., Any],
     prove_flat_fn: Callable[..., Any],
     encode_and_prove_fn: Callable[..., Any],
+    *,
+    quick: bool = False,
 ) -> list[Any]:
     """Generate 16 Wave 49-52 Lean 4.36.0 certificates across all 4 new exporters + bb_bridge v2."""
     cases: list[Any] = []
 
     # 19. Wave 49 BlindUniversal (2)
     for preset, is_q in (("minsky_add", True), ("minsky_double", False)):
+        if quick and not is_q:
+            continue
         uni = ba.build_universal_l0(lean4=True, preset=preset)
         if not uni.get("lean4"):
             raise RuntimeError(f"build_universal_l0(preset={preset}) emitted no Lean 4 proof")
         cases.append(case_cls(name=f"w49_universal_{preset}", family="BlindUniversal", lean_src=uni["lean4"], quick=is_q))
+
+    if quick:
+        # Fast representative subset (skips 1.36s AES 32x32 synth & heavy BaB in --quick).
+        gf2_rep = ba.synthesize_gf2_xor(_SKINNY_4X4, lean4=True)
+        if not gf2_rep.get("lean4"):
+            raise RuntimeError("synthesize_gf2_xor emitted no Lean 4 proof for w51_circuit_skinny_4x4")
+        cases.append(case_cls(name="w51_circuit_skinny_4x4", family="BlindCircuit::Gf2Xor", lean_src=gf2_rep["lean4"], quick=True))
+        mcm_rep = ba.synthesize_mcm_shl([713, 1245, 2039], lean4=True)
+        if not mcm_rep.get("lean4"):
+            raise RuntimeError("synthesize_mcm_shl emitted no Lean 4 proof")
+        cases.append(case_cls(name="w51_circuit_mcm_713_1245_2039", family="BlindCircuit::McmShl", lean_src=mcm_rep["lean4"], quick=True))
+        qrep = ba.verify_qdq_int8(_qdq_2layer_ibp_spec(), max_splits=64, smt2=False, lean4=True)
+        if qrep["verdict"] != "Safe" or not qrep.get("lean4"):
+            raise RuntimeError(f"verify_qdq_int8 emitted no Lean 4 proof: {qrep['verdict']}")
+        cases.append(case_cls(name="w52_qdq_2layer_ibp_shift2", family="BlindQdq::IBP", lean_src=qrep["lean4"], quick=True))
+        return cases
 
     # 20. Wave 50 HierarchicalItsSummary (6)
     primes9 = [2, 3, 5, 7, 11, 13, 17, 19, 23]
