@@ -13,11 +13,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 
-use super::gf2_depth::{cone_ripup_lns, mitm_cone_reduce, prefix_ripup_lns, run_paar_bp_trial};
+use super::gf2_depth::run_paar_bp_trial;
+use super::gf2_lns_par::{accept_circuit, optimize_gf2_circuit_par, par_eval_indexed};
 use super::gf2_xor::{
-    exact_gf2_idfs, finalize_gf2_circuit, parse_matrix, run_bp_general, run_bp_incremental_64,
+    exact_gf2_idfs, finalize_gf2_circuit, parse_matrix, run_bp_general,
+    run_bp_incremental_64_capped,
 };
-use super::gf2_xzl::{extract_unique_targets, run_peel_bp_trial, transpose_row_masks};
+use super::gf2_xzl::{
+    build_circuit_from_xzl, extract_unique_targets, finish_peeled_with_bp, invert_gf2_matrix,
+    run_peel_bp_trial, run_xzl_beam, run_xzl_raw, transpose_row_masks, xzl_algorithm2_improve,
+};
 use super::{Gf2Circuit, Gf2Output, Gf2XorOp};
 
 pub use super::gf2_depth::run_bp_depth_bounded;
@@ -414,99 +419,260 @@ pub fn optimize_gf2_circuit(
     max_depth: Option<usize>,
     seed: u64,
 ) -> Gf2Circuit {
-    let mut best = local_rewrite_gf2_circuit(circuit, max_depth);
-    if best.rows <= 64 && best.cols <= 64 && best.xor_count > 0 {
-        for _ in 0..3 {
-            let before = best.xor_count;
-            let dual = local_rewrite_gf2_circuit(&transpose_gf2_circuit(&best), None);
-            let back = local_rewrite_gf2_circuit(&transpose_gf2_circuit(&dual), max_depth);
-            if back.xor_count < best.xor_count && max_depth.is_none_or(|md| back.max_depth() <= md)
+    optimize_gf2_circuit_par(circuit, max_depth, seed, true)
+}
+
+fn xzl_synthesize_par(
+    cols: usize,
+    row_masks: &[u64],
+    num_trials: usize,
+    seed: u64,
+    best_known: usize,
+    parallel: bool,
+) -> Option<Gf2Circuit> {
+    let inv_rows = invert_gf2_matrix(cols, row_masks)?;
+    let t_rows = transpose_row_masks(cols, row_masks);
+    let inv_t_rows = transpose_row_masks(cols, &inv_rows);
+    let mut best: Option<Gf2Circuit> = None;
+    let mut cap = best_known;
+
+    if num_trials >= 12 && cols >= 8 {
+        let bw = if cols <= 32 { 48 } else { 12 };
+        let orig_max_wt = row_masks.iter().map(|r| r.count_ones()).max().unwrap_or(0);
+        let configs = [
+            (row_masks, row_masks, false, false),
+            (&t_rows[..], &t_rows[..], true, false),
+            (&inv_rows[..], row_masks, false, true),
+            (&inv_t_rows[..], &t_rows[..], true, true),
+        ];
+        let beam_cap = cap;
+        let beam_res = par_eval_indexed(4, parallel && cols >= 16, |idx| {
+            let (work, target, do_trans, do_inv) = configs[idx];
+            let bseed = seed ^ (0xCAFE_BABE_0000_0001u64.wrapping_mul((idx + 1) as u64));
+            type XzlSnap = (Vec<u64>, Vec<(usize, usize)>);
+            let mut snaps: Vec<XzlSnap> = Vec::new();
+            let want_snaps = !do_inv && orig_max_wt > 10 && cols <= 48;
+            let snap_arg = if want_snaps { Some(&mut snaps) } else { None };
+            let (mut local_best, mut local_cap) = (None, beam_cap);
+            if let Some((perm, rops)) = run_xzl_beam(cols, work, bw, 4, bseed, local_cap, snap_arg)
             {
-                best = back;
+                let (r2, p2) = xzl_algorithm2_improve(cols, work, rops, perm, bseed ^ 0x5555);
+                let mut c = build_circuit_from_xzl(cols, target, &[], &p2, &r2, do_inv);
+                if do_trans {
+                    c = transpose_gf2_circuit(&c);
+                }
+                accept_circuit(c, None, &mut local_best, &mut local_cap);
             }
-            if best.xor_count == before {
-                break;
+            if want_snaps {
+                for (si, (cur_rows, peeled)) in snaps.into_iter().enumerate() {
+                    for &bp_m in &[3u8, 1] {
+                        let sseed = bseed
+                            ^ 0x3141_5926_5358_9793u64
+                                .wrapping_mul((si * 4 + bp_m as usize + 1) as u64);
+                        if let Some(mut c) = finish_peeled_with_bp(
+                            cols, cols, work, &cur_rows, &peeled, bp_m, sseed, local_cap,
+                        ) {
+                            if do_trans {
+                                c = transpose_gf2_circuit(&c);
+                            }
+                            accept_circuit(c, None, &mut local_best, &mut local_cap);
+                        }
+                    }
+                }
             }
+            local_best
+        });
+        for c in beam_res.into_iter().flatten() {
+            accept_circuit(c, None, &mut best, &mut cap);
         }
     }
-    if max_depth.is_none() && best.cols >= 12 && best.rows <= 64 && best.xor_count > best.rows {
-        for pass in 0..4 {
-            let before = best.xor_count;
-            let ps = seed ^ (0x5151_1234_ABCD_EF01u64.wrapping_mul((pass + 1) as u64));
-            let m1 = mitm_cone_reduce(&best, ps ^ 0xAAAA_BBBB);
-            if m1.xor_count < best.xor_count {
-                best = m1;
-            }
-            let dual_m = transpose_gf2_circuit(&best);
-            let m2 = mitm_cone_reduce(&dual_m, ps ^ 0xCCCC_DDDD);
-            if m2.xor_count < dual_m.xor_count {
-                let back = local_rewrite_gf2_circuit(&transpose_gf2_circuit(&m2), None);
-                if back.xor_count < best.xor_count {
-                    best = back;
+
+    const WAVE: usize = 32;
+    let mut start = 0usize;
+    while start < num_trials {
+        let len = WAVE.min(num_trials - start);
+        let wave_cap = cap;
+        let res = par_eval_indexed(len, parallel && cols >= 16, |offset| {
+            let trial = start + offset;
+            let tseed = seed.wrapping_add((trial as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let tie_mode = (trial / 6) as u8 % 3;
+            match trial % 6 {
+                0 => run_xzl_raw(cols, row_masks, false, tie_mode, tseed, wave_cap).map(
+                    |(c, p, r)| {
+                        let (r2, p2) =
+                            xzl_algorithm2_improve(cols, row_masks, r, p, tseed ^ 0x1111);
+                        build_circuit_from_xzl(cols, row_masks, &c, &p2, &r2, false)
+                    },
+                ),
+                1 => {
+                    run_xzl_raw(cols, &t_rows, false, tie_mode, tseed, wave_cap).map(|(c, p, r)| {
+                        let (r2, p2) = xzl_algorithm2_improve(cols, &t_rows, r, p, tseed ^ 0x2222);
+                        transpose_gf2_circuit(&build_circuit_from_xzl(
+                            cols, &t_rows, &c, &p2, &r2, false,
+                        ))
+                    })
                 }
+                2 => run_xzl_raw(cols, &inv_rows, false, tie_mode, tseed, wave_cap).map(
+                    |(c, p, r)| {
+                        let (r2, p2) =
+                            xzl_algorithm2_improve(cols, &inv_rows, r, p, tseed ^ 0x3333);
+                        build_circuit_from_xzl(cols, row_masks, &c, &p2, &r2, true)
+                    },
+                ),
+                3 => run_xzl_raw(cols, &inv_t_rows, false, tie_mode, tseed, wave_cap).map(
+                    |(c, p, r)| {
+                        let (r2, p2) =
+                            xzl_algorithm2_improve(cols, &inv_t_rows, r, p, tseed ^ 0x4444);
+                        transpose_gf2_circuit(&build_circuit_from_xzl(
+                            cols, &t_rows, &c, &p2, &r2, true,
+                        ))
+                    },
+                ),
+                4 => run_xzl_raw(cols, row_masks, true, tie_mode, tseed, wave_cap)
+                    .map(|(c, p, r)| build_circuit_from_xzl(cols, row_masks, &c, &p, &r, false)),
+                _ => run_xzl_raw(cols, &inv_rows, true, tie_mode, tseed, wave_cap)
+                    .map(|(c, p, r)| build_circuit_from_xzl(cols, row_masks, &c, &p, &r, true)),
             }
-            let c1 = cone_ripup_lns(&best, ps, 36);
-            if c1.xor_count < best.xor_count {
-                best = local_rewrite_gf2_circuit(&c1, None);
-            }
-            let dual = transpose_gf2_circuit(&best);
-            let d1 = cone_ripup_lns(&dual, ps ^ 0x9988_7766_5544_3322, 36);
-            if d1.xor_count < dual.xor_count {
-                let back = local_rewrite_gf2_circuit(&transpose_gf2_circuit(&d1), None);
-                if back.xor_count < best.xor_count {
-                    best = back;
-                }
-            }
-            let p1 = prefix_ripup_lns(&best, ps ^ 0x1357_2468, 8);
-            if p1.xor_count < best.xor_count {
-                best = local_rewrite_gf2_circuit(&p1, None);
-            }
-            if best.xor_count == before {
-                break;
-            }
+        });
+        for c in res.into_iter().flatten() {
+            accept_circuit(c, None, &mut best, &mut cap);
         }
+        start += len;
     }
     best
 }
 
-fn run_bp_batch(
+#[allow(clippy::too_many_arguments)]
+fn peel_bp_search_par(
+    rows: usize,
     cols: usize,
+    row_masks: &[u64],
+    t_rows: Option<&[u64]>,
+    n_peel: usize,
+    seed: u64,
+    best_c: &mut Option<Gf2Circuit>,
+    best_n: &mut usize,
+    parallel: bool,
+) {
+    const SCHEDULES: [(usize, i32); 9] = [
+        (8, 0),
+        (7, 0),
+        (6, 0),
+        (5, 0),
+        (8, 1),
+        (7, 1),
+        (6, 1),
+        (7, 2),
+        (24, 0),
+    ];
+    const WAVE: usize = 32;
+    let mut start = 0usize;
+    while start < n_peel {
+        let len = WAVE.min(n_peel - start);
+        let wave_cap = *best_n;
+        let res = par_eval_indexed(len, parallel && cols >= 16, |offset| {
+            let k = start + offset;
+            let pair_idx = k / 2;
+            let (plim, mg) = SCHEDULES[pair_idx % SCHEDULES.len()];
+            let bp_m = [1u8, 2, 3, 5][(pair_idx + pair_idx / 8) % 4];
+            let tseed = (seed ^ 0x7F4A_7C15_9E37_79B9)
+                .wrapping_add((k as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9));
+            if k % 2 == 1 {
+                t_rows.and_then(|trm| {
+                    if pair_idx.is_multiple_of(3) && mg == 0 {
+                        let tt = [3u32, 4, 5][(pair_idx / 3) % 3];
+                        run_paar_bp_trial(cols, rows, trm, tt, bp_m, tseed, wave_cap)
+                            .map(|c| transpose_gf2_circuit(&c))
+                    } else {
+                        run_peel_bp_trial(cols, rows, trm, plim, mg, bp_m, tseed, wave_cap)
+                            .map(|c| transpose_gf2_circuit(&c))
+                    }
+                })
+            } else if pair_idx.is_multiple_of(3) && mg == 0 {
+                let tt = [3u32, 4, 5][(pair_idx / 3) % 3];
+                run_paar_bp_trial(rows, cols, row_masks, tt, bp_m, tseed, wave_cap)
+            } else {
+                run_peel_bp_trial(rows, cols, row_masks, plim, mg, bp_m, tseed, wave_cap)
+            }
+        });
+        for c in res.into_iter().flatten() {
+            accept_circuit(c, None, best_c, best_n);
+        }
+        start += len;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bp_search_par(
+    rows: usize,
+    cols: usize,
+    row_masks: &[u64],
     targets: &[u64],
+    t_parsed: Option<&(usize, Vec<u64>, Vec<u64>)>,
+    direct_count: usize,
+    trans_count: usize,
     max_depth: Option<usize>,
-    trial_indices: &[usize],
-    base_seed: u64,
-    shared_cap: &AtomicUsize,
-) -> Option<Vec<Gf2XorOp>> {
-    let mut best_ops: Option<Vec<Gf2XorOp>> = None;
-    for &trial in trial_indices {
-        const MODES: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 3];
+    seed: u64,
+    best_c: &mut Option<Gf2Circuit>,
+    best_n: &mut usize,
+    parallel: bool,
+) {
+    const MODES: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 3];
+    let run_one = |c_cols: usize,
+                   tgs: &[u64],
+                   trial: usize,
+                   base_seed: u64,
+                   cap: usize,
+                   sc: Option<&AtomicUsize>| {
         let mode = if trial == 0 {
             0u8
         } else {
             MODES[trial % MODES.len()]
         };
-        let cap = shared_cap.load(Ordering::Relaxed);
-        let seed = base_seed.wrapping_add((trial as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+        let tseed = base_seed.wrapping_add((trial as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
             ^ 0xA5A5_5A5A_1357_2468;
-        let res = if let Some(md) = max_depth {
-            run_bp_depth_bounded(cols, targets, md, mode, seed, cap)
-        } else if targets.len() <= 64 {
-            run_bp_incremental_64(cols, targets, mode, seed, cap)
+        if let Some(md) = max_depth {
+            run_bp_depth_bounded(c_cols, tgs, md, mode, tseed, cap)
+        } else if tgs.len() <= 64 {
+            run_bp_incremental_64_capped(c_cols, tgs, mode, tseed, cap, sc)
         } else {
-            run_bp_general(cols, targets, mode, seed, cap)
-        };
-        if let Some(ops) = res {
-            let len = ops.len();
-            if len < shared_cap.load(Ordering::Relaxed) {
-                shared_cap.fetch_min(len, Ordering::Relaxed);
-                best_ops = Some(ops);
-                if len == targets.len() {
-                    break;
-                }
-            }
+            run_bp_general(c_cols, tgs, mode, tseed, cap)
+        }
+    };
+
+    if direct_count > 0 {
+        let shared_cap = AtomicUsize::new((*best_n).saturating_add(1));
+        let res = par_eval_indexed(
+            direct_count,
+            parallel && direct_count >= 2 && cols >= 16,
+            |trial| {
+                let cap = shared_cap.load(Ordering::Relaxed);
+                let ops = run_one(cols, targets, trial, seed, cap, Some(&shared_cap))?;
+                shared_cap.fetch_min(ops.len().saturating_add(1), Ordering::Relaxed);
+                Some(finalize_gf2_circuit(rows, cols, row_masks, ops, false))
+            },
+        );
+        for c in res.into_iter().flatten() {
+            accept_circuit(c, max_depth, best_c, best_n);
         }
     }
-    best_ops
+
+    if let Some((tc, tmasks, tt)) = t_parsed {
+        let t_seed = seed ^ 0x55AA_33CC_7711_99EE;
+        let wave_cap = (*best_n).saturating_add(1);
+        let res = par_eval_indexed(
+            trans_count,
+            parallel && trans_count >= 2 && cols >= 16,
+            |trial| {
+                let ops = run_one(*tc, tt, trial, t_seed, wave_cap, None)?;
+                let dual = finalize_gf2_circuit(cols, *tc, tmasks, ops, false);
+                Some(transpose_gf2_circuit(&dual))
+            },
+        );
+        for c in res.into_iter().flatten() {
+            accept_circuit(c, max_depth, best_c, best_n);
+        }
+    }
 }
 
 /// Synthesizes an optimized `GF(2)` XOR Straight-Line Program for `cols <= 64`.
@@ -531,34 +697,24 @@ pub fn synthesize_gf2_xor_opt(matrix: &[Vec<u8>], opts: Gf2SynthOptions) -> Gf2C
     let lb = targets.len();
     let mut best_circuit: Option<Gf2Circuit> = None;
     let mut best_count = usize::MAX;
-    let accept = |cand: Gf2Circuit, best_c: &mut Option<Gf2Circuit>, best_n: &mut usize| {
-        if opts.max_depth.is_none_or(|md| cand.max_depth() <= md) && cand.xor_count < *best_n {
-            *best_n = cand.xor_count;
-            *best_c = Some(cand);
-        }
-    };
 
     // 1. 4-dual Xiang–Zeng–Lin lookahead + Beam cancellation (M, M^T, M^{-1}, (M^{-1})^T).
     if opts.max_depth.is_none() && rows == cols && (4..=64).contains(&cols) {
         let xzl_trials = (opts.num_trials * 2).clamp(18, 96);
-        if let Some(c) = xzl_synthesize(cols, &row_masks, xzl_trials, opts.seed, best_count) {
-            accept(c, &mut best_circuit, &mut best_count);
+        if let Some(c) = xzl_synthesize_par(
+            cols,
+            &row_masks,
+            xzl_trials,
+            opts.seed,
+            best_count,
+            opts.parallel,
+        ) {
+            accept_circuit(c, opts.max_depth, &mut best_circuit, &mut best_count);
         }
     }
 
     // 1b. Pre-cancellation Peel + exact BP hybrid on M and M^T (Liu et al. ToSC 2022).
     if opts.max_depth.is_none() && rows >= 8 && cols >= 8 && rows <= 64 {
-        let peel_schedules: &[(usize, i32)] = &[
-            (8, 0),
-            (7, 0),
-            (6, 0),
-            (5, 0),
-            (8, 1),
-            (7, 1),
-            (6, 1),
-            (7, 2),
-            (24, 0),
-        ];
         let t_rows = if opts.try_transpose && rows == cols {
             Some(transpose_row_masks(cols, &row_masks))
         } else {
@@ -569,104 +725,17 @@ pub fn synthesize_gf2_xor_opt(matrix: &[Vec<u8>], opts: Gf2SynthOptions) -> Gf2C
         } else {
             opts.num_trials.clamp(12, 32)
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        let peel_par = opts.parallel && cols >= 16;
-        #[cfg(target_arch = "wasm32")]
-        let peel_par = false;
-
-        if peel_par {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let nw = std::thread::available_parallelism()
-                    .map(|p| p.get())
-                    .unwrap_or(1)
-                    .clamp(1, 6);
-                let indices: Vec<usize> = (0..n_peel).collect();
-                let mut results: Vec<Gf2Circuit> = Vec::new();
-                let shared_cap = AtomicUsize::new(best_count);
-                std::thread::scope(|s| {
-                    let mut handles = Vec::new();
-                    for ch in indices.chunks(indices.len().div_ceil(nw).max(1)) {
-                        let (rm, tr, sd, sc) = (&row_masks, &t_rows, opts.seed, &shared_cap);
-                        handles.push(s.spawn(move || {
-                            let mut local_best: Option<Gf2Circuit> = None;
-                            for &k in ch {
-                                let pair_idx = k / 2;
-                                let (plim, mg) = peel_schedules[pair_idx % peel_schedules.len()];
-                                let bp_m = [1u8, 2, 3, 5][(pair_idx + pair_idx / 8) % 4];
-                                let lcap = sc.load(Ordering::Relaxed);
-                                let tseed = (sd ^ 0x7F4A_7C15_9E37_79B9)
-                                    .wrapping_add((k as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9));
-                                let cand = if k % 2 == 1 {
-                                    tr.as_ref().and_then(|trm| {
-                                        if pair_idx % 3 == 0 && mg == 0 {
-                                            let tt = [3u32, 4, 5][(pair_idx / 3) % 3];
-                                            run_paar_bp_trial(
-                                                cols, rows, trm, tt, bp_m, tseed, lcap,
-                                            )
-                                            .map(|c| transpose_gf2_circuit(&c))
-                                        } else {
-                                            run_peel_bp_trial(
-                                                cols, rows, trm, plim, mg, bp_m, tseed, lcap,
-                                            )
-                                            .map(|c| transpose_gf2_circuit(&c))
-                                        }
-                                    })
-                                } else if pair_idx % 3 == 0 && mg == 0 {
-                                    let tt = [3u32, 4, 5][(pair_idx / 3) % 3];
-                                    run_paar_bp_trial(rows, cols, rm, tt, bp_m, tseed, lcap)
-                                } else {
-                                    run_peel_bp_trial(rows, cols, rm, plim, mg, bp_m, tseed, lcap)
-                                };
-                                if let Some(c) = cand {
-                                    if c.xor_count < sc.load(Ordering::Relaxed) {
-                                        sc.fetch_min(c.xor_count, Ordering::Relaxed);
-                                        local_best = Some(c);
-                                    }
-                                }
-                            }
-                            local_best
-                        }));
-                    }
-                    for h in handles {
-                        if let Ok(Some(c)) = h.join() {
-                            results.push(c);
-                        }
-                    }
-                });
-                for c in results {
-                    accept(c, &mut best_circuit, &mut best_count);
-                }
-            }
-        } else {
-            for k in 0..n_peel {
-                let pair_idx = k / 2;
-                let (plim, mg) = peel_schedules[pair_idx % peel_schedules.len()];
-                let bp_m = [1u8, 2, 3, 5][(pair_idx + pair_idx / 8) % 4];
-                let tseed = (opts.seed ^ 0x7F4A_7C15_9E37_79B9)
-                    .wrapping_add((k as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9));
-                let cand = if k % 2 == 1 {
-                    t_rows.as_ref().and_then(|trm| {
-                        if pair_idx % 3 == 0 && mg == 0 {
-                            let tt = [3u32, 4, 5][(pair_idx / 3) % 3];
-                            run_paar_bp_trial(cols, rows, trm, tt, bp_m, tseed, best_count)
-                                .map(|c| transpose_gf2_circuit(&c))
-                        } else {
-                            run_peel_bp_trial(cols, rows, trm, plim, mg, bp_m, tseed, best_count)
-                                .map(|c| transpose_gf2_circuit(&c))
-                        }
-                    })
-                } else if pair_idx % 3 == 0 && mg == 0 {
-                    let tt = [3u32, 4, 5][(pair_idx / 3) % 3];
-                    run_paar_bp_trial(rows, cols, &row_masks, tt, bp_m, tseed, best_count)
-                } else {
-                    run_peel_bp_trial(rows, cols, &row_masks, plim, mg, bp_m, tseed, best_count)
-                };
-                if let Some(c) = cand {
-                    accept(c, &mut best_circuit, &mut best_count);
-                }
-            }
-        }
+        peel_bp_search_par(
+            rows,
+            cols,
+            &row_masks,
+            t_rows.as_deref(),
+            n_peel,
+            opts.seed,
+            &mut best_circuit,
+            &mut best_count,
+            opts.parallel,
+        );
     }
 
     // 2. Multi-start parallel RNBP / Tan-Peyrin A1 & Target-Locked A2 on M and M^T.
@@ -690,113 +759,30 @@ pub fn synthesize_gf2_xor_opt(matrix: &[Vec<u8>], opts: Gf2SynthOptions) -> Gf2C
     } else {
         None
     };
-    let direct_trials: Vec<usize> = if opts.max_depth.is_some() || max_wt_m <= 10 {
-        (0..n_trials).collect()
+    let direct_count = if opts.max_depth.is_some() || max_wt_m <= 10 {
+        n_trials
     } else {
-        Vec::new()
+        0
     };
-    let trans_trials: Vec<usize> = if t_parsed.is_some() {
-        (0..(n_trials / 2).max(1)).collect()
+    let trans_count = if t_parsed.is_some() {
+        (n_trials / 2).max(1)
     } else {
-        Vec::new()
+        0
     };
-
-    #[cfg(not(target_arch = "wasm32"))]
-    let use_parallel = opts.parallel && n_trials >= 4 && cols >= 16;
-    #[cfg(target_arch = "wasm32")]
-    let use_parallel = false;
-
-    if use_parallel {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let nw = std::thread::available_parallelism()
-                .map(|p| p.get())
-                .unwrap_or(1)
-                .clamp(1, 6);
-            let mut d_res = Vec::new();
-            let mut t_res = Vec::new();
-            let shared_cap = AtomicUsize::new(best_count);
-            std::thread::scope(|s| {
-                let mut dh = Vec::new();
-                for ch in direct_trials.chunks(direct_trials.len().div_ceil(nw).max(1)) {
-                    let (tref, md, sd, sc) = (&targets, opts.max_depth, opts.seed, &shared_cap);
-                    dh.push(s.spawn(move || run_bp_batch(cols, tref, md, ch, sd, sc)));
-                }
-                let mut th = Vec::new();
-                if let Some((tc, _, ref tt)) = t_parsed {
-                    let tw = (nw / 2).max(1);
-                    for ch in trans_trials.chunks(trans_trials.len().div_ceil(tw).max(1)) {
-                        let (md, sd, sc) = (
-                            opts.max_depth,
-                            opts.seed ^ 0x55AA_33CC_7711_99EE,
-                            &shared_cap,
-                        );
-                        th.push(s.spawn(move || run_bp_batch(tc, tt, md, ch, sd, sc)));
-                    }
-                }
-                for h in dh {
-                    if let Ok(r) = h.join() {
-                        d_res.push(r);
-                    }
-                }
-                for h in th {
-                    if let Ok(r) = h.join() {
-                        t_res.push(r);
-                    }
-                }
-            });
-            for ops in d_res.into_iter().flatten() {
-                accept(
-                    finalize_gf2_circuit(rows, cols, &row_masks, ops, false),
-                    &mut best_circuit,
-                    &mut best_count,
-                );
-            }
-            if let Some((tc, ref tmasks, _)) = t_parsed {
-                for ops in t_res.into_iter().flatten() {
-                    let dual = finalize_gf2_circuit(cols, tc, tmasks, ops, false);
-                    accept(
-                        transpose_gf2_circuit(&dual),
-                        &mut best_circuit,
-                        &mut best_count,
-                    );
-                }
-            }
-        }
-    } else {
-        let shared_cap = AtomicUsize::new(best_count);
-        if let Some(ops) = run_bp_batch(
-            cols,
-            &targets,
-            opts.max_depth,
-            &direct_trials,
-            opts.seed,
-            &shared_cap,
-        ) {
-            accept(
-                finalize_gf2_circuit(rows, cols, &row_masks, ops, false),
-                &mut best_circuit,
-                &mut best_count,
-            );
-        }
-        if let Some((tc, ref tmasks, ref tt)) = t_parsed {
-            if let Some(ops) = run_bp_batch(
-                tc,
-                tt,
-                opts.max_depth,
-                &trans_trials,
-                opts.seed ^ 0x55AA_33CC_7711_99EE,
-                &shared_cap,
-            ) {
-                let dual = finalize_gf2_circuit(cols, tc, tmasks, ops, false);
-                accept(
-                    transpose_gf2_circuit(&dual),
-                    &mut best_circuit,
-                    &mut best_count,
-                );
-            }
-        }
-    }
+    bp_search_par(
+        rows,
+        cols,
+        &row_masks,
+        &targets,
+        t_parsed.as_ref(),
+        direct_count,
+        trans_count,
+        opts.max_depth,
+        opts.seed,
+        &mut best_circuit,
+        &mut best_count,
+        opts.parallel,
+    );
 
     // 3. Exact branch-and-bound for small matrices (unbounded depth).
     let mut proved_optimal = best_count == lb;
@@ -839,7 +825,7 @@ pub fn synthesize_gf2_xor_opt(matrix: &[Vec<u8>], opts: Gf2SynthOptions) -> Gf2C
             .expect("cols <= 64 fits in Gf2Circuit"),
     };
     if opts.local_opt && !proved_optimal {
-        circuit = optimize_gf2_circuit(&circuit, opts.max_depth, opts.seed);
+        circuit = optimize_gf2_circuit_par(&circuit, opts.max_depth, opts.seed, opts.parallel);
     }
     circuit.proved_optimal = proved_optimal || circuit.xor_count == lb;
     circuit

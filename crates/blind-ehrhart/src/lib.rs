@@ -8,6 +8,7 @@
 
 pub mod barvinok;
 pub mod normaliz;
+pub mod parallel;
 pub mod polytope;
 pub mod reciprocity;
 
@@ -19,6 +20,7 @@ use blind_bigint::{Nat, SignedInt};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub use crate::normaliz::parse_normaliz;
+pub use crate::parallel::EhrhartOptions;
 pub use crate::reciprocity::{verify_reciprocity, ReciprocityCheck};
 
 /// Exact rational number `num / den` in lowest terms with `den > 0`.
@@ -226,6 +228,31 @@ impl Rat {
         }
         if self.den.is_one() && rhs.den.is_one() {
             return Self::from_signed(self.num.mul_ref(&rhs.num));
+        }
+        if let (SignedInt::Small(a_s), SignedInt::Small(c_s), Some(b), Some(d)) =
+            (&self.num, &rhs.num, self.den.to_u64(), rhs.den.to_u64())
+        {
+            if let (Ok(au), Ok(cu)) = (
+                u64::try_from(a_s.unsigned_abs()),
+                u64::try_from(c_s.unsigned_abs()),
+            ) {
+                let g1 = gcd_u64(au, d);
+                let g2 = gcd_u64(cu, b);
+                let (a1, d1) = (au / g1, d / g1);
+                let (c1, b1) = (cu / g2, b / g2);
+                if let (Some(num_u), Some(den_u)) = (a1.checked_mul(c1), b1.checked_mul(d1)) {
+                    let neg = (*a_s < 0) ^ (*c_s < 0);
+                    let num = if neg {
+                        SignedInt::from_i128(-(num_u as i128))
+                    } else {
+                        SignedInt::from_i128(num_u as i128)
+                    };
+                    return Self {
+                        num,
+                        den: Nat::from_u64(den_u),
+                    };
+                }
+            }
         }
         let neg = self.num.is_negative() ^ rhs.num.is_negative();
         let a = abs_nat(&self.num);
@@ -812,6 +839,15 @@ pub fn eval_ehrhart_at(poly: &EhrhartPoly, r: &Nat) -> Result<Nat, String> {
 
 /// Compute the exact Ehrhart polynomial / quasi-polynomial of an H-representation polytope.
 pub fn compute_ehrhart_hrep(hpoly: &HPolytope) -> Result<EhrhartReport, String> {
+    compute_ehrhart_hrep_with_options(hpoly, EhrhartOptions::default())
+}
+
+/// Compute the exact Ehrhart polynomial / quasi-polynomial of an H-representation polytope
+/// with explicit parallel execution options (bit-for-bit identical for `parallel = true/false`).
+pub fn compute_ehrhart_hrep_with_options(
+    hpoly: &HPolytope,
+    opts: EhrhartOptions,
+) -> Result<EhrhartReport, String> {
     hpoly.validate()?;
     let projected = polytope::project_and_analyze(hpoly)?;
     if projected.is_empty {
@@ -836,7 +872,7 @@ pub fn compute_ehrhart_hrep(hpoly: &HPolytope) -> Result<EhrhartReport, String> 
         });
     }
 
-    let barv = barvinok::compute_ehrhart_projected(&projected)?;
+    let barv = barvinok::compute_ehrhart_projected_with_options(&projected, opts)?;
     let reciprocity = verify_reciprocity(&projected, &barv.poly)?;
     if !reciprocity.verified {
         return Err("Ehrhart-Macdonald reciprocity verification failed".to_string());

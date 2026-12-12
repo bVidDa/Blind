@@ -11,6 +11,8 @@
 //!   degree-reduced `reachable(S, t ^ v ^ w, d - 2)` checks and deterministic `SplitMix64`
 //!   multi-starts (`32x32` FIPS 197 AES MixColumns in `<= 97` XORs in `< 100 ms`).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{Gf2Circuit, Gf2Output, Gf2XorOp};
@@ -81,8 +83,9 @@ pub(crate) struct BpState {
 impl BpState {
     pub(crate) fn new(cols: usize) -> Self {
         let mut basis = Vec::with_capacity(cols + 128);
-        let mut in_basis = FxHashSet::default();
-        let mut in_p12 = FxHashSet::default();
+        let mut in_basis = FxHashSet::with_capacity_and_hasher(cols + 128, Default::default());
+        let cap_p2 = (cols * cols.saturating_sub(1) / 2 + 4096).max(64);
+        let mut in_p12 = FxHashSet::with_capacity_and_hasher(cap_p2 * 2, Default::default());
         in_p12.insert(0);
         for j in 0..cols {
             let u = 1u64 << j;
@@ -91,15 +94,13 @@ impl BpState {
             in_p12.insert(u);
         }
 
-        let init_pairs = cols * cols.saturating_sub(1) / 2;
-        let mut p2_vec = Vec::with_capacity(init_pairs + 4096);
-        let mut p2_idx = FxHashMap::default();
+        let mut p2_vec = Vec::with_capacity(cap_p2);
+        let mut p2_idx = FxHashMap::with_capacity_and_hasher(cap_p2, Default::default());
         for a in 0..cols {
             let ba = basis[a];
             for (b, &bb) in basis.iter().enumerate().take(cols).skip(a + 1) {
                 let v = ba ^ bb;
-                in_p12.insert(v);
-                if !in_basis.contains(&v) && !p2_idx.contains_key(&v) {
+                if in_p12.insert(v) {
                     let idx = p2_vec.len();
                     p2_vec.push((v, a, b, 0u64));
                     p2_idx.insert(v, idx);
@@ -176,8 +177,7 @@ impl BpState {
         let new_start = self.p2_vec.len();
         for i in 0..dst {
             let v = self.basis[i] ^ mask;
-            self.in_p12.insert(v);
-            if v != 0 && !self.in_basis.contains(&v) && !self.p2_idx.contains_key(&v) {
+            if self.in_p12.insert(v) {
                 let idx = self.p2_vec.len();
                 self.p2_vec.push((v, i, dst, 0u64));
                 self.p2_idx.insert(v, idx);
@@ -294,6 +294,19 @@ impl BpState {
     }
     /// Finishes incremental-bitmask Boyar-Peralta / RNBP / A1 / A2 from a pre-initialized `BpState`.
     pub(crate) fn finish_incremental_64(
+        self,
+        targets: &[u64],
+        dist: Vec<usize>,
+        active_mask: u64,
+        mode: u8,
+        seed: u64,
+        best_known: usize,
+    ) -> Option<Vec<Gf2XorOp>> {
+        self.finish_incremental_64_capped(targets, dist, active_mask, mode, seed, best_known, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn finish_incremental_64_capped(
         mut self,
         targets: &[u64],
         mut dist: Vec<usize>,
@@ -301,6 +314,7 @@ impl BpState {
         mode: u8,
         seed: u64,
         best_known: usize,
+        shared_cap: Option<&AtomicUsize>,
     ) -> Option<Vec<Gf2XorOp>> {
         let m = targets.len();
         let mut rng = SplitMix64::new(seed);
@@ -310,8 +324,10 @@ impl BpState {
         let mut locked_target: Option<usize> = None;
 
         while active_mask != 0 {
+            let cur_cap =
+                shared_cap.map_or(best_known, |sc| best_known.min(sc.load(Ordering::Relaxed)));
             let n_active = active_mask.count_ones() as usize;
-            if self.ops.len() + n_active >= best_known {
+            if self.ops.len() + n_active >= cur_cap {
                 return None;
             }
 
@@ -350,7 +366,7 @@ impl BpState {
                 let (_, a, b, rmask) = self.p2_vec[self.p2_idx[&t]];
                 (t, a, b, rmask, Some(t_idx))
             } else {
-                if self.ops.len() + n_active + 1 >= best_known {
+                if self.ops.len() + n_active + 1 >= cur_cap {
                     return None;
                 }
                 let filter_mask =
@@ -448,18 +464,28 @@ impl BpState {
             }
 
             recheck_ones.clear();
-            for &(i, old_d) in &dropped {
-                let bit = 1u64 << i;
+            let mut dropped_mask = 0u64;
+            for &(i, _) in &dropped {
+                dropped_mask |= 1u64 << i;
+            }
+            if dropped_mask != 0 {
                 for (c_idx, entry) in self.p2_vec.iter_mut().enumerate() {
-                    if (entry.3 & bit) != 0 {
-                        entry.3 &= !bit;
+                    let mut hit = entry.3 & dropped_mask;
+                    if hit != 0 {
+                        entry.3 &= !dropped_mask;
                         if entry.0 != chosen_v {
-                            recheck_ones.push((c_idx, i));
+                            while hit != 0 {
+                                let i = hit.trailing_zeros() as usize;
+                                hit &= hit - 1;
+                                recheck_ones.push((c_idx, i));
+                            }
                         }
                     }
                 }
+            }
+            for &(i, old_d) in &dropped {
                 if old_d >= 3 {
-                    self.mark_newly_reachable(targets[i] ^ chosen_v, old_d - 3, bit);
+                    self.mark_newly_reachable(targets[i] ^ chosen_v, old_d - 3, 1u64 << i);
                 }
             }
 
@@ -573,6 +599,17 @@ pub(crate) fn run_bp_incremental_64(
     seed: u64,
     best_known: usize,
 ) -> Option<Vec<Gf2XorOp>> {
+    run_bp_incremental_64_capped(cols, targets, mode, seed, best_known, None)
+}
+
+pub(crate) fn run_bp_incremental_64_capped(
+    cols: usize,
+    targets: &[u64],
+    mode: u8,
+    seed: u64,
+    best_known: usize,
+    shared_cap: Option<&AtomicUsize>,
+) -> Option<Vec<Gf2XorOp>> {
     debug_assert!(targets.len() <= 64);
     let mut state = BpState::new(cols);
     let dist: Vec<usize> = targets
@@ -597,7 +634,15 @@ pub(crate) fn run_bp_incremental_64(
         entry.3 = mask;
     }
 
-    state.finish_incremental_64(targets, dist, active_mask, mode, seed, best_known)
+    state.finish_incremental_64_capped(
+        targets,
+        dist,
+        active_mask,
+        mode,
+        seed,
+        best_known,
+        shared_cap,
+    )
 }
 
 /// Fallback Boyar-Peralta for rectangular matrices with `> 64` unique non-unit target rows.

@@ -2,7 +2,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::gf2_opt::{compact_gf2_circuit, local_rewrite_gf2_circuit};
+use super::gf2_opt::local_rewrite_gf2_circuit;
 use super::gf2_xor::{finalize_gf2_circuit, BpState, SplitMix64};
 use super::gf2_xzl::extract_unique_targets;
 use super::{Gf2Circuit, Gf2XorOp};
@@ -512,349 +512,213 @@ pub(crate) fn run_bp_from_prefix(
     state.finish_incremental_64(targets, dist, active_mask, mode, seed, best_known)
 }
 
-/// Cone-Deletion Large Neighborhood Search (LNS) over 1-gate and 2-gate forward cones.
-pub(crate) fn cone_ripup_lns(circuit: &Gf2Circuit, seed: u64, max_probes: usize) -> Gf2Circuit {
-    if circuit.cols == 0 || circuit.xor_count <= 6 || circuit.rows > 64 {
-        return circuit.clone();
-    }
-    let row_masks: Vec<u64> = circuit.output_map.iter().map(|o| o.target_mask).collect();
-    let targets = extract_unique_targets(&row_masks);
-    if targets.is_empty() || targets.len() > 64 {
-        return circuit.clone();
-    }
-
-    let mut best = circuit.clone();
-    let mut rng = SplitMix64::new(seed);
-    let mut probes = 0usize;
-
-    'outer: while probes < max_probes {
-        let n = best.cols;
-        let k = best.ops.len();
-        let total = n + k;
-        let mut candidates: Vec<(usize, u64, usize)> = Vec::with_capacity(k);
-        for g_idx in 0..k {
-            let mut rem = vec![false; total];
-            rem[n + g_idx] = true;
-            let mut cnt = 1usize;
-            for op in &best.ops[(g_idx + 1)..] {
-                if rem[op.lhs] || rem[op.rhs] {
-                    rem[op.dst] = true;
-                    cnt += 1;
-                }
-            }
-            if cnt >= 2 && cnt <= (k * 2) / 3 {
-                let bucket = if cnt <= 18 {
-                    0usize
-                } else if cnt <= 36 {
-                    1
-                } else {
-                    2
-                };
-                candidates.push((bucket, rng.next_u64(), g_idx));
-            }
+/// Evaluates a single cone-deletion LNS probe starting from `g_idx`.
+pub(crate) fn eval_cone_ripup_probe(
+    best: &Gf2Circuit,
+    row_masks: &[u64],
+    targets: &[u64],
+    g_idx: usize,
+    mode: u8,
+    probe_seed: u64,
+) -> Option<Gf2Circuit> {
+    let n = best.cols;
+    let k = best.ops.len();
+    let total = n + k;
+    let mut rem = vec![false; total];
+    rem[n + g_idx] = true;
+    for op in &best.ops[(g_idx + 1)..] {
+        if rem[op.lhs] || rem[op.rhs] {
+            rem[op.dst] = true;
         }
-        candidates.sort_unstable();
-
-        for (_, _, g_idx) in candidates {
-            if probes >= max_probes {
-                break 'outer;
-            }
-            probes += 1;
-            let mut rem = vec![false; total];
-            rem[n + g_idx] = true;
-            for op in &best.ops[(g_idx + 1)..] {
-                if rem[op.lhs] || rem[op.rhs] {
-                    rem[op.dst] = true;
-                }
-            }
-            let removed_cnt = rem[n..].iter().filter(|&&b| b).count();
-            if removed_cnt < 2 || removed_cnt > (k * 2) / 3 {
-                continue;
-            }
-            let mut remap: Vec<usize> = (0..total).collect();
-            let mut kept_ops = Vec::with_capacity(k - removed_cnt);
-            let mut next_reg = n;
-            for op in &best.ops {
-                if rem[op.dst] {
-                    continue;
-                }
-                let (a, b) = (remap[op.lhs], remap[op.rhs]);
-                let (lhs, rhs) = if a < b { (a, b) } else { (b, a) };
-                kept_ops.push(Gf2XorOp {
-                    dst: next_reg,
-                    lhs,
-                    rhs,
-                    mask: op.mask,
-                });
-                remap[op.dst] = next_reg;
-                next_reg += 1;
-            }
-            let mode = [1u8, 2, 3, 5][probes % 4];
-            let max_probe = if removed_cnt <= 24 { 5 } else { 4 };
-            if let Some(ops) = run_bp_from_prefix(
-                n,
-                &targets,
-                &kept_ops,
-                mode,
-                rng.next_u64(),
-                best.xor_count,
-                max_probe,
-            ) {
-                if ops.len() < best.xor_count {
-                    let cand = local_rewrite_gf2_circuit(
-                        &finalize_gf2_circuit(best.rows, n, &row_masks, ops, false),
-                        None,
-                    );
-                    if cand.xor_count < best.xor_count {
-                        best = cand;
-                        continue 'outer;
-                    }
-                }
-            }
-        }
-        break;
     }
-    best
-}
-
-pub(crate) fn prefix_ripup_lns(circuit: &Gf2Circuit, seed: u64, rounds: usize) -> Gf2Circuit {
-    if circuit.cols == 0 || circuit.xor_count <= 4 || circuit.rows > 64 {
-        return circuit.clone();
+    let removed_cnt = rem[n..].iter().filter(|&&b| b).count();
+    if removed_cnt < 2 || removed_cnt > (k * 2) / 3 {
+        return None;
     }
-    let row_masks: Vec<u64> = circuit.output_map.iter().map(|o| o.target_mask).collect();
-    let targets = extract_unique_targets(&row_masks);
-    if targets.is_empty() || targets.len() > 64 {
-        return circuit.clone();
-    }
-    let mut best = circuit.clone();
-    let mut rng = SplitMix64::new(seed);
-    let fracs = [30usize, 45, 60, 72];
-    for r in 0..rounds {
-        let cut = (best.ops.len() * fracs[r % fracs.len()]) / 100;
-        if cut == 0 || cut >= best.ops.len() {
+    let mut remap: Vec<usize> = (0..total).collect();
+    let mut kept_ops = Vec::with_capacity(k - removed_cnt);
+    let mut next_reg = n;
+    for op in &best.ops {
+        if rem[op.dst] {
             continue;
         }
-        let mode = [1u8, 2, 3, 5][r % 4];
-        if let Some(ops) = run_bp_from_prefix(
-            best.cols,
-            &targets,
-            &best.ops[..cut],
-            mode,
-            rng.next_u64(),
-            best.xor_count,
-            4,
-        ) {
-            if ops.len() < best.xor_count {
-                let cand = compact_gf2_circuit(&finalize_gf2_circuit(
-                    best.rows, best.cols, &row_masks, ops, false,
-                ));
-                if cand.xor_count < best.xor_count {
-                    best = cand;
-                }
-            }
-        }
+        let (a, b) = (remap[op.lhs], remap[op.rhs]);
+        let (lhs, rhs) = if a < b { (a, b) } else { (b, a) };
+        kept_ops.push(Gf2XorOp {
+            dst: next_reg,
+            lhs,
+            rhs,
+            mask: op.mask,
+        });
+        remap[op.dst] = next_reg;
+        next_reg += 1;
     }
-    best
+    let max_probe = if removed_cnt <= 24 { 5 } else { 4 };
+    let ops = run_bp_from_prefix(
+        n,
+        targets,
+        &kept_ops,
+        mode,
+        probe_seed,
+        best.xor_count,
+        max_probe,
+    )?;
+    if ops.len() >= best.xor_count {
+        return None;
+    }
+    let cand = local_rewrite_gf2_circuit(
+        &finalize_gf2_circuit(best.rows, n, row_masks, ops, false),
+        None,
+    );
+    (cand.xor_count < best.xor_count).then_some(cand)
 }
 
-/// Exact Meet-In-The-Middle Cone Reduction (`(|R|+1)-for-|R|` and `(|R|+2)-for-(|R|+1)`).
-pub(crate) fn mitm_cone_reduce(circuit: &Gf2Circuit, seed: u64) -> Gf2Circuit {
-    if circuit.cols == 0 || circuit.xor_count <= 4 || circuit.rows > 64 {
-        return circuit.clone();
-    }
-    let row_masks: Vec<u64> = circuit.output_map.iter().map(|o| o.target_mask).collect();
-    let targets = extract_unique_targets(&row_masks);
-    if targets.is_empty() {
-        return circuit.clone();
-    }
-    let mut best = compact_gf2_circuit(circuit);
-    let mut rng = SplitMix64::new(seed);
-
-    let absorb = |b_vec: &mut Vec<u64>,
-                  b_map: &mut FxHashMap<u64, usize>,
-                  r_vec: &mut Vec<u64>,
-                  ops_v: &mut Vec<Gf2XorOp>| {
-        loop {
-            let mut prog = false;
-            let mut i = 0;
-            while i < r_vec.len() {
-                let t = r_vec[i];
-                if b_map.contains_key(&t) {
-                    r_vec.swap_remove(i);
-                    prog = true;
-                    continue;
-                }
-                let mut pair = None;
-                for (u, &bu) in b_vec.iter().enumerate() {
-                    if let Some(&v) = b_map.get(&(t ^ bu)) {
-                        if u < v {
-                            pair = Some((u, v));
-                            break;
-                        }
+fn mitm_absorb(
+    b_vec: &mut Vec<u64>,
+    b_map: &mut FxHashMap<u64, usize>,
+    r_vec: &mut Vec<u64>,
+    ops_v: &mut Vec<Gf2XorOp>,
+) {
+    loop {
+        let mut prog = false;
+        let mut i = 0;
+        while i < r_vec.len() {
+            let t = r_vec[i];
+            if b_map.contains_key(&t) {
+                r_vec.swap_remove(i);
+                prog = true;
+                continue;
+            }
+            let mut pair = None;
+            for (u, &bu) in b_vec.iter().enumerate() {
+                if let Some(&v) = b_map.get(&(t ^ bu)) {
+                    if u < v {
+                        pair = Some((u, v));
+                        break;
                     }
                 }
-                if let Some((u, v)) = pair {
-                    let dst = b_vec.len();
-                    ops_v.push(Gf2XorOp {
-                        dst,
-                        lhs: u,
-                        rhs: v,
-                        mask: t,
-                    });
-                    b_vec.push(t);
-                    b_map.insert(t, dst);
-                    r_vec.swap_remove(i);
-                    prog = true;
-                } else {
-                    i += 1;
-                }
             }
-            if !prog {
-                break;
-            }
-        }
-    };
-
-    'restart: loop {
-        let (n, k) = (best.cols, best.ops.len());
-        let total = n + k;
-        let mut cones: Vec<Vec<bool>> = Vec::with_capacity(k + 32);
-        for g_idx in 0..k {
-            let mut rem = vec![false; total];
-            rem[n + g_idx] = true;
-            let mut cnt = 1usize;
-            for op in &best.ops[(g_idx + 1)..] {
-                if rem[op.lhs] || rem[op.rhs] {
-                    rem[op.dst] = true;
-                    cnt += 1;
-                }
-            }
-            if (2..=24).contains(&cnt) {
-                cones.push(rem);
-            }
-        }
-        for _ in 0..32 {
-            if k < 4 {
-                break;
-            }
-            let (g1, g2) = ((rng.next_u64() as usize) % k, (rng.next_u64() as usize) % k);
-            if g1 == g2 {
-                continue;
-            }
-            let mut rem = vec![false; total];
-            rem[n + g1] = true;
-            rem[n + g2] = true;
-            let mut cnt = 2usize;
-            for op in &best.ops {
-                if !rem[op.dst] && (rem[op.lhs] || rem[op.rhs]) {
-                    rem[op.dst] = true;
-                    cnt += 1;
-                }
-            }
-            if (3..=20).contains(&cnt) {
-                cones.push(rem);
-            }
-        }
-
-        for rem in cones {
-            let removed_cnt = rem[n..].iter().filter(|&&b| b).count();
-            let mut remap: Vec<usize> = (0..total).collect();
-            let mut basis: Vec<u64> = (0..n).map(|j| 1u64 << j).collect();
-            let mut in_basis: FxHashMap<u64, usize> =
-                basis.iter().enumerate().map(|(j, &m)| (m, j)).collect();
-            let mut kept_ops = Vec::with_capacity(k - removed_cnt + 8);
-            for op in &best.ops {
-                if rem[op.dst] {
-                    continue;
-                }
-                let (a, b) = (remap[op.lhs], remap[op.rhs]);
-                let (lhs, rhs) = if a < b { (a, b) } else { (b, a) };
-                let dst = basis.len();
-                kept_ops.push(Gf2XorOp {
+            if let Some((u, v)) = pair {
+                let dst = b_vec.len();
+                ops_v.push(Gf2XorOp {
                     dst,
-                    lhs,
-                    rhs,
-                    mask: op.mask,
+                    lhs: u,
+                    rhs: v,
+                    mask: t,
                 });
-                basis.push(op.mask);
-                in_basis.entry(op.mask).or_insert(dst);
-                remap[op.dst] = dst;
+                b_vec.push(t);
+                b_map.insert(t, dst);
+                r_vec.swap_remove(i);
+                prog = true;
+            } else {
+                i += 1;
             }
-            let mut rem_targets: Vec<u64> = targets
-                .iter()
-                .copied()
-                .filter(|t| !in_basis.contains_key(t))
-                .collect();
-            let budget = removed_cnt - 1;
-            let before_abs = kept_ops.len();
-            absorb(&mut basis, &mut in_basis, &mut rem_targets, &mut kept_ops);
-            let used = kept_ops.len() - before_abs;
-            if used > budget {
-                continue;
+        }
+        if !prog {
+            break;
+        }
+    }
+}
+
+/// Evaluates a single exact MITM cone reduction candidate (`rem` marks removed registers).
+pub(crate) fn eval_mitm_cone(
+    best: &Gf2Circuit,
+    row_masks: &[u64],
+    targets: &[u64],
+    rem: &[bool],
+) -> Option<Gf2Circuit> {
+    let (n, k) = (best.cols, best.ops.len());
+    let total = n + k;
+    let removed_cnt = rem[n..].iter().filter(|&&b| b).count();
+    let mut remap: Vec<usize> = (0..total).collect();
+    let mut basis: Vec<u64> = (0..n).map(|j| 1u64 << j).collect();
+    let mut in_basis: FxHashMap<u64, usize> =
+        basis.iter().enumerate().map(|(j, &m)| (m, j)).collect();
+    let mut kept_ops = Vec::with_capacity(k - removed_cnt + 8);
+    for op in &best.ops {
+        if rem[op.dst] {
+            continue;
+        }
+        let (a, b) = (remap[op.lhs], remap[op.rhs]);
+        let (lhs, rhs) = if a < b { (a, b) } else { (b, a) };
+        let dst = basis.len();
+        kept_ops.push(Gf2XorOp {
+            dst,
+            lhs,
+            rhs,
+            mask: op.mask,
+        });
+        basis.push(op.mask);
+        in_basis.entry(op.mask).or_insert(dst);
+        remap[op.dst] = dst;
+    }
+    let mut rem_targets: Vec<u64> = targets
+        .iter()
+        .copied()
+        .filter(|t| !in_basis.contains_key(t))
+        .collect();
+    let budget = removed_cnt - 1;
+    let before_abs = kept_ops.len();
+    mitm_absorb(&mut basis, &mut in_basis, &mut rem_targets, &mut kept_ops);
+    let used = kept_ops.len() - before_abs;
+    if used > budget {
+        return None;
+    }
+    if rem_targets.is_empty() {
+        let cand = local_rewrite_gf2_circuit(
+            &finalize_gf2_circuit(best.rows, n, row_masks, kept_ops, false),
+            None,
+        );
+        return (cand.xor_count < best.xor_count).then_some(cand);
+    }
+    let rem_budget = budget - used;
+    if rem_budget <= rem_targets.len() || rem_budget > rem_targets.len() + 1 {
+        return None;
+    }
+    let mut needed: FxHashSet<u64> = FxHashSet::default();
+    for &t in &rem_targets {
+        for &s in &basis {
+            let v = t ^ s;
+            if v != 0 && !in_basis.contains_key(&v) {
+                needed.insert(v);
             }
-            if rem_targets.is_empty() {
+        }
+    }
+    for v in needed {
+        let mut pair = None;
+        for (u, &bu) in basis.iter().enumerate() {
+            if let Some(&w) = in_basis.get(&(v ^ bu)) {
+                if u < w {
+                    pair = Some((u, w));
+                    break;
+                }
+            }
+        }
+        if let Some((u, w)) = pair {
+            let mut nb = basis.clone();
+            let mut nm = in_basis.clone();
+            let mut nr = rem_targets.clone();
+            let mut no = kept_ops.clone();
+            let dst = nb.len();
+            no.push(Gf2XorOp {
+                dst,
+                lhs: u,
+                rhs: w,
+                mask: v,
+            });
+            nb.push(v);
+            nm.insert(v, dst);
+            mitm_absorb(&mut nb, &mut nm, &mut nr, &mut no);
+            if nr.is_empty() && no.len() < best.xor_count {
                 let cand = local_rewrite_gf2_circuit(
-                    &finalize_gf2_circuit(best.rows, n, &row_masks, kept_ops, false),
+                    &finalize_gf2_circuit(best.rows, n, row_masks, no, false),
                     None,
                 );
                 if cand.xor_count < best.xor_count {
-                    best = cand;
-                    continue 'restart;
-                }
-                continue;
-            }
-            let rem_budget = budget - used;
-            if rem_budget <= rem_targets.len() || rem_budget > rem_targets.len() + 1 {
-                continue;
-            }
-            let mut needed: FxHashSet<u64> = FxHashSet::default();
-            for &t in &rem_targets {
-                for &s in &basis {
-                    let v = t ^ s;
-                    if v != 0 && !in_basis.contains_key(&v) {
-                        needed.insert(v);
-                    }
-                }
-            }
-            for v in needed {
-                let mut pair = None;
-                for (u, &bu) in basis.iter().enumerate() {
-                    if let Some(&w) = in_basis.get(&(v ^ bu)) {
-                        if u < w {
-                            pair = Some((u, w));
-                            break;
-                        }
-                    }
-                }
-                if let Some((u, w)) = pair {
-                    let mut nb = basis.clone();
-                    let mut nm = in_basis.clone();
-                    let mut nr = rem_targets.clone();
-                    let mut no = kept_ops.clone();
-                    let dst = nb.len();
-                    no.push(Gf2XorOp {
-                        dst,
-                        lhs: u,
-                        rhs: w,
-                        mask: v,
-                    });
-                    nb.push(v);
-                    nm.insert(v, dst);
-                    absorb(&mut nb, &mut nm, &mut nr, &mut no);
-                    if nr.is_empty() && no.len() < best.xor_count {
-                        let cand = local_rewrite_gf2_circuit(
-                            &finalize_gf2_circuit(best.rows, n, &row_masks, no, false),
-                            None,
-                        );
-                        if cand.xor_count < best.xor_count {
-                            best = cand;
-                            continue 'restart;
-                        }
-                    }
+                    return Some(cand);
                 }
             }
         }
-        break;
     }
-    best
+    None
 }

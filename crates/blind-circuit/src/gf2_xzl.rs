@@ -59,7 +59,7 @@ pub(crate) fn invert_gf2_matrix(n: usize, row_masks: &[u64]) -> Option<Vec<u64>>
     Some(inv)
 }
 
-fn build_circuit_from_xzl(
+pub(crate) fn build_circuit_from_xzl(
     n: usize,
     target_rows: &[u64],
     col_ops: &[(usize, usize)],
@@ -187,7 +187,7 @@ fn scan_xzl_side(
     }
 }
 
-fn run_xzl_raw(
+pub(crate) fn run_xzl_raw(
     n: usize,
     work_rows: &[u64],
     two_sided: bool,
@@ -349,7 +349,7 @@ fn run_xzl_raw(
     Some((col_ops, rows, row_ops))
 }
 
-fn xzl_algorithm2_improve(
+pub(crate) fn xzl_algorithm2_improve(
     n: usize,
     work_rows: &[u64],
     mut row_ops: Vec<(usize, usize)>,
@@ -398,7 +398,7 @@ fn xzl_algorithm2_improve(
 }
 
 #[allow(clippy::type_complexity)]
-fn run_xzl_beam(
+pub(crate) fn run_xzl_beam(
     n: usize,
     work_rows: &[u64],
     beam_width: usize,
@@ -843,7 +843,7 @@ pub(crate) fn run_peel_bp_trial(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn finish_peeled_with_bp(
+pub(crate) fn finish_peeled_with_bp(
     rows: usize,
     cols: usize,
     orig_rows: &[u64],
