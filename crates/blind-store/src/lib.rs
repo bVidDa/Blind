@@ -5,6 +5,8 @@ pub mod fast_io;
 pub mod mmap_index;
 pub mod orbit_bridge;
 pub mod power_hier;
+pub mod prime_atlas;
+pub mod prime_inverse;
 pub mod schema;
 pub mod select;
 pub mod seq_search;
@@ -42,6 +44,11 @@ pub use crate::power_hier::{
     SLOT_HIER_DAG, SLOT_HIER_ORBIT, SLOT_HIER_PAYMENT, SLOT_HIER_STOP, SLOT_POWER_BASIS,
     SLOT_POWER_DOUBLING, SLOT_POWER_PLAN, SLOT_POWER_PRODUCT,
 };
+pub use crate::prime_atlas::{
+    eval_prime_atlas_probes, hash_io_probes, prime_atlas_probes, PrimeAtlas, PrimeAtlasEntry,
+    PrimeAtlasStats, PRIME_ATLAS_MAGIC, PRIME_ATLAS_VERSION,
+};
+pub use crate::prime_inverse::{inverse_search_primes, InversePrimeResult};
 pub use crate::schema::{SyncMode, SCHEMA_VERSION};
 pub use crate::select::LoadStats;
 pub use crate::seq_search::{
