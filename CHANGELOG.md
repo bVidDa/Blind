@@ -3,27 +3,12 @@
 All notable changes to **Blind** are documented in this file.
 Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
-## [rc0.2] - 2026-12-12
+## Unreleased (`v1.9.0-dev`)
 
-Internal iteration on `dev1.9.0-RC1`. Published package versions remain at 1.8.2.
+Merged from `dev1.9.0-RC1` (`rc0.1` + `rc0.2`; package version remains `1.8.2` until `v1.9.0` is cut):
 
-- Reuse the reachable part of an L0 plan after a dormant D0 jump. Independent
-  components advance to the same stop date. Unit transfers reuse D0 functional
-  powering without retaining dense matrices.
-- Replace the unbudgeted table of derived regions with one reduction per resident
-  plan, charged to the pool. See [ADR 0017](docs/adr/0017-l0-residuals.md) and
-  [L0 measurements](docs/BENCHMARKS.md#l0-wake-up-rc02).
-
-## [rc0.1] - 2026-12-12
-
-Internal iteration on `dev1.9.0-RC1`. Published package versions remain at 1.8.2.
-
-- Reuse the same pool-local program ID for repeated analyses and equivalent sublanguages.
-  Integer handles remain valid after LRU eviction. Every analysis still checks its own limits.
-- Evict only the PID aliases of the departing IR. Keep compact pending keys for incremental
-  writes and prefer resident programs over auxiliary rows during bulk v5 hydration under
-  pressure. See [ADR 0016](docs/adr/0016-pool-pressure.md) and the
-  [pool measurements](docs/BENCHMARKS.md#pool-pressure-rc01).
+- **Pool Pressure, Handle Reuse & O(1) Alias Eviction (`rc0.1`):** Reuse pool-local program IDs across repeated analyses and equivalent sublanguages (preserving handles after LRU eviction while checking every request's limits), evict only the departing IR's PID aliases via compact owner lists, and bound bulk v5 SQLite hydration under memory pressure (`51.6 MiB -> 0 MiB` handle growth, `11.5x` faster 1 MiB load). See [ADR 0016](docs/adr/0016-pool-pressure.md) and [pool measurements](docs/BENCHMARKS.md#pool-pressure-rc01).
+- **Budgeted L0 Residual Plan Reuse (`rc0.2`):** Reuse the reachable part of an L0 plan after dormant D0 jumps, advance independent residual components to the exact STOP date, route unit transfers via D0 functional powering without dense matrices, and replace the unbudgeted 512-entry derived-region map with one LRU-budgeted reduction per resident plan (`-61.1%` `l0_deltas`, `9.7x` faster CRT wake-up). See [ADR 0017](docs/adr/0017-l0-residuals.md) and [L0 measurements](docs/BENCHMARKS.md#l0-wake-up-rc02).
 
 ## [1.8.2] - 2026-12-12
 
