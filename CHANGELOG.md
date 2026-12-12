@@ -3,6 +3,17 @@
 All notable changes to **Blind** are documented in this file.
 Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
+## [rc0.2] - 2026-12-12
+
+Internal iteration on `dev1.9.0-RC1`. Published package versions remain at 1.8.2.
+
+- Reuse the reachable part of an L0 plan after a dormant D0 jump. Independent
+  components advance to the same stop date. Unit transfers reuse D0 functional
+  powering without retaining dense matrices.
+- Replace the unbudgeted table of derived regions with one reduction per resident
+  plan, charged to the pool. See [ADR 0017](docs/adr/0017-l0-residuals.md) and
+  [L0 measurements](docs/BENCHMARKS.md#l0-wake-up-rc02).
+
 ## [rc0.1] - 2026-12-12
 
 Internal iteration on `dev1.9.0-RC1`. Published package versions remain at 1.8.2.

@@ -8,7 +8,7 @@ use blind_core::d0::{
 };
 use blind_core::l0::eval_l0_collaborative;
 use blind_core::literal::eval_region_literal;
-use blind_core::{Pool, StopResult};
+use blind_core::{EvalError, Pool, PoolConfig, StopResult};
 use blind_ir::{lower_tree, region_from_flat_ops, CompactOp};
 
 fn op(s: &[u32], g: &[u32], t: &[u32]) -> CompactOp {
@@ -263,10 +263,7 @@ fn monomial_rigidity_and_support_nfa_mortality_soundness() {
     }
 }
 
-#[test]
-fn persistent_guard_flow_dormant_benchmarks_parity_and_value_generality() {
-    let budget = BitBudget::default();
-
+fn wake_fixture() -> (Vec<CompactOp>, Vec<Nat>) {
     // Case A: Exact `dormant_delta_d0_wake_T5183` from benchmarks/suites.py (width = 62)
     let (wake_src, mid, b_var, a_var, out_var, b_bak) = (56u32, 57, 58, 59, 60, 61);
     let mut ops_d = vec![
@@ -279,12 +276,255 @@ fn persistent_guard_flow_dormant_benchmarks_parity_and_value_generality() {
     ops_d.extend(cycle_ops(0, 14, None));
     ops_d.extend(cycle_ops(14, 18, None));
     ops_d.extend(cycle_ops(32, 24, None));
-    let d0_only_d: Vec<CompactOp> = ops_d.iter().copied().filter(|o| !o.is_delta()).collect();
-    assert!(is_sum_non_increasing(&d0_only_d));
-
     let mut init_d = vec![Nat::ZERO; 62];
     (init_d[2], init_d[16], init_d[34]) = (Nat::ONE, Nat::ONE, Nat::ONE);
     (init_d[wake_src as usize], init_d[a_var as usize]) = (Nat::ONE, n(100));
+
+    (ops_d, init_d)
+}
+
+fn crt_fixture() -> (Vec<CompactOp>, Vec<Nat>) {
+    // Case B: Exact `dormant_delta_crt_1M_steps` from benchmarks/suites.py (width = 64)
+    let crt_lens = [8u32, 10, 6, 8, 6, 8, 4, 6];
+    let mut crt_offs = Vec::new();
+    let mut cur_off = 0u32;
+    for clen in crt_lens {
+        crt_offs.push(cur_off);
+        cur_off += clen;
+    }
+    let (w_c, t1, t2, t3, b_c, a_c, out_c, bbak_c) = (56u32, 57, 58, 59, 60, 61, 62, 63);
+    let mut ops_c = vec![
+        op(&[a_c, b_c], &[], &[out_c, bbak_c]),
+        op(&[bbak_c], &[], &[b_c]),
+        op(&[w_c], &[crt_offs[0] + 1, crt_offs[1] + 1], &[t1]),
+    ];
+    ops_c.extend(cycle_ops(crt_offs[2], crt_lens[2], Some(t1)));
+    ops_c.extend(cycle_ops(crt_offs[3], crt_lens[3], Some(t1)));
+    ops_c.push(op(&[t1], &[crt_offs[2] + 1, crt_offs[3] + 1], &[t2]));
+    ops_c.extend(cycle_ops(crt_offs[4], crt_lens[4], Some(t2)));
+    ops_c.extend(cycle_ops(crt_offs[5], crt_lens[5], Some(t2)));
+    ops_c.push(op(&[t2], &[crt_offs[4] + 1, crt_offs[5] + 1], &[t3]));
+    ops_c.extend(cycle_ops(crt_offs[6], crt_lens[6], Some(t3)));
+    ops_c.extend(cycle_ops(crt_offs[7], crt_lens[7], Some(t3)));
+    ops_c.push(op(&[t3], &[crt_offs[6] + 1, crt_offs[7] + 1], &[b_c]));
+    ops_c.push(op(&[t3], &[], &[w_c]));
+    ops_c.push(op(&[t2], &[], &[w_c]));
+    ops_c.push(op(&[t1], &[], &[w_c]));
+    ops_c.extend(cycle_ops(crt_offs[0], crt_lens[0], None));
+    ops_c.extend(cycle_ops(crt_offs[1], crt_lens[1], None));
+
+    let mut init_c = vec![Nat::ZERO; 64];
+    for &off in &crt_offs {
+        init_c[(off + 2) as usize] = Nat::ONE;
+    }
+    (init_c[w_c as usize], init_c[a_c as usize]) = (Nat::ONE, n(25));
+
+    (ops_c, init_c)
+}
+
+// Compare the whole region, including independent cycles, at the exact STOP date.
+// The literal checkpoint is just before wake and neither STOP variable has fired yet.
+fn check_wake_window(
+    ops: Vec<CompactOp>,
+    initial: Vec<Nat>,
+    checkpoint: Vec<Nat>,
+    wake: u64,
+    drain: u64,
+) {
+    let ir = region_from_flat_ops(ops, initial.len());
+    let mut pool = Pool::default();
+    let budget = pool.config().bit_budget;
+    let a = ir.width - 3;
+    let start = wake - 1;
+    let stop = wake + drain;
+    for sv in [Some(a), None, Some(56)] {
+        for t in [
+            start,
+            wake,
+            wake + 1,
+            wake + 8,
+            wake + 9,
+            stop - 1,
+            stop,
+            stop + 1,
+        ] {
+            let mut expected =
+                eval_region_literal(&ir, &checkpoint, &n(t - start), sv, &budget).unwrap();
+            expected.steps = expected.steps.add_u64(start);
+            expected.first_zero = match expected.first_zero {
+                StopResult::Found(k) => StopResult::Found(k.add_u64(start)),
+                StopResult::UpTo(k) => StopResult::UpTo(k.add_u64(start)),
+                StopResult::Never => StopResult::Never,
+            };
+            // The D0 orbit can certify the next zero beyond the horizon.
+            // Verify that exact date by executing the next pass as well.
+            if sv == Some(56) && t == start {
+                let next = eval_region_literal(&ir, &checkpoint, &Nat::ONE, sv, &budget).unwrap();
+                assert_eq!(next.first_zero, StopResult::Found(Nat::ONE));
+                expected.first_zero = StopResult::Found(n(wake));
+            }
+            let actual = pool.evaluate(&ir, &initial, &n(t), sv).unwrap();
+            assert_eq!(actual, expected, "wake={wake}, horizon={t}, stop={sv:?}");
+        }
+    }
+
+    // Same support, different magnitudes. Drain in 13 passes with a partial last payment.
+    let mut changed = initial.clone();
+    let mut before = checkpoint;
+    let rate = Nat::from_u128(1u128 << 70);
+    for state in [&mut changed, &mut before] {
+        state[56] = rate.clone();
+        state[a] = Nat::from_u128((12u128 << 70) + 17);
+    }
+    let (_, hits, _) = pool.l0_plan_cache_stats();
+    for sv in [None, Some(a)] {
+        let expected = eval_region_literal(&ir, &before, &n(21), sv, &budget).unwrap();
+        let actual = pool.evaluate(&ir, &changed, &n(start + 21), sv).unwrap();
+        assert_eq!(actual.values, expected.values);
+        assert_eq!(actual.steps, expected.steps.add_u64(start));
+        assert_eq!(actual.terminated, expected.terminated);
+        assert_eq!(
+            actual.first_zero,
+            if sv.is_some() {
+                StopResult::Found(n(wake + 13))
+            } else {
+                StopResult::Never
+            }
+        );
+    }
+    assert!(pool.l0_plan_cache_stats().1 > hits);
+}
+
+#[test]
+fn cached_wake_tail_matches_literal_state_and_stop_offsets() {
+    let (ops, initial) = wake_fixture();
+    let ir = region_from_flat_ops(ops.clone(), 62);
+    let checkpoint =
+        eval_region_literal(&ir, &initial, &n(5082), None, &BitBudget::default()).unwrap();
+    check_wake_window(ops, initial, checkpoint.values, 5083, 100);
+}
+
+#[test]
+fn cached_crt_tail_matches_independent_checkpoint() {
+    let (ops, initial) = crt_fixture();
+    // Descending cycles skip slot 0. The first pair gates before rotating;
+    // each subsequent pair gates after rotating, on tick -1 modulo its period.
+    let wake = 63 * (35 * (35 * (15 - 1) - 1) - 1);
+    assert_eq!(wake, 1_078_182);
+    // Before the successful pass, the first pair occupies position 1 and
+    // the three guarded pairs occupy their last positions.
+    let mut checkpoint = vec![Nat::ZERO; 64];
+    for i in [1, 9, 23, 31, 37, 45, 49, 55, 56] {
+        checkpoint[i] = Nat::ONE;
+    }
+    checkpoint[61] = n(25);
+    check_wake_window(ops, initial, checkpoint, wake, 25);
+}
+
+#[test]
+fn cached_wake_tail_stays_resident_under_32_kib() {
+    for ((ops, mut input), a, wake) in [(wake_fixture(), 59, 5083), (crt_fixture(), 61, 1_078_182)]
+    {
+        let ir = region_from_flat_ops(ops, input.len());
+        let mut pool = Pool::new(PoolConfig {
+            max_ram_bytes: 32 * 1024,
+            ..PoolConfig::default()
+        });
+        let mut resident = None;
+        for amount in 20..36 {
+            input[a] = n(amount);
+            let result = pool.evaluate(&ir, &input, &n(wake + 100), Some(a)).unwrap();
+            assert_eq!(result.first_zero, StopResult::Found(n(wake + amount)));
+            assert_eq!(result.values[a + 1], n(amount));
+            let stats = pool.stats();
+            assert_eq!(
+                (stats.matrix_entries, stats.support_entries, stats.evictions),
+                (0, 0, 0)
+            );
+            let usage = (stats.tracked_bytes, pool.l0_plan_cache_stats().2);
+            assert_eq!(*resident.get_or_insert(usage), usage);
+        }
+    }
+}
+
+#[test]
+fn cached_residual_deletion_cannot_hide_a_transient_overflow() {
+    // The disabled bridge splits the drain from a sibling that accumulates 256
+    // on pass 1 and deletes it on pass 2, when the drain hits STOP.
+    let ops = vec![
+        op(&[0, 5], &[], &[3]),
+        op(&[2], &[], &[]),
+        op(&[0], &[], &[2]),
+        op(&[1], &[], &[2]),
+        op(&[3, 4], &[], &[6]),
+        op(&[6], &[], &[4]),
+    ];
+    let ir = region_from_flat_ops(ops, 7);
+    let budget = BitBudget {
+        max_value_bits: Some(8),
+        ..BitBudget::default()
+    };
+    let mut pool = Pool::new(PoolConfig {
+        bit_budget: budget,
+        ..PoolConfig::default()
+    });
+    for a in [254, 255, 254] {
+        let input = [n(a), n(1), n(0), n(2), n(1), n(0), n(0)];
+        for (horizon, sv) in [(9, Some(3)), (9, None), (100, None)] {
+            let actual = pool.evaluate(&ir, &input, &n(horizon), sv);
+            let literal = eval_region_literal(&ir, &input, &n(horizon), sv, &budget);
+            if a == 255 {
+                assert!(matches!(literal, Err(EvalError::Budget(_))));
+                assert!(matches!(actual, Err(EvalError::Budget(_))));
+            } else {
+                assert_eq!(actual.unwrap(), literal.unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn cached_wake_tail_checks_output_budget_and_survives_eviction() {
+    let (ops, mut initial) = wake_fixture();
+    let ir = region_from_flat_ops(ops, 62);
+    let budget = BitBudget {
+        max_value_bits: Some(64),
+        ..BitBudget::default()
+    };
+    for max_ram_bytes in [1, PoolConfig::default().max_ram_bytes] {
+        let mut pool = Pool::new(PoolConfig {
+            bit_budget: budget,
+            max_ram_bytes,
+            ..PoolConfig::default()
+        });
+        // The accumulated output crosses the 64-bit limit on active pass 13.
+        for output in [1, u64::MAX - 12, 1] {
+            initial[60] = n(output);
+            let result = pool.evaluate(&ir, &initial, &n(5200), Some(59));
+            if output == 1 {
+                let literal =
+                    eval_region_literal(&ir, &initial, &n(5200), Some(59), &budget).unwrap();
+                assert_eq!(result.unwrap(), literal);
+            } else {
+                assert!(matches!(result, Err(EvalError::Budget(_))));
+            }
+            assert!(pool.stats().tracked_bytes <= max_ram_bytes);
+        }
+        if max_ram_bytes == 1 {
+            assert!(pool.stats().evictions > 0);
+            assert_eq!(pool.l0_plan_cache_stats().0, 0);
+        }
+    }
+}
+
+#[test]
+fn persistent_guard_flow_dormant_benchmarks_parity_and_value_generality() {
+    let budget = BitBudget::default();
+
+    let (ops_d, init_d) = wake_fixture();
+    let (wake_src, b_var, a_var, out_var, b_bak) = (56u32, 58, 59, 60, 61);
+    let d0_only_d: Vec<CompactOp> = ops_d.iter().copied().filter(|o| !o.is_delta()).collect();
+    assert!(is_sum_non_increasing(&d0_only_d));
 
     // Call 1 (cold), Call 2 (populates DormantJumpSummary), Call 3 (hits jump cache)
     let r1 = eval_l0_collaborative(
@@ -342,41 +582,8 @@ fn persistent_guard_flow_dormant_benchmarks_parity_and_value_generality() {
     assert_eq!(rb.steps, expected_drain.add_u64(5083));
     assert_eq!(rb.values[out_var as usize], big_a);
 
-    // Case B: Exact `dormant_delta_crt_1M_steps` from benchmarks/suites.py (width = 64)
-    let crt_lens = [8u32, 10, 6, 8, 6, 8, 4, 6];
-    let mut crt_offs = Vec::new();
-    let mut cur_off = 0u32;
-    for clen in crt_lens {
-        crt_offs.push(cur_off);
-        cur_off += clen;
-    }
-    let (w_c, t1, t2, t3, b_c, a_c, out_c, bbak_c) = (56u32, 57, 58, 59, 60, 61, 62, 63);
-    let mut ops_c = vec![
-        op(&[a_c, b_c], &[], &[out_c, bbak_c]),
-        op(&[bbak_c], &[], &[b_c]),
-        op(&[w_c], &[crt_offs[0] + 1, crt_offs[1] + 1], &[t1]),
-    ];
-    ops_c.extend(cycle_ops(crt_offs[2], crt_lens[2], Some(t1)));
-    ops_c.extend(cycle_ops(crt_offs[3], crt_lens[3], Some(t1)));
-    ops_c.push(op(&[t1], &[crt_offs[2] + 1, crt_offs[3] + 1], &[t2]));
-    ops_c.extend(cycle_ops(crt_offs[4], crt_lens[4], Some(t2)));
-    ops_c.extend(cycle_ops(crt_offs[5], crt_lens[5], Some(t2)));
-    ops_c.push(op(&[t2], &[crt_offs[4] + 1, crt_offs[5] + 1], &[t3]));
-    ops_c.extend(cycle_ops(crt_offs[6], crt_lens[6], Some(t3)));
-    ops_c.extend(cycle_ops(crt_offs[7], crt_lens[7], Some(t3)));
-    ops_c.push(op(&[t3], &[crt_offs[6] + 1, crt_offs[7] + 1], &[b_c]));
-    ops_c.push(op(&[t3], &[], &[w_c]));
-    ops_c.push(op(&[t2], &[], &[w_c]));
-    ops_c.push(op(&[t1], &[], &[w_c]));
-    ops_c.extend(cycle_ops(crt_offs[0], crt_lens[0], None));
-    ops_c.extend(cycle_ops(crt_offs[1], crt_lens[1], None));
-
-    let mut init_c = vec![Nat::ZERO; 64];
-    for &off in &crt_offs {
-        init_c[(off + 2) as usize] = Nat::ONE;
-    }
-    (init_c[w_c as usize], init_c[a_c as usize]) = (Nat::ONE, n(25));
-
+    let (ops_c, init_c) = crt_fixture();
+    let (a_c, out_c) = (61u32, 62);
     let c1 = eval_l0_collaborative(
         &ops_c,
         64,

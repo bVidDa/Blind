@@ -1,7 +1,10 @@
 use std::sync::Arc;
 
 use blind_bigint::{BitBudget, Nat, SignedInt};
-use blind_ir::{region_from_flat_ops, CompactOp, IrHash, L0Topology, RegionIr};
+use blind_ir::{
+    decompose_region, region_from_flat_ops, CompactOp, IrHash, L0Topology, RegionDecomposition,
+    RegionIr,
+};
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
@@ -19,7 +22,7 @@ use crate::l0::plan::{
 use crate::l0::resources::{eval_l0_component, eval_nat_matrix, eval_pure_d0};
 use crate::l0::returns::try_eval_finite_returns;
 use crate::literal::{check_state_budget, step_ops_nat};
-use crate::pool::evict::{CacheEntry, EvictKey};
+use crate::pool::evict::{decomp_approx_bytes, CacheEntry, EvictKey};
 use crate::pool::Pool;
 use crate::types::{EvalError, EvalResult, StopResult};
 
@@ -27,10 +30,132 @@ use crate::types::{EvalError, EvalResult, StopResult};
 /// governed by `Pool`'s LRU eviction heap and `max_ram_bytes`.
 #[derive(Debug, Default)]
 pub struct L0PlanCache {
-    pub(super) entries: FxHashMap<IrHash, CacheEntry<Arc<L0Plan>>>,
-    pub(super) reach_subs: FxHashMap<(IrHash, u64), Arc<RegionIr>>,
+    pub(super) entries: FxHashMap<IrHash, CacheEntry<CachedPlan>>,
     pub hits: u64,
     pub misses: u64,
+}
+
+#[derive(Debug)]
+pub(super) struct CachedPlan {
+    plan: Arc<L0Plan>,
+    residual: Option<Arc<Residual>>,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum Reduction {
+    Reachable(u64),
+    PostPass,
+}
+
+#[derive(Debug)]
+struct Residual {
+    key: Reduction,
+    body: ResidualBody,
+}
+
+#[derive(Debug)]
+enum ResidualBody {
+    // Flat plans need neither ports nor a second copy of the region metadata.
+    Flat(IrHash, Box<[CompactOp]>),
+    Split(Box<RegionDecomposition>),
+}
+
+impl Residual {
+    fn bytes(&self) -> usize {
+        size_of::<Self>()
+            + 2 * size_of::<usize>()
+            + match &self.body {
+                ResidualBody::Flat(_, ops) => size_of_val(ops.as_ref()),
+                ResidualBody::Split(d) => decomp_approx_bytes(d),
+            }
+    }
+
+    fn evaluate(
+        &self,
+        pool: &mut Pool,
+        state: &[Nat],
+        rem: &Nat,
+        sv: Option<usize>,
+    ) -> Result<EvalResult, EvalError> {
+        match &self.body {
+            ResidualBody::Flat(hash, ops) => {
+                pool.eval_l0_by_hash(*hash, state.len(), ops, state, rem, sv)
+            }
+            ResidualBody::Split(parts) => {
+                let budget = pool.config.bit_budget;
+                crate::hierarchy::eval_decomposed::<true>(pool, parts, state, rem, sv, &budget)
+            }
+        }
+    }
+}
+
+/// Only total, unit transfers qualify. Once values merge they cannot separate
+/// or disappear, so a transient overflow cannot be hidden by a later deletion.
+/// Compose its transfers backwards so each input points straight to its destination
+/// after one complete pass. The STOP owner already fixed the number of passes.
+/// Avoid allocating a dense matrix and support graph for a transient component.
+pub(crate) fn route_sibling(
+    region: &RegionIr,
+    state: &[Nat],
+    steps: &Nat,
+    budget: &BitBudget,
+) -> Option<Result<Vec<Nat>, EvalError>> {
+    if region.has_deltas || region.has_guards || region.width > 64 {
+        return None;
+    }
+    let one = Nat::ONE;
+    let mut edges = [None; 64];
+    for (i, dst) in edges.iter_mut().take(region.width).enumerate() {
+        *dst = Some((i, &one));
+    }
+    for op in region.flat_ops()?.iter().rev() {
+        edges[op.sources[0] as usize] = match op.target_slice() {
+            &[dst] => edges[dst as usize],
+            _ => return None,
+        };
+    }
+    Some(crate::d0::matrix::apply_functional_power(
+        &edges[..region.width],
+        state,
+        steps,
+        budget,
+    ))
+}
+
+// Use the original guards here. The plan's precomputed masks may already have
+// stripped read-only guards that happen to be zero for this particular input.
+fn reachable_ops(plan: &L0Plan, mut reach: u64) -> Option<Vec<CompactOp>> {
+    let masks: SmallVec<[(u64, u64); 64]> = plan
+        .raw_ops
+        .iter()
+        .map(|op| {
+            let req = op
+                .src_slice()
+                .iter()
+                .chain(op.guard_slice())
+                .fold(0u64, |m, &v| m | (1u64 << v));
+            let tgt = op.target_slice().iter().fold(0u64, |m, &v| m | (1u64 << v));
+            (req, tgt)
+        })
+        .collect();
+    loop {
+        let prev = reach;
+        for &(req, tgt) in &masks {
+            if reach & req == req {
+                reach |= tgt;
+            }
+        }
+        if reach == prev {
+            break;
+        }
+    }
+    let ops: Vec<_> = plan
+        .raw_ops
+        .iter()
+        .zip(&masks)
+        .filter_map(|(&op, &(req, _))| (reach & req == req).then_some(op))
+        .collect();
+    (ops.len() < plan.raw_ops.len()).then_some(ops)
 }
 
 impl L0PlanCache {
@@ -190,19 +315,22 @@ impl Pool {
         let now = self.tick();
         if let Some(entry) = self.evict_heap.l0_plans.entries.get_mut(&ir_hash) {
             entry.last_used = now;
-            let arc = Arc::clone(&entry.value);
+            let arc = Arc::clone(&entry.value.plan);
             self.evict_heap.l0_plans.hits += 1;
             self.record_touch(now, EvictKey::L0Plan(ir_hash));
             return arc;
         }
         let plan = Arc::new(L0Plan::compile(ops, width));
-        let bytes = plan.approx_bytes();
+        let bytes = plan.approx_bytes() + size_of::<Option<Arc<Residual>>>();
         self.tracked_bytes += bytes;
         self.evict_heap.l0_plans.misses += 1;
         self.evict_heap.l0_plans.entries.insert(
             ir_hash,
             CacheEntry {
-                value: Arc::clone(&plan),
+                value: CachedPlan {
+                    plan: Arc::clone(&plan),
+                    residual: None,
+                },
                 bytes,
                 last_used: now,
             },
@@ -210,6 +338,64 @@ impl Pool {
         self.record_touch(now, EvictKey::L0Plan(ir_hash));
         self.enforce_budget();
         plan
+    }
+
+    /// One structural continuation per resident plan. A live evaluation holds
+    /// its own Arc in case admission of a component evicts the parent.
+    fn residual(
+        &mut self,
+        owner: IrHash,
+        key: Reduction,
+        width: usize,
+        build: impl FnOnce() -> Option<Vec<CompactOp>>,
+    ) -> Option<Arc<Residual>> {
+        let parent = self.evict_heap.l0_plans.entries.get_mut(&owner);
+        if let Some(hit) = parent
+            .as_ref()
+            .and_then(|e| e.value.residual.as_ref())
+            .filter(|r| r.key == key)
+        {
+            return Some(Arc::clone(hit));
+        }
+        let ir = region_from_flat_ops(build()?, width);
+        let ops = ir.flat_ops().expect("flat reduction");
+        // Even the general D0 matrix path may skip a transient overflow if
+        // a sibling deletes a merged value before the requested horizon.
+        let split = (width > 4
+            && ir.has_deltas
+            && matches!(key, Reduction::Reachable(_))
+            && ops.iter().all(|op| op.ntarget != 0))
+        .then(|| decompose_region(&ir))
+        .filter(|parts| parts.parts.len() > 1);
+        let body = match split {
+            Some(parts) => ResidualBody::Split(Box::new(parts)),
+            None => ResidualBody::Flat(ir.ir_hash, ops.into()),
+        };
+        let next = Arc::new(Residual { key, body });
+        if let Some(entry) = parent {
+            let old = entry.value.residual.as_ref().map_or(0, |r| r.bytes());
+            let bytes = next.bytes();
+            entry.value.residual = Some(Arc::clone(&next));
+            entry.bytes = entry.bytes - old + bytes;
+            self.tracked_bytes = self.tracked_bytes - old + bytes;
+            self.enforce_budget();
+        }
+        Some(next)
+    }
+
+    fn reachable_residual(
+        &mut self,
+        hash: IrHash,
+        plan: &L0Plan,
+        state: &[Nat],
+    ) -> Option<Arc<Residual>> {
+        if plan.width > 64 {
+            return None;
+        }
+        let mask = MaskKey::from_state(state).words[0];
+        self.residual(hash, Reduction::Reachable(mask), plan.width, || {
+            reachable_ops(plan, mask)
+        })
     }
 
     fn eval_dormant_cached(
@@ -244,8 +430,19 @@ impl Pool {
         steps: &Nat,
         sv: Option<usize>,
     ) -> Result<EvalResult, EvalError> {
+        self.eval_l0_by_hash(region.ir_hash, region.width, ops, initial, steps, sv)
+    }
+
+    fn eval_l0_by_hash(
+        &mut self,
+        hash: IrHash,
+        w: usize,
+        ops: &[CompactOp],
+        initial: &[Nat],
+        steps: &Nat,
+        sv: Option<usize>,
+    ) -> Result<EvalResult, EvalError> {
         let budget = self.config.bit_budget;
-        let w = region.width;
         if steps.to_u64().is_some_and(|t| t <= 8) {
             return eval_l0_collaborative(
                 ops,
@@ -257,7 +454,7 @@ impl Pool {
                 self.config.enable_dynamic_induction,
             );
         }
-        let plan = self.get_or_compile_l0_plan(region.ir_hash, ops, w);
+        let plan = self.get_or_compile_l0_plan(hash, ops, w);
         if plan.raw_ops.is_empty() {
             return Ok(EvalResult {
                 values: initial.to_vec(),
@@ -267,66 +464,8 @@ impl Pool {
             });
         }
         if !plan.all_ops_reachable(initial) {
-            if w <= 64 {
-                let init_mask = initial
-                    .iter()
-                    .enumerate()
-                    .fold(0u64, |m, (i, v)| m | (u64::from(!v.is_zero()) << i));
-                let key = (region.ir_hash, init_mask);
-                let sub_ir = if let Some(cached) = self.evict_heap.l0_plans.reach_subs.get(&key) {
-                    Some(Arc::clone(cached))
-                } else {
-                    let mut reach = init_mask;
-                    let reqs: SmallVec<[u64; 32]> = plan
-                        .raw_ops
-                        .iter()
-                        .map(|op| {
-                            op.src_slice()
-                                .iter()
-                                .chain(op.guard_slice())
-                                .fold(0u64, |m, &v| m | (1u64 << v))
-                        })
-                        .collect();
-                    let tgts: SmallVec<[u64; 32]> = plan
-                        .raw_ops
-                        .iter()
-                        .map(|op| op.target_slice().iter().fold(0u64, |m, &v| m | (1u64 << v)))
-                        .collect();
-                    loop {
-                        let prev = reach;
-                        for (&req, &tgt) in reqs.iter().zip(&tgts) {
-                            if (reach & req) == req {
-                                reach |= tgt;
-                            }
-                        }
-                        if reach == prev {
-                            break;
-                        }
-                    }
-                    let reach_ops: Vec<CompactOp> = plan
-                        .raw_ops
-                        .iter()
-                        .zip(&reqs)
-                        .filter_map(|(&op, &req)| ((reach & req) == req).then_some(op))
-                        .collect();
-                    if reach_ops.len() < plan.raw_ops.len() {
-                        let sub = region_from_flat_ops(reach_ops, w);
-                        if self.evict_heap.l0_plans.reach_subs.len() >= 512 {
-                            self.evict_heap.l0_plans.reach_subs.clear();
-                        }
-                        self.evict_heap
-                            .l0_plans
-                            .reach_subs
-                            .insert(key, Arc::clone(&sub));
-                        Some(sub)
-                    } else {
-                        None
-                    }
-                };
-                if let Some(sub) = sub_ir {
-                    let sops = sub.flat_ops().unwrap_or(&[]);
-                    return self.eval_l0_cached(&sub, sops, initial, steps, sv);
-                }
+            if let Some(sub) = self.reachable_residual(hash, &plan, initial) {
+                return sub.evaluate(self, initial, steps, sv);
             }
             let mut next = initial.to_vec();
             step_ops_nat(&plan.raw_ops, &mut next);
@@ -383,9 +522,7 @@ impl Pool {
                     eval_nat_matrix(mat, initial, steps, sv, &budget)
                 }
             }
-            L0PlanKind::Delta(dp) => {
-                self.eval_delta_plan(region.ir_hash, &plan, dp, initial, steps, sv)
-            }
+            L0PlanKind::Delta(dp) => self.eval_delta_plan(hash, &plan, dp, initial, steps, sv),
         }
     }
 
@@ -427,12 +564,12 @@ impl Pool {
             return Self::run_wave18_plan(&plan.pruned_ops, state, rem, sv, &budget, dyn_en, w18);
         }
         let cached = if let Some(entry) = self.evict_heap.l0_plans.entries.get_mut(&ir_hash) {
-            let old_bytes = entry.bytes;
-            let _ = Arc::make_mut(&mut entry.value).ensure_wave18_plan();
-            let new_bytes = entry.value.approx_bytes();
-            entry.bytes = new_bytes;
+            let old_bytes = entry.value.plan.approx_bytes();
+            let _ = Arc::make_mut(&mut entry.value.plan).ensure_wave18_plan();
+            let new_bytes = entry.value.plan.approx_bytes();
+            entry.bytes = entry.bytes - old_bytes + new_bytes;
             self.tracked_bytes = self.tracked_bytes.saturating_sub(old_bytes) + new_bytes;
-            Some(Arc::clone(&entry.value))
+            Some(Arc::clone(&entry.value.plan))
         } else {
             None
         };
@@ -481,7 +618,8 @@ impl Pool {
             (0usize, false, false, false);
 
         while !rem.is_zero() {
-            if !plan.all_ops_reachable(&state) {
+            // The caller already checked the initial state.
+            if !done.is_zero() && !plan.all_ops_reachable(&state) {
                 let prev = state.clone();
                 step_ops_nat(ops, &mut state);
                 check_state_budget(&state, &budget)?;
@@ -506,7 +644,15 @@ impl Pool {
                 if rem.is_zero() {
                     break;
                 }
-                let tail = eval_l0_collaborative(ops, w, &state, &rem, sv, &budget, dyn_en)?;
+                let sub = if rem.to_u64().is_none_or(|t| t > 8) {
+                    self.reachable_residual(ir_hash, plan, &state)
+                } else {
+                    None
+                };
+                let tail = match sub {
+                    Some(sub) => sub.evaluate(self, &state, &rem, sv)?,
+                    None => eval_l0_collaborative(ops, w, &state, &rem, sv, &budget, dyn_en)?,
+                };
                 return Ok(combine_tail_checked(ops, w, sv, &budget, &done, tail));
             }
             if let Some(pp1) = &dp.post_pass1 {
@@ -538,24 +684,10 @@ impl Pool {
                     PostPass1::LinearAfterOne(mat) => {
                         eval_nat_matrix(mat, &state, &rem, sv, &budget)?
                     }
-                    PostPass1::ReducedOps(t_ops) => {
-                        let key = (ir_hash, u64::MAX);
-                        let sub = if let Some(c) = self.evict_heap.l0_plans.reach_subs.get(&key) {
-                            Arc::clone(c)
-                        } else {
-                            let s = region_from_flat_ops(t_ops.clone(), w);
-                            if self.evict_heap.l0_plans.reach_subs.len() >= 512 {
-                                self.evict_heap.l0_plans.reach_subs.clear();
-                            }
-                            self.evict_heap
-                                .l0_plans
-                                .reach_subs
-                                .insert(key, Arc::clone(&s));
-                            s
-                        };
-                        let sops = sub.flat_ops().unwrap_or(&[]);
-                        self.eval_l0_cached(&sub, sops, &state, &rem, sv)?
-                    }
+                    PostPass1::ReducedOps(t_ops) => self
+                        .residual(ir_hash, Reduction::PostPass, w, || Some(t_ops.clone()))
+                        .expect("post-pass operations are already compiled")
+                        .evaluate(self, &state, &rem, sv)?,
                 };
                 return Ok(combine_tail_checked(ops, w, sv, &budget, &done, tail));
             }

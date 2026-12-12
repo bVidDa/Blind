@@ -129,9 +129,10 @@ impl L0Plan {
         } else {
             (Vec::new(), Vec::new())
         };
+        let deltas = cur.iter().filter(|op| op.is_delta()).count();
         let kind = if cur.is_empty() {
             L0PlanKind::Empty
-        } else if !cur.iter().any(CompactOp::is_delta) {
+        } else if deltas == 0 {
             let h = region_from_flat_ops(cur.clone(), width).ir_hash;
             if cur.iter().any(|op| op.nguard > 0) {
                 L0PlanKind::GuardedD0(h)
@@ -151,8 +152,10 @@ impl L0Plan {
             let topology = classify_l0_topology(&cur, width);
             let delta_cone = build_delta_cone(&cur, width);
             let triggers = extract_triggers(&delta_cone, width);
-            let d0_sub_ops: Vec<CompactOp> =
-                cur.iter().copied().filter(|op| !op.is_delta()).collect();
+            // The retained D0 subprogram has an exact size, even just above
+            // a power of two where growing a Vec would leave many empty slots.
+            let mut d0_sub_ops = Vec::with_capacity(cur.len() - deltas);
+            d0_sub_ops.extend(cur.iter().copied().filter(|op| !op.is_delta()));
             let d0_sub_hash = region_from_flat_ops(d0_sub_ops.clone(), width).ir_hash;
             let (pair_capable, returns_capable) = if matches!(topology, L0Topology::GeneralL0) {
                 (
@@ -363,8 +366,9 @@ fn nat_matrix_from_rows(rows: Vec<Vec<u64>>, width: usize) -> NatMatrix {
 }
 
 fn build_delta_cone(ops: &[CompactOp], width: usize) -> Vec<CompactOp> {
-    let (mut needed, mut cone): (SmallVec<[bool; 64]>, Vec<CompactOp>) =
-        (smallvec::smallvec![false; width], Vec::new());
+    let mut needed: SmallVec<[bool; 64]> = smallvec::smallvec![false; width];
+    // A delta guarantees a nonempty cone. Tiny plans never need four slots.
+    let mut cone = Vec::with_capacity(ops.len().min(4));
     for &op in ops.iter().rev() {
         let tgt_need = op.target_slice().iter().any(|&t| needed[t as usize]);
         if op.is_delta() || tgt_need || op.src_slice().iter().any(|&s| needed[s as usize]) {

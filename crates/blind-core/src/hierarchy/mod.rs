@@ -104,10 +104,10 @@ pub fn eval_region_with_pool(
             eval_single_component(pool, region, initial, steps, stop_variable)
         } else {
             pool.register_canonical_decomp(&region.ir_hash, &decomp);
-            eval_decomposed(pool, &decomp, initial, steps, stop_variable, &budget)
+            eval_decomposed::<false>(pool, &decomp, initial, steps, stop_variable, &budget)
         }
     } else if let Some(decomp) = pool.get_or_decompose(region) {
-        eval_decomposed(pool, &decomp, initial, steps, stop_variable, &budget)
+        eval_decomposed::<false>(pool, &decomp, initial, steps, stop_variable, &budget)
     } else {
         eval_single_component(pool, region, initial, steps, stop_variable)
     };
@@ -136,7 +136,7 @@ fn build_part_in(part: &blind_ir::ComponentPart, initial: &[Nat]) -> Vec<Nat> {
     sub_in
 }
 
-fn eval_decomposed(
+pub(crate) fn eval_decomposed<const RESIDUAL: bool>(
     pool: &mut Pool,
     decomp: &RegionDecomposition,
     initial: &[Nat],
@@ -148,7 +148,7 @@ fn eval_decomposed(
     let mut stop_result =
         stop_variable.map_or(StopResult::Never, |_| StopResult::UpTo(steps.clone()));
     let mut terminated = false;
-    let mut part_results: Vec<Option<EvalResult>> = vec![None; decomp.parts.len()];
+    let mut part_values: Vec<Vec<Nat>> = vec![Vec::new(); decomp.parts.len()];
     let mut stop_owner: Option<usize> = None;
 
     if let Some(sv) = stop_variable {
@@ -168,7 +168,7 @@ fn eval_decomposed(
                     if actual_steps.is_zero() {
                         return Ok(zero_found(initial));
                     }
-                    part_results[pi] = Some(res);
+                    part_values[pi] = res.values;
                     break;
                 }
             }
@@ -178,21 +178,25 @@ fn eval_decomposed(
     for (pi, part) in decomp.parts.iter().enumerate() {
         if stop_owner != Some(pi) {
             let sub_in = build_part_in(part, initial);
-            part_results[pi] = Some(eval_single_component(
-                pool,
-                &part.region,
-                &sub_in,
-                &actual_steps,
-                None,
-            )?);
+            if RESIDUAL {
+                if let Some(values) = crate::pool::l0_cache::route_sibling(
+                    &part.region,
+                    &sub_in,
+                    &actual_steps,
+                    budget,
+                ) {
+                    part_values[pi] = values?;
+                    continue;
+                }
+            }
+            part_values[pi] =
+                eval_single_component(pool, &part.region, &sub_in, &actual_steps, None)?.values;
         }
     }
 
     let mut out = initial.to_vec();
-    for (pi, part) in decomp.parts.iter().enumerate() {
-        let res = part_results[pi].take().unwrap();
-        for (lv, (val, &pv)) in res
-            .values
+    for (values, part) in part_values.into_iter().zip(&decomp.parts) {
+        for (lv, (val, &pv)) in values
             .into_iter()
             .zip(part.local_to_parent.iter())
             .enumerate()
