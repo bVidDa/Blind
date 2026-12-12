@@ -923,3 +923,32 @@ fn wave55_l2_hoist_fib_t2000_x10_speedup_ge_50x() {
         "expected >= 50x speedup, got {speedup_x}x (base={base_ns}ns, hoisted={best_hoist_ns}ns)"
     );
 }
+
+#[test]
+fn wave55_regression_pid_18446744073708551635() {
+    let pid = Nat::from_u64(18_446_744_073_708_551_635);
+    let mut pool = Pool::default();
+    let ir = pool
+        .analyze(&pid, &blind_codec::Limits::default(), None)
+        .unwrap();
+    let plan = analyze_hoist_plan(&ir);
+    assert!(plan.transformed && verify_hoist_soundness(&ir, &plan));
+    let init: Vec<Nat> = (0..ir.width)
+        .map(|i| {
+            Nat::from_u64(((18_446_744_073_708_551_635u64.wrapping_add(i as u64 * 3)) % 5) + 1)
+        })
+        .collect();
+    for &t_u64 in &[1u64, 8, 9, 28] {
+        let t = Nat::from_u64(t_u64);
+        for sv in [None, Some(0)] {
+            let lit = eval_region_literal(&ir, &init, &t, sv, &BitBudget::unbounded()).unwrap();
+            let fast = pool.evaluate(&ir, &init, &t, sv).unwrap();
+            assert_eq!(
+                fast.values, lit.values,
+                "PID 18446744073708551635 mismatch at T={t_u64} sv={sv:?}"
+            );
+            assert_eq!(fast.steps, lit.steps);
+            assert_eq!(fast.terminated, lit.terminated);
+        }
+    }
+}

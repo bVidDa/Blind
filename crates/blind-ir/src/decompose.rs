@@ -258,11 +258,8 @@ pub fn decompose_region(region: &RegionIr) -> RegionDecomposition {
                     if let Some(cv) = *counter {
                         hdr_t.push(intern_var(&mut p2l, &mut l2p, cv));
                     }
-                    for &pv in local_to_parent {
-                        intern_var(&mut p2l, &mut l2p, pv);
-                    }
-                    let body_nodes = region_to_nodes(child, &|lv| {
-                        p2l[local_to_parent[lv as usize] as usize].unwrap()
+                    let body_nodes = region_to_nodes(child, &mut |lv| {
+                        intern_var(&mut p2l, &mut l2p, local_to_parent[lv as usize])
                     });
                     nodes_out.push(blind_codec::Node::Call {
                         header: blind_codec::Row::new(hdr_s, hdr_g, hdr_t),
@@ -276,18 +273,11 @@ pub fn decompose_region(region: &RegionIr) -> RegionDecomposition {
         let part_region = if only_flat {
             region_from_flat_ops(flat_ops_out, l2p.len())
         } else {
+            // `intern_var` ran in exact AST traversal order (header then body),
+            // matching `lower_tree`'s `collect_parent_vars_in_order` even when
+            // `local_to_parent` was compacted/reordered (e.g. by `hier_hoist`).
             crate::lower::lower_tree(&nodes_out).expect("valid lowered component")
         };
-
-        // Wait: if `lower_tree` reordered variables inside `nodes_out`?
-        // Actually `intern` assigned variables strictly in order of appearance of `group`!
-        // Let's verify: `lower_tree` preserves order of first appearance, so local_to_parent `l2p`
-        // matches `0..part_region.width` ONLY IF `intern` order equals `lower_tree` traversal order!
-        // For CallNode, `intern` visited `local_to_parent` before `body_nodes`—if `local_to_parent`
-        // was collected in body order, wait: `header` was visited before `local_to_parent`, and
-        // `local_to_parent` was collected in body order, so they DO match! Still, let's build an
-        // explicit mapping via `collect_parent_vars_in_order` if `!only_flat`? No, `region_to_nodes`
-        // visits in the exact same order, and `l2p` only grows on first appearance!
         let additive_local_sinks: Vec<u32> = l2p
             .iter()
             .enumerate()
@@ -308,13 +298,16 @@ pub fn decompose_region(region: &RegionIr) -> RegionDecomposition {
     }
 }
 
-fn region_to_nodes(region: &RegionIr, map_var: &dyn Fn(u32) -> u32) -> Vec<blind_codec::Node> {
+fn region_to_nodes(
+    region: &RegionIr,
+    map_var: &mut dyn FnMut(u32) -> u32,
+) -> Vec<blind_codec::Node> {
     let mut out = Vec::new();
     for item in &region.items {
         match item {
             RegionItem::FlatBlock(ops) => {
                 for op in ops {
-                    let map_s = |sl: &[u32]| -> smallvec::SmallVec<[u32; 2]> {
+                    let mut map_s = |sl: &[u32]| -> smallvec::SmallVec<[u32; 2]> {
                         sl.iter().map(|&v| map_var(v)).collect()
                     };
                     let (s, g, t) = (
@@ -342,7 +335,7 @@ fn region_to_nodes(region: &RegionIr, map_var: &dyn Fn(u32) -> u32) -> Vec<blind
                 if let Some(cv) = *counter {
                     t.push(map_var(cv));
                 }
-                let body = region_to_nodes(child, &|lv| map_var(local_to_parent[lv as usize]));
+                let body = region_to_nodes(child, &mut |lv| map_var(local_to_parent[lv as usize]));
                 out.push(blind_codec::Node::Call {
                     header: blind_codec::Row::new(s, g, t),
                     body,

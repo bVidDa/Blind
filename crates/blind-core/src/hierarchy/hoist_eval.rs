@@ -2,10 +2,12 @@
 //!
 //! Zero floats, `wasm32`-clean, preserving exact `STOP` and `BitBudget` semantics.
 
+use std::sync::Arc;
+
 use blind_bigint::Nat;
 use blind_ir::{
-    analyze_hoist_plan, verify_hoist_soundness, HoistedBlock, LevelTimerLaw, RegionIr, RegionItem,
-    TripLaw,
+    analyze_hoist_plan, verify_hoist_soundness, HoistPlan, HoistedBlock, LevelTimerLaw, RegionIr,
+    RegionItem, TripLaw,
 };
 
 use crate::hierarchy::{eval_call_fast, eval_region_with_pool};
@@ -13,7 +15,9 @@ use crate::literal::check_state_budget;
 use crate::pool::Pool;
 use crate::types::{EvalError, EvalResult, StopResult};
 
-/// Entry hook from `eval_region_with_pool`: gated to `region.depth >= 1 && steps > 8`.
+/// Entry hook from `eval_region_with_pool`: gated to `region.depth >= 1 && steps > 8`,
+/// using `Pool`'s in-memory `hoist_plans` cache so warm calls pay O(1) lookup overhead
+/// and never preempt already macro-lowerable regions with shadow-tracked plans.
 pub(crate) fn run(
     pool: &mut Pool,
     region: &RegionIr,
@@ -21,10 +25,34 @@ pub(crate) fn run(
     steps: &Nat,
     stop_var: Option<usize>,
 ) -> Result<Option<EvalResult>, EvalError> {
-    if region.depth < 1 || steps.to_u64().is_some_and(|t| t <= 8) {
+    if region.depth < 1
+        || !region.has_calls
+        || steps.to_u64().is_some_and(|t| t <= 8)
+        || initial.len() != region.width
+        || stop_var.is_some_and(|sv| sv >= region.width || initial[sv].is_zero())
+    {
         return Ok(None);
     }
-    eval_hoisted_hierarchy(pool, region, initial, steps, stop_var)
+    let cached = if let Some(entry) = pool.hoist_plans.get(&region.ir_hash) {
+        entry.clone()
+    } else {
+        let computed = if crate::hierarchy::macro_lower::is_macro_lowerable(region) {
+            None
+        } else {
+            let plan = analyze_hoist_plan(region);
+            if plan.transformed && verify_hoist_soundness(region, &plan) {
+                Some(Arc::new(plan))
+            } else {
+                None
+            }
+        };
+        pool.hoist_plans.insert(region.ir_hash, computed.clone());
+        computed
+    };
+    let Some(plan) = cached else {
+        return Ok(None);
+    };
+    eval_with_plan(pool, region, &plan, initial, steps, stop_var)
 }
 
 /// Evaluate `region` by applying a verified `HoistPlan` (cross-boundary sibling fusion
@@ -48,6 +76,17 @@ pub fn eval_hoisted_hierarchy(
     if !plan.transformed || !verify_hoist_soundness(region, &plan) {
         return Ok(None);
     }
+    eval_with_plan(pool, region, &plan, initial, steps, stop_var)
+}
+
+fn eval_with_plan(
+    pool: &mut Pool,
+    region: &RegionIr,
+    plan: &HoistPlan,
+    initial: &[Nat],
+    steps: &Nat,
+    stop_var: Option<usize>,
+) -> Result<Option<EvalResult>, EvalError> {
     if plan.hoisted.is_empty() {
         if plan.residual_region.ir_hash == region.ir_hash {
             return Ok(None);

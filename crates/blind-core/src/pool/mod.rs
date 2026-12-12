@@ -77,6 +77,7 @@ pub struct Pool {
     first_zero_hits: u64,
     first_zero_misses: u64,
     quotient_cache: QuotientCache,
+    pub(crate) hoist_plans: FxHashMap<IrHash, Option<Arc<blind_ir::HoistPlan>>>,
 }
 
 impl Default for Pool {
@@ -130,6 +131,7 @@ impl Pool {
             first_zero_hits: 0,
             first_zero_misses: 0,
             quotient_cache: QuotientCache::new(),
+            hoist_plans: FxHashMap::default(),
         }
     }
 
