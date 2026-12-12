@@ -13,6 +13,7 @@
 //!   circuit equivalence proof exporter (`namespace BlindCircuit`).
 
 mod gf2_depth;
+pub mod gf2_lns_par;
 pub mod gf2_opt;
 pub mod gf2_wide;
 pub mod gf2_xor;
@@ -22,6 +23,7 @@ pub mod mcm_shl;
 
 use serde::{Deserialize, Serialize};
 
+pub use gf2_lns_par::optimize_gf2_circuit_par;
 pub use gf2_opt::{
     compact_gf2_circuit, local_rewrite_gf2_circuit, optimize_gf2_circuit, synthesize_gf2_xor_opt,
     transpose_gf2_circuit, transpose_matrix, Gf2SynthOptions,

@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use blind_bigint::{Nat, SignedInt};
 
+use crate::parallel::{decompose_orbits_par, evaluate_cones_par, EhrhartOptions};
 use crate::polytope::{
     int_mat_det_and_adj, int_mat_inv_unimodular, rat_nullspace_int, rat_rows_rank,
     ProjectedPolytope,
@@ -29,10 +30,10 @@ pub struct BarvinokResult {
 
 /// A signed unimodular primal cone `(sign, u_cols)` where `u_cols[j]` is the j-th ray in `Z^d`.
 #[derive(Clone, Debug)]
-struct UnimodularCone {
-    sign: i8,
+pub(crate) struct UnimodularCone {
+    pub(crate) sign: i8,
     /// `d` primitive integer rays `u_0, ..., u_{d-1}` with `|det([u_0, ..., u_{d-1}])| == 1`.
-    rays: Vec<Vec<SignedInt>>,
+    pub(crate) rays: Vec<Vec<SignedInt>>,
 }
 
 struct BoundaryFacet {
@@ -46,7 +47,7 @@ struct BoundaryFacet {
 // Step 1: Beneath-Beyond Triangulation of Pointed Polar Cone K_v^*
 // ============================================================================
 
-fn triangulate_polar_cone(
+pub(crate) fn triangulate_polar_cone(
     d: usize,
     rays: &[Vec<SignedInt>],
 ) -> Result<Vec<Vec<Vec<SignedInt>>>, String> {
@@ -451,7 +452,7 @@ fn find_barvinok_split_vector(
 }
 
 /// Decompose a simplicial polar cone `G` (`d` primitive rows) into signed unimodular primal cones.
-fn barvinok_decompose_polar_simplex(
+pub(crate) fn barvinok_decompose_polar_simplex(
     polar_simplex: Vec<Vec<SignedInt>>,
 ) -> Result<Vec<UnimodularCone>, String> {
     let d = polar_simplex.len();
@@ -605,7 +606,7 @@ fn choose_specialization_lambda(d: usize, all_cones: &[(usize, UnimodularCone)])
 }
 
 /// Compute exact constant shift `s_{v, C}(r0) = U * ceil(U^{-1} * (r0 * v)) - r0 * v` for rational vertex `v`.
-fn compute_rational_apex_shift(
+pub(crate) fn compute_rational_apex_shift(
     v: &[Rat],
     r0: usize,
     u_rays: &[Vec<SignedInt>],
@@ -643,8 +644,172 @@ fn compute_rational_apex_shift(
         .collect()
 }
 
+/// `(constituent_coeffs_by_r0, polar_check_by_r0)`.
+pub(crate) type ConeChunkEval = (Vec<Vec<Rat>>, Vec<Vec<Rat>>);
+
+/// Evaluate Todd products and Laurent/polar series sums over a slice of unimodular cones.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn eval_cone_chunk(
+    d: usize,
+    neg_one_pow_d: i64,
+    q1: usize,
+    projected: &ProjectedPolytope,
+    vertex_is_int: &[bool],
+    cones: &[(usize, UnimodularCone)],
+    lambda: &[SignedInt],
+    todd: &[Rat],
+    inv_fact: &[Rat],
+) -> Result<ConeChunkEval, String> {
+    let mut coeffs_by_r0 = vec![vec![Rat::ZERO; d + 1]; q1];
+    let mut polar_by_r0 = vec![vec![Rat::ZERO; d]; q1];
+    let mut factor = Vec::with_capacity(d + 1);
+    let mut a_pows = Vec::with_capacity(d + 1);
+    let mut b_pows = Vec::with_capacity(d + 1);
+    let mut e_pows = Vec::with_capacity(d);
+
+    for (v_idx, cone) in cones {
+        let mut prod_w = SignedInt::ONE;
+        let mut p_poly = vec![Rat::ZERO; d + 1];
+        p_poly[0] = Rat::ONE;
+
+        for ray in &cone.rays {
+            let w = dot_signed(lambda, ray);
+            prod_w = prod_w.mul_ref(&w);
+            factor.clear();
+            let mut w_pow = SignedInt::ONE;
+            for t_m in todd {
+                factor.push(t_m.mul_ref(&Rat::from_signed(w_pow.clone())));
+                w_pow = w_pow.mul_ref(&w);
+            }
+            let mut next_p = vec![Rat::ZERO; d + 1];
+            for i in 0..=d {
+                if p_poly[i].is_zero() {
+                    continue;
+                }
+                for j in 0..=(d - i) {
+                    if !factor[j].is_zero() {
+                        next_p[i + j] = next_p[i + j].add_ref(&p_poly[i].mul_ref(&factor[j]));
+                    }
+                }
+            }
+            p_poly = next_p;
+        }
+
+        let num_sign = SignedInt::from_i64(i64::from(cone.sign) * neg_one_pow_d);
+        let prefactor = Rat::new(num_sign, prod_w);
+        let a_val = dot_rat_signed(&projected.vertices[*v_idx].coords, lambda);
+        let u_inv = if q1 > 1 && !vertex_is_int[*v_idx] {
+            let u_mat = transpose_signed(&cone.rays);
+            Some(
+                int_mat_inv_unimodular(&u_mat)
+                    .ok_or_else(|| "unimodular cone unexpectedly non-unimodular".to_string())?,
+            )
+        } else {
+            None
+        };
+
+        a_pows.clear();
+        let mut ap = Rat::ONE;
+        for inv_f in inv_fact {
+            a_pows.push(ap.mul_ref(inv_f));
+            ap = ap.mul_ref(&a_val);
+        }
+
+        for r0 in 0..q1 {
+            let b_val = if r0 == 0 {
+                Rat::ZERO
+            } else if let Some(ref ui) = u_inv {
+                let shift = compute_rational_apex_shift(
+                    &projected.vertices[*v_idx].coords,
+                    r0,
+                    &cone.rays,
+                    ui,
+                );
+                dot_rat_signed(&shift, lambda)
+            } else {
+                Rat::ZERO
+            };
+
+            let coeffs = &mut coeffs_by_r0[r0];
+            if b_val.is_zero() {
+                for k in 0..=d {
+                    let term = prefactor.mul_ref(&p_poly[d - k]).mul_ref(&a_pows[k]);
+                    if !term.is_zero() {
+                        coeffs[k] = coeffs[k].add_ref(&term);
+                    }
+                }
+            } else {
+                b_pows.clear();
+                let mut bp = Rat::ONE;
+                for inv_f in inv_fact {
+                    b_pows.push(bp.mul_ref(inv_f));
+                    bp = bp.mul_ref(&b_val);
+                }
+                for k in 0..=d {
+                    if a_pows[k].is_zero() {
+                        continue;
+                    }
+                    let mut inner = Rat::ZERO;
+                    for n in k..=d {
+                        let t = p_poly[d - n].mul_ref(&b_pows[n - k]);
+                        if !t.is_zero() {
+                            inner = inner.add_ref(&t);
+                        }
+                    }
+                    let term = prefactor.mul_ref(&a_pows[k]).mul_ref(&inner);
+                    if !term.is_zero() {
+                        coeffs[k] = coeffs[k].add_ref(&term);
+                    }
+                }
+            }
+
+            let polar_check = &mut polar_by_r0[r0];
+            if r0 == 0 && b_val.is_zero() {
+                for deg in 0..d {
+                    let term = prefactor.mul_ref(&p_poly[deg]);
+                    if !term.is_zero() {
+                        polar_check[deg] = polar_check[deg].add_ref(&term);
+                    }
+                }
+            } else {
+                let exp_val = a_val.mul_ref(&Rat::from_i64(r0 as i64)).add_ref(&b_val);
+                e_pows.clear();
+                let mut ep = Rat::ONE;
+                for inv_f in &inv_fact[..d] {
+                    e_pows.push(ep.mul_ref(inv_f));
+                    ep = ep.mul_ref(&exp_val);
+                }
+                for deg in 0..d {
+                    let mut inner = Rat::ZERO;
+                    for n in 0..=deg {
+                        let t = p_poly[deg - n].mul_ref(&e_pows[n]);
+                        if !t.is_zero() {
+                            inner = inner.add_ref(&t);
+                        }
+                    }
+                    let term = prefactor.mul_ref(&inner);
+                    if !term.is_zero() {
+                        polar_check[deg] = polar_check[deg].add_ref(&term);
+                    }
+                }
+            }
+        }
+    }
+
+    Ok((coeffs_by_r0, polar_by_r0))
+}
+
 /// Compute the exact Ehrhart polynomial / quasi-polynomial of a projected full-dimensional polytope.
 pub fn compute_ehrhart_projected(projected: &ProjectedPolytope) -> Result<BarvinokResult, String> {
+    compute_ehrhart_projected_with_options(projected, EhrhartOptions::default())
+}
+
+/// Compute the exact Ehrhart polynomial / quasi-polynomial of a projected full-dimensional polytope
+/// with explicit parallel execution options (bit-for-bit identical for `parallel = true/false`).
+pub fn compute_ehrhart_projected_with_options(
+    projected: &ProjectedPolytope,
+    opts: EhrhartOptions,
+) -> Result<BarvinokResult, String> {
     let d = projected.dim;
     if d == 0 {
         let q0 = projected.affine_denom;
@@ -664,41 +829,8 @@ pub fn compute_ehrhart_projected(projected: &ProjectedPolytope) -> Result<Barvin
         });
     }
 
-    // 1. Decompose ONLY one representative polar cone per symmetry orbit, then transport!
-    let mut all_cones: Vec<(usize, UnimodularCone)> = Vec::new();
-    let mut cones_per_orbit: Vec<usize> = Vec::with_capacity(projected.orbits.len());
-
-    for orbit in &projected.orbits {
-        let rep = &projected.vertices[orbit.rep];
-        let simplices = triangulate_polar_cone(d, &rep.polar_rays)?;
-        let mut rep_unimodular: Vec<UnimodularCone> = Vec::new();
-        for simp in simplices {
-            let decomp = barvinok_decompose_polar_simplex(simp)?;
-            rep_unimodular.extend(decomp);
-        }
-        cones_per_orbit.push(rep_unimodular.len());
-
-        for (v_idx, m_mat) in &orbit.members {
-            if *v_idx == orbit.rep {
-                for cone in &rep_unimodular {
-                    all_cones.push((*v_idx, cone.clone()));
-                }
-            } else {
-                for cone in &rep_unimodular {
-                    let mapped_rays: Vec<Vec<SignedInt>> =
-                        cone.rays.iter().map(|u| mat_vec_signed(m_mat, u)).collect();
-                    all_cones.push((
-                        *v_idx,
-                        UnimodularCone {
-                            sign: cone.sign,
-                            rays: mapped_rays,
-                        },
-                    ));
-                }
-            }
-        }
-    }
-
+    // 1. Decompose one representative polar cone per symmetry orbit, then transport!
+    let (all_cones, cones_per_orbit) = decompose_orbits_par(projected, opts.parallel)?;
     let total_unimodular_cones = all_cones.len();
 
     // 2. Determine vertex denominator LCM `q1`.
@@ -730,164 +862,17 @@ pub fn compute_ehrhart_projected(projected: &ProjectedPolytope) -> Result<Barvin
         inv_fact.push(Rat::new(SignedInt::ONE, fact.clone()));
     }
 
-    // Precompute per-cone Todd product P_alpha(t), prefactor, a_alpha = lambda . v, and optional U^{-1}.
-    struct PreparedCone {
-        v_idx: usize,
-        prefactor: Rat,
-        p_todd: Vec<Rat>,
-        a_val: Rat,
-        u_inv: Option<Vec<Vec<SignedInt>>>,
-    }
-
-    let neg_one_pow_d = if d % 2 == 1 { -1i64 } else { 1i64 };
-    let mut prepared = Vec::with_capacity(all_cones.len());
-
-    for (v_idx, cone) in &all_cones {
-        let mut prod_w = SignedInt::ONE;
-        let mut p_poly = vec![Rat::ZERO; d + 1];
-        p_poly[0] = Rat::ONE;
-
-        for ray in &cone.rays {
-            let w = dot_signed(&lambda, ray);
-            prod_w = prod_w.mul_ref(&w);
-            // Precompute t_m * w^m for m = 0..=d.
-            let mut factor = Vec::with_capacity(d + 1);
-            let mut w_pow = SignedInt::ONE;
-            for t_m in &todd {
-                factor.push(t_m.mul_ref(&Rat::from_signed(w_pow.clone())));
-                w_pow = w_pow.mul_ref(&w);
-            }
-            // Truncated polynomial multiplication mod t^{d+1}.
-            let mut next_p = vec![Rat::ZERO; d + 1];
-            for i in 0..=d {
-                if p_poly[i].is_zero() {
-                    continue;
-                }
-                for j in 0..=(d - i) {
-                    if !factor[j].is_zero() {
-                        next_p[i + j] = next_p[i + j].add_ref(&p_poly[i].mul_ref(&factor[j]));
-                    }
-                }
-            }
-            p_poly = next_p;
-        }
-
-        let num_sign = SignedInt::from_i64(i64::from(cone.sign) * neg_one_pow_d);
-        let prefactor = Rat::new(num_sign, prod_w);
-        let a_val = dot_rat_signed(&projected.vertices[*v_idx].coords, &lambda);
-
-        let u_inv = if q1 > 1 && !vertex_is_int[*v_idx] {
-            // U has columns = cone.rays, so transpose(cone.rays) is U.
-            let u_mat = transpose_signed(&cone.rays);
-            Some(
-                int_mat_inv_unimodular(&u_mat)
-                    .ok_or_else(|| "unimodular cone unexpectedly non-unimodular".to_string())?,
-            )
-        } else {
-            None
-        };
-
-        prepared.push(PreparedCone {
-            v_idx: *v_idx,
-            prefactor,
-            p_todd: p_poly,
-            a_val,
-            u_inv,
-        });
-    }
-
-    // 4. Extract exact rational Ehrhart coefficients for each residue class r0 in 0..q1.
-    let mut constituents_prime = Vec::with_capacity(q1);
-    let mut polar_cancellation_verified = true;
-
-    for r0 in 0..q1 {
-        let mut coeffs = vec![Rat::ZERO; d + 1];
-        let mut polar_check = vec![Rat::ZERO; d];
-        let r0_rat = Rat::from_i64(r0 as i64);
-
-        for (idx, pc) in prepared.iter().enumerate() {
-            let b_val = if r0 == 0 {
-                Rat::ZERO
-            } else if let Some(u_inv) = &pc.u_inv {
-                let shift = compute_rational_apex_shift(
-                    &projected.vertices[pc.v_idx].coords,
-                    r0,
-                    &all_cones[idx].1.rays,
-                    u_inv,
-                );
-                dot_rat_signed(&shift, &lambda)
-            } else {
-                Rat::ZERO
-            };
-
-            // Precompute powers a^k / k! for k = 0..=d.
-            let mut a_pows = Vec::with_capacity(d + 1);
-            let mut ap = Rat::ONE;
-            for inv_f in &inv_fact {
-                a_pows.push(ap.mul_ref(inv_f));
-                ap = ap.mul_ref(&pc.a_val);
-            }
-
-            if b_val.is_zero() {
-                for k in 0..=d {
-                    let term = pc.prefactor.mul_ref(&pc.p_todd[d - k]).mul_ref(&a_pows[k]);
-                    if !term.is_zero() {
-                        coeffs[k] = coeffs[k].add_ref(&term);
-                    }
-                }
-            } else {
-                let mut b_pows = Vec::with_capacity(d + 1);
-                let mut bp = Rat::ONE;
-                for inv_f in &inv_fact {
-                    b_pows.push(bp.mul_ref(inv_f));
-                    bp = bp.mul_ref(&b_val);
-                }
-                for k in 0..=d {
-                    if a_pows[k].is_zero() {
-                        continue;
-                    }
-                    let mut inner = Rat::ZERO;
-                    for n in k..=d {
-                        let t = pc.p_todd[d - n].mul_ref(&b_pows[n - k]);
-                        if !t.is_zero() {
-                            inner = inner.add_ref(&t);
-                        }
-                    }
-                    let term = pc.prefactor.mul_ref(&a_pows[k]).mul_ref(&inner);
-                    if !term.is_zero() {
-                        coeffs[k] = coeffs[k].add_ref(&term);
-                    }
-                }
-            }
-
-            // Polar cancellation verification at r = r0: negative powers t^{deg - d} (deg < d) must sum to 0.
-            let exp_val = pc.a_val.mul_ref(&r0_rat).add_ref(&b_val);
-            let mut e_pows = Vec::with_capacity(d);
-            let mut ep = Rat::ONE;
-            for inv_f in &inv_fact[..d] {
-                e_pows.push(ep.mul_ref(inv_f));
-                ep = ep.mul_ref(&exp_val);
-            }
-            for deg in 0..d {
-                let mut inner = Rat::ZERO;
-                for n in 0..=deg {
-                    let t = pc.p_todd[deg - n].mul_ref(&e_pows[n]);
-                    if !t.is_zero() {
-                        inner = inner.add_ref(&t);
-                    }
-                }
-                let term = pc.prefactor.mul_ref(&inner);
-                if !term.is_zero() {
-                    polar_check[deg] = polar_check[deg].add_ref(&term);
-                }
-            }
-        }
-
-        if polar_check.iter().any(|x| !x.is_zero()) {
-            polar_cancellation_verified = false;
-        }
-        constituents_prime.push(coeffs);
-    }
+    // 4. Fused per-cone Todd product + exact rational Ehrhart & polar cancellation extraction.
+    let (constituents_prime, polar_cancellation_verified) = evaluate_cones_par(
+        projected,
+        &all_cones,
+        &vertex_is_int,
+        q1,
+        &lambda,
+        &todd,
+        &inv_fact,
+        opts.parallel,
+    )?;
 
     if !polar_cancellation_verified {
         return Err("Brion polar cancellation check failed (non-zero Laurent pole)".to_string());

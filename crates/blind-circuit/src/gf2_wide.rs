@@ -11,6 +11,7 @@
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
+use super::gf2_lns_par::{accept_wide, par_eval_indexed};
 use super::gf2_opt::{transpose_matrix, Gf2SynthOptions};
 use super::gf2_xor::SplitMix64;
 use super::{Gf2Circuit, Gf2Output, Gf2XorOp};
@@ -784,39 +785,34 @@ pub fn synthesize_gf2_wide(matrix: &[Vec<u8>], opts: Gf2SynthOptions) -> Gf2Circ
 
     let mut best: Option<Gf2CircuitWide> = None;
     let mut best_count = usize::MAX;
-    let accept = |cand: Gf2CircuitWide, best_c: &mut Option<Gf2CircuitWide>, best_n: &mut usize| {
-        if opts.max_depth.is_none_or(|md| cand.max_depth() <= md) && cand.xor_count < *best_n {
-            *best_n = cand.xor_count;
-            *best_c = Some(cand);
-        }
-    };
 
     let paar_trials = opts.num_trials.clamp(1, 6);
-    for t in 0..paar_trials {
+    let paar_direct = par_eval_indexed(paar_trials, opts.parallel && paar_trials >= 2, |t| {
         let tseed = opts
             .seed
             .wrapping_add((t as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-        accept(
-            run_paar_wide(rows, cols, &row_masks, opts.max_depth, t > 0, tseed),
-            &mut best,
-            &mut best_count,
-        );
+        run_paar_wide(rows, cols, &row_masks, opts.max_depth, t > 0, tseed)
+    });
+    for cand in paar_direct {
+        accept_wide(cand, opts.max_depth, &mut best, &mut best_count);
     }
+
     let can_transpose = opts.try_transpose && rows <= 128 && cols <= 128;
     if can_transpose {
         let tm = transpose_matrix(matrix);
         let (tc, t_masks) = parse_matrix_wide(&tm);
-        for t in 0..(paar_trials / 2).max(1) {
+        let t_trials = (paar_trials / 2).max(1);
+        let paar_trans = par_eval_indexed(t_trials, opts.parallel && t_trials >= 2, |t| {
             let tseed = (opts.seed ^ 0x55AA_CC33_1177_99EE)
                 .wrapping_add((t as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
             let dual = run_paar_wide(cols, tc, &t_masks, None, t > 0, tseed);
-            accept(
-                transpose_gf2_circuit_wide(&dual),
-                &mut best,
-                &mut best_count,
-            );
+            transpose_gf2_circuit_wide(&dual)
+        });
+        for cand in paar_trans {
+            accept_wide(cand, opts.max_depth, &mut best, &mut best_count);
         }
     }
+
     if opts.max_depth.is_none() && rows == cols {
         if let Some(inv_rows) = invert_gf2_wide(cols, &row_masks) {
             let t_rows = transpose_masks_wide(cols, &row_masks);
@@ -826,40 +822,48 @@ pub fn synthesize_gf2_wide(matrix: &[Vec<u8>], opts: Gf2SynthOptions) -> Gf2Circ
             } else {
                 opts.num_trials.clamp(2, 6)
             };
-            for t in 0..xzl_trials {
-                let tseed = (opts.seed ^ 0xBEEF_CAFE_1234_5678)
-                    .wrapping_add((t as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-                let cand = match t % 6 {
-                    0 => run_xzl_wide_trial(
-                        cols, &row_masks, &row_masks, false, false, tseed, best_count,
-                    ),
-                    1 => {
-                        run_xzl_wide_trial(cols, &t_rows, &t_rows, false, false, tseed, best_count)
-                            .map(|c| transpose_gf2_circuit_wide(&c))
+            const WAVE: usize = 12;
+            let mut start = 0usize;
+            while start < xzl_trials {
+                let len = WAVE.min(xzl_trials - start);
+                let wave_cap = best_count;
+                let res = par_eval_indexed(len, opts.parallel && len >= 2, |offset| {
+                    let t = start + offset;
+                    let tseed = (opts.seed ^ 0xBEEF_CAFE_1234_5678)
+                        .wrapping_add((t as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                    match t % 6 {
+                        0 => run_xzl_wide_trial(
+                            cols, &row_masks, &row_masks, false, false, tseed, wave_cap,
+                        ),
+                        1 => run_xzl_wide_trial(
+                            cols, &t_rows, &t_rows, false, false, tseed, wave_cap,
+                        )
+                        .map(|c| transpose_gf2_circuit_wide(&c)),
+                        2 => run_xzl_wide_trial(
+                            cols, &inv_rows, &row_masks, false, true, tseed, wave_cap,
+                        ),
+                        3 => run_xzl_wide_trial(
+                            cols,
+                            &inv_t_rows,
+                            &t_rows,
+                            false,
+                            true,
+                            tseed,
+                            wave_cap,
+                        )
+                        .map(|c| transpose_gf2_circuit_wide(&c)),
+                        4 => run_xzl_wide_trial(
+                            cols, &row_masks, &row_masks, true, false, tseed, wave_cap,
+                        ),
+                        _ => run_xzl_wide_trial(
+                            cols, &inv_rows, &row_masks, true, true, tseed, wave_cap,
+                        ),
                     }
-                    2 => run_xzl_wide_trial(
-                        cols, &inv_rows, &row_masks, false, true, tseed, best_count,
-                    ),
-                    3 => run_xzl_wide_trial(
-                        cols,
-                        &inv_t_rows,
-                        &t_rows,
-                        false,
-                        true,
-                        tseed,
-                        best_count,
-                    )
-                    .map(|c| transpose_gf2_circuit_wide(&c)),
-                    4 => run_xzl_wide_trial(
-                        cols, &row_masks, &row_masks, true, false, tseed, best_count,
-                    ),
-                    _ => run_xzl_wide_trial(
-                        cols, &inv_rows, &row_masks, true, true, tseed, best_count,
-                    ),
-                };
-                if let Some(c) = cand {
-                    accept(c, &mut best, &mut best_count);
+                });
+                for cand in res.into_iter().flatten() {
+                    accept_wide(cand, opts.max_depth, &mut best, &mut best_count);
                 }
+                start += len;
             }
         }
     }
