@@ -28,6 +28,7 @@ pub mod plan;
 pub mod poly_roots;
 pub mod positive_fir;
 pub mod positive_regime;
+pub mod prime_frontier;
 pub mod rational_spectrum;
 pub mod relay_fusion;
 pub mod resources;
@@ -122,6 +123,7 @@ pub use positive_regime::{
     try_eval_positive_regime, try_prove_never_positive_regime, verify_positive_regime_cert,
     PositiveRegimeCert,
 };
+pub use prime_frontier::{decode_l0_u64_to_compact, hunt_prime_frontier, PrimeFrontierReport};
 pub use rational_spectrum::{
     analyze_rational_spectrum, berkowitz_charpoly, berkowitz_charpoly_nat,
     factor_rational_spectrum, try_eval_cyclotomic_power, RationalSpectrum,

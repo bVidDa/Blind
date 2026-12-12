@@ -189,6 +189,7 @@ pub fn compute_quotient_hash(ir: &RegionIr) -> [u8; 32] {
 #[derive(Clone, Debug, Default)]
 pub struct QuotientCache {
     entries: FxHashMap<([u8; 32], usize), QuotientCacheEntry>,
+    strict_min_pid: FxHashMap<[u8; 16], u64>,
     hits: u64,
     misses: u64,
     dualities_detected: u64,
@@ -287,9 +288,36 @@ impl QuotientCache {
         out
     }
 
+    /// Record an exact Level-1 `strict_hash -> min_pid` class in RAM (never modifies disk schema).
+    /// Returns `(min_pid, collided)` where `collided` is true iff the class was already present.
+    pub fn record_strict_class(&mut self, strict_hash: [u8; 16], pid: u64) -> (u64, bool) {
+        if let Some(min_pid) = self.strict_min_pid.get_mut(&strict_hash) {
+            if pid < *min_pid {
+                *min_pid = pid;
+            }
+            (*min_pid, true)
+        } else {
+            self.strict_min_pid.insert(strict_hash, pid);
+            (pid, false)
+        }
+    }
+
+    /// Look up the minimum PID observed for an exact Level-1 `strict_hash`.
+    #[must_use]
+    pub fn lookup_strict_min_pid(&self, strict_hash: [u8; 16]) -> Option<u64> {
+        self.strict_min_pid.get(&strict_hash).copied()
+    }
+
+    /// Number of distinct exact Level-1 `strict_hash` classes tracked in RAM.
+    #[must_use]
+    pub fn strict_class_count(&self) -> usize {
+        self.strict_min_pid.len()
+    }
+
     /// Clear all cached entries and reset counters.
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.strict_min_pid.clear();
         self.hits = 0;
         self.misses = 0;
         self.dualities_detected = 0;
