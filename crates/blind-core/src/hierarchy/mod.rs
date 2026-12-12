@@ -2,6 +2,7 @@ pub mod call_split;
 pub mod clocks;
 pub mod compositional_prove;
 pub mod hier_prove;
+pub mod hoist_eval;
 pub mod inductive;
 pub mod l1_flatten;
 pub mod lift;
@@ -97,8 +98,9 @@ pub fn eval_region_with_pool(
             });
         }
     }
-
-    let res = if region.flat_ops().is_some_and(|ops| ops.len() <= 2) {
+    let res = if let Some(r) = hoist_eval::run(pool, region, initial, steps, stop_variable)? {
+        Ok(r)
+    } else if region.flat_ops().is_some_and(|ops| ops.len() <= 2) {
         let decomp = decompose_region(region);
         if decomp.parts.len() <= 1 && decomp.write_only_sinks.is_empty() {
             eval_single_component(pool, region, initial, steps, stop_variable)

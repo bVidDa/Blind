@@ -1,6 +1,7 @@
 pub mod coexistence;
 pub mod decompose;
 pub mod hash;
+pub mod hier_hoist;
 pub mod ir;
 pub mod lower;
 pub mod prime_sieve;
@@ -15,6 +16,9 @@ pub use decompose::{
     ResourceLoopKind,
 };
 pub use hash::{Hasher128, IrHash};
+pub use hier_hoist::{
+    analyze_hoist_plan, verify_hoist_soundness, HoistPlan, HoistedBlock, LevelTimerLaw, TripLaw,
+};
 pub use ir::{CompactOp, PortSignature, RegionIr, RegionItem};
 pub use lower::{lower_tree, region_from_flat_ops};
 pub use prime_sieve::{

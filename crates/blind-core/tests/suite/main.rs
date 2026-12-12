@@ -55,3 +55,4 @@ mod wave50_hier_comp;
 mod wave52_qdq_hankel;
 mod wave53_prime_sieve;
 mod wave54_hier_multiloc;
+mod wave55_hier_hoist;
