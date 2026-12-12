@@ -524,7 +524,6 @@ pub(crate) fn handle_synthesize_gf2_xor_raw(args: &Value) -> Result<String, Stri
     let mut opts = Gf2SynthOptions {
         exact_limit,
         max_depth,
-        parallel: false,
         ..Gf2SynthOptions::default()
     };
     if let Some(t) = num_trials {

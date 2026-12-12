@@ -481,7 +481,6 @@ pub unsafe extern "C" fn blind_synthesize_gf2_xor_v2_json(
         let mut opts = Gf2SynthOptions {
             exact_limit: lim,
             max_depth: mdepth,
-            parallel: false,
             ..Gf2SynthOptions::default()
         };
         if num_trials > 0 {

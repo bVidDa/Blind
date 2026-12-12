@@ -535,7 +535,6 @@ fn run_gf2_xor_json(
     let mut opts = Gf2SynthOptions {
         exact_limit,
         max_depth,
-        parallel: false,
         ..Gf2SynthOptions::default()
     };
     if let Some(trials) = num_trials {
