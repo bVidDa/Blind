@@ -3,6 +3,13 @@
 All notable changes to **Blind** are documented in this file.
 Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
+## [1.9.0-rc1.1] - 2026-12-12
+
+Internal RC2 checkpoint on top of 1.9.1. The published package version stays at 1.9.1.
+
+- ActiveScientist uses the synthesized program's encoding limits and checks the descriptor before registration. A failed prediction leaves the hypothesis registry unchanged.
+- Observatory preserves the encoding and large decimal inputs through the Microscope handoff. The CLI reports the actual synthesis mode for both canonical and D0 programs.
+
 ## [1.9.1] - 2026-12-12
 
 Maintenance release (no new wave; benchmark rigor, semantic bugfixes & external sweeper wiring):

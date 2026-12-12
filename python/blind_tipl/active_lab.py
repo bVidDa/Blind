@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 
-from . import Call, Limits, Pool, SequenceAtlas, decode, encode, synthesize_sequence
+from . import AnalyzedProgram, Call, Limits, Pool, SequenceAtlas, decode, encode, synthesize_sequence
 from .chemistry import (
     BidirectionalSynthesizer,
     Molecule,
@@ -43,6 +43,10 @@ __all__ = [
 _L0_LIMITS = Limits(max_depth=0)
 _D0_LIMITS = Limits(max_deltas=0)
 _UNRESTRICTED_LIMITS = Limits()
+_SYNTHESIS_LIMITS = {
+    "d0": _D0_LIMITS, "l0": _L0_LIMITS,
+    "canonical": _UNRESTRICTED_LIMITS, "full": _UNRESTRICTED_LIMITS,
+}
 _GROWTH_BASE = {"Zero": 0, "Constant": 1, "BoundedFinite": 2, "Affine": 4, "Unknown": 6, "Exponential": 7}
 
 
@@ -370,10 +374,16 @@ class ActiveScientist:
     def add_pid(self, pid: int, *, limits: Limits | None = None, source: str = "custom") -> Hypothesis:
         """Analyze and register an explicit PID into both full and surviving pools."""
         pid_i, lim = _check_int(pid, "pid", 1), (self.limits if limits is None else limits)
-        ap, cert = self.pool.analyze(pid_i, limits=lim), self.pool.inspect(pid_i, limits=lim)
+        ap = self.pool.analyze(pid_i, limits=lim)
+        return self._register_analyzed(pid_i, lim, ap, source, _dyadic_from_pid(pid_i))
+
+    def _register_analyzed(
+        self, pid: int, lim: Limits, ap: AnalyzedProgram, source: str, weight: Fraction,
+    ) -> Hypothesis:
+        cert = self.pool.inspect(pid, limits=lim)
         qh, (law, _) = str(cert["quotient_hash"]), _dominant_growth_law(cert["components"])
         existed = qh in self._by_qhash
-        h = self._register(qh, pid_i, 1, _dyadic_from_pid(pid_i), int(cert["width"]), int(cert["depth"]), lim, ap, source, law, _format_tag(cert["minimal_sublanguage"]))
+        h = self._register(qh, pid, 1, weight, int(cert["width"]), int(cert["depth"]), lim, ap, source, law, _format_tag(cert["minimal_sublanguage"]))
         if not existed and h not in self._surviving:
             self._surviving.append(h)
         return h
@@ -548,16 +558,30 @@ class ActiveScientist:
             raise ValueError("seq must be non-empty")
         vi, pt = _check_int(var_index, "var_index"), _check_int(predict_terms, "predict_terms")
         if (alg := synthesize_sequence(terms, max_order=max_order, max_ops=max_ops)) is not None:
-            pid, out_var, init = int(alg["pid"]), int(alg["output_var"]), tuple(int(x) for x in alg["initial_state"])
-            ap = self.pool.analyze(pid, limits=_D0_LIMITS)
-            self.add_pid(pid, limits=_D0_LIMITS, source="algebraic_synthesis")
-            return {
-                "method": "algebraic", "pid": pid, "limits": _D0_LIMITS, "width": ap.width,
-                "initial_state": init, "output_var": out_var, "verified_prefix_len": int(alg["verified_prefix_len"]),
+            # A PID is only meaningful in its encoding language. D0 can include CALLs.
+            lim = _SYNTHESIS_LIMITS.get(alg.get("limits_mode"))
+            if lim is None:
+                raise ValueError("unknown synthesis limits_mode")
+            pid, init = int(alg["pid"]), tuple(int(x) for x in alg["initial_state"])
+            out_var = _check_int(alg["output_var"], "output_var")
+            ap = self.pool.analyze(pid, limits=lim)
+            if not (
+                ap.width == alg["width"] == len(init) and ap.depth == alg["depth"]
+                and out_var < ap.width and alg["verified_prefix_len"] == len(terms)
+                and all(x >= 0 for x in init)
+            ):
+                raise ValueError("inconsistent synthesized sequence descriptor")
+            # Predict in this PID's coordinates before committing any change to the registry.
+            weight = _dyadic_from_pid(pid)
+            result = {
+                "method": "algebraic", "pid": pid, "limits": lim, "width": ap.width,
+                "initial_state": init, "output_var": out_var, "verified_prefix_len": len(terms),
                 "recurrence_coeffs": tuple(int(c) for c in (alg.get("recurrence_coeffs") or ())),
                 "predicted_next": tuple(int(ap.apply(init, steps=len(terms) + k)[out_var]) for k in range(pt)),
-                "weight": _dyadic_from_pid(pid), "raw": alg,
+                "weight": weight, "raw": alg,
             }
+            self._register_analyzed(pid, lim, ap, "algebraic_synthesis", weight)
+            return result
         return None if len(terms) < 2 else self._fallback_atlas_sequence(terms, vi, pt)
 
     def lookup_succinct(

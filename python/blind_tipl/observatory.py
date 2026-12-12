@@ -151,17 +151,19 @@ class ObservatoryState:
         prog = ba.synthesize_sequence(seq, max_order=_parse_int(body.get("max_order", 5), "max_order", 1, 8))
         if prog is None:
             return {"ok": True, "synthesized": False, "sequence": [str(x) for x in seq]}
+        language = prog["limits_mode"]
+        mode, limits = _limits_for_mode("full" if language == "canonical" else language)
         pid, out_var = int(prog["pid"]), int(prog["output_var"])
         state = tuple(int(x) for x in prog["initial_state"])
         predict_n = _parse_int(body.get("predict_count", 6), "predict_count", 1, 20)
         orbit = [_fmt_big(state[out_var])["text"]]
         with self._lock:
-            ap = self._pool.analyze(pid, limits=Limits(max_deltas=0))
+            ap = self._pool.analyze(pid, limits=limits)
             for _ in range(len(seq) + predict_n - 1):
                 state = ap.apply(state, steps=1)
                 orbit.append(_fmt_big(state[out_var])["text"])
         return {
-            "ok": True, "synthesized": True, "mode": "d0", "program": prog,
+            "ok": True, "synthesized": True, "mode": mode, "program": prog,
             "observed": orbit[: len(seq)], "predicted_next": orbit[len(seq) :], "full_orbit": orbit,
         }
 

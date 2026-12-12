@@ -200,6 +200,7 @@ class ObservatoryServerTests(unittest.TestCase):
             self.assertTrue(d["synthesized"])
             self.assertEqual(d["predicted_next"], ["21", "34", "55", "89"])
             self.assertEqual(d["program"]["pid"], "299189")
+            self.assertEqual(d["mode"], "d0")
 
         st3, d3 = self._post_json(
             "/api/lab/probe",
@@ -208,6 +209,28 @@ class ObservatoryServerTests(unittest.TestCase):
         self.assertEqual(st3, 200)
         self.assertIn(d3["engine"], ("ActiveScientist", "SequenceAtlas"))
         self.assertGreaterEqual(len(d3["hypotheses"]), 1)
+
+    def test_synthesis_microscope_round_trip(self) -> None:
+        large = 2**53 + 1
+        for seq, expected, mode in (
+            ([1, 1, 2, 5, 14, 42, 132, 429], [1430, 4862, 16796], "full"),
+            ([1, 1, 2, 1, 3, 2, 3, 1, 4, 3], [5, 2, 5], "full"),
+            ([large + k for k in range(8)], [large + 8, large + 9, large + 10], "d0"),
+        ):
+            with self.subTest(prefix=seq):
+                st, d = self._post_json("/api/active/synth", {"sequence": list(map(str, seq)), "predict_count": 3})
+                self.assertEqual(st, 200, d)
+                self.assertEqual(d["mode"], mode)
+                self.assertEqual(d["observed"], list(map(str, seq)))
+                self.assertEqual(d["predicted_next"], list(map(str, expected)))
+                p = d["program"]
+                st, view = self._post_json("/api/microscope", {
+                    "pid": p["pid"], "mode": d["mode"], "initial": p["initial_state"],
+                    "stop_variable": p["output_var"], "steps": 0,
+                })
+                self.assertEqual(st, 200, view)
+                self.assertEqual(view["width"], p["width"])
+                self.assertEqual(view["initial"], p["initial_state"])
 
     def test_simd_sweep_aliases_and_frontier_v1_v2(self) -> None:
         for route in ("/api/simd-sweep", "/api/sweep"):

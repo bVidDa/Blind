@@ -286,7 +286,7 @@ fn tools_schema() -> Value {
         },
         {
             "name": "blind_synthesize_sequence",
-            "description": "Algebraically synthesize and verify a compact Blind D0 PID reproducing an observed integer sequence.",
+            "description": "Algebraically synthesize and verify a compact Blind PID reproducing an observed integer sequence.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

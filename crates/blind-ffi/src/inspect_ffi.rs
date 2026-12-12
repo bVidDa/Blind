@@ -251,7 +251,7 @@ pub unsafe extern "C" fn blind_prove_never_json(
     .unwrap_or_else(|_| err_json("internal panic in blind_prove_never_json"))
 }
 
-/// Algebraically synthesize a verified Blind D0 PID reproducing a decimal integer sequence.
+/// Algebraically synthesize a verified Blind PID reproducing a decimal integer sequence.
 ///
 /// # Safety
 /// `seq_json` must be a valid NUL-terminated JSON array of decimal strings.

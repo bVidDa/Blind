@@ -92,6 +92,12 @@ class Wave28To31Tests(unittest.TestCase):
         data = json.loads(cp.stdout)
         self.assertEqual(data["verified_prefix_len"], 7)
 
+        for seq, mode in (("1,1,2,3,5,8,13", "D0"), ("1,1,2,5,14,42,132,429", "canonical")):
+            text = subprocess.check_output(
+                [str(exe), "search-seq", "--synthesize", seq], text=True,
+            )
+            self.assertTrue(text.startswith(f"Synthesized {mode} PID="), text)
+
         # 2. `blind census --l0 --simd --json`
         cp2 = subprocess.run(
             [str(exe), "census", "--start", "1", "--count", "2000", "--l0", "--simd", "--json"],

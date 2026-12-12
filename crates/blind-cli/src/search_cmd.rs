@@ -208,12 +208,17 @@ pub(crate) fn run_search_seq(a: SearchSeqArgs) -> Result<(), Box<dyn std::error:
     if let Some(ref seq_raw) = a.synthesize {
         let seq = parse_nat_list(seq_raw)?;
         let res = synthesize_program_for_sequence(&seq, 5, None)
-            .ok_or("could not algebraically synthesize a verified D0 program for this sequence")?;
+            .ok_or("could not algebraically synthesize a verified program for this sequence")?;
         if a.json {
             println!("{}", serde_json::to_string_pretty(&res)?);
         } else {
             println!(
-                "Synthesized D0 PID={} (width={}, ops={}, out_var={}, method={:?}, verified_terms={})\ninit=[{}]",
+                "Synthesized {} PID={} (width={}, ops={}, out_var={}, method={:?}, verified_terms={})\ninit=[{}]",
+                if res.limits_mode == "d0" {
+                    "D0"
+                } else {
+                    &res.limits_mode
+                },
                 res.pid,
                 res.width,
                 res.ops_count,

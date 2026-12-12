@@ -60,7 +60,8 @@
   };
   const parseCsvInts = (str) => str.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean).map((s) => {
     if (!/^\d+$/.test(s)) throw new Error(`Invalid nonnegative integer: ${s}`);
-    return Number(s);
+    const n = Number(s);
+    return Number.isSafeInteger(n) ? n : s;
   });
   const formatPosterior = (val) => (val && typeof val === "object") ? (val.decimal || `${val.num}/${val.den}`) : String(val ?? "0");
   const copyText = (txt) => (navigator.clipboard && txt ? navigator.clipboard.writeText(txt) : Promise.resolve());
@@ -242,11 +243,11 @@
     $("synthError").textContent = "";
     try {
       const d = await postJson("/api/active/synth", { sequence: parseCsvInts($("seqInput").value), predict_count: 6 });
-      if (!d.synthesized) { $("synthOut").replaceChildren(el("div", "muted", "No minimal algebraic D0 machine found up to order 5.")); return; }
+      if (!d.synthesized) { $("synthOut").replaceChildren(el("div", "muted", "No verified program found within the search limits.")); return; }
       const p = d.program, mName = typeof p.method === "string" ? p.method : Object.keys(p.method || {})[0], box = el("div");
-      box.appendChild(mkStats([["Synthesized PID", p.pid], ["Method", mName], ["Width / Ops", `${p.width} / ${p.ops_count}`], ["Output Var", `x${p.output_var}`], ["Init State", `[${p.initial_state.join(", ")}]`]]));
+      box.appendChild(mkStats([["Synthesized PID", p.pid], ["Mode", d.mode], ["Method", mName], ["Width / Ops", `${p.width} / ${p.ops_count}`], ["Output Var", `x${p.output_var}`], ["Init State", `[${p.initial_state.join(", ")}]`]]));
       const predRow = el("div", "row mt-8 mb-8"); predRow.append(el("span", "muted", "Predicted next:"), ...d.predicted_next.map((t) => el("span", "pill ok", t)));
-      box.append(predRow, mkChip(`Inspect PID ${p.pid} in Microscope \u2192`, () => jumpToMicroscope(p.pid, "d0", p.initial_state.map(Number), p.output_var), "btn emerald sm"));
+      box.append(predRow, mkChip(`Inspect PID ${p.pid} in Microscope \u2192`, () => jumpToMicroscope(p.pid, d.mode, p.initial_state, p.output_var), "btn emerald sm"));
       $("synthOut").replaceChildren(box);
     } catch (err) { $("synthError").textContent = err.message; }
   };
