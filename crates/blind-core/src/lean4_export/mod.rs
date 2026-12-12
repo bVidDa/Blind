@@ -21,6 +21,7 @@ pub mod axioms_ext;
 mod cones;
 pub mod hier;
 mod hier_its;
+mod hier_multiloc;
 pub mod parametric;
 mod periodic;
 pub use hier::export_lean4_region_theorem;
@@ -95,7 +96,7 @@ pub fn export_lean4_theorem(
             );
             s.push_str(&body);
         }
-        ProofAxiom::HierarchicalItsSummary(_) => {
+        ProofAxiom::HierarchicalItsSummary(_) | ProofAxiom::HierarchicalMultiLocIts(_) => {
             let _ = writeln!(
                 s,
                 "-- Use export_lean4_region_theorem for hierarchical regions."
@@ -581,7 +582,14 @@ impl LeanCtx<'_> {
     ) {
         let ind = " ".repeat(ind_n);
         if idx == self.ops.len() {
-            let _ = writeln!(s, "{ind}simp only [{pred}]\n{ind}{}", and_omega(nb));
+            if nb > 16 {
+                let _ = writeln!(
+                    s,
+                    "{ind}simp only [{pred}]\n{ind}(repeat' apply And.intro) <;> (first | trivial | omega)"
+                );
+            } else {
+                let _ = writeln!(s, "{ind}simp only [{pred}]\n{ind}{}", and_omega(nb));
+            }
             return;
         }
         let (op, all_v, guards) = (
@@ -681,7 +689,12 @@ impl LeanCtx<'_> {
                 )
             })
             .collect();
-        let _ = writeln!(s, "def octInv (st : State) : Prop :=\n  {}\n\ntheorem oct_init : octInv (runSteps transientSteps initState) := by\n  unfold octInv\n  decide\n\ntheorem octInv_stepPass (st : State) (h : octInv st) : octInv (stepPass st) := by\n  simp only [octInv] at h\n  unfold stepPass", if cl.is_empty() { "True".into() } else { cl.join(" ∧ ") });
+        let hb = if cl.len() > 16 {
+            "set_option maxHeartbeats 1000000 in\n"
+        } else {
+            ""
+        };
+        let _ = writeln!(s, "def octInv (st : State) : Prop :=\n  {}\n\ntheorem oct_init : octInv (runSteps transientSteps initState) := by\n  unfold octInv\n  decide\n\n{hb}theorem octInv_stepPass (st : State) (h : octInv st) : octInv (stepPass st) := by\n  simp only [octInv] at h\n  unfold stepPass", if cl.is_empty() { "True".into() } else { cl.join(" ∧ ") });
         for i in 0..self.ops.len() {
             let _ = writeln!(
                 s,

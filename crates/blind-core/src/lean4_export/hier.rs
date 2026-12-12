@@ -581,6 +581,16 @@ pub fn export_lean4_region_theorem(
                 hier_its,
             );
         }
+        ProofAxiom::HierarchicalMultiLocIts(hier_ml) => {
+            super::hier_multiloc::emit_hier_multiloc_lean4(
+                &mut s,
+                region,
+                &root_steps,
+                initial,
+                sv,
+                hier_ml,
+            );
+        }
         _ => {}
     }
 

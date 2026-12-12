@@ -23,6 +23,7 @@ pub use crate::hierarchy::compositional_prove::HierItsSummaryCert;
 pub use crate::hierarchy::hier_prove::{
     prove_never_region_certificate, verify_proof_region_certificate,
 };
+pub use crate::hierarchy::multiloc_prove::HierMultiLocCert;
 use crate::l0::cvass_never::{
     reachable_ops_from_state, try_prove_never_cvass_mod, verify_farkas_cert,
     verify_pass_modular_cert, NeverCertificate,
@@ -74,6 +75,7 @@ pub enum ProofError {
     InvalidModularEpochCertificate,
     InvalidSinkSliceCertificate,
     InvalidHierarchicalItsCertificate,
+    InvalidHierarchicalMultiLocCertificate,
     InvalidGrowthWitness,
     ConsumerReachable,
 }
@@ -119,6 +121,7 @@ pub enum ProofAxiom {
         inner: Box<ProofAxiom>,
     },
     HierarchicalItsSummary(HierItsSummaryCert),
+    HierarchicalMultiLocIts(HierMultiLocCert),
     SemigroupGrowthWitness {
         growth: String,
     },
@@ -452,6 +455,9 @@ pub fn verify_proof_certificate(
             verify_sink_slice_cert(ops, width, initial, sv, kept_vars, inner)
         }
         ProofAxiom::HierarchicalItsSummary(_) => Err(ProofError::InvalidHierarchicalItsCertificate),
+        ProofAxiom::HierarchicalMultiLocIts(_) => {
+            Err(ProofError::InvalidHierarchicalMultiLocCertificate)
+        }
         ProofAxiom::SemigroupGrowthWitness { .. } => unreachable!(),
     }
 }

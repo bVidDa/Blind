@@ -15,6 +15,7 @@ use blind_ir::{RegionIr, RegionItem};
 use rustc_hash::FxHashMap;
 
 use crate::hierarchy::compositional_prove::{try_prove_compositional_hier, verify_hier_its_cert};
+use crate::hierarchy::multiloc_prove::{try_prove_hier_multiloc, verify_hier_multiloc_cert};
 use crate::l0::periodic_orbit::{PeriodicOrbitCert, MAX_PERIODIC_PERIOD, MAX_PERIODIC_PREFIX};
 use crate::literal::{eval_region_literal, exec_op_nat};
 use crate::proof_cert::{
@@ -378,9 +379,11 @@ pub fn prove_never_region_certificate(
         ProofAxiom::PeriodicOrbit(po)
     } else if let Some(prefix_steps) = try_detect_hier_guard_lock(region, initial, stop_var) {
         ProofAxiom::RecurrentGuardLock { prefix_steps }
-    } else {
-        let hier_its = try_prove_compositional_hier(region, initial, stop_var)?;
+    } else if let Some(hier_its) = try_prove_compositional_hier(region, initial, stop_var) {
         ProofAxiom::HierarchicalItsSummary(hier_its)
+    } else {
+        let hier_ml = try_prove_hier_multiloc(region, initial, stop_var)?;
+        ProofAxiom::HierarchicalMultiLocIts(hier_ml)
     };
 
     let cert = ProofCertificate {
@@ -463,6 +466,9 @@ pub fn verify_proof_region_certificate(
         }
         ProofAxiom::HierarchicalItsSummary(hier_its) => {
             verify_hier_its_cert(region, initial, sv, hier_its)
+        }
+        ProofAxiom::HierarchicalMultiLocIts(hier_ml) => {
+            verify_hier_multiloc_cert(region, initial, sv, hier_ml)
         }
         _ => Err(ProofError::DimensionMismatch),
     }

@@ -3,8 +3,10 @@ pub mod clocks;
 pub mod compositional_prove;
 pub mod hier_prove;
 pub mod inductive;
+pub mod l1_flatten;
 pub mod lift;
 pub mod macro_lower;
+pub mod multiloc_prove;
 pub mod partial_auto;
 pub mod path_expr;
 pub mod siblings;
@@ -19,6 +21,11 @@ pub use compositional_prove::{
 pub use hier_prove::{
     prove_never_region_certificate, region_has_reachable_consumer, region_ops_count,
     region_support_closure, verify_proof_region_certificate,
+};
+pub use l1_flatten::{flatten_l1_to_l0, FlattenedL1};
+pub use multiloc_prove::{
+    lower_l1_to_multiloc_its, try_prove_hier_multiloc, verify_hier_multiloc_cert, HierMultiLocCert,
+    LoweredHierMultiLoc,
 };
 
 use blind_bigint::{BitBudget, Nat};
@@ -60,7 +67,6 @@ pub fn eval_region_with_pool(
         }
     }
     check_state_budget(initial, &budget)?;
-
     if stop_variable.is_some_and(|sv| initial[sv].is_zero()) {
         return Ok(zero_found(initial));
     }
@@ -72,17 +78,11 @@ pub fn eval_region_with_pool(
             terminated: false,
         });
     }
-
-    // Fast path for flat single-component L0 without decomposition overhead when width <= 4
-    // or on short horizons (steps <= 8).
     if region.width <= 4 || steps.to_u64().is_some_and(|t| t <= 8) {
         if let Some(ops) = region.flat_ops() {
             return eval_flat_cached(pool, region, ops, initial, steps, stop_variable);
         }
     }
-    // Fast path for short-horizon (T <= 8) hierarchical evaluation without stop_variable:
-    // skip Union-Find decomposition and multi-pass analyzers; each inner CALL still uses
-    // full D0/L0/inductive acceleration via `step_region_with_pool`.
     if region.has_calls && stop_variable.is_none() {
         if let Some(t) = steps.to_u64().filter(|&t| t <= 8) {
             let mut state = initial.to_vec();

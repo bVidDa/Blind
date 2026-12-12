@@ -545,6 +545,7 @@ fn axiom_name(axiom: &ProofAxiom) -> &'static str {
         ProofAxiom::ModularEpochReturn(_) => "ModularEpochReturn",
         ProofAxiom::SinkProjected { .. } => "SinkProjected",
         ProofAxiom::HierarchicalItsSummary(_) => "HierarchicalItsSummary",
+        ProofAxiom::HierarchicalMultiLocIts(_) => "HierarchicalMultiLocIts",
         ProofAxiom::SemigroupGrowthWitness { .. } => "SemigroupGrowthWitness",
     }
 }
