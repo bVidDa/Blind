@@ -147,7 +147,7 @@ def audit_window(
     frontier_ms = round((time.perf_counter() - t0) * 1000.0, 3)
 
     t1 = time.perf_counter()
-    census = b.simd_census_l0(start, size, threads=0, collect_frontier=False)
+    census = b.simd_census_l0(start, size, threads=None, collect_frontier=False)
     census_ms = round((time.perf_counter() - t1) * 1000.0, 3)
 
     scanned = int(frontier["scanned"])

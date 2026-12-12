@@ -5,12 +5,14 @@ mod mcp_resources;
 mod mcp_v170;
 mod mcp_v180;
 mod mcp_v190;
+mod mcp_v200;
 mod prove_cmd;
 mod repl;
 mod search_cmd;
 mod store_cmd;
 mod ui;
 mod ui_studio;
+mod ui_table;
 
 use blind_bigint::Nat;
 use blind_codec::{decode, translate, Limits, Node};

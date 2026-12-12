@@ -339,35 +339,27 @@ def corpus_summary() -> dict[str, int]:
 
 def decide_bb_tm(
     tm_str: str,
-    *,
-    max_steps: int = 5_000,
-    emit_lean4: bool = False,
+    max_steps: int = 10_000,
+    emit_lean4: bool = True,
 ) -> dict[str, Any]:
     """Decide a `bbchallenge` Turing machine via the native Rust `blind_its::bb::decide_bb_tm`.
 
-    Validates `tm_str` upfront, then delegates to the native PyO3/FFI binding when wired.
-    Raises `NotImplementedError` with an explicit diagnostic if the native binding is not
-    yet exposed in the installed `blind_tipl` wheel/DLL.
+    Validates `tm_str` upfront, then delegates transparently to the active PyO3 (`_core`)
+    or ctypes (`_v200`) binding exported by `blind_tipl`.
     """
     if max_steps < 0:
         raise ValueError("max_steps must be non-negative")
     parse_bb_spec(tm_str)
 
-    # Probe native bridge / PyO3 modules once wired by integrator.
-    for mod_name in ("blind_tipl._bridge", "blind_tipl._native", "blind_tipl._blind_pyo3"):
-        try:
-            mod = __import__(mod_name, fromlist=["decide_bb_tm"])
-        except ImportError:
-            continue
-        native_fn = getattr(mod, "decide_bb_tm", None)
-        if callable(native_fn):
-            return dict(native_fn(tm_str, max_steps, emit_lean4))
+    import blind_tipl as _bt
 
-    raise NotImplementedError(
-        "Native Rust `blind_its::bb::decide_bb_tm` PyO3/FFI binding is not yet wired into "
-        "`blind_tipl`; invoke `blind_its::bb::decide_bb_tm` directly in Rust or wait for "
-        "Wave 60B integrator wiring."
-    )
+    native_fn = getattr(_bt, "decide_bb_tm", None)
+    if callable(native_fn):
+        return dict(native_fn(tm_str, max_steps, emit_lean4))
+
+    from ._v200 import decide_bb_tm as _ffi_decide
+
+    return dict(_ffi_decide(tm_str, max_steps, emit_lean4))
 
 
 __all__ = [
