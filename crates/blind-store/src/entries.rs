@@ -448,13 +448,20 @@ pub(crate) fn load_all_slot80(
             let mut h = [0u8; 16];
             h.copy_from_slice(owner);
             let lm = decode_leaf_matrix(val).map_err(StoreError::Decode)?;
+            if Pool::leaf_matrix_bytes(&lm) > pool.remaining_cache_bytes() {
+                break;
+            }
             pool.insert_loaded_leaf_matrix(IrHash(h), lm);
             loaded += 1;
         } else if key == ENTRY_KEY_GUARD_FLOW && owner.len() == 17 {
             let mut h = [0u8; 16];
             h.copy_from_slice(&owner[1..17]);
             let snap = decode_guard_flow_snapshot(val).map_err(StoreError::Decode)?;
-            pool.insert_loaded_guard_flow(owner[0], h, snap.into_plan());
+            let plan = snap.into_plan();
+            if plan.approx_bytes() > pool.remaining_cache_bytes() {
+                break;
+            }
+            pool.insert_loaded_guard_flow(owner[0], h, plan);
             loaded += 1;
         }
     }

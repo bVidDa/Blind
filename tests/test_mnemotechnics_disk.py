@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,6 +16,10 @@ class MnemotechnicsAndDiskTests(unittest.TestCase):
             p_l0 = pool.analyze(343, limits=ba.Limits(max_depth=0))
             p_can = pool.analyze(507)
             self.assertEqual(p_l0.ir_hash, p_can.ir_hash)
+            self.assertEqual(p_l0.program_id, p_can.program_id)
+            self.assertEqual(pool.analyze(507).program_id, p_can.program_id)
+            with self.assertRaisesRegex(ValueError, "instruction limit exceeded"):
+                pool.analyze(507, max_instructions=0)
 
             res1 = p_l0.evaluate((5,), steps=3, stop_variable=0)
             res2 = p_can.evaluate((5,), steps=3, stop_variable=0)
@@ -24,6 +29,49 @@ class MnemotechnicsAndDiskTests(unittest.TestCase):
             # Same underlying IR and matrix reused
             self.assertEqual(stats["ir_entries"], 1)
             self.assertGreaterEqual(stats["matrix_hits"], 1)
+
+    def test_program_id_outlives_eviction_after_disk_hit(self) -> None:
+        limits = ba.Limits(max_depth=0)
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "handles.sqlite"
+            with ba.Pool() as source:
+                source.analyze(343, limits=limits)
+                source.save(db)
+            with ba.Pool(max_ram_bytes=4096) as pool:
+                pool.load(db)
+                old = pool.analyze(343, limits=limits)
+                self.assertEqual(pool.stats()["ir_hits"], 1)
+                handle = old.program_id
+                expected = old.apply([5], steps=3)
+                del old  # Only the integer ID survives.
+                self.assertNotEqual(pool.analyze(343).program_id, handle)
+                for pid in range(1, 200):
+                    pool.analyze(pid)
+                before = pool.stats()
+                self.assertGreater(before["evictions"], 0)
+                nat = pool._nat
+                ptr = nat.lib.blind_pool_evaluate_json(
+                    pool._ptr, handle, json.dumps(["5"]).encode(), b"3", -1
+                )
+                values = nat.take_json(ptr)["values"]
+                self.assertEqual(tuple(map(int, values)), expected)
+                self.assertEqual(pool.stats()["ir_misses"], before["ir_misses"])
+                self.assertEqual(pool.analyze(507).program_id, handle)
+
+    def test_program_id_stability_with_immediate_evictions(self) -> None:
+        with ba.Pool(max_ram_bytes=1) as pool:
+            pids = (7, 415, 1771, 2**65 + 7)
+            originals = [pool.analyze(pid) for pid in pids]
+            ids = [ap.program_id for ap in originals]
+            self.assertEqual(len(set(ids)), len(ids))
+            self.assertEqual(pool.stats()["ir_entries"], 0)
+            for _ in range(3):
+                for pid, original in zip(pids, originals):
+                    xs = [1] * original.width
+                    expected = original.apply(xs, steps=1)
+                    again = pool.analyze(pid)
+                    self.assertEqual(again.program_id, original.program_id)
+                    self.assertEqual(again.apply(xs, steps=1), expected)
 
     def test_ram_lru_budget_enforced(self) -> None:
         with ba.Pool(max_ram_bytes=4096) as pool:

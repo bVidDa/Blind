@@ -694,32 +694,126 @@ fn scan_table(
     Ok(n)
 }
 
-/// Fast single-snapshot batched `load_into_pool` that acquires one WAL read snapshot, skips
-/// `ORDER BY updated_at DESC` sorts when DB size < half of RAM budget, and batch-loads slot 5/6.
+fn load_indexes(
+    tx: &Transaction<'_>,
+    pool: &mut Pool,
+    need_order: bool,
+    resident_only: bool,
+) -> Result<usize, StoreError> {
+    let mut loaded = 0;
+    loaded += scan_table(
+        tx,
+        need_order,
+        "SELECT pid_dec, limits_key, ir_hash FROM pid_index",
+        |row| {
+            let ih = IrHash(read_hash16(row.get_ref(2)?.as_blob()?, "ir hash")?);
+            if resident_only && pool.get_ir(&ih).is_none() {
+                return Ok(false);
+            }
+            let pid =
+                Nat::from_decimal_str(row.get_ref(0)?.as_str()?).map_err(StoreError::Decode)?;
+            let limits = decode_limits(row.get_ref(1)?.as_blob()?)?;
+            pool.insert_loaded_pid_index(pid, limits, ih);
+            Ok(true)
+        },
+    )?;
+
+    loaded += scan_table(
+        tx,
+        need_order,
+        "SELECT kind, hash, min_pid_dec FROM reverse_pids",
+        |row| {
+            let kind: i64 = row.get(0)?;
+            let hash = read_hash16(row.get_ref(1)?.as_blob()?, "reverse_pids hash")?;
+            let pid =
+                Nat::from_decimal_str(row.get_ref(2)?.as_str()?).map_err(StoreError::Decode)?;
+            if let Ok(k) = u8::try_from(kind) {
+                pool.insert_loaded_reverse_pid(k, hash, pid);
+                return Ok(true);
+            }
+            Ok(false)
+        },
+    )?;
+
+    Ok(loaded)
+}
+
+/// Under pressure sort only bounded keys, never canonical blobs. One extra key
+/// detects overflow even if every resident IR is already in this snapshot.
+fn load_irs(
+    tx: &Transaction<'_>,
+    pool: &mut Pool,
+    recent: bool,
+) -> Result<(usize, bool), StoreError> {
+    let sql = if recent {
+        "SELECT i.canonical_blob FROM
+           (SELECT ir_hash FROM ir_programs ORDER BY updated_at DESC LIMIT ?1) AS recent
+         CROSS JOIN ir_programs AS i USING (ir_hash)"
+    } else {
+        "SELECT canonical_blob FROM ir_programs"
+    };
+    let mut stmt = tx.prepare_cached(sql)?;
+    let mut free = pool.remaining_cache_bytes();
+    let mut rows = if recent {
+        let limit = free / size_of::<blind_ir::RegionIr>() + pool.stats().ir_entries + 1;
+        stmt.query([limit as i64])?
+    } else {
+        stmt.query([])?
+    };
+    let mut pending = Vec::new();
+    let mut loaded = 0;
+    let mut partial = false;
+    while let Some(row) = rows.next()? {
+        let ir = decode_region(row.get_ref(0)?.as_blob()?).map_err(StoreError::Decode)?;
+        let bytes = ir.approx_bytes();
+        if bytes > free && pool.get_ir(&ir.ir_hash).is_none() {
+            partial = true;
+            // A single oversized root need not block all smaller programs.
+            if loaded == 0 && free >= size_of::<blind_ir::RegionIr>() {
+                continue;
+            }
+            break;
+        }
+        if recent {
+            if pool.get_ir(&ir.ir_hash).is_none() {
+                free -= bytes;
+                pending.push(ir);
+            }
+        } else {
+            pool.insert_loaded_ir(ir);
+            free = pool.remaining_cache_bytes();
+        }
+        loaded += 1;
+    }
+    // Insert oldest first so the next LRU eviction spares the newest IR.
+    for ir in pending.into_iter().rev() {
+        pool.insert_loaded_ir(ir);
+    }
+    Ok((loaded, partial))
+}
+
+/// Read one WAL snapshot. A partial warm-up admits resident aliases and all
+/// reverse minima, then stops before auxiliary caches could evict those IRs.
 pub(crate) fn load_into_pool_fast(
     conn: &Connection,
     mut tracker: Option<&mut EntryTracker>,
     pool: &mut Pool,
 ) -> Result<usize, StoreError> {
-    let page_cnt: i64 = conn.pragma_query_value(None, "page_count", |r| r.get(0))?;
-    let page_sz: i64 = conn.pragma_query_value(None, "page_size", |r| r.get(0))?;
-    let need_order = (page_cnt.max(0).saturating_mul(page_sz.max(0)) as usize).saturating_mul(2)
-        >= pool.config().max_ram_bytes;
-
     let tx = conn.unchecked_transaction()?;
-    let mut loaded = 0usize;
-
-    loaded += scan_table(
-        &tx,
-        need_order,
-        "SELECT canonical_blob FROM ir_programs",
-        |row| {
-            pool.insert_loaded_ir(
-                decode_region(row.get_ref(0)?.as_blob()?).map_err(StoreError::Decode)?,
-            );
-            Ok(true)
-        },
-    )?;
+    let page_cnt: i64 = tx.pragma_query_value(None, "page_count", |r| r.get(0))?;
+    let page_sz: i64 = tx.pragma_query_value(None, "page_size", |r| r.get(0))?;
+    let db_bytes = page_cnt.max(0).saturating_mul(page_sz.max(0)) as usize;
+    let need_order = db_bytes.saturating_mul(2) >= pool.config().max_ram_bytes;
+    // Page size only predicts whether to prioritize recent keys. Admission
+    // always checks the decoded size, even for unusually compact snapshots.
+    let pressure = db_bytes.saturating_mul(4) >= pool.remaining_cache_bytes();
+    let (mut loaded, partial) = load_irs(&tx, pool, pressure)?;
+    if partial || pool.remaining_cache_bytes() == 0 {
+        loaded += load_indexes(&tx, pool, false, true)?;
+        tx.commit()?;
+        pool.enforce_budget();
+        return Ok(loaded);
+    }
 
     loaded += scan_table(
         &tx,
@@ -734,6 +828,9 @@ pub(crate) fn load_into_pool_fast(
                 row.get_ref(3)?.as_blob()?,
             )
             .map_err(StoreError::Decode)?;
+            if mat.approx_bytes() > pool.remaining_cache_bytes() {
+                return Ok(false);
+            }
             pool.insert_loaded_matrix(mat);
             Ok(true)
         },
@@ -795,17 +892,24 @@ pub(crate) fn load_into_pool_fast(
             let sh = SupportHash(read_hash16(row.get_ref(0)?.as_blob()?, "support hash")?);
             let mut sg: SupportGraph =
                 decode_support(sh, row.get_ref(1)?.as_blob()?).map_err(StoreError::Decode)?;
+            let mut first_zeros = Vec::new();
             if let Some((orbits, fzs)) = by_owner.remove(&sh.0) {
                 sg.nodes.extend(orbits);
                 reconstruct_support_cycles(&mut sg)?;
                 for (mask, sv, res, vb) in fzs {
-                    if let Some(t) = tracker.as_deref_mut() {
-                        t.record_loaded_first_zero(sh.0, mask.clone(), sv, vb);
+                    if tracker.is_some() {
+                        first_zeros.push((mask.clone(), sv, vb));
                     }
                     sg.insert_loaded_first_zero(mask, sv, res);
                 }
             }
+            if sg.approx_bytes() > pool.remaining_cache_bytes() {
+                return Ok(false);
+            }
             if let Some(t) = tracker.as_deref_mut() {
+                for (mask, sv, vb) in first_zeros {
+                    t.record_loaded_first_zero(sh.0, mask, sv, vb);
+                }
                 t.record_loaded_support(sh, &sg);
             }
             pool.insert_loaded_support(sg);
@@ -822,6 +926,9 @@ pub(crate) fn load_into_pool_fast(
             let kind: i64 = row.get(1)?;
             let summary = decode_summary(kind as u8, row.get_ref(2)?.as_blob()?)
                 .map_err(StoreError::Decode)?;
+            if summary.approx_bytes() > pool.remaining_cache_bytes() {
+                return Ok(false);
+            }
             pool.insert_loaded_summary(IrHash(ih), summary);
             Ok(true)
         },
@@ -840,37 +947,7 @@ pub(crate) fn load_into_pool_fast(
         },
     )?;
 
-    loaded += scan_table(
-        &tx,
-        need_order,
-        "SELECT pid_dec, limits_key, ir_hash FROM pid_index",
-        |row| {
-            let pid =
-                Nat::from_decimal_str(row.get_ref(0)?.as_str()?).map_err(StoreError::Decode)?;
-            let limits = decode_limits(row.get_ref(1)?.as_blob()?)?;
-            let ih = read_hash16(row.get_ref(2)?.as_blob()?, "ir hash")?;
-            pool.insert_loaded_pid_index(pid, limits, IrHash(ih));
-            Ok(true)
-        },
-    )?;
-
-    loaded += scan_table(
-        &tx,
-        need_order,
-        "SELECT kind, hash, min_pid_dec FROM reverse_pids",
-        |row| {
-            let kind: i64 = row.get(0)?;
-            let hash = read_hash16(row.get_ref(1)?.as_blob()?, "reverse_pids hash")?;
-            let pid =
-                Nat::from_decimal_str(row.get_ref(2)?.as_str()?).map_err(StoreError::Decode)?;
-            if let Ok(k) = u8::try_from(kind) {
-                pool.insert_loaded_reverse_pid(k, hash, pid);
-                return Ok(true);
-            }
-            Ok(false)
-        },
-    )?;
-
+    loaded += load_indexes(&tx, pool, need_order, false)?;
     loaded += load_all_power_entries(&tx, pool, tracker)?;
     loaded += load_all_slot80(&tx, pool)?;
     loaded += load_all_hier_entries(&tx, pool)?;

@@ -3,7 +3,6 @@ use blind_codec::Limits;
 use core::ffi::c_char;
 use serde::Serialize;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::Arc;
 
 use crate::{err_json, parse_limits, read_cstr, to_c_string, BlindPool};
 
@@ -117,7 +116,7 @@ pub unsafe extern "C" fn blind_pool_inspect_program_json(
             return err_json("null pool pointer");
         }
         let bp = &mut *pool_ptr;
-        let Some(ir) = bp.programs.get(program_id as usize).map(Arc::clone) else {
+        let Some(ir) = bp.programs.resolve(&bp.pool, program_id) else {
             return err_json("unknown program_id");
         };
         let qb = (quotient_budget >= 0).then_some(quotient_budget as usize);

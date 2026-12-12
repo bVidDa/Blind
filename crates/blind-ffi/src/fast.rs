@@ -170,7 +170,7 @@ pub unsafe extern "C" fn blind_pool_evaluate_bin(
             return error_frame(ERR_KIND_BAD_ARGS, "null pool or request pointer", out_len);
         }
         let bp = &mut *pool_ptr;
-        let Some(ir) = bp.programs.get(program_id as usize).cloned() else {
+        let Some(ir) = bp.programs.resolve(&bp.pool, program_id) else {
             return error_frame(ERR_KIND_BAD_ARGS, "unknown program_id", out_len);
         };
         let req = if req_len == 0 {
@@ -227,7 +227,7 @@ pub unsafe extern "C" fn blind_pool_first_zero_bin(
             return error_frame(ERR_KIND_BAD_ARGS, "null pool or request pointer", out_len);
         }
         let bp = &mut *pool_ptr;
-        let Some(ir) = bp.programs.get(program_id as usize).cloned() else {
+        let Some(ir) = bp.programs.resolve(&bp.pool, program_id) else {
             return error_frame(ERR_KIND_BAD_ARGS, "unknown program_id", out_len);
         };
         let req = if req_len == 0 {
@@ -330,7 +330,7 @@ pub unsafe extern "C" fn blind_pool_evaluate_batch_u64(
             return -1;
         }
         let bp = &mut *pool_ptr;
-        let Some(ir) = bp.programs.get(program_id as usize).cloned() else {
+        let Some(ir) = bp.programs.resolve(&bp.pool, program_id) else {
             return -1;
         };
         if ir.width != width {

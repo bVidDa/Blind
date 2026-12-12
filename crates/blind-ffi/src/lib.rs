@@ -1,14 +1,13 @@
 use blind_bigint::{BitBudget, Nat};
 use blind_codec::{decode, encode, translate, Limits, Node, Row};
+use blind_core::pool::programs::ProgramRegistry;
 use blind_core::{Pool, PoolConfig, StopResult};
-use blind_ir::RegionIr;
 use blind_store::DiskStore;
 use core::ffi::{c_char, c_int, CStr};
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 pub mod fast;
 pub use fast::*;
@@ -27,7 +26,7 @@ pub use v180::*;
 
 pub struct BlindPool {
     pub(crate) pool: Pool,
-    pub(crate) programs: Vec<Arc<RegionIr>>,
+    pub(crate) programs: ProgramRegistry,
     attached_disk: Option<(PathBuf, DiskStore)>,
 }
 
@@ -162,7 +161,7 @@ pub extern "C" fn blind_pool_new(max_ram_bytes: u64, max_value_bits: u64) -> *mu
         };
         Box::into_raw(Box::new(BlindPool {
             pool: Pool::new(cfg),
-            programs: Vec::new(),
+            programs: ProgramRegistry::default(),
             attached_disk: None,
         }))
     });
@@ -331,10 +330,12 @@ pub unsafe extern "C" fn blind_pool_analyze_u64(
         }
         let bp = &mut *pool_ptr;
         let max_inst = (max_instructions >= 0).then_some(max_instructions as usize);
-        let Ok(ir) = bp.pool.analyze(&Nat::from_u64(pid), &limits, max_inst) else {
+        let Ok((id, ir)) =
+            bp.programs
+                .analyze_handle(&mut bp.pool, &Nat::from_u64(pid), &limits, max_inst)
+        else {
             return -1;
         };
-        let id = bp.programs.len() as u64;
         let h = ir.ir_hash.0;
         let lo = u64::from_le_bytes([h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]]);
         let hi = u64::from_le_bytes([h[8], h[9], h[10], h[11], h[12], h[13], h[14], h[15]]);
@@ -349,7 +350,6 @@ pub unsafe extern "C" fn blind_pool_analyze_u64(
             depth: ir.depth as u32,
             flags,
         };
-        bp.programs.push(ir);
         0
     }))
     .unwrap_or(-1)
@@ -384,9 +384,11 @@ pub unsafe extern "C" fn blind_pool_analyze(
             Err(e) => return err_json(e),
         };
         let max_inst = (max_instructions >= 0).then_some(max_instructions as usize);
-        match bp.pool.analyze(&pid, &limits, max_inst) {
-            Ok(ir) => {
-                let id = bp.programs.len();
+        match bp
+            .programs
+            .analyze_handle(&mut bp.pool, &pid, &limits, max_inst)
+        {
+            Ok((id, ir)) => {
                 let resp = serde_json::json!({
                     "ok": true,
                     "program_id": id,
@@ -397,7 +399,6 @@ pub unsafe extern "C" fn blind_pool_analyze(
                     "has_guards": ir.has_guards,
                     "has_calls": ir.has_calls,
                 });
-                bp.programs.push(ir);
                 to_c_string(resp.to_string())
             }
             Err(e) => err_json(e),
@@ -423,7 +424,7 @@ pub unsafe extern "C" fn blind_pool_evaluate_json(
             return err_json("null pool pointer");
         }
         let bp = &mut *pool_ptr;
-        let Some(ir) = bp.programs.get(program_id as usize).cloned() else {
+        let Some(ir) = bp.programs.resolve(&bp.pool, program_id) else {
             return err_json("unknown program_id");
         };
         let in_str = match read_cstr(inputs_json) {
@@ -504,7 +505,7 @@ pub unsafe extern "C" fn blind_pool_evaluate_u64(
             return -1;
         }
         let bp = &mut *pool_ptr;
-        let Some(ir) = bp.programs.get(program_id as usize).cloned() else {
+        let Some(ir) = bp.programs.resolve(&bp.pool, program_id) else {
             return -1;
         };
         let slice = if input_len == 0 {

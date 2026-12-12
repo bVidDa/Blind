@@ -479,7 +479,7 @@ impl Pool {
     }
     /// Insert a persisted `(pid, limits) -> ir_hash` mapping loaded from disk without dirtying.
     pub fn insert_loaded_pid_index(&mut self, pid: Nat, limits: Limits, ir_hash: IrHash) {
-        if self.pid_index.insert((pid, limits), ir_hash).is_none() {
+        if self.pid_index.insert((pid, limits), ir_hash, false) {
             self.stats.disk_loads += 1;
         }
     }
@@ -608,9 +608,7 @@ impl Pool {
                     if self.ir_cache.get(&h).is_none_or(|e| e.last_used != ts) {
                         continue;
                     }
-                    self.pid_index.retain(|_, v| *v != h);
-                    self.dirty_pid_index
-                        .retain(|k| self.pid_index.contains_key(k));
+                    self.pid_index.evict(h);
                     self.dirty_irs.remove(&h);
                     self.ir_cache.remove(&h).map_or(0, |e| e.bytes)
                 }

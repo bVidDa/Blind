@@ -691,6 +691,81 @@ Measured on `master` (`blind.exe` release build + `python benchmarks/run.py --mo
 | PureD0Unguarded | 350 | 0.35% | 1, 7, 13, 23, 29 |
 | ResourceLoopAutonomousD0 | 10 | 0.01% | 72277, 72409, 78085, 78217, 83893 |
 
+## Pool pressure (rc0.1)
+
+Internal build on `dev1.9.0-RC1` compared with the native engine from v1.8.2.
+Run the [pressure benchmark](../benchmarks/pool_pressure.py) in a fresh Python process
+per case, with the same SQLite file for both versions. Set `BLIND_FORCE_CTYPES=1` for
+the C bridge. The default uses PyO3 when installed. The memory fields require optional
+`psutil`. The seed path must be unused.
+
+```powershell
+$env:PYTHONPATH = "python"
+$db = Join-Path $PWD ("target/pressure-" + [guid]::NewGuid() + ".sqlite")
+python benchmarks/pool_pressure.py seed_db --db $db
+python benchmarks/pool_pressure.py handles --kib 64
+python benchmarks/pool_pressure.py stream --kib 1024
+python benchmarks/pool_pressure.py stream --kib 4096
+python benchmarks/pool_pressure.py load --db $db --kib 1024
+python benchmarks/pool_pressure.py load --db $db --kib 4096
+python benchmarks/run.py --mode full
+```
+
+The handles workload repeats the 200-PID corpus 500 times after ten warm-up passes.
+Stream analyzes L0 PIDs 1 through 10,000 and evaluates 20 steps each. Load opens
+the same v5 snapshot of that stream. Its timed section excludes a follow-up check
+of the last 100 PIDs. A partial warm-up favors IR over auxiliary records. The
+`updated_at` values can tie for programs saved in one transaction. Selective load
+remains preferable when the exact target set is known.
+
+### Results on Windows x64, 2026-12-12
+
+Medians of five alternating pairs per pressure case. Memory is the increase in
+private process bytes during the timed section, in MiB. A zero median means no
+measurable growth after warm-up. It does not imply a zero-sized pool.
+
+| Case and cache budget | 1.8.2 ms | rc0.1 ms | 1.8.2 MiB | rc0.1 MiB |
+|---|---:|---:|---:|---:|
+| Handles, PyO3, 64 KiB | 274.96 | 193.31 | 51.59 | 0.00 |
+| Handles, ctypes, 64 KiB | 542.21 | 458.24 | 51.70 | 0.00 |
+| Stream, 1 MiB | 116.21 | 77.52 | 8.50 | 5.27 |
+| Stream, 4 MiB | 220.58 | 76.08 | 15.36 | 12.28 |
+| Stream, 256 MiB | 74.74 | 73.19 | 35.17 | 35.00 |
+| Load, 1 MiB | 68.72 | 5.96 | 7.09 | 2.07 |
+| Load, 4 MiB | 67.90 | 15.27 | 8.50 | 8.79 |
+| Load, 256 MiB | 13.90 | 14.46 | 12.78 | 13.03 |
+
+The last handle changed from 101999 to 199. PyO3 grew by at most 72 KiB over
+the five runs. At 1 MiB, load retained 2,855 IRs and hit 28 of the 100 follow-up
+queries. At 4 MiB it retained all 10,000 IRs and hit all 100. Both budgets previously
+retained zero IRs. At 4 MiB the process retained 0.29 MiB more after load while
+the increase in peak private commit fell from 12.51 to 9.91 MiB. At 256 MiB the
+reload difference changed direction on repeated loads in one process (14.39 to
+13.55 ms). There is no consistent speedup claim for that budget.
+
+For each North Star case, take the median p50 across 16 alternating pairs of
+fresh processes in full mode. The table gives the geometric mean of rc0.1 latency
+divided by baseline latency, minus one. Positive values indicate more time.
+
+| Suite | Latency change |
+|---|---:|
+| d0_core | −6.49% |
+| l0_deltas | +1.88% |
+| hierarchy_xd | −1.57% |
+| mnemotechnics | +1.45% |
+| throughput_corpus | 0.00% |
+
+Cold cook and save for 50 PIDs measured 1.911 to 2.004 ms. A separate run of
+12 pairs with 21 new files per process gave 1.564 to 1.574 ms. The quick check
+gave 1.913 to 1.893 ms. The 200-PID hot corpus measured 136.1 µs in both builds.
+The largest L0 slowdown was `dormant_delta_crt_1M_steps` at 80.65 to 85.10 µs.
+A separate 400-round L0 run across 12 pairs confirmed the direction (79.8 to
+84.5 µs). The aggregate L0 change in that run was +0.62%. No L0 solver changed.
+
+The C bridge can pay to rebuild an old evicted ID, particularly when alternating
+between multiple evicted programs. PyO3 program objects keep their own IR alive.
+The registry grows with distinct programs. See the [limits in ADR 0016](adr/0016-pool-pressure.md).
+
 ## Acceptance Gate (Required by `AGENTS.md`)
 
 Every proposed optimization must pass:

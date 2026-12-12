@@ -96,7 +96,7 @@ impl Pool {
 
     #[must_use]
     pub const fn pid_index(&self) -> &FxHashMap<(Nat, Limits), IrHash> {
-        &self.pid_index
+        &self.pid_index.forward
     }
 
     pub fn ir_entries(&self) -> impl Iterator<Item = (&IrHash, &Arc<RegionIr>)> {
@@ -126,7 +126,7 @@ impl Pool {
     }
 
     pub fn pid_index_entries(&self) -> impl Iterator<Item = (&(Nat, Limits), &IrHash)> {
-        self.pid_index.iter()
+        self.pid_index.forward.iter()
     }
 
     pub fn dirty_ir_hashes(&self) -> impl Iterator<Item = &IrHash> {
@@ -150,9 +150,7 @@ impl Pool {
     }
 
     pub fn dirty_pid_index_entries(&self) -> impl Iterator<Item = (&(Nat, Limits), &IrHash)> {
-        self.dirty_pid_index
-            .iter()
-            .filter_map(|key| self.pid_index.get(key).map(|hash| (key, hash)))
+        self.pid_index.pending()
     }
 
     pub fn reverse_pid_entries(&self) -> impl Iterator<Item = (u8, [u8; 16], &Nat)> {
@@ -273,6 +271,12 @@ impl Pool {
         self.stats.disk_loads += 1;
     }
 
+    /// Use the same admission cost for bulk hydration and LRU accounting.
+    #[must_use]
+    pub fn power_product_bytes(mat: &NatMatrix) -> usize {
+        mat.approx_bytes() + core::mem::size_of::<PowerProductEntry>() + 32
+    }
+
     /// Insert a persisted materialized matrix power `M^T` (`slot=1`) without marking it dirty.
     pub fn insert_loaded_power_product(
         &mut self,
@@ -284,7 +288,7 @@ impl Pool {
         if self.power_cache.products.contains_key(&key) {
             return;
         }
-        let bytes = mat.approx_bytes() + core::mem::size_of::<PowerProductEntry>() + 32;
+        let bytes = Self::power_product_bytes(&mat);
         let ts = self.tick();
         let mut id = (1u64 << 63) | (self.power_cache.product_ids.len() as u64);
         while self.power_cache.product_ids.contains_key(&id) {
@@ -303,6 +307,11 @@ impl Pool {
         );
         self.record_touch(ts, EvictKey::PowerProduct(id));
         self.stats.disk_loads += 1;
+    }
+
+    #[must_use]
+    pub fn leaf_matrix_bytes(lm: &LeafMatrix) -> usize {
+        leaf_matrix_approx_bytes(lm)
     }
 
     /// Insert a persisted `LeafMatrix` ROBDD (`slot=80`) without marking it dirty.
@@ -462,10 +471,7 @@ impl Pool {
                 .dirty_d0_links
                 .iter()
                 .any(|h| self.d0_ir_to_pair.contains_key(h))
-            || self
-                .dirty_pid_index
-                .iter()
-                .any(|k| self.pid_index.contains_key(k))
+            || self.pid_index.has_dirty()
             || !self.dirty_reverse_pids.is_empty()
             || self
                 .dirty_power_plans
@@ -496,7 +502,7 @@ impl Pool {
         }
         self.dirty_summaries.clear();
         self.dirty_d0_links.clear();
-        self.dirty_pid_index.clear();
+        self.pid_index.clear_dirty();
         self.dirty_reverse_pids.clear();
         self.dirty_power_plans.clear();
         self.dirty_power_products.clear();
