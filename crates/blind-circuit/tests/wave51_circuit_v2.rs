@@ -386,15 +386,39 @@ fn wide_u128_whirlpool_64x64_and_128x128() {
     );
 }
 
+fn lean_executable() -> std::path::PathBuf {
+    let name = if cfg!(windows) { "lean.exe" } else { "lean" };
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let cand = dir.join(name);
+            if cand.is_file() {
+                return cand;
+            }
+        }
+    }
+    for env_key in ["HOME", "USERPROFILE"] {
+        if let Some(home) = std::env::var_os(env_key) {
+            let cand = std::path::PathBuf::from(home)
+                .join(".elan")
+                .join("bin")
+                .join(name);
+            if cand.is_file() {
+                return cand;
+            }
+        }
+    }
+    std::path::PathBuf::from("lean")
+}
+
 fn verify_lean_proof(label: &str, src: &str) -> u128 {
     let start = Instant::now();
-    let mut child = Command::new("lean")
+    let mut child = Command::new(lean_executable())
         .arg("--stdin")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("run Lean 4.36.0 via PATH");
+        .expect("run Lean 4.36.0 via PATH or ~/.elan/bin");
     child
         .stdin
         .take()

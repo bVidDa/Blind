@@ -70,7 +70,7 @@ jobs:
           python -c "import z3; print(z3.get_version_string())"
 
       - name: Ruff lint check
-        run: ruff check python tests benchmarks
+        run: ruff check python tests scripts benchmarks
 
       - name: Format check
         run: cargo fmt --all -- --check

@@ -2,13 +2,15 @@
 
 > **The Integer Programming Language (TIPL) — Speed, with Memory as the final word.**
 
-Blind (`v1.8.1`) is a high-performance `MIT OR Apache-2.0` Rust + Python (`blind-tipl`) engine for compiling, analyzing, accelerating, proving, synthesizing, and caching programs encoded under the immutable `pid-tree-v1` bijection and the `.xd` textual language.
+Blind (`v1.8.2`) is a high-performance `MIT OR Apache-2.0` Rust + Python (`blind-tipl`) engine for compiling, analyzing, accelerating, proving, synthesizing, and caching programs encoded under the immutable `pid-tree-v1` bijection and the `.xd` textual language.
 
 Every positive integer $n \in \mathbb{N}^+$ decodes uniquely to an exact counter-machine tree operating on $\mathbb{N}^W$. Blind executes those programs at astronomical horizons ($T = 10^{12}$ and beyond) without losing exactness, certifies non-termination with standalone zero-`axiom` Lean 4 proofs and pure-`LIA` SMT-LIB2 (`z3`) verification scripts, bounds RAM via content-addressed structural interning, and persists durable mathematical facts to SQLite WAL v5 and zero-copy `BLNDSUCC` mmap snapshots.
 
 ---
 
-## Highlights in `v1.8.1` / `v1.8.0`
+## Highlights in `v1.8.2` / `v1.8.1` / `v1.8.0`
+
+- **Hardening & Compact SQLite v5 Snapshots (`v1.8.2`, [ADR 0015](docs/adr/0015-compact-sqlite-snapshots.md)):** Fixed projected `STOP` evaluation under tight bit budgets, `max_instructions` enforcement on cached `analyze`, D0 support eviction safety, stale LRU flag preservation, malformed delta validation in octagon proofs, dyadic search-weight high-bit alignment, and Python `ctypes` pool retention; added single-transaction compact `memdb`/`WITHOUT ROWID` v5 snapshots (21–38% smaller DB, 45–50% smaller WAL, ~2.0 ms first save) and portable Lean 4 CI/local checks.
 
 - **Integrated 20-Challenge External Benchmark Suite (`v1.8.1`, `benchmarks/challenges/`):** Full Waves 1–3 reproducible benchmark harness (`run_all.py`, `analyze_results.py`, `external_formats.py`, and `tests/test_challenge_benchmarks.py`) covering `TermCOMP/TPDB-ARI`, `CHC-COMP`, `SV-COMP`, `MCC PNML`, `BioModels SBML`, `Normaliz/LattE`, `SPIRAL/MDS`, `Skolem/Purser`, `VNN-COMP INT8`, `bbchallenge`/Lean 4, OEIS, Sandpile, and JSR/Matrix Mortality.
 

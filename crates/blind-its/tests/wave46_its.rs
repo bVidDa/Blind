@@ -179,6 +179,30 @@ fn gap5_divmod_query() -> (NondetIts, ItsSafetyQuery) {
     (its, query)
 }
 
+fn lean_executable() -> std::path::PathBuf {
+    let name = if cfg!(windows) { "lean.exe" } else { "lean" };
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let cand = dir.join(name);
+            if cand.is_file() {
+                return cand;
+            }
+        }
+    }
+    for env_key in ["HOME", "USERPROFILE"] {
+        if let Some(home) = std::env::var_os(env_key) {
+            let cand = std::path::PathBuf::from(home)
+                .join(".elan")
+                .join("bin")
+                .join(name);
+            if cand.is_file() {
+                return cand;
+            }
+        }
+    }
+    std::path::PathBuf::from("lean")
+}
+
 fn check_live_lean4(label: &str, lean_src: &str) {
     assert!(
         !lean_src.contains("sorry"),
@@ -191,10 +215,10 @@ fn check_live_lean4(label: &str, lean_src: &str) {
     let tmp_path =
         std::env::temp_dir().join(format!("blind_w46_{label}_{}.lean", std::process::id()));
     std::fs::write(&tmp_path, lean_src).expect("write temp lean file");
-    let out = Command::new("lean")
+    let out = Command::new(lean_executable())
         .arg(&tmp_path)
         .output()
-        .expect("run Lean 4.36.0 via PATH");
+        .expect("run Lean 4.36.0 via PATH or ~/.elan/bin");
     let _ = std::fs::remove_file(&tmp_path);
     assert!(
         out.status.success(),

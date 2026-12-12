@@ -18,6 +18,30 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 /// Strict zero-axiom, zero-sorry, zero-Mathlib, zero-float audit + live Lean 4.36.0 verification.
+fn lean_executable() -> std::path::PathBuf {
+    let name = if cfg!(windows) { "lean.exe" } else { "lean" };
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let cand = dir.join(name);
+            if cand.is_file() {
+                return cand;
+            }
+        }
+    }
+    for env_key in ["HOME", "USERPROFILE"] {
+        if let Some(home) = std::env::var_os(env_key) {
+            let cand = std::path::PathBuf::from(home)
+                .join(".elan")
+                .join("bin")
+                .join(name);
+            if cand.is_file() {
+                return cand;
+            }
+        }
+    }
+    std::path::PathBuf::from("lean")
+}
+
 fn audit_and_verify_lean4(src: &str, label: &str) -> u128 {
     for forbidden in [
         "axiom ",
@@ -65,13 +89,13 @@ fn audit_and_verify_lean4(src: &str, label: &str) -> u128 {
     }
 
     let t0 = Instant::now();
-    let mut child = Command::new("lean")
+    let mut child = Command::new(lean_executable())
         .arg("--stdin")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("run Lean 4.36.0 via PATH");
+        .expect("run Lean 4.36.0 via PATH or ~/.elan/bin");
     child
         .stdin
         .as_mut()

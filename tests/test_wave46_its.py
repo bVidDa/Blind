@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import unittest
@@ -253,11 +254,19 @@ def check_smt2_all_unsat(smt2_src: str) -> int:
     return len(blocks)
 
 
+def _find_lean_executable() -> str:
+    on_path = shutil.which("lean")
+    if on_path:
+        return on_path
+    cand = Path.home() / ".elan" / "bin" / ("lean.exe" if os.name == "nt" else "lean")
+    return str(cand) if cand.is_file() else "lean"
+
+
 def check_lean4_live(lean_src: str) -> None:
     assert "sorry" not in lean_src
     assert "axiom " not in lean_src
     proc = subprocess.run(
-        ["lean", "--stdin"],
+        [_find_lean_executable(), "--stdin"],
         input=lean_src,
         capture_output=True,
         encoding="utf-8",

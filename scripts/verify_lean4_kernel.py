@@ -67,9 +67,12 @@ class LeanVerifyResult:
 
 
 def find_lean_executable() -> Path | None:
-    """Locate the Lean executable on PATH."""
+    """Locate the Lean executable on PATH or under `~/.elan/bin`."""
     on_path = shutil.which("lean")
-    return Path(on_path) if on_path else None
+    if on_path:
+        return Path(on_path)
+    cand = Path.home() / ".elan" / "bin" / ("lean.exe" if os.name == "nt" else "lean")
+    return cand if cand.is_file() else None
 
 
 def _remap_init(order: dict[int, int], orig: list[int]) -> list[int]:

@@ -21,6 +21,30 @@ fn nats(xs: &[u64]) -> Vec<Nat> {
     xs.iter().copied().map(Nat::from_u64).collect()
 }
 
+fn lean_executable() -> std::path::PathBuf {
+    let name = if cfg!(windows) { "lean.exe" } else { "lean" };
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let cand = dir.join(name);
+            if cand.is_file() {
+                return cand;
+            }
+        }
+    }
+    for env_key in ["HOME", "USERPROFILE"] {
+        if let Some(home) = std::env::var_os(env_key) {
+            let cand = std::path::PathBuf::from(home)
+                .join(".elan")
+                .join("bin")
+                .join(name);
+            if cand.is_file() {
+                return cand;
+            }
+        }
+    }
+    std::path::PathBuf::from("lean")
+}
+
 fn assert_clean_lean4_and_verify_live(lean_src: &str, label: &str) {
     for bad in [
         "axiom ",
@@ -55,10 +79,12 @@ fn assert_clean_lean4_and_verify_live(lean_src: &str, label: &str) {
         std::process::id()
     ));
     std::fs::write(&file_path, lean_src).expect("write temp lean file");
-    let output = Command::new("lean")
+    let output = Command::new(lean_executable())
         .arg(&file_path)
         .output()
-        .unwrap_or_else(|e| panic!("[{label}] failed to run Lean 4.36.0 via PATH: {e}"));
+        .unwrap_or_else(|e| {
+            panic!("[{label}] failed to run Lean 4.36.0 via PATH or ~/.elan/bin: {e}")
+        });
     let _ = std::fs::remove_file(&file_path);
     assert!(
         output.status.success(),
