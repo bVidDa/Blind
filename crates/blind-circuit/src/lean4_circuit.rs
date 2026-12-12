@@ -110,31 +110,19 @@ private theorem list_cons_eq {α : Type} {a b : α} {xs ys : List α}
   rw [h1, h2]
 "#;
 
-fn emit_gf2_lean4_common(
-    matrix: &[Vec<u8>],
+pub(crate) fn emit_gf2_lean4_from_masks(
+    target_masks: &[u128],
     cols: usize,
     ops: &[(usize, usize, usize, u128)],
     outs: &[Option<usize>],
 ) -> String {
     assert_eq!(
-        matrix.len(),
+        target_masks.len(),
         outs.len(),
         "matrix rows {} != circuit outputs {}",
-        matrix.len(),
+        target_masks.len(),
         outs.len()
     );
-    let mut target_masks: Vec<u128> = Vec::with_capacity(matrix.len());
-    for (r, row) in matrix.iter().enumerate() {
-        assert_eq!(row.len(), cols, "matrix row {r} len != cols {cols}");
-        let mut mask = 0u128;
-        for (c, &bit) in row.iter().enumerate() {
-            assert!(bit <= 1, "matrix[{r}][{c}] = {bit} is not in GF(2)");
-            if bit == 1 {
-                mask |= 1u128 << c;
-            }
-        }
-        target_masks.push(mask);
-    }
 
     let mut out = String::with_capacity(GF2_LEAN4_PRELUDE.len() + ops.len() * 96 + outs.len() * 64);
     out.push_str(GF2_LEAN4_PRELUDE);
@@ -183,7 +171,7 @@ fn emit_gf2_lean4_common(
         let unit = 1u128 << j;
         let _ = writeln!(
             out,
-            "  let h{j} := unit_dot_eq x {j} (BitVec.ofNat {cols} 0x{unit:x}) (by decide) rfl"
+            "  let h{j} := unit_dot_eq x {j} (BitVec.ofNat {cols} 0x{unit:x}) (of_decide_eq_true rfl) rfl"
         );
     }
     for &(dst, lhs, rhs, mask) in ops {
@@ -208,6 +196,34 @@ fn emit_gf2_lean4_common(
     }
     out.push_str("\n\nend BlindCircuit\n");
     out
+}
+
+fn emit_gf2_lean4_common(
+    matrix: &[Vec<u8>],
+    cols: usize,
+    ops: &[(usize, usize, usize, u128)],
+    outs: &[Option<usize>],
+) -> String {
+    assert_eq!(
+        matrix.len(),
+        outs.len(),
+        "matrix rows {} != circuit outputs {}",
+        matrix.len(),
+        outs.len()
+    );
+    let mut target_masks: Vec<u128> = Vec::with_capacity(matrix.len());
+    for (r, row) in matrix.iter().enumerate() {
+        assert_eq!(row.len(), cols, "matrix row {r} len != cols {cols}");
+        let mut mask = 0u128;
+        for (c, &bit) in row.iter().enumerate() {
+            assert!(bit <= 1, "matrix[{r}][{c}] = {bit} is not in GF(2)");
+            if bit == 1 {
+                mask |= 1u128 << c;
+            }
+        }
+        target_masks.push(mask);
+    }
+    emit_gf2_lean4_from_masks(&target_masks, cols, ops, outs)
 }
 
 /// Exports a standalone, kernel-verified, zero-Mathlib Lean 4.36.0 equivalence proof
