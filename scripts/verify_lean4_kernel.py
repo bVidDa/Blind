@@ -1,11 +1,11 @@
-"""Live real-kernel Lean 4 verifier across ALL Blind proof families (76 certificates).
+"""Live real-kernel Lean 4 verifier across ALL Blind proof families (92 certificates).
 
 Discovers `lean` on PATH, generates Lean 4
 certificates spanning every flat, hierarchical, compositional ITS, MultiLocIts, FlattenedL1,
 HierarchicalMultiLocIts, parametric, Comparator-split, Petri, NondetIts, BlindUniversal,
-BlindCircuit, BlindQdq, and BB bridge family, audits ZERO `axiom`/`sorry`/`admit`/Mathlib,
-runs the real Lean 4 kernel in a temporary directory, prints a summary table, and exits 0 iff
-100% PASS (`>= 75/75`).
+BlindCircuit, BlindQdq, BlindBB, PrimeFrontier 28b-30b, and BB bridge family, audits ZERO
+`axiom`/`sorry`/`admit`/Mathlib/`native_decide`, runs the real Lean 4 kernel in a temporary
+directory, prints a summary table, and exits 0 iff 100% PASS (`>= 90/90`).
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from blind_tipl import Call, Limits, prove_never  # noqa: E402
 from blind_tipl.bb_bridge import BB_MINI_SUITE, prove_tm_holdout_nonhalt  # noqa: E402
 from lean4_corpus_v180 import build_v180_cases  # noqa: E402
 from lean4_corpus_v190 import build_v190_cases  # noqa: E402
+from lean4_corpus_v200 import build_v200_cases  # noqa: E402
 
 L0 = Limits(max_depth=0)
 FORBIDDEN_TOKENS = (
@@ -323,7 +324,7 @@ def _build_its_cases() -> list[LeanCertCase]:
 
 
 def build_certificate_corpus(*, quick: bool = False) -> list[LeanCertCase]:
-    """Generate 76 Lean 4 formal certificates (or 12 fast representative certs when `quick=True`)."""
+    """Generate 92 Lean 4 formal certificates (or 14 fast representative certs when `quick=True`)."""
     if quick:
         cases: list[LeanCertCase] = [
             _prove_flat_case("farkas_pid2", "FarkasDual", 2, [10, 4], 0, quick=True),
@@ -362,6 +363,7 @@ def build_certificate_corpus(*, quick: bool = False) -> list[LeanCertCase]:
         )
         cases.extend(build_v180_cases(LeanCertCase, _prove_flat_case, _encode_and_prove, quick=True))
         cases.extend(build_v190_cases(LeanCertCase, _prove_flat_case, _encode_and_prove, quick=True))
+        cases.extend(build_v200_cases(LeanCertCase, _prove_flat_case, quick=True))
         return cases
 
     cases = []
@@ -724,6 +726,9 @@ def build_certificate_corpus(*, quick: bool = False) -> list[LeanCertCase]:
     # 24-30. Wave 54A/54B v1.9.0 Exporters (MultiLocIts, FlattenedL1 Stuttering, HierarchicalMultiLocIts)
     cases.extend(build_v190_cases(LeanCertCase, _prove_flat_case, _encode_and_prove))
 
+    # 31-34. Wave 58-60 v2.0.0 Exporters (External/v3 BlindCircuit, 10 real BlindBB, 28b-30b Prime Frontier)
+    cases.extend(build_v200_cases(LeanCertCase, _prove_flat_case))
+
     if quick:
         return [c for c in cases if c.quick]
     return cases
@@ -827,7 +832,7 @@ def run_verification(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify Blind Lean 4 certificates in real Lean 4 kernel.")
-    parser.add_argument("--quick", action="store_true", help="Run representative fast subset (~12 certs).")
+    parser.add_argument("--quick", action="store_true", help="Run representative fast subset (14 certs).")
     parser.add_argument(
         "--jobs",
         type=int,
@@ -849,7 +854,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     passed = sum(1 for r in results if r.passed)
-    min_required = 1 if args.quick else 75
+    min_required = 1 if args.quick else 90
     if passed == len(results) and passed >= min_required:
         return 0
     return 1

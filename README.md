@@ -2,13 +2,21 @@
 
 > **The Integer Programming Language (TIPL) — Speed, with Memory as the final word.**
 
-Blind (`v1.9.2`) is a high-performance `MIT OR Apache-2.0` Rust + Python (`blind-tipl`) engine for compiling, analyzing, accelerating, proving, synthesizing, and caching programs encoded under the immutable `pid-tree-v1` bijection and the `.xd` textual language.
+Blind (`v2.0.0`) is a high-performance `MIT OR Apache-2.0` Rust + Python (`blind-tipl`) engine for compiling, analyzing, accelerating, proving, synthesizing, and caching programs encoded under the immutable `pid-tree-v1` bijection and the `.xd` textual language.
 
 Every positive integer $n \in \mathbb{N}^+$ decodes uniquely to an exact counter-machine tree operating on $\mathbb{N}^W$. Blind executes those programs at astronomical horizons ($T = 10^{12}$ and beyond) without losing exactness, certifies non-termination with standalone zero-`axiom` Lean 4 proofs and pure-`LIA` SMT-LIB2 (`z3`) verification scripts, bounds RAM via content-addressed structural interning, and persists durable mathematical facts to SQLite WAL v5 and zero-copy `BLNDSUCC` mmap snapshots.
 
 ---
 
-## Highlights in `v1.9.x`
+## Highlights in `v2.0.0`
+
+- **La Gran Tabla (`crates/blind-table`, Wave 57):** Standalone zero-float, `wasm32`-compatible 2D window renderer and cell inspector (`render_table_window`, `inspect_table_cell`) supporting arbitrary-precision (`10^300+`) Gödel p-adic sliding sieve + bitmask no-op filtering, Morton Z-order hypercube interval affine collapse, vertical `SuffixDag` sharing, and Asymptotic Fate classification (`Fixed`, `Periodic`, `Halts`, `ProvedNever`, `Diverges`, `Open`).
+- **Tabla Periódica de Primos & 28–30 bit Prime Expedition (Wave 58):** Added `PrimeAtlas` (`BLNDPRAT` v1 compact binary snapshot), compositional inverse program synthesis (`inverse_search_primes`: direct prime lookup, tensor product $P_1 \otimes P_2$, and 2-step composition $P_2 \circ P_1$ with 100% literal verification), and reproducible sampled `[2^b, 2^b + N)` (`b in {28, 29, 30}`) frontier expedition script (`scripts/expedition_28b_30b.py`).
+- **`blind-circuit` v3 & Universal External `GF(2)` Certifier (Wave 59A):** Added post-synthesis `GF(2)` algebraic rewriter `synthesize_gf2_v3` (`cols <= 128`, achieving `92` XORs on FIPS-197 AES `32x32` MixColumns [published heuristic SOTA: Maximov `91` / XZL `92`] and `<= 128` XORs on RFC 3713 Camellia `64x64` P-function) and universal external `GF(2)` circuit certifier `certify_gf2_circuit` emitting standalone zero-`axiom` Lean 4.36.0 (`BitVec`) equivalence proofs.
+- **Real `bbchallenge` Formal Decider & `BlindBB` Lean 4.36.0 Proofs (Wave 59B):** Added zero-float `decide_bb_tm` (`PeriodicCycler`, `TranslatedCycler`, and Closed Tape Language `CTL`) emitting standalone Lean 4.36.0 proofs directly over `tmStep`/`tmRun`, validated on `BBCHALLENGE_REAL_CORPUS` (`python/blind_tipl/bb_decider.py`: 30 unmodified `BB(2)`–`BB(6)` & `3x3` machines with 0 false positives on all 10 real halters and 4 honest `"open"` holdouts including Antihydra and Skelet #1).
+- **Blind Studio v4, 30 MCP Tools & `92/92` Live Lean 4.36.0 (Wave 60):** Upgraded `blind ui` to offline 5-tab **Blind Studio v4** with HiDPI Canvas2D **Grand Table Atlas** (`/api/table-window`, `/api/table-cell`, `/api/bb-decide`, `/api/circuit-certify`), exposed all v2.0.0 APIs with 100% PyO3 == `BLIND_FORCE_CTYPES=1` parity, expanded stdio MCP v2 to **30 tools + 5 resources**, and verified **`92/92` live Lean 4.36.0 kernel theorems**.
+
+### Previous `v1.9.x` Highlights
 
 - **Compact Ports, Grouped Orbit Search, Periodic D0 Powers & Batch Synthesis (`v1.9.2`, [ADR 0018](docs/adr/0018-sequence-batches.md), [ADR 0019](docs/adr/0019-compact-ports-orbit-batches-and-periods.md)):** Shrunk `PortSignature` (`128 -> 40 B`) and `RegionIr` (`192 -> 104 B`) with `-20.9%` pool-accounted RAM (`reads()`/`consumes()`/`writes()`/`write_only()` iterator API), added ordered `SequenceAtlas.query_orbit_batch` (`5.3x–47.5x`, `-95.8%` query heap peak), certified `SparsePeriod` binary D0 powers (`74x–195x` warm at $T \approx 10^9$), ordered `synthesize_sequences` (`10.9x` on related recurrences), atomic `ActiveScientist` mode-preserving registration, and `-22.5%` D0 / `-17.3%` corpus / `-11.5%` `.xd` North Star latency improvements.
 - **Benchmark Rigor & External Sweeper Cleanup (`v1.9.1`):** Fixed a conceptual labeling bug in `benchmarks/challenges/termcomp_ari_real.py` (separating `safety_invariant` from `non_terminating` when another guard variable drains to zero), wired `benchmarks/challenges/chccomp_lia_lin.py` (`_sweep_external_chc_dir`) and `termcomp_ari_real.py` (`_run_external_ari_sweep`) to actually invoke `parse_chc_to_multiloc_spec`/`parse_ari_to_multiloc_spec` + `verify_multiloc_its` on real external `.smt2`/`.ari` directories, and aligned all benchmark/README wording to accurately distinguish internal synthetic regressions from official external competitions.
@@ -48,12 +56,12 @@ Every positive integer $n \in \mathbb{N}^+$ decodes uniquely to an exact counter
   [6] blind-py & blind-ffi    ── GIL-free PyO3 `_core` (`memoryview`/NumPy batches, `SuccinctStore`, `hunt_frontier_batch`, BigInt),
                                  panic-safe C ABI (`cdylib`) fallback (`BLIND_FORCE_CTYPES=1`)
   [5] blind-cli               ── `decode`, `translate`, `eval`, `inspect`, `prove` (`--lean4`/`--smt2`), `search-seq`, `store`,
-                                 `mcp` (26 tools + 5 resources), lazy `DiskWindow` `repl`, parallel/SIMD `census`, `synth-matrix`, `leaf-matrix`, `ui` (Blind Studio v3)
-  [4] blind-store             ── Versioned SQLite WAL v5 (`pid_index`, `reverse_pids`, `d0_entries`, `hier_entries`, `DiskWindow`),
-                                 `SequenceAtlas`, zero-copy mmap `BLNDSUCC` `SuccinctStore` + 128-bit `behavioral_hash`
+                                 `mcp` (30 tools + 5 resources), lazy `DiskWindow` `repl`, parallel/SIMD `census`, `synth-matrix`, `leaf-matrix`, `ui` (Blind Studio v4)
+  [4] blind-store + table     ── Versioned SQLite WAL v5 (`pid_index`, `reverse_pids`, `d0_entries`, `hier_entries`, `DiskWindow`),
+                                 `SequenceAtlas`, `PrimeAtlas` (`BLNDPRAT` v1 + `inverse_search_primes`), zero-copy mmap `BLNDSUCC`, `blind-table` (La Gran Tabla 2D)
   [3] blind-core + satellites ── L0 universal/relay-fusion/prime-frontier/Axioms 8–16/SinkProjected/Ehrhart 2.0/AVX2 SIMD/signed Skolem LRS,
-                                 `blind-ehrhart` (parallel Barvinok H-rep/Normaliz `.in`), `blind-its` (`NondetIts` + `MultiLocIts`), `blind-circuit` v2 (parallel `cols<=128`),
-                                 zero-`axiom` Lean 4.36.0 (`76/76`: `BlindCert`, `BlindIts`, `BlindUniversal`, `BlindCircuit`, `BlindQdq`),
+                                 `blind-ehrhart` (parallel Barvinok H-rep/Normaliz `.in`), `blind-its` (`NondetIts` + `MultiLocIts` + `bb` decider), `blind-circuit` v3 (`cols<=128` + external certifier),
+                                 zero-`axiom` Lean 4.36.0 (`92/92`: `BlindCert`, `BlindIts`, `BlindUniversal`, `BlindCircuit`, `BlindQdq`, `BlindBB`),
                                  `seq_synth` (Hankel `F_p` deg `<= 10`), `d0/` (`EdgeDd` v3 `rel<=256`, signed `INT8 QDQ`),
                                  Hierarchy `L1 -> L0` stuttering + `HierarchicalMultiLocIts` + `HierarchicalItsSummary` + Mazurkiewicz hoisting + `Pool::inspect`
   [2] blind-ir                ── Canonical `RegionIr` + `IrHash`, Prime PID Sieve, cross-level `hier_hoist`, rank-4 coexistence pruning, dead-at-cut, reservoir closure
