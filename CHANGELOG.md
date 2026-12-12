@@ -3,6 +3,18 @@
 All notable changes to **Blind** are documented in this file.
 Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
+## [1.9.0-rc1.3] - 2026-12-12
+
+Internal RC2 checkpoint on top of rc1.2. The published package version stays at 1.9.1.
+
+- Compact port sets use inline masks for narrow regions and one packed index buffer for wide regions. SQLite v5 keeps the same ordered lists. Rust clients reading `PortSignature` vectors should switch to `reads()`, `consumes()`, `writes()` and `write_only()`, which yield `u32` values.
+- Added ordered `SequenceAtlas.query_orbit_batch` in Rust, PyO3 and ctypes. Bounded queries share trajectories while preserving all prediction buckets, exact weights and stable ties.
+- Added exact periodic powers for eligible binary D0 transitions with transient coordinates. Certificates count toward the power-plan cache and are regenerated from canonical matrices. STOP and reverse PID links retain their existing paths.
+- Skip unit-weight partial laps, avoid impossible nontrivial spectral periods on reduced cores and propagate L0 reachability in both directions. Count retained ladder storage even after a budget error.
+- Skip redundant canonical cache probes and avoid a PyO3 GIL handoff on uncontended analysis of small PIDs without instruction limits.
+- Reuse the checked short evaluator for bounded flat delta calls without a local stop, including exact replay if a u64 addition overflows.
+- Reuse exact Fibonacci doubling for powers whose polynomial is a monomial multiple of `x² - x - 1`. This avoids a large coefficient ladder during hierarchical evaluation.
+
 ## [1.9.0-rc1.2] - 2026-12-12
 
 Internal RC2 checkpoint on top of rc1.1. The published package version stays at 1.9.1.

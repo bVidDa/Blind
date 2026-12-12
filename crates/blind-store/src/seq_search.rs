@@ -5,6 +5,9 @@
 //! pure integer arithmetic (zero floats), and answers both orbit-prefix and I/O queries with
 //! ranked divergence predictions.
 
+mod orbit;
+pub use orbit::OrbitBatch;
+
 use blind_bigint::Nat;
 use blind_codec::Limits;
 use blind_core::census::{classify_region_engine, EngineClass};
@@ -232,7 +235,7 @@ pub struct QuotientCluster {
 }
 
 /// Ranked cluster match returned by `query_orbit` or `query_io`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClusterMatch {
     pub quotient_hash: [u8; 16],
     pub min_pid: Nat,
@@ -245,7 +248,7 @@ pub struct ClusterMatch {
 }
 
 /// Aggregated divergence prediction across all matching clusters predicting the same next value.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NextPrediction {
     pub value: Nat,
     pub cluster_count: u64,
@@ -267,7 +270,7 @@ pub struct IoPrediction {
 }
 
 /// Result of `SequenceAtlas::query_orbit`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrbitSearchResult {
     pub total_indexed_pids: u64,
     pub total_clusters: usize,
@@ -469,125 +472,6 @@ impl SequenceAtlas {
             cur = cur.add_u64(1);
         }
         ok
-    }
-
-    /// Search clusters whose orbit on `var_index` starting from `seed` matches `prefix` at steps
-    /// `1, 2, ..., prefix.len()`, and rank divergence predictions for step `prefix.len() + 1`.
-    pub fn query_orbit(
-        &self,
-        pool: &mut Pool,
-        seed: &[Nat],
-        var_index: usize,
-        prefix: &[Nat],
-        max_results: usize,
-    ) -> OrbitSearchResult {
-        let mut matched: Vec<(&QuotientCluster, Nat)> = Vec::new();
-        let mut total_w = DyadicWeight::ZERO;
-        let mut total_p = 0u64;
-        let one = Nat::ONE;
-
-        for c in &self.clusters {
-            if c.width <= var_index {
-                continue;
-            }
-            let Some(mut state) = pad_input(seed, c.width) else {
-                continue;
-            };
-            let mut ok = true;
-            for expected in prefix {
-                match pool.evaluate(&c.ir, &state, &one, None) {
-                    Ok(res) if &res.values[var_index] == expected => {
-                        state = res.values;
-                    }
-                    _ => {
-                        ok = false;
-                        break;
-                    }
-                }
-            }
-            if !ok {
-                continue;
-            }
-            let Ok(next_res) = pool.evaluate(&c.ir, &state, &one, None) else {
-                continue;
-            };
-            let next_val = next_res.values[var_index].clone();
-            total_w = total_w.add(&c.weight);
-            total_p += c.pid_count;
-            matched.push((c, next_val));
-        }
-
-        matched.sort_by(|(a, _), (b, _)| {
-            b.weight
-                .cmp(&a.weight)
-                .then_with(|| b.pid_count.cmp(&a.pid_count))
-                .then_with(|| a.min_pid.cmp(&b.min_pid))
-        });
-
-        let mut pred_map: FxHashMap<Nat, (u64, u64, DyadicWeight, Nat)> = FxHashMap::default();
-        for (c, next_val) in &matched {
-            pred_map
-                .entry(next_val.clone())
-                .and_modify(|e| {
-                    e.0 += 1;
-                    e.1 += c.pid_count;
-                    e.2 = e.2.add(&c.weight);
-                    if c.min_pid < e.3 {
-                        e.3 = c.min_pid.clone();
-                    }
-                })
-                .or_insert_with(|| (1, c.pid_count, c.weight, c.min_pid.clone()));
-        }
-        let mut next_predictions: Vec<NextPrediction> = pred_map
-            .into_iter()
-            .map(
-                |(value, (cluster_count, pid_count, weight, example_min_pid))| NextPrediction {
-                    value,
-                    cluster_count,
-                    pid_count,
-                    posterior_decimal: weight.share_decimal_string(&total_w, 6),
-                    weight,
-                    example_min_pid,
-                },
-            )
-            .collect();
-        next_predictions.sort_by(|a, b| {
-            b.weight
-                .cmp(&a.weight)
-                .then_with(|| b.pid_count.cmp(&a.pid_count))
-                .then_with(|| a.value.cmp(&b.value))
-        });
-
-        let matching_clusters = matched.len();
-        let cap = if max_results == 0 {
-            matching_clusters
-        } else {
-            max_results.min(matching_clusters)
-        };
-        let matches = matched
-            .into_iter()
-            .take(cap)
-            .map(|(c, next_val)| ClusterMatch {
-                quotient_hash: c.quotient_hash,
-                min_pid: c.min_pid.clone(),
-                pid_count: c.pid_count,
-                posterior_decimal: c.weight.share_decimal_string(&total_w, 6),
-                weight: c.weight,
-                width: c.width,
-                engine_class: c.engine_class,
-                predicted_next: Some(vec![next_val]),
-            })
-            .collect();
-
-        OrbitSearchResult {
-            total_indexed_pids: self.total_pids,
-            total_clusters: self.clusters.len(),
-            matching_clusters,
-            matching_pids: total_p,
-            matching_weight: total_w,
-            matches,
-            next_predictions,
-        }
     }
 
     /// Search clusters satisfying all `(input, expected_output)` pairs at step `steps`,

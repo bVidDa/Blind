@@ -704,10 +704,17 @@ fn write_region_rec(w: &mut BinWriter, region: &RegionIr) {
             | (u8::from(region.has_guards) << 1)
             | (u8::from(region.has_calls) << 2),
     );
-    write_u32_vec(w, &region.ports.reads);
-    write_u32_vec(w, &region.ports.consumes);
-    write_u32_vec(w, &region.ports.writes);
-    write_u32_vec(w, &region.ports.write_only);
+    for ids in [
+        region.ports.reads(),
+        region.ports.consumes(),
+        region.ports.writes(),
+        region.ports.write_only(),
+    ] {
+        w.write_uleb(ids.len() as u64);
+        for v in ids {
+            w.write_uleb(u64::from(v));
+        }
+    }
 
     w.write_uleb(region.items.len() as u64);
     for item in &region.items {
@@ -761,6 +768,40 @@ pub fn decode_region(data: &[u8]) -> Result<Arc<RegionIr>, String> {
     read_region_rec(&mut r)
 }
 
+fn read_ports(r: &mut BinReader<'_>, width: usize) -> Result<PortSignature, String> {
+    // Canonical narrow lists are strictly ascending. Read directly into masks
+    // and replay the four lists only for noncanonical legacy data.
+    if width <= 64 {
+        let start = r.pos;
+        let mut masks = [0u64; 4];
+        let mut canonical = true;
+        'sets: for mask in &mut masks {
+            for _ in 0..r.read_uleb()? {
+                let v = r.read_uleb()?;
+                if v >= 64 || *mask >= 1u64 << v {
+                    canonical = false;
+                    break 'sets;
+                }
+                *mask |= 1u64 << v;
+            }
+        }
+        if canonical {
+            let [reads, consumes, writes, write_only] = masks;
+            return Ok(PortSignature::from_masks(
+                reads, consumes, writes, write_only,
+            ));
+        }
+        r.pos = start;
+    }
+    Ok(PortSignature::from_vecs(
+        width,
+        read_u32_vec(r)?,
+        read_u32_vec(r)?,
+        read_u32_vec(r)?,
+        read_u32_vec(r)?,
+    ))
+}
+
 fn read_region_rec(r: &mut BinReader<'_>) -> Result<Arc<RegionIr>, String> {
     let hb = r.read_exact(16)?;
     let mut ir_hash_bytes = [0u8; 16];
@@ -772,13 +813,7 @@ fn read_region_rec(r: &mut BinReader<'_>) -> Result<Arc<RegionIr>, String> {
     let has_deltas = (flags & 1) != 0;
     let has_guards = (flags & 2) != 0;
     let has_calls = (flags & 4) != 0;
-    let ports = PortSignature::from_vecs(
-        width,
-        read_u32_vec(r)?,
-        read_u32_vec(r)?,
-        read_u32_vec(r)?,
-        read_u32_vec(r)?,
-    );
+    let ports = read_ports(r, width)?;
 
     let nitems = r.read_uleb()? as usize;
     let mut items = Vec::with_capacity(nitems);

@@ -4,7 +4,7 @@ use blind_ir::{IrHash, RegionIr};
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
-use crate::d0::power::{PowerPlanEntry, PowerProductEntry};
+use crate::d0::power::{CachedPlan, PowerPlanEntry, PowerProductEntry};
 use crate::d0::{
     GuardFlowPlan, LeafMatrix, LeafMatrixHash, MatrixHash, MatrixPowerPlan, NatMatrix,
     SupportGraph, SupportHash,
@@ -176,15 +176,16 @@ impl Pool {
             .plans
             .iter()
             .filter(|(h, _)| !self.ephemeral_matrices.contains(*h))
-            .map(|(h, e)| (h, &e.plan))
+            .filter_map(|(h, e)| e.plan.persistent().map(|plan| (h, plan)))
     }
 
     pub fn dirty_power_plan_entries(
         &self,
     ) -> impl Iterator<Item = (&MatrixHash, &MatrixPowerPlan)> {
-        self.dirty_power_plans
-            .iter()
-            .filter_map(|h| self.power_cache.plans.get(h).map(|e| (h, &e.plan)))
+        self.dirty_power_plans.iter().filter_map(|h| {
+            let plan = self.power_cache.plans.get(h)?.plan.persistent()?;
+            Some((h, plan))
+        })
     }
 
     pub fn power_product_entries(&self) -> impl Iterator<Item = (&(MatrixHash, Nat), &NatMatrix)> {
@@ -256,6 +257,10 @@ impl Pool {
         if self.power_cache.plans.contains_key(&mat_hash) {
             return;
         }
+        let plan = CachedPlan::loaded(
+            plan,
+            self.matrix_cache.get(&mat_hash).map(|e| e.value.as_ref()),
+        );
         let bytes = plan.approx_bytes();
         let ts = self.tick();
         self.tracked_bytes += bytes;
@@ -394,12 +399,11 @@ impl Pool {
     }
 
     pub(super) fn power_plan_sig(&self, mat_hash: &MatrixHash) -> Option<(usize, usize)> {
-        self.power_cache.plans.get(mat_hash).map(|e| {
-            (
-                e.plan.ch.as_ref().map_or(0, |c| 1 + c.poly_ladder.len()),
-                e.plan.doubling_ladder.len(),
-            )
-        })
+        let plan = self.power_cache.plans.get(mat_hash)?.plan.persistent()?;
+        Some((
+            plan.ch.as_ref().map_or(0, |c| 1 + c.poly_ladder.len()),
+            plan.doubling_ladder.len(),
+        ))
     }
 
     pub(super) fn note_power_mutations(
@@ -476,7 +480,7 @@ impl Pool {
             || self
                 .dirty_power_plans
                 .iter()
-                .any(|h| self.power_cache.plans.contains_key(h))
+                .any(|h| self.power_plan_sig(h).is_some())
             || self
                 .dirty_power_products
                 .iter()

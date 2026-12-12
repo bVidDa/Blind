@@ -728,8 +728,8 @@ impl Pool {
         steps: &Nat,
         stop_variable: Option<usize>,
     ) -> Result<EvalResult, EvalError> {
-        if self.ir_cache.contains_key(&region.ir_hash)
-            && !self.canonical_irs.contains(&region.ir_hash)
+        if !self.canonical_irs.contains(&region.ir_hash)
+            && self.ir_cache.contains_key(&region.ir_hash)
         {
             self.register_canonical_tree(region);
         }
@@ -744,8 +744,8 @@ impl Pool {
         steps: &Nat,
         stop_variable: usize,
     ) -> Result<StopResult, EvalError> {
-        if self.ir_cache.contains_key(&region.ir_hash)
-            && !self.canonical_irs.contains(&region.ir_hash)
+        if !self.canonical_irs.contains(&region.ir_hash)
+            && self.ir_cache.contains_key(&region.ir_hash)
         {
             self.register_canonical_tree(region);
         }

@@ -31,121 +31,35 @@ fn canonical_op(row: &Row) -> CompactOp {
     }
 }
 
-#[inline]
-fn mask_to_vec(mut mask: u64) -> Vec<u32> {
-    if mask == 0 {
-        return Vec::new();
-    }
-    let mut out = Vec::with_capacity(mask.count_ones() as usize);
-    while mask != 0 {
-        out.push(mask.trailing_zeros());
-        mask &= mask - 1;
-    }
-    out
-}
-
-fn compute_ports(width: usize, items: &[RegionItem]) -> PortSignature {
-    if width <= 64 {
-        let (mut rm, mut cm, mut wm) = (0u64, 0u64, 0u64);
-        for item in items {
-            match item {
-                RegionItem::FlatBlock(ops) => {
-                    for op in ops {
-                        for &v in op.src_slice() {
-                            let b = 1u64 << v;
-                            rm |= b;
-                            cm |= b;
-                            wm |= b;
-                        }
-                        for &v in op.guard_slice() {
-                            rm |= 1u64 << v;
-                        }
-                        for &v in op.target_slice() {
-                            wm |= 1u64 << v;
-                        }
-                    }
-                }
-                RegionItem::CallNode {
-                    timer,
-                    guard,
-                    counter,
-                    child,
-                    local_to_parent,
-                } => {
-                    let tb = 1u64 << *timer;
-                    rm |= tb;
-                    cm |= tb;
-                    wm |= tb;
-                    if let Some(g) = *guard {
-                        rm |= 1u64 << g;
-                    }
-                    if let Some(c) = *counter {
-                        wm |= 1u64 << c;
-                    }
-                    if child.width <= 64 {
-                        let mut m = child.ports.reads_mask;
-                        while m != 0 {
-                            let lv = m.trailing_zeros() as usize;
-                            m &= m - 1;
-                            rm |= 1u64 << local_to_parent[lv];
-                        }
-                        let mut m = child.ports.consumes_mask;
-                        while m != 0 {
-                            let lv = m.trailing_zeros() as usize;
-                            m &= m - 1;
-                            cm |= 1u64 << local_to_parent[lv];
-                        }
-                        let mut m = child.ports.writes_mask;
-                        while m != 0 {
-                            let lv = m.trailing_zeros() as usize;
-                            m &= m - 1;
-                            wm |= 1u64 << local_to_parent[lv];
-                        }
-                    } else {
-                        for &lv in &child.ports.reads {
-                            rm |= 1u64 << local_to_parent[lv as usize];
-                        }
-                        for &lv in &child.ports.consumes {
-                            cm |= 1u64 << local_to_parent[lv as usize];
-                        }
-                        for &lv in &child.ports.writes {
-                            wm |= 1u64 << local_to_parent[lv as usize];
-                        }
-                    }
-                }
-            }
+// Each word tracks reads, consumes and writes for 64 consecutive variables.
+// The inline instantiation keeps this triple in registers.
+fn collect_ports<const INLINE: bool>(words: &mut [[u64; 3]], items: &[RegionItem]) {
+    let mut mark = |v: u32, read: bool, consume: bool, write: bool| {
+        let i = if INLINE { 0 } else { (v >> 6) as usize };
+        let [r, c, w] = &mut words[i];
+        let bit = 1u64 << (v & 63);
+        if read {
+            *r |= bit;
         }
-        let wom = wm & !rm;
-        return PortSignature {
-            reads: mask_to_vec(rm),
-            consumes: mask_to_vec(cm),
-            writes: mask_to_vec(wm),
-            write_only: mask_to_vec(wom),
-            reads_mask: rm,
-            consumes_mask: cm,
-            writes_mask: wm,
-            write_only_mask: wom,
-        };
-    }
-
-    let mut reads = vec![false; width];
-    let mut consumes = vec![false; width];
-    let mut writes = vec![false; width];
-
+        if consume {
+            *c |= bit;
+        }
+        if write {
+            *w |= bit;
+        }
+    };
     for item in items {
         match item {
             RegionItem::FlatBlock(ops) => {
                 for op in ops {
                     for &v in op.src_slice() {
-                        reads[v as usize] = true;
-                        consumes[v as usize] = true;
-                        writes[v as usize] = true;
+                        mark(v, true, true, true);
                     }
                     for &v in op.guard_slice() {
-                        reads[v as usize] = true;
+                        mark(v, true, false, false);
                     }
                     for &v in op.target_slice() {
-                        writes[v as usize] = true;
+                        mark(v, false, false, true);
                     }
                 }
             }
@@ -156,59 +70,62 @@ fn compute_ports(width: usize, items: &[RegionItem]) -> PortSignature {
                 child,
                 local_to_parent,
             } => {
-                reads[*timer as usize] = true;
-                consumes[*timer as usize] = true;
-                writes[*timer as usize] = true;
+                mark(*timer, true, true, true);
                 if let Some(g) = *guard {
-                    reads[g as usize] = true;
+                    mark(g, true, false, false);
                 }
                 if let Some(c) = *counter {
-                    writes[c as usize] = true;
+                    mark(c, false, false, true);
                 }
-                for &lv in &child.ports.reads {
-                    reads[local_to_parent[lv as usize] as usize] = true;
+                for v in child.ports.reads() {
+                    mark(local_to_parent[v as usize], true, false, false);
                 }
-                for &lv in &child.ports.consumes {
-                    consumes[local_to_parent[lv as usize] as usize] = true;
+                for v in child.ports.consumes() {
+                    mark(local_to_parent[v as usize], false, true, false);
                 }
-                for &lv in &child.ports.writes {
-                    writes[local_to_parent[lv as usize] as usize] = true;
+                for v in child.ports.writes() {
+                    mark(local_to_parent[v as usize], false, false, true);
                 }
             }
         }
+    }
+}
+
+impl PortSignature {
+    /// Summarize normalized operations and remap nested CALL ports to parent coordinates.
+    #[must_use]
+    pub fn from_items(width: usize, items: &[RegionItem]) -> Self {
+        if width <= 64 {
+            let mut word = [[0; 3]];
+            collect_ports::<true>(&mut word, items);
+            let [[r, c, w]] = word;
+            return Self::from_masks(r, c, w, w & !r);
+        }
+        let mut words = vec![[0; 3]; width.div_ceil(64)];
+        collect_ports::<false>(&mut words, items);
+        Self::from_wide_words(&words)
     }
 
-    let mut read_vec = Vec::new();
-    let mut consume_vec = Vec::new();
-    let mut write_vec = Vec::new();
-    let mut write_only_vec = Vec::new();
-    for v in 0..width {
-        if reads[v] {
-            read_vec.push(v as u32);
-        }
-        if consumes[v] {
-            consume_vec.push(v as u32);
-        }
-        if writes[v] {
-            write_vec.push(v as u32);
-            if !reads[v] {
-                write_only_vec.push(v as u32);
+    pub(crate) fn from_wide_words(words: &[[u64; 3]]) -> Self {
+        // Count before allocating. A wide region can be very sparse.
+        let mut sizes = [0usize; 4];
+        for &[r, c, w] in words {
+            for (size, mask) in sizes.iter_mut().zip([r, c, w, w & !r]) {
+                *size += mask.count_ones() as usize;
             }
         }
-    }
-    read_vec.shrink_to_fit();
-    consume_vec.shrink_to_fit();
-    write_vec.shrink_to_fit();
-    write_only_vec.shrink_to_fit();
-    PortSignature {
-        reads: read_vec,
-        consumes: consume_vec,
-        writes: write_vec,
-        write_only: write_only_vec,
-        reads_mask: 0,
-        consumes_mask: 0,
-        writes_mask: 0,
-        write_only_mask: 0,
+        let [r, c, w, o] = sizes;
+        let mut ids = Vec::with_capacity(r + c + w + o);
+        for set in 0..4 {
+            for (i, &[reads, consumes, writes]) in words.iter().enumerate() {
+                let mut mask = [reads, consumes, writes, writes & !reads][set];
+                while mask != 0 {
+                    ids.push((i as u32) * 64 + mask.trailing_zeros());
+                    mask &= mask - 1;
+                }
+            }
+        }
+        Self::packed([0; 4], ids, [r, r + c, r + c + w])
     }
 }
 
@@ -436,7 +353,7 @@ fn lower_normalized(nodes: &[Node]) -> Result<Arc<RegionIr>, CodecError> {
 
     let width = max_var as usize;
     let depth = max_child_depth;
-    let ports = compute_ports(width, &items);
+    let ports = PortSignature::from_items(width, &items);
     let ir_hash = hash_region(width, depth, &items);
     Ok(Arc::new(RegionIr {
         ir_hash,
@@ -540,7 +457,7 @@ pub fn region_from_flat_ops(mut ops: Vec<CompactOp>, width: usize) -> Arc<Region
     let has_deltas = ops.iter().any(CompactOp::is_delta);
     let has_guards = ops.iter().any(|op| op.nguard > 0);
     let items = vec![RegionItem::FlatBlock(ops)];
-    let ports = compute_ports(width, &items);
+    let ports = PortSignature::from_items(width, &items);
     let ir_hash = hash_region(width, 0, &items);
     Arc::new(RegionIr {
         ir_hash,

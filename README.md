@@ -148,7 +148,7 @@ def search_prefixes(prefixes):
     with blind.Pool() as pool:
         atlas = blind.SequenceAtlas(limits=blind.Limits(max_depth=0))
         atlas.index_range(pool, start=1, count=400)
-        return [atlas.query_orbit((1, 1), prefix=p) for p in prefixes]
+        return atlas.query_orbit_batch((1, 1), prefixes, max_results=5)
 ```
 
 The Rust batch keeps up to four certified D0 templates for one call. The default
@@ -158,9 +158,17 @@ large streams into related groups. Each result carries its own `limits_mode`.
 Use `Limits(max_deltas=0)` for `d0` and `Limits()` for `canonical`.
 
 For repeated searches over the same PID range and language, build one atlas and
-reuse it for `query_orbit` or `query_io`. Index each range once because indexing
-adds weight. The atlas holds Python objects and analyzed handles outside the
-pool's RAM accounting. Release it after the queries. See [ADR 0018](docs/adr/0018-sequence-batches.md).
+reuse it for `query_orbit`, `query_orbit_batch` or `query_io`. Index each range once
+because indexing adds weight. The atlas holds Python objects and analyzed handles
+outside the pool's RAM accounting. Release it after the queries.
+
+For several prefixes on the same seed and output coordinate, the batch returns
+one result per prefix in order, including duplicates. A positive `max_results`
+limits the ranked matches only. All matching clusters contribute to the exact
+probabilities and predictions. Groups of up to 32 prefixes with caps up to 32
+can share trajectories. Unbounded queries and unsupported weights keep the
+individual path. See [ADR 0018](docs/adr/0018-sequence-batches.md) and
+[ADR 0019](docs/adr/0019-compact-ports-orbit-batches-and-periods.md).
 
 ## Contributing & AI Benchmark Rules
 

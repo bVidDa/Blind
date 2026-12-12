@@ -2,7 +2,8 @@
 
 Report median microseconds per sequence, prediction window or atlas query.
 Each timed call processes the entire group. Atlas times include constructing
-and releasing both the pool and index. Prediction times exclude synthesis.
+and releasing both the pool and index except for the indexed row.
+Prediction times exclude synthesis.
 """
 
 import argparse
@@ -94,14 +95,19 @@ def predictions(rounds):
                 trajectory=lambda: [_sample_output(*args) for args in cases])
 
 
-def queries(reuse):
+PREFIXES = ((), (0,), (1,), (2,), (0, 0), (1, 2), (2, 3), (3, 4), (1, 2, 3), (99,))
+
+
+def queries(reuse, batch=False):
     limits = ba.Limits(max_depth=0)
-    prefixes = ((), (0,), (1,), (2,), (0, 0), (1, 2), (2, 3), (3, 4), (1, 2, 3), (99,))
+    prefixes = PREFIXES
     with ba.Pool() as pool:
         if reuse:
             atlas = ba.SequenceAtlas(limits=limits)
             if atlas.index_range(pool, start=1, count=400) != 400:
                 raise AssertionError("Incomplete atlas")
+            if batch:
+                return atlas.query_orbit_batch((1, 1), prefixes, max_results=5)
             return [atlas.query_orbit((1, 1), prefix=p, max_results=5) for p in prefixes]
         return [
             ba.search_sequence(pool=pool, limits=limits, count=400, seed=(1, 1), prefix=p, max_results=5)
@@ -118,7 +124,14 @@ def main():
     print(f"{backend_name()}, {args.rounds} rounds, median us/item, speedup vs first column")
     synthesis(args.rounds)
     predictions(args.rounds)
-    compare("L0 atlas", 10, args.rounds, rebuild=lambda: queries(False), reuse=lambda: queries(True))
+    compare("L0 atlas", 10, args.rounds, rebuild=lambda: queries(False), reuse=lambda: queries(True),
+            batch=lambda: queries(True, batch=True))
+    with ba.Pool() as pool:
+        atlas = ba.SequenceAtlas(limits=ba.Limits(max_depth=0))
+        assert atlas.index_range(pool, count=4000) == 4000
+        compare("L0 indexed", len(PREFIXES), args.rounds,
+                scalar=lambda: [atlas.query_orbit((1, 1), prefix=p, max_results=5) for p in PREFIXES],
+                batch=lambda: atlas.query_orbit_batch((1, 1), PREFIXES, max_results=5))
 
 
 if __name__ == "__main__":

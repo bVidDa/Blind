@@ -899,7 +899,7 @@ pub fn resolve_autonomous_child_stop(
     child_sv: usize,
     horizon: &Nat,
 ) -> Result<Option<StopResult>, EvalError> {
-    if !child.ports.consumes.contains(&(child_sv as u32)) {
+    if !child.ports.consumes().contains(&(child_sv as u32)) {
         return Ok(Some(StopResult::Never));
     }
     if sub_in[child_sv].is_zero() {
@@ -929,7 +929,7 @@ pub fn resolve_autonomous_child_stop(
     if limit.is_zero() {
         return upto();
     }
-    let absorbing = !child.ports.writes.contains(&(child_sv as u32))
+    let absorbing = !child.ports.writes().contains(&(child_sv as u32))
         || !var_targeted_in_region(child, child_sv as u32);
     if !child.has_deltas && !child.has_guards && !child.has_calls && child.width <= 64 {
         let mut sg = pool.get_or_build_support_for_d0(child);

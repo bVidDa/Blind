@@ -13,6 +13,8 @@ pub mod fast;
 pub use fast::*;
 pub mod inspect_ffi;
 pub use inspect_ffi::*;
+mod orbit;
+pub use orbit::*;
 pub mod its;
 pub use its::*;
 pub mod succinct_ffi;

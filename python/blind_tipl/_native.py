@@ -103,6 +103,14 @@ class NativeLib:
         lib.blind_translate_decimal.argtypes = [c_char_p, c_char_p, c_char_p]
         lib.blind_translate_decimal.restype = c_void_p
 
+        if hasattr(lib, "blind_orbit_new_json"):
+            lib.blind_orbit_new_json.argtypes = [c_char_p]
+            lib.blind_orbit_new_json.restype = c_void_p
+            lib.blind_pool_orbit_push.argtypes = [c_void_p, c_void_p, c_u64_p, c_usize]
+            lib.blind_pool_orbit_push.restype = c_int
+            lib.blind_orbit_finish_json.argtypes = [c_void_p, c_int]
+            lib.blind_orbit_finish_json.restype = c_void_p
+
         lib.blind_pool_analyze.argtypes = [c_void_p, c_char_p, c_char_p, c_i64]
         lib.blind_pool_analyze.restype = c_void_p
 

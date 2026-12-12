@@ -190,9 +190,8 @@ pub fn is_partial_auto_extractable(region: &RegionIr) -> bool {
     let mut is_wo = vec![false; w];
     region
         .ports
-        .write_only
-        .iter()
-        .for_each(|&v| is_wo[v as usize] = true);
+        .write_only()
+        .for_each(|v| is_wo[v as usize] = true);
     let (mut prod, mut cons) = (vec![false; w], vec![false; w]);
     mark_prod_cons(region, &|v| v, &mut prod, &mut cons);
     let ivs: Vec<_> = region
@@ -263,9 +262,8 @@ impl PartialAutoCacheEntry {
         let mut is_wo = vec![false; w];
         region
             .ports
-            .write_only
-            .iter()
-            .for_each(|&v| is_wo[v as usize] = true);
+            .write_only()
+            .for_each(|v| is_wo[v as usize] = true);
         let (mut has_prod, mut has_cons) = (vec![false; w], vec![false; w]);
         mark_prod_cons(region, &|v| v, &mut has_prod, &mut has_cons);
         let ivs = region

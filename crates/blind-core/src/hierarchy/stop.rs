@@ -756,7 +756,7 @@ pub fn first_zero_until(
     if steps.is_zero() {
         return Ok(StopResult::UpTo(Nat::ZERO));
     }
-    if !region.ports.consumes.contains(&(stop_var as u32)) {
+    if !region.ports.consumes().contains(&(stop_var as u32)) {
         return Ok(StopResult::Never);
     }
 
@@ -813,7 +813,7 @@ pub(crate) fn finish_with_stop_guards(
         }
         Ok(mut er) => {
             if matches!(&er.first_zero, StopResult::UpTo(t) if t >= steps)
-                && (!region.ports.consumes.contains(&(sv as u32))
+                && (!region.ports.consumes().contains(&(sv as u32))
                     || cached_dag_allows_never(pool, region, steps))
             {
                 er.first_zero = StopResult::Never;

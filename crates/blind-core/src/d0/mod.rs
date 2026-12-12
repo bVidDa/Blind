@@ -10,6 +10,7 @@ pub mod leaf_synth;
 pub mod leaf_synth_opt;
 pub mod matrix;
 pub mod mortality;
+mod periodic;
 pub mod power;
 pub mod qdq_int8;
 pub mod qdq_lean4;

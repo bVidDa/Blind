@@ -251,7 +251,7 @@ fn build_dep_graph(region: &RegionIr, map: &[u32], adj: &mut [Vec<usize>]) {
                 if let Some(g) = gv {
                     push_edge(adj, g, tv);
                 }
-                for &w in &child.ports.writes {
+                for w in child.ports.writes() {
                     let pv = map[l2p[w as usize] as usize] as usize;
                     push_edge(adj, tv, pv);
                     if let Some(g) = gv {
@@ -494,7 +494,7 @@ fn compute_mortality(
     let w = ir.width;
     let (mut immortal, mut mortal) = (vec![false; w], vec![false; w]);
     for (v, imm) in immortal.iter_mut().enumerate() {
-        if !ir.ports.consumes.contains(&(v as u32)) {
+        if !ir.ports.consumes().contains(&(v as u32)) {
             *imm = true;
         }
     }
@@ -855,9 +855,9 @@ impl Pool {
             .map(|v| {
                 let vu = v as u32;
                 let (r, wr, co) = (
-                    ir.ports.reads.contains(&vu),
-                    ir.ports.writes.contains(&vu),
-                    ir.ports.consumes.contains(&vu),
+                    ir.ports.reads().contains(&vu),
+                    ir.ports.writes().contains(&vu),
+                    ir.ports.consumes().contains(&vu),
                 );
                 let live_flat = pruned_flat.as_deref().is_none_or(|ops| {
                     ops.iter().any(|o| {

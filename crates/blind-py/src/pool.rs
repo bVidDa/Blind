@@ -134,8 +134,7 @@ impl Pool {
             }
             None => None,
         };
-        let (ir, program_id) = py.allow_threads(|| -> PyResult<(Arc<RegionIr>, u64)> {
-            let mut guard = lock_inner(&self.inner);
+        let analyze = |mut guard: MutexGuard<'_, PoolInner>| -> PyResult<(Arc<RegionIr>, u64)> {
             let (pool, programs) = guard.pool_and_programs()?;
             let (id, ir) = programs
                 .analyze(pool, &pid_nat, &lim, max_inst)
@@ -144,7 +143,14 @@ impl Pool {
                 guard.wide_widths.push(ir.width);
             }
             Ok((ir, id))
-        })?;
+        };
+        // Small PIDs have shallow decodes. Avoid a GIL round trip on an
+        // uncontended pool, but never wait for the pool with the GIL held.
+        let fast = pid_nat.bit_len() <= 16 && max_inst.is_none();
+        let (ir, program_id) = match fast.then(|| self.inner.try_lock().ok()).flatten() {
+            Some(guard) => analyze(guard),
+            None => py.allow_threads(|| analyze(lock_inner(&self.inner))),
+        }?;
         let (width, depth) = (ir.width, ir.depth);
         let (has_deltas, has_guards, has_calls) = (ir.has_deltas, ir.has_guards, ir.has_calls);
         Ok(AnalyzedProgram {
@@ -537,6 +543,33 @@ impl AnalyzedProgram {
 
 #[pymethods]
 impl AnalyzedProgram {
+    /// Stream existing Python quotient classes. Never hold a pool lock while
+    /// advancing a Python iterator or extracting its objects.
+    fn _query_orbit_batch(
+        &self,
+        rows: &Bound<'_, PyAny>,
+        seed: Vec<u64>,
+        var_index: usize,
+        prefixes: Vec<Vec<u64>>,
+        max_results: usize,
+    ) -> PyResult<Option<Vec<blind_store::orbit_bridge::OrbitRow>>> {
+        use blind_store::orbit_bridge::{ClusterPrior, IndexedOrbit};
+        let Some(mut batch) = IndexedOrbit::new(seed, var_index, prefixes, max_results) else {
+            return Ok(None);
+        };
+        for row in rows.try_iter()? {
+            let (program, prior): (PyRef<'_, Self>, ClusterPrior) = row?.extract()?;
+            let mut guard = lock_inner(&program.inner);
+            let Ok(pool) = guard.pool_mut() else {
+                return Ok(None);
+            };
+            if !batch.push(pool, Arc::clone(&program.ir), prior) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(batch.finish()))
+    }
+
     #[getter]
     fn ir_hash(&self) -> String {
         self.ir.ir_hash.to_hex()

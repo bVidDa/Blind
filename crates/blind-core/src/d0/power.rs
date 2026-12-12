@@ -1,6 +1,10 @@
 use blind_bigint::{BitBudget, Nat, SignedInt};
 use rustc_hash::FxHashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
+
+mod cached;
+pub(crate) use cached::CachedPlan;
 
 use crate::d0::budget_bound::check_matrix_power_budget;
 use crate::d0::matrix::{
@@ -515,7 +519,17 @@ impl MatrixPowerPlan {
             if let Some(edges) = w.as_functional_graph() {
                 return apply_functional_power(&edges, wx, steps, budget);
             }
-            if steps.bit_len() > 24 && w.rows <= 12 {
+            // Peeling zero rows/columns removes only zero eigenvalues. If
+            // every core diagonal entry is positive, its trace is at least
+            // its dimension. A spectrum of unit roots could then contain
+            // only ones, so the period >= 2 probe cannot succeed.
+            if steps.bit_len() > 24
+                && w.rows <= 12
+                && !transient.as_ref().is_some_and(|t| {
+                    let core = &t.core_mat;
+                    (0..core.rows).all(|i| !core.get(i, i).is_zero())
+                })
+            {
                 if let Some(res) =
                     crate::l0::rational_spectrum::try_eval_cyclotomic_power(w, wx, steps, budget)?
                 {
@@ -663,11 +677,12 @@ fn fold_ladder<T: Clone>(
 }
 
 #[derive(Clone, Debug)]
-pub struct PowerPlanEntry {
-    pub plan: MatrixPowerPlan,
+pub struct PowerPlanEntry<P = MatrixPowerPlan> {
+    pub plan: P,
     pub bytes: usize,
     pub last_used: u64,
 }
+
 #[derive(Clone, Debug)]
 pub struct PowerProductEntry {
     pub id: u64,
@@ -684,7 +699,7 @@ pub enum PowerTouch {
 /// Cache of `MatrixPowerPlan`s and materialized `(MatrixHash, steps) -> Arc<NatMatrix>` products.
 #[derive(Debug, Default)]
 pub struct MatrixPowerCache {
-    pub(crate) plans: FxHashMap<MatrixHash, PowerPlanEntry>,
+    pub(crate) plans: FxHashMap<MatrixHash, PowerPlanEntry<CachedPlan>>,
     pub(crate) products: FxHashMap<(MatrixHash, Nat), PowerProductEntry>,
     pub(crate) product_ids: FxHashMap<u64, (MatrixHash, Nat)>,
     next_product_id: u64,
@@ -746,44 +761,55 @@ impl MatrixPowerCache {
             return Ok((mat.apply_power(x, steps, budget)?, touches));
         }
         let mhash = mat.hash;
-        if let Some(pe) = self.plans.get_mut(&mhash) {
-            pe.last_used = now;
-            self.plan_hits += 1;
-            if pe.plan.unipotent.is_none() {
+        let pe = match self.plans.entry(mhash) {
+            Entry::Occupied(e) => {
+                self.plan_hits += 1;
+                let pe = e.into_mut();
+                if matches!(&pe.plan, CachedPlan::Matrix(plan) if plan.unipotent.is_none()) {
+                    check_matrix_power_budget(mat, x, steps, budget)?;
+                }
+                pe.last_used = now;
+                pe
+            }
+            Entry::Vacant(e) => {
                 check_matrix_power_budget(mat, x, steps, budget)?;
-            }
-        } else {
-            check_matrix_power_budget(mat, x, steps, budget)?;
-            self.plan_misses += 1;
-            let plan = MatrixPowerPlan::new(mat, budget, max_b);
-            let bytes = plan.approx_bytes();
-            if bytes > max_b {
-                return Ok((mat.apply_power(x, steps, budget)?, touches));
-            }
-            *tracked_bytes += bytes;
-            self.plans.insert(
-                mhash,
-                PowerPlanEntry {
+                self.plan_misses += 1;
+                let plan = CachedPlan::new(mat, budget, max_b);
+                let bytes = plan.approx_bytes();
+                if bytes > max_b {
+                    return Ok((mat.apply_power(x, steps, budget)?, touches));
+                }
+                *tracked_bytes += bytes;
+                e.insert(PowerPlanEntry {
                     plan,
                     bytes,
                     last_used: now,
-                },
-            );
+                })
+            }
+        };
+        if matches!(&pe.plan, CachedPlan::Periodic(_)) {
+            let out = pe.eval_periodic(mat, x, steps, budget, max_b, tracked_bytes)?;
+            touches.push(PowerTouch::Plan(mhash, now));
+            return Ok((out, touches));
         }
-        let pe = self.plans.get_mut(&mhash).unwrap();
+        let CachedPlan::Matrix(plan) = &mut pe.plan else {
+            unreachable!()
+        };
         let old_b = pe.bytes;
-        let try_mat = pe.plan.unipotent.is_none() && mat.rows <= 16 && *steps > Nat::from_u64(8);
+        let try_mat = plan.unipotent.is_none() && mat.rows <= 16 && *steps > Nat::from_u64(8);
         let mut mat_prod = None;
         if try_mat {
             self.product_misses += 1;
-            mat_prod = pe.plan.pow_matrix(mat, steps, budget, max_b).ok().flatten();
+            mat_prod = plan.pow_matrix(mat, steps, budget, max_b).ok().flatten();
         }
         let out = match mat_prod {
-            Some(ref p) => p.mul_vec(x, budget)?,
-            None => pe.plan.apply_vec(mat, x, steps, budget, max_b)?,
+            Some(ref p) => p.mul_vec(x, budget),
+            None => plan.apply_vec(mat, x, steps, budget, max_b),
         };
+        // Even a failed multiplication can leave a newly extended ladder.
         pe.bytes = pe.plan.approx_bytes();
         *tracked_bytes = tracked_bytes.saturating_sub(old_b) + pe.bytes;
+        let out = out?;
         touches.push(PowerTouch::Plan(mhash, now));
         if let Some(prod) = mat_prod {
             let bytes = prod.approx_bytes() + core::mem::size_of::<PowerProductEntry>() + 32;

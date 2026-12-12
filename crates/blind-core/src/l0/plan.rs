@@ -254,18 +254,34 @@ impl L0Plan {
             if (reach & self.stripped_guard_mask) != self.stripped_guard_mask {
                 return false;
             }
-            loop {
-                let prev = reach;
-                for (&req, &tgt) in self.op_req_masks.iter().zip(&self.op_tgt_masks) {
-                    if (reach & req) == req {
-                        reach |= tgt;
+            // A complete sweep enabling every op proves reachability even
+            // if it added bits. A stuck sweep with a blocked op proves the
+            // opposite. Alternate directions to cover descending D0 cycles.
+            let edges = self.op_req_masks.iter().zip(&self.op_tgt_masks);
+            #[inline]
+            fn sweep<'a>(
+                reach: &mut u64,
+                edges: impl Iterator<Item = (&'a u64, &'a u64)>,
+            ) -> Option<bool> {
+                let prev = *reach;
+                let mut blocked = 0;
+                for (&req, &tgt) in edges {
+                    let missing = req & !*reach;
+                    blocked |= missing;
+                    if missing == 0 {
+                        *reach |= tgt;
                     }
                 }
-                if reach == prev {
-                    break;
+                (blocked == 0 || *reach == prev).then_some(blocked == 0)
+            }
+            loop {
+                if let Some(done) = sweep(&mut reach, edges.clone()) {
+                    return done;
+                }
+                if let Some(done) = sweep(&mut reach, edges.clone().rev()) {
+                    return done;
                 }
             }
-            return self.op_req_masks.iter().all(|&req| (reach & req) == req);
         }
         if self
             .stripped_guards

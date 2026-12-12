@@ -44,9 +44,8 @@ fn mvec(mut m: u128) -> Vec<u32> {
     o
 }
 
-fn mbits(s: &[u32], map: Option<&[u32]>) -> u128 {
-    s.iter()
-        .fold(0u128, |m, &v| m | (1 << map.map_or(v, |p| p[v as usize])))
+fn mbits(s: impl Iterator<Item = u32>, map: Option<&[u32]>) -> u128 {
+    s.fold(0u128, |m, v| m | (1 << map.map_or(v, |p| p[v as usize])))
 }
 
 fn map_m(mut m: u128, map: &[u32]) -> u128 {
@@ -60,9 +59,9 @@ fn map_m(mut m: u128, map: &[u32]) -> u128 {
 
 fn op_ports(o: &CompactOp) -> Ports {
     let (s, g, t) = (
-        mbits(o.src_slice(), None),
-        mbits(o.guard_slice(), None),
-        mbits(o.target_slice(), None),
+        mbits(o.src_slice().iter().copied(), None),
+        mbits(o.guard_slice().iter().copied(), None),
+        mbits(o.target_slice().iter().copied(), None),
     );
     [s | g, s, s | t]
 }
@@ -82,9 +81,9 @@ fn item_ports(it: &RegionItem) -> Ports {
         } => {
             let tb = 1u128 << *t;
             [
-                tb | g.map_or(0, |x| 1 << x) | mbits(&ch.ports.reads, Some(l)),
-                tb | mbits(&ch.ports.consumes, Some(l)),
-                tb | c.map_or(0, |x| 1 << x) | mbits(&ch.ports.writes, Some(l)),
+                tb | g.map_or(0, |x| 1 << x) | mbits(ch.ports.reads(), Some(l)),
+                tb | mbits(ch.ports.consumes(), Some(l)),
+                tb | c.map_or(0, |x| 1 << x) | mbits(ch.ports.writes(), Some(l)),
             ]
         }
     }
@@ -174,13 +173,12 @@ fn build_region(width: usize, mut items: Vec<RegionItem>) -> Arc<RegionIr> {
         }
     }
     items.shrink_to_fit();
-    let ports = PortSignature::from_vecs(
-        width,
-        mvec(ps[0]),
-        mvec(ps[1]),
-        mvec(ps[2]),
-        mvec(ps[2] & !ps[0]),
-    );
+    let [r, c, w] = ps.map(|v| v as u64);
+    let ports = if width <= 64 {
+        PortSignature::from_masks(r, c, w, w & !r)
+    } else {
+        PortSignature::from_wide_words(&[[r, c, w], ps.map(|v| (v >> 64) as u64)])
+    };
     Arc::new(RegionIr {
         ir_hash: h.finish(),
         width,
@@ -597,8 +595,8 @@ pub fn verify_hoist_soundness(orig: &RegionIr, plan: &HoistPlan) -> bool {
     {
         return false;
     }
-    let res_t = mbits(&plan.residual_region.ports.reads, None)
-        | mbits(&plan.residual_region.ports.writes, None);
+    let res_t = mbits(plan.residual_region.ports.reads(), None)
+        | mbits(plan.residual_region.ports.writes(), None);
     let (mut all_h, mut vhb) = (0u128, vec![None; orig.width]);
     for (hi, hb) in plan.hoisted.iter().enumerate() {
         if hb.local_to_root.is_empty()
@@ -625,9 +623,9 @@ pub fn verify_hoist_soundness(orig: &RegionIr, plan: &HoistPlan) -> bool {
                 let p = &plan.residual_region.ports;
                 if (*a as usize) < orig.width
                     || (*a as usize) >= plan.residual_width
-                    || p.reads.contains(a)
-                    || p.consumes.contains(a)
-                    || !p.writes.contains(a)
+                    || p.reads().contains(a)
+                    || p.consumes().contains(a)
+                    || !p.writes().contains(a)
                 {
                     return false;
                 }

@@ -123,25 +123,25 @@ fn fast_census_l0_u64_exact_parity_300k_pids_and_throughput() {
 }
 
 #[test]
-fn port_signature_inline_bitmasks_match_vecs_flat_nested_and_wide() {
-    let vec_to_mask = |v: &[u32]| -> u64 { v.iter().fold(0u64, |m, &x| m | (1u64 << x)) };
+fn port_signature_inline_bitmasks_match_iterators_flat_nested_and_wide() {
+    let to_mask = |v: blind_ir::PortIds<'_>| v.fold(0u64, |m, x| m | (1u64 << x));
 
     // Flat + nested canonical PIDs (width <= 64).
     for pid in [1u64, 7, 19, 415, 1771, 11151, 5_633_207] {
         let nodes = decode(&Nat::from_u64(pid), &Limits::default(), None).unwrap();
         let ir = lower_tree(&nodes).unwrap();
         assert!(ir.width <= 64);
-        assert_eq!(ir.ports.reads_mask, vec_to_mask(&ir.ports.reads));
-        assert_eq!(ir.ports.consumes_mask, vec_to_mask(&ir.ports.consumes));
-        assert_eq!(ir.ports.writes_mask, vec_to_mask(&ir.ports.writes));
-        assert_eq!(ir.ports.write_only_mask, vec_to_mask(&ir.ports.write_only));
+        assert_eq!(ir.ports.reads_mask, to_mask(ir.ports.reads()));
+        assert_eq!(ir.ports.consumes_mask, to_mask(ir.ports.consumes()));
+        assert_eq!(ir.ports.writes_mask, to_mask(ir.ports.writes()));
+        assert_eq!(ir.ports.write_only_mask, to_mask(ir.ports.write_only()));
         assert_eq!(
             ir.ports.write_only_mask,
             ir.ports.writes_mask & !ir.ports.reads_mask
         );
     }
 
-    // Wide region (width > 64) zeroes inline masks and preserves exact Vecs.
+    // Wide region (width > 64) zeroes inline masks and preserves exact lists.
     let ops = vec![
         CompactOp::from_slices(&[0], &[65], &[66]),
         CompactOp::from_slices(&[64], &[], &[67]),
@@ -151,10 +151,10 @@ fn port_signature_inline_bitmasks_match_vecs_flat_nested_and_wide() {
     assert_eq!(wide_ir.ports.consumes_mask, 0);
     assert_eq!(wide_ir.ports.writes_mask, 0);
     assert_eq!(wide_ir.ports.write_only_mask, 0);
-    assert_eq!(wide_ir.ports.reads, vec![0, 64, 65]);
-    assert_eq!(wide_ir.ports.consumes, vec![0, 64]);
-    assert_eq!(wide_ir.ports.writes, vec![0, 64, 66, 67]);
-    assert_eq!(wide_ir.ports.write_only, vec![66, 67]);
+    assert!(wide_ir.ports.reads().eq([0, 64, 65]));
+    assert!(wide_ir.ports.consumes().eq([0, 64]));
+    assert!(wide_ir.ports.writes().eq([0, 64, 66, 67]));
+    assert!(wide_ir.ports.write_only().eq([66, 67]));
 }
 
 #[test]

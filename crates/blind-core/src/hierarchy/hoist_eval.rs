@@ -288,7 +288,7 @@ fn resolve_hoisted_stop(
     local_sv: usize,
 ) -> Result<Option<HoistStopOutcome>, EvalError> {
     let sub_in = gather_inputs(&hb.local_to_root, initial);
-    if !hb.region.ports.consumes.contains(&(local_sv as u32)) {
+    if !hb.region.ports.consumes().contains(&(local_sv as u32)) {
         return Ok(Some((steps.clone(), StopResult::Never, false, None)));
     }
     let TripLaw::StaticChain(laws) = &hb.trip_law else {

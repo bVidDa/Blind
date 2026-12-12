@@ -33,7 +33,7 @@ pub fn has_deltas_anywhere(region: &RegionIr) -> bool {
 #[must_use]
 pub fn compute_written_vars(region: &RegionIr) -> Vec<bool> {
     let mut written = vec![false; region.width];
-    for &v in &region.ports.writes {
+    for v in region.ports.writes() {
         written[v as usize] = true;
     }
     written

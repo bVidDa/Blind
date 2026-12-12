@@ -593,3 +593,115 @@ fn v5_disk_window_end_to_end_with_literal_parity() {
     }
     assert_eq!(pool2.stats().ir_misses, 0);
 }
+
+#[test]
+fn v5_region_ports_preserve_rc12_bytes() {
+    use blind_ir::{lower_tree, region_from_flat_ops, CompactOp, PortSignature};
+    use blind_store::codec_bin::{decode_region, encode_region};
+    // Golden payloads from d455ffe. Check the original hash, port order and
+    // ULEB lengths independently of the current writer and reader.
+    let nested = lower_tree(&[call(0, &[1], &[2], vec![ord(&[3], &[4], &[5])])]).unwrap();
+    let wide = region_from_flat_ops(
+        vec![
+            CompactOp::from_slices(&[0], &[63], &[64]),
+            CompactOp::from_slices(&[64], &[], &[171]),
+        ],
+        172,
+    );
+    let nested_bytes: &[u8] = &[
+        122, 224, 223, 66, 26, 233, 250, 202, 242, 169, 153, 130, 100, 238, 220, 10, 6, 1, 6, 4, 0,
+        1, 3, 4, 2, 0, 3, 4, 0, 2, 3, 5, 2, 2, 5, 1, 1, 0, 1, 1, 1, 2, 3, 3, 4, 5, 142, 251, 129,
+        177, 41, 155, 104, 207, 179, 67, 206, 64, 208, 148, 58, 76, 3, 0, 2, 2, 0, 1, 1, 0, 2, 0,
+        2, 1, 2, 1, 0, 1, 1, 1, 1, 0, 1, 2,
+    ];
+    let wide_bytes: &[u8] = &[
+        18, 118, 161, 65, 213, 3, 70, 75, 218, 150, 138, 137, 11, 179, 23, 206, 172, 1, 0, 2, 3, 0,
+        63, 64, 2, 0, 64, 3, 0, 64, 171, 1, 1, 171, 1, 1, 0, 2, 1, 1, 1, 0, 63, 64, 1, 0, 1, 64,
+        171, 1,
+    ];
+    for (ir, bytes) in [(&nested, nested_bytes), (&wide, wide_bytes)] {
+        assert_eq!(encode_region(ir), bytes);
+        let decoded = decode_region(bytes).unwrap();
+        assert_eq!(&decoded, ir);
+        assert_eq!(decoded.approx_bytes(), ir.approx_bytes());
+    }
+
+    // Public from_vecs historically also accepted repeated or unsorted IDs.
+    let mut legacy = (*nested).clone();
+    legacy.ports = PortSignature::from_vecs(
+        6,
+        vec![0, 1, 3, 4],
+        vec![3, 0],
+        vec![0, 2, 3, 5],
+        vec![2, 5, 5],
+    );
+    assert!(legacy.ports.consumes().eq([3, 0]));
+    assert!(legacy.ports.write_only().eq([2, 5, 5]));
+    assert_eq!(legacy.ports.consumes_mask, 0b1001);
+    let encoded = encode_region(&legacy);
+    let decoded = decode_region(&encoded).unwrap();
+    assert_eq!(*decoded, legacy);
+    assert_eq!(encode_region(&decoded), encoded);
+}
+
+#[test]
+fn v5_periodic_d0_rebuilds_certificate_without_losing_links_or_stop() {
+    let seq: Vec<_> = (0..24u64)
+        .map(|k| Nat::from_u64((k / 4 + 1).pow(3)))
+        .collect();
+    let desc = blind_core::l0::try_synthesize_quasi_polynomial_pascal(&seq, None).unwrap();
+    let pid = Nat::from_decimal_str(&desc.pid).unwrap();
+    let db = TempV5Db::new("period");
+    let lim = Limits::d0();
+    let steps = Nat::from_u64(1_000_000_001);
+    let mut pool = Pool::default();
+    let ir = pool.analyze(&pid, &lim, None).unwrap();
+    let mat = NatMatrix::from_d0_ops(ir.flat_ops().unwrap(), ir.width);
+    let x = vec![Nat::ONE; ir.width];
+    let zero = mat
+        .data
+        .chunks_exact(ir.width)
+        .position(|row| row.iter().all(Nat::is_zero))
+        .unwrap();
+    let live = desc.output_var;
+    let full = pool.evaluate(&ir, &x, &steps, None).unwrap();
+    assert_eq!(
+        full.values,
+        mat.apply_power(&x, &steps, &Default::default()).unwrap()
+    );
+    assert_eq!(pool.evaluate(&ir, &x, &steps, Some(live)).unwrap(), full);
+    let stopped = pool.evaluate(&ir, &x, &steps, Some(zero)).unwrap();
+    assert_eq!(stopped.first_zero, StopResult::Found(Nat::ONE));
+    assert!(stopped.terminated);
+    assert_eq!(pool.power_cache().plan_hits, 1);
+    assert_eq!(pool.power_plan_entries().count(), 0);
+    assert_eq!(pool.dirty_power_plan_entries().count(), 0);
+    {
+        let mut store = DiskStore::open_with_sync(db.path(), SyncMode::Full).unwrap();
+        store.save_pool_delta_stats(&mut pool).unwrap();
+        assert_eq!(store.d0_entry_count(Some(SLOT_POWER_PLAN)).unwrap(), 0);
+        store.checkpoint_truncate().unwrap();
+    }
+    let mut store = DiskStore::open_with_sync(db.path(), SyncMode::Full).unwrap();
+    let mut cold = Pool::default();
+    store
+        .load_selected(&mut cold, &[(pid.clone(), lim)])
+        .unwrap();
+    let ir = cold.analyze(&pid, &lim, None).unwrap();
+    assert_eq!(cold.get_d0_link(&ir.ir_hash).unwrap().0, mat.hash);
+    let canonical = enc_pid(&blind_codec::decode(&pid, &lim, None).unwrap());
+    assert_eq!(cold.lookup_matrix_pid(&mat.hash), Some(&canonical));
+    assert_eq!(cold.evaluate(&ir, &x, &steps, Some(zero)).unwrap(), stopped);
+    assert_eq!(cold.evaluate(&ir, &x, &steps, Some(live)).unwrap(), full);
+    assert_eq!(cold.evaluate(&ir, &x, &steps, None).unwrap(), full);
+    assert_eq!(cold.stats().matrix_misses, 0);
+    assert_eq!(cold.first_zero_misses(), 0);
+    assert_eq!(
+        (cold.power_cache().plan_misses, cold.power_cache().plan_hits),
+        (1, 1)
+    );
+    assert_eq!(
+        store.save_pool_delta_stats(&mut cold).unwrap().total_rows,
+        0
+    );
+}

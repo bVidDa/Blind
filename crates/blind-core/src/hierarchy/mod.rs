@@ -415,6 +415,23 @@ pub(crate) fn eval_call_fast(
     if let Some(ops) = child.flat_ops() {
         if !child.has_deltas && !child.has_guards {
             pool.warm_child_summary(child);
+        } else if child.has_deltas && guard_local.is_none() && child.width <= 16 {
+            // A tiny flat child can finish in fewer operations than building
+            // and checking a delta plan. Bound total work, not just passes.
+            // Reuse the checked inline buffer and its exact Nat replay.
+            if let Some(t @ 9..=32) = passes.to_u64() {
+                let budget = pool.config().bit_budget;
+                // Each transfer can at most double the largest coordinate.
+                let cells = child.width * child.width;
+                if ops.len() <= 64 / t as usize
+                    && budget.check_value_bits(128).is_ok()
+                    && budget.max_matrix_cells >= cells
+                    && budget.max_matrix_bits >= cells as u64 * 128
+                    && sub_in.iter().all(|v| v.to_u64().is_some())
+                {
+                    return eval_flat_short_unstopped(ops, child.width, sub_in, t, &budget);
+                }
+            }
         }
         return eval_flat_cached(pool, child, ops, sub_in, passes, guard_local);
     }

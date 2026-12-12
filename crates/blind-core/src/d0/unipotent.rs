@@ -288,7 +288,7 @@ impl UnipotentPlan {
 }
 
 #[inline]
-fn add_prod(acc: &mut Nat, a: &Nat, b: &Nat, budget: &BitBudget) -> Res<()> {
+pub(super) fn add_prod(acc: &mut Nat, a: &Nat, b: &Nat, budget: &BitBudget) -> Res<()> {
     if !a.is_zero() && !b.is_zero() {
         if let Some(bv) = b.to_u64() {
             let min_bits = a
@@ -348,7 +348,7 @@ fn check_binomial_budget(s: &Nat, k: usize, b: &BitBudget) -> Res<()> {
     Ok(())
 }
 
-fn step_binomial_in_place(
+pub(super) fn step_binomial_in_place(
     s: &Nat,
     k: usize,
     factor: &mut Nat,

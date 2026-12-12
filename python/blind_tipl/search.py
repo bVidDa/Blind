@@ -6,6 +6,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 import hashlib
+from itertools import islice
+from operator import index
 
 from . import Limits, Pool, leaf_matrix_info
 
@@ -135,6 +137,54 @@ class IoSearchResult:
     matching_weight: Fraction
     matches: tuple[ClusterMatch, ...]
     probe_predictions: tuple[IoPrediction, ...]
+
+
+def _orbit_rows(clusters):
+    for c in clusters:
+        den = c.weight.denominator
+        # Public cluster objects can also contain user-supplied fractions.
+        shift = den.bit_length() - 1 if den & (den - 1) == 0 and c.width == c.analyzed.width else 65
+        yield c.analyzed, (c.min_pid, c.pid_count, c.weight.numerator, shift)
+
+
+def _orbit_batch_ctypes(first, rows, seed, var_index, prefixes, limit):
+    import ctypes
+    import json
+    from ._bridge import _take_json
+
+    pool = first._pool
+    lib = pool._nat.lib
+    if not hasattr(lib, "blind_orbit_new_json") or not pool._ptr:
+        return None
+    # Fixed scratch space, independent of atlas size. The native handle owns
+    # only query-local state. All program IDs must refer to the same pool.
+    buf = (ctypes.c_uint64 * (5 * 64))()
+    handle = lib.blind_orbit_new_json(json.dumps((seed, var_index, prefixes, limit)).encode("ascii"))
+    if not handle:
+        return None
+    discard = True
+    try:
+        n = 0
+        for program, (pid, count, weight, shift) in rows:
+            if (program._pool is not pool or shift > 64
+                    or not 0 < pid < 2**64 or not 0 < count < 2**64 or not 0 < weight < 2**64):
+                return None
+            buf[n:n + 5] = program.program_id, pid, count, weight, shift
+            n += 5
+            if n == len(buf):
+                if lib.blind_pool_orbit_push(pool._require_ptr(), handle, buf, 64):
+                    return None
+                n = 0
+        if n and lib.blind_pool_orbit_push(pool._require_ptr(), handle, buf, n // 5):
+            return None
+        discard = False
+    finally:
+        reply = lib.blind_orbit_finish_json(handle, discard)
+    return _take_json(pool._nat, reply)["results"]
+
+
+def _weight(parts):
+    return Fraction(parts[0], 1 << parts[1])
 
 
 def _aggregate_buckets(items: Sequence[tuple[QuotientCluster, object]]) -> dict[object, list]:
@@ -279,6 +329,56 @@ class SequenceAtlas:
             _build_matches([(c, (v,)) for c, v in matched], total_w, max_results),
             tuple(preds),
         )
+
+    def query_orbit_batch(
+        self,
+        seed: Sequence[int],
+        prefixes: Sequence[Sequence[int]],
+        *,
+        var_index: int = 0,
+        max_results: int = 10,
+    ) -> list[OrbitSearchResult]:
+        """Run ordered prefix queries on one seed, sharing each matching trajectory."""
+        from . import _core_mod
+
+        seed = tuple(map(int, seed))
+        targets = (tuple(map(int, p)) for p in prefixes)
+        var_index, max_results = index(var_index), index(max_results)
+        results = []
+        first = self._clusters[0].analyzed if self._clusters else None
+        bounded = (
+            0 < max_results <= 32 and max_results < len(self._clusters)
+            and 0 <= var_index < 2**32 and all(0 <= v < 2**64 for v in seed)
+        )
+        while group := list(islice(targets, 32)):
+            rows = None
+            if bounded and len(group) > 1 and all(0 <= v < 2**64 for p in group for v in p):
+                args = _orbit_rows(self._clusters), seed, var_index, group, max_results
+                if _core_mod is None:
+                    rows = _orbit_batch_ctypes(first, *args)
+                elif hasattr(first, "_query_orbit_batch"):
+                    try:
+                        rows = first._query_orbit_batch(*args)
+                    except OverflowError:
+                        # Python fractions and PIDs may exceed the native fast path.
+                        pass
+            if rows is None:
+                results.extend(self.query_orbit(seed, var_index=var_index, prefix=p,
+                                                max_results=max_results) for p in group)
+                continue
+            for count, pids, parts, matches, predictions in rows:
+                total = _weight(parts)
+                ranked = [(self._clusters[i], (int.from_bytes(v, "little"),)) for i, v in matches]
+                preds = []
+                for value, n, npids, weight, pid in predictions:
+                    w = _weight(weight)
+                    preds.append(NextPrediction(int.from_bytes(value, "little"), n, npids, w,
+                                                _posterior_str(w, total), pid))
+                results.append(OrbitSearchResult(
+                    self.total_pids, len(self._clusters), count, pids, total,
+                    _build_matches(ranked, total, max_results), tuple(preds),
+                ))
+        return results
 
     def query_io(
         self,

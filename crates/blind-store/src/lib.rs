@@ -3,6 +3,7 @@ pub mod codec_bin;
 pub mod entries;
 pub mod fast_io;
 pub mod mmap_index;
+pub mod orbit_bridge;
 pub mod power_hier;
 pub mod schema;
 pub mod select;

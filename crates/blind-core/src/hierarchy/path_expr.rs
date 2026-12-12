@@ -162,73 +162,7 @@ fn rebuild_region(width: usize, items: Vec<RegionItem>) -> RegionIr {
         .unwrap_or(0);
     let mut has_deltas = false;
     let mut has_guards = false;
-    let mut reads = vec![false; width];
-    let mut consumes = vec![false; width];
-    let mut writes = vec![false; width];
-    for it in &coalesced {
-        match it {
-            RegionItem::FlatBlock(ops) => {
-                for op in ops {
-                    has_deltas |= op.is_delta();
-                    has_guards |= op.nguard > 0;
-                    for &s in op.src_slice() {
-                        reads[s as usize] = true;
-                        consumes[s as usize] = true;
-                        writes[s as usize] = true;
-                    }
-                    for &g in op.guard_slice() {
-                        reads[g as usize] = true;
-                    }
-                    for &t in op.target_slice() {
-                        writes[t as usize] = true;
-                    }
-                }
-            }
-            RegionItem::CallNode {
-                timer,
-                guard,
-                counter,
-                child,
-                local_to_parent,
-            } => {
-                has_deltas |= child.has_deltas;
-                has_guards |= child.has_guards || guard.is_some();
-                reads[*timer as usize] = true;
-                consumes[*timer as usize] = true;
-                writes[*timer as usize] = true;
-                if let Some(g) = *guard {
-                    reads[g as usize] = true;
-                }
-                if let Some(c) = *counter {
-                    writes[c as usize] = true;
-                }
-                for &v in &child.ports.reads {
-                    reads[local_to_parent[v as usize] as usize] = true;
-                }
-                for &v in &child.ports.consumes {
-                    consumes[local_to_parent[v as usize] as usize] = true;
-                }
-                for &v in &child.ports.writes {
-                    writes[local_to_parent[v as usize] as usize] = true;
-                }
-            }
-        }
-    }
-    let to_vec = |flags: &[bool]| -> Vec<u32> {
-        flags
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &b)| b.then_some(i as u32))
-            .collect()
-    };
-    let r_v = to_vec(&reads);
-    let c_v = to_vec(&consumes);
-    let w_v = to_vec(&writes);
-    let wo_v: Vec<u32> = (0..width)
-        .filter(|&i| writes[i] && !reads[i] && !consumes[i])
-        .map(|i| i as u32)
-        .collect();
-    let ports = PortSignature::from_vecs(width, r_v, c_v, w_v, wo_v);
+    let ports = PortSignature::from_items(width, &coalesced);
     let mut h = Hasher128::new();
     h.write_bytes(b"blind-ir-peel-v1");
     h.write_u64(width as u64);
@@ -240,6 +174,8 @@ fn rebuild_region(width: usize, items: Vec<RegionItem>) -> RegionIr {
                 h.write_u8(1);
                 h.write_u64(ops.len() as u64);
                 for op in ops {
+                    has_deltas |= op.is_delta();
+                    has_guards |= op.nguard > 0;
                     h.write_u8(op.nsrc);
                     h.write_u8(op.nguard);
                     h.write_u8(op.ntarget);
@@ -261,6 +197,8 @@ fn rebuild_region(width: usize, items: Vec<RegionItem>) -> RegionIr {
                 child,
                 local_to_parent,
             } => {
+                has_deltas |= child.has_deltas;
+                has_guards |= child.has_guards || guard.is_some();
                 h.write_u8(2);
                 h.write_u32(*timer);
                 h.write_u32(guard.unwrap_or(u32::MAX));
@@ -720,7 +658,7 @@ pub fn try_eval_path_expr(
                 .iter()
                 .chain(wcc.chain_guards.iter())
                 .any(|&v| {
-                    state[v as usize].is_zero() && !plan.core_region.ports.writes.contains(&v)
+                    state[v as usize].is_zero() && !plan.core_region.ports.writes().contains(&v)
                 });
             if !dead_guard {
                 provably_dead = false;

@@ -487,14 +487,14 @@ pub(crate) fn apply_functional_power(
     let mut state = vec![0u8; n];
     // For nodes on cycles: (cycle_id, pos_in_cycle); for tail nodes: (distance_to_exit, exit_node_or_none)
     let mut cycle_of: Vec<Option<(usize, usize)>> = vec![None; n];
-    let mut cycles: Vec<Vec<usize>> = Vec::new();
-    let mut cycle_prefix_prods: Vec<Vec<Nat>> = Vec::new(); // product of weights along cycle
+    let mut cycles = Vec::new();
+    let mut path = Vec::new();
 
     for start in 0..n {
         if state[start] != 0 {
             continue;
         }
-        let mut path = Vec::new();
+        path.clear();
         let mut cur = start;
         while state[cur] == 0 {
             state[cur] = 1;
@@ -517,11 +517,10 @@ pub(crate) fn apply_functional_power(
                     let w = edges[node].unwrap().1;
                     total_prod = total_prod.checked_mul_budget(w, budget)?;
                 }
-                cycles.push(cyc);
-                cycle_prefix_prods.push(vec![total_prod]);
+                cycles.push((cyc, total_prod));
             }
         }
-        for v in path {
+        for &v in &path {
             state[v] = 2;
         }
     }
@@ -556,31 +555,30 @@ pub(crate) fn apply_functional_power(
 
         // Now `cur` is inside cycle `cid` at `pos` with `rem > 0`.
         let (cid, pos) = cycle_of[cur].unwrap();
-        let cyc = &cycles[cid];
-        let len = cyc.len() as u64;
-        let (full_laps, rem_steps) = rem.div_rem_u64(len);
-        if !full_laps.is_zero() {
-            let lap_weight = &cycle_prefix_prods[cid][0];
-            if lap_weight.is_zero() {
-                val = Nat::ZERO;
-            } else if !lap_weight.is_one() {
+        let (cyc, lap_weight) = &cycles[cid];
+        let (full_laps, rem_steps) = rem.div_rem_u64(cyc.len() as u64);
+        // Positive integer weights have product one iff every edge has weight
+        // one. The partial lap is then just a rotation, including after a tail.
+        let mut idx = pos;
+        if lap_weight.is_one() {
+            if rem_steps != 0 {
+                budget.check_value_bits(val.bit_len())?;
+            }
+            idx = (pos + rem_steps as usize) % cyc.len();
+        } else {
+            if !full_laps.is_zero() {
                 let factor = lap_weight.pow_nat_budget(&full_laps, budget)?;
                 val = val.checked_mul_budget(&factor, budget)?;
             }
-        }
-        if !val.is_zero() {
-            let mut idx = pos;
             for _ in 0..rem_steps {
-                let node = cyc[idx];
-                let (next, w) = edges[node].unwrap();
+                let (_, w) = edges[cyc[idx]].unwrap();
                 val = val.checked_mul_budget(w, budget)?;
-                debug_assert_eq!(next, cyc[(idx + 1) % cyc.len()]);
                 idx = (idx + 1) % cyc.len();
             }
-            let dest = cyc[idx];
-            out[dest].add_assign_owned(&val);
-            budget.check_value_bits(out[dest].bit_len())?;
         }
+        let dest = cyc[idx];
+        out[dest].add_assign_owned(&val);
+        budget.check_value_bits(out[dest].bit_len())?;
     }
     Ok(out)
 }
@@ -733,6 +731,27 @@ pub(crate) fn poly_pow_mod_t(
         unit[t as usize] = SignedInt::ONE;
         return Ok(unit);
     }
+    // For x^m (x² - x - 1), reduce x^T exactly to
+    // x^m (F_{T-m-1} + F_{T-m} x). Reuse the synthesis engine's
+    // fast doubling instead of growing a polynomial ladder.
+    // Retain reusable small powers through x^128 in the ordinary v5
+    // basis. At x^256 even the quadratic coefficients need big integers.
+    if let Some(t) = steps.to_u64().filter(|&t| (256..=1 << 20).contains(&t)) {
+        if let [zeros @ .., SignedInt::Small(-1), SignedInt::Small(-1), SignedInt::Small(1)] =
+            char_poly
+        {
+            if zeros.iter().all(SignedInt::is_zero)
+                && n == zeros.len() + 2
+                && t >= n as u64
+                && budget.check_value_bits(t).is_ok()
+            {
+                let (a, b) = super::synth_prune::fib_pair(t as usize - zeros.len() - 1);
+                let mut coeffs = vec![SignedInt::ZERO; zeros.len()];
+                coeffs.extend([SignedInt::from_nat(&a), SignedInt::from_nat(&b)]);
+                return Ok(coeffs);
+            }
+        }
+    }
     let total_bits = steps.bit_len() as usize;
     while ladder.len() < total_bits {
         let sq = poly_mul_mod(
@@ -805,6 +824,40 @@ mod tests {
 
     fn nat_vec(vals: &[u64]) -> Vec<Nat> {
         vals.iter().copied().map(Nat::from_u64).collect()
+    }
+
+    #[test]
+    fn rotation_matches_weighted_walk_after_tail_and_merge() {
+        let b = BitBudget::default();
+        for weight in [1, 3] {
+            // 0 and 4 feed the same 1 -> 2 -> 3 -> 1 cycle, 5 is a sink.
+            let mut cells = vec![Nat::ZERO; 36];
+            for (src, dst, w) in [(0, 1, 2), (1, 2, 1), (2, 3, weight), (3, 1, 1), (4, 1, 1)] {
+                cells[6 * dst + src] = Nat::from_u64(w);
+            }
+            let m = NatMatrix::from_dense(6, 6, cells);
+            let edges = m.as_functional_graph().unwrap();
+            let x = nat_vec(&[7, 9, 4, 3, 5, 6]);
+            for t in 0..=23 {
+                let t = Nat::from_u64(t);
+                assert_eq!(
+                    apply_functional_power(&edges, &x, &t, &b).unwrap(),
+                    m.apply_binary_power_vec(&x, &t, &b).unwrap()
+                );
+            }
+            if weight == 1 {
+                let huge = Nat::from_u128(1 << 100);
+                assert_eq!(
+                    apply_functional_power(&edges, &x, &huge, &b).unwrap(),
+                    m.mul_vec(&x, &b).unwrap()
+                );
+                let tight = BitBudget {
+                    max_value_bits: Some(4),
+                    ..b
+                };
+                assert!(apply_functional_power(&edges, &x, &huge, &tight).is_err());
+            }
+        }
     }
 
     #[test]

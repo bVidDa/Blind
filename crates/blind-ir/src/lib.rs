@@ -19,7 +19,7 @@ pub use hash::{Hasher128, IrHash};
 pub use hier_hoist::{
     analyze_hoist_plan, verify_hoist_soundness, HoistPlan, HoistedBlock, LevelTimerLaw, TripLaw,
 };
-pub use ir::{CompactOp, PortSignature, RegionIr, RegionItem};
+pub use ir::{CompactOp, PortIds, PortSignature, RegionIr, RegionItem};
 pub use lower::{lower_tree, region_from_flat_ops};
 pub use prime_sieve::{
     asymptotic_conjugacy_l0, ops_commute, prime_factorize_l0, prime_normalize_l0,

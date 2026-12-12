@@ -26,7 +26,8 @@ from blind_tipl.compiler import (
 )
 from blind_tipl.compiler.expressions import compile_parsed_expression
 from blind_tipl.compiler.imports import read_source
-from blind_tipl.compiler.programs import _ANALYZED_CACHE
+from blind_tipl.compiler.programs import _ANALYZED_CACHE, read_definitions
+from blind_tipl.compiler.syntax import Tokens
 from blind_tipl.compiler.script import _validate
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -96,6 +97,25 @@ class CompilerXdTests(unittest.TestCase):
             with ba.Pool() as pool:
                 with self.assertRaises(CompileError):
                     list(run_script(a.read_text(encoding="utf-8"), pool, path=a))
+
+    def test_small_delta_child_across_inline_limits_and_overflow(self) -> None:
+        source = (REPO_ROOT / "examples" / "counter_machine.xd").read_text(encoding="utf-8")
+        program = read_definitions(Tokens(source, "counter_machine.xd"))["$run_counter"]
+        for bits in (64, 128, 1024):
+            with ba.Pool(max_value_bits=bits) as pool:
+                for ticks in (0, 8, 9, 20, 32, 33):
+                    for guard in (0, 1):
+                        for acc in (0, 2**64 - 1, 2**80):
+                            if acc.bit_length() > bits:
+                                continue
+                            args = (acc, 100, 7, guard, ticks)
+                            moved = min(100, 7 * ticks) if guard else 0
+                            if (acc + moved).bit_length() > bits:
+                                with self.assertRaises(ba.BudgetError):
+                                    program.evaluate(pool, args)
+                            else:
+                                expected = (acc + moved, 100 - moved, 7, guard)
+                                self.assertEqual(program.evaluate(pool, args), expected)
 
     def test_real_examples_exact_results(self) -> None:
         expected = {

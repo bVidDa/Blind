@@ -48,12 +48,7 @@ pub(crate) fn eval_region_inductive_inner(
     let (width, mut state, mut done, mut rem) =
         (region.width, initial.to_vec(), Nat::ZERO, steps.clone());
     let (mut stall_count, mut in_stall_burst, mut proven_never_zero) = (0usize, false, false);
-    let write_only: Vec<_> = region
-        .ports
-        .write_only
-        .iter()
-        .map(|&v| v as usize)
-        .collect();
+    let write_only: Vec<_> = region.ports.write_only().map(|v| v as usize).collect();
     let mut is_write_only = vec![false; width];
     write_only.iter().for_each(|&wo| is_write_only[wo] = true);
 
@@ -857,9 +852,8 @@ pub(crate) fn tree_control_mask(region: &RegionIr, guard_local: Option<usize>) -
                     let wr = counter.is_some_and(|c| rel[c as usize])
                         || child
                             .ports
-                            .writes
-                            .iter()
-                            .any(|&cw| rel[l2p[cw as usize] as usize]);
+                            .writes()
+                            .any(|cw| rel[l2p[cw as usize] as usize]);
                     if wr {
                         for v in core::iter::once(*timer)
                             .chain(*guard)

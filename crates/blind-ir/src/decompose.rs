@@ -83,11 +83,11 @@ impl UnionFind {
 pub fn decompose_region(region: &RegionIr) -> RegionDecomposition {
     let w = region.width;
     let mut is_write_only = vec![false; w];
-    for &v in &region.ports.write_only {
+    for v in region.ports.write_only() {
         is_write_only[v as usize] = true;
     }
     let mut is_written = vec![false; w];
-    for &v in &region.ports.writes {
+    for v in region.ports.writes() {
         is_written[v as usize] = true;
     }
 
@@ -157,13 +157,13 @@ pub fn decompose_region(region: &RegionIr) -> RegionDecomposition {
                         touched.push(c);
                     }
                 }
-                for &lv in &child.ports.writes {
+                for lv in child.ports.writes() {
                     let pv = local_to_parent[lv as usize];
                     if !is_write_only[pv as usize] {
                         touched.push(pv);
                     }
                 }
-                for &lv in &child.ports.reads {
+                for lv in child.ports.reads() {
                     let pv = local_to_parent[lv as usize];
                     if is_written[pv as usize] {
                         touched.push(pv);
@@ -294,7 +294,7 @@ pub fn decompose_region(region: &RegionIr) -> RegionDecomposition {
     RegionDecomposition {
         parts,
         untouched_vars,
-        write_only_sinks: region.ports.write_only.clone(),
+        write_only_sinks: region.ports.write_only().collect(),
     }
 }
 
