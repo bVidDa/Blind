@@ -8,6 +8,7 @@ members = [
     "crates/blind-circuit",
     "crates/blind-ehrhart",
     "crates/blind-core",
+    "crates/blind-table",
     "crates/blind-store",
     "crates/blind-ffi",
     "crates/blind-cli",

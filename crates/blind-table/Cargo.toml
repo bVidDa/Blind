@@ -1,0 +1,13 @@
+[package]
+name = "blind-table"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+blind-bigint = { path = "../blind-bigint" }
+blind-codec = { path = "../blind-codec" }
+blind-ir = { path = "../blind-ir" }
+blind-core = { path = "../blind-core" }
+serde.workspace = true
+serde_json.workspace = true
