@@ -518,6 +518,7 @@ pub(crate) fn load_all_power_entries(
         Vec<(usize, NatMatrix)>,
         Vec<(usize, NatMatrix)>,
         Vec<(usize, Vec<SignedInt>)>,
+        usize,
     );
     let mut plans: FxHashMap<MatrixHash, PlanAcc> = FxHashMap::default();
     let mut loaded = 0usize;
@@ -529,12 +530,15 @@ pub(crate) fn load_all_power_entries(
         let mh = MatrixHash(read_hash16(row.get_ref(0)?.as_blob()?, "matrix hash")?);
         let slot: i64 = row.get(1)?;
         let (key, val) = (row.get_ref(2)?.as_blob()?, row.get_ref(3)?.as_blob()?);
-        loaded += 1;
         if slot == SLOT_POWER_PRODUCT {
             let steps = decode_nat_key(key).map_err(StoreError::Decode)?;
             let mut r = BinReader::new(val);
             let mat = read_mat_blob(&mut r).map_err(StoreError::Decode)?;
             r.finish_eof().map_err(StoreError::Decode)?;
+            if Pool::power_product_bytes(&mat) > pool.remaining_cache_bytes() {
+                continue;
+            }
+            loaded += 1;
             if let Some(t) = tracker.as_deref_mut() {
                 t.known_power_products.insert((mh, steps.clone()));
             }
@@ -542,6 +546,7 @@ pub(crate) fn load_all_power_entries(
             continue;
         }
         let acc = plans.entry(mh).or_default();
+        acc.4 += 1;
         match slot {
             SLOT_POWER_PLAN => acc.0 = Some(val.to_vec()),
             SLOT_POWER_DOUBLING => {
@@ -555,9 +560,13 @@ pub(crate) fn load_all_power_entries(
             _ => {}
         }
     }
-    for (mh, (hdr, dbl, bm, bp)) in plans {
+    for (mh, (hdr, dbl, bm, bp, count)) in plans {
         if let Some(hdr_blob) = hdr {
             let plan = assemble_plan(&hdr_blob, dbl, bm, bp)?;
+            if plan.approx_bytes() > pool.remaining_cache_bytes() {
+                continue;
+            }
+            loaded += count;
             if let Some(t) = tracker.as_deref_mut() {
                 t.known_power_plan_sigs.insert(mh, plan_sig(&plan));
             }
@@ -608,21 +617,30 @@ pub(crate) fn load_all_hier_entries(
     let mut stmt =
         conn.prepare("SELECT ir_hash, slot, entry_key, value FROM hier_entries ORDER BY slot ASC")?;
     let mut rows = stmt.query([])?;
-    let mut by_ir: FxHashMap<IrHash, HierEntry> = FxHashMap::default();
+    let mut by_ir: FxHashMap<IrHash, (HierEntry, usize)> = FxHashMap::default();
     let (mut count, mut extra_irs, mut extra_mats) = (0usize, Vec::new(), Vec::new());
     while let Some(row) = rows.next()? {
         let ih = IrHash(read_hash16(&row.get::<_, Vec<u8>>(0)?, "ir hash")?);
         let (slot, key, val): (i64, Vec<u8>, Vec<u8>) = (row.get(1)?, row.get(2)?, row.get(3)?);
-        let entry = by_ir.entry(ih).or_insert_with(|| HierEntry {
-            stop: StopCacheEntry::default(),
-            payment: None,
-            child_orbits: Vec::new(),
+        let (entry, nrows) = by_ir.entry(ih).or_insert_with(|| {
+            (
+                HierEntry {
+                    stop: StopCacheEntry::default(),
+                    payment: None,
+                    child_orbits: Vec::new(),
+                },
+                0,
+            )
         });
         apply_hier_row(entry, slot, &key, &val, &mut extra_irs, &mut extra_mats)
             .map_err(StoreError::Decode)?;
-        count += 1;
+        *nrows += 1;
     }
-    for (ih, entry) in by_ir {
+    for (ih, (entry, nrows)) in by_ir {
+        if entry.approx_bytes() > pool.remaining_cache_bytes() {
+            continue;
+        }
+        count += nrows;
         pool.insert_loaded_hier_entry(ih, entry);
     }
     Ok(count)

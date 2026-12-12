@@ -691,6 +691,153 @@ Measured on `master` (`blind.exe` release build + `python benchmarks/run.py --mo
 | PureD0Unguarded | 350 | 0.35% | 1, 7, 13, 23, 29 |
 | ResourceLoopAutonomousD0 | 10 | 0.01% | 72277, 72409, 78085, 78217, 83893 |
 
+## Pool pressure (rc0.1)
+
+Internal build on `dev1.9.0-RC1` compared with the native engine from v1.8.2.
+Run the [pressure benchmark](../benchmarks/pool_pressure.py) in a fresh Python process
+per case, with the same SQLite file for both versions. Set `BLIND_FORCE_CTYPES=1` for
+the C bridge. The default uses PyO3 when installed. The memory fields require optional
+`psutil`. The seed path must be unused.
+
+```powershell
+$env:PYTHONPATH = "python"
+$db = Join-Path $PWD ("target/pressure-" + [guid]::NewGuid() + ".sqlite")
+python benchmarks/pool_pressure.py seed_db --db $db
+python benchmarks/pool_pressure.py handles --kib 64
+python benchmarks/pool_pressure.py stream --kib 1024
+python benchmarks/pool_pressure.py stream --kib 4096
+python benchmarks/pool_pressure.py load --db $db --kib 1024
+python benchmarks/pool_pressure.py load --db $db --kib 4096
+python benchmarks/run.py --mode full
+```
+
+The handles workload repeats the 200-PID corpus 500 times after ten warm-up passes.
+Stream analyzes L0 PIDs 1 through 10,000 and evaluates 20 steps each. Load opens
+the same v5 snapshot of that stream. Its timed section excludes a follow-up check
+of the last 100 PIDs. A partial warm-up favors IR over auxiliary records. The
+`updated_at` values can tie for programs saved in one transaction. Selective load
+remains preferable when the exact target set is known.
+
+### Results on Windows x64, 2026-12-12
+
+Medians of five alternating pairs per pressure case. Memory is the increase in
+private process bytes during the timed section, in MiB. A zero median means no
+measurable growth after warm-up. It does not imply a zero-sized pool.
+
+| Case and cache budget | 1.8.2 ms | rc0.1 ms | 1.8.2 MiB | rc0.1 MiB |
+|---|---:|---:|---:|---:|
+| Handles, PyO3, 64 KiB | 274.96 | 193.31 | 51.59 | 0.00 |
+| Handles, ctypes, 64 KiB | 542.21 | 458.24 | 51.70 | 0.00 |
+| Stream, 1 MiB | 116.21 | 77.52 | 8.50 | 5.27 |
+| Stream, 4 MiB | 220.58 | 76.08 | 15.36 | 12.28 |
+| Stream, 256 MiB | 74.74 | 73.19 | 35.17 | 35.00 |
+| Load, 1 MiB | 68.72 | 5.96 | 7.09 | 2.07 |
+| Load, 4 MiB | 67.90 | 15.27 | 8.50 | 8.79 |
+| Load, 256 MiB | 13.90 | 14.46 | 12.78 | 13.03 |
+
+The last handle changed from 101999 to 199. PyO3 grew by at most 72 KiB over
+the five runs. At 1 MiB, load retained 2,855 IRs and hit 28 of the 100 follow-up
+queries. At 4 MiB it retained all 10,000 IRs and hit all 100. Both budgets previously
+retained zero IRs. At 4 MiB the process retained 0.29 MiB more after load while
+the increase in peak private commit fell from 12.51 to 9.91 MiB. At 256 MiB the
+reload difference changed direction on repeated loads in one process (14.39 to
+13.55 ms). There is no consistent speedup claim for that budget.
+
+For each North Star case, take the median p50 across 16 alternating pairs of
+fresh processes in full mode. The table gives the geometric mean of rc0.1 latency
+divided by baseline latency, minus one. Positive values indicate more time.
+
+| Suite | Latency change |
+|---|---:|
+| d0_core | −6.49% |
+| l0_deltas | +1.88% |
+| hierarchy_xd | −1.57% |
+| mnemotechnics | +1.45% |
+| throughput_corpus | 0.00% |
+
+Cold cook and save for 50 PIDs measured 1.911 to 2.004 ms. A separate run of
+12 pairs with 21 new files per process gave 1.564 to 1.574 ms. The quick check
+gave 1.913 to 1.893 ms. The 200-PID hot corpus measured 136.1 µs in both builds.
+The largest L0 slowdown was `dormant_delta_crt_1M_steps` at 80.65 to 85.10 µs.
+A separate 400-round L0 run across 12 pairs confirmed the direction (79.8 to
+84.5 µs). The aggregate L0 change in that run was +0.62%. No L0 solver changed.
+
+The C bridge can pay to rebuild an old evicted ID, particularly when alternating
+between multiple evicted programs. PyO3 program objects keep their own IR alive.
+The registry grows with distinct programs. See the [limits in ADR 0016](adr/0016-pool-pressure.md).
+
+## L0 wake-up (rc0.2)
+
+[ADR 0017](adr/0017-l0-residuals.md) describes the post-jump reduction. The
+previous 5.5% slowdown was on the CRT case alone. On Windows x64, run the
+unchanged full suite in fresh Python processes with PyO3 release binaries.
+Use each of the six orders of the three versions three times, for 18 runs
+per version. Each cell below is the median of the per-run p50s in µs.
+
+| Case | v1.8.2 | rc0.1 | rc0.2 |
+|---|---:|---:|---:|
+| Dormant delta, CRT, STOP at 1,078,207 | 80.25 | 85.00 | 8.25 |
+| Dormant delta, STOP at 5,183 | 58.175 | 59.475 | 9.55 |
+| D0, three four-variable blocks | 7.10 | 6.10 | 7.10 |
+| Cook and save 50 PIDs | 1,916.95 | 1,908.80 | 1,919.25 |
+| Evaluate 50 warm PIDs | 82.50 | 82.35 | 82.10 |
+| Mixed 200-PID corpus | 135.55 | 136.85 | 136.40 |
+
+Geometric mean of per-case latency ratios minus one. Positive means slower.
+
+| Suite | rc0.2 vs v1.8.2 | rc0.2 vs rc0.1 |
+|---|---:|---:|
+| d0_core | −0.97% | +1.14% |
+| l0_deltas | −61.13% | −61.81% |
+| hierarchy_xd | +0.36% | −1.06% |
+| mnemotechnics | +0.06% | −0.06% |
+| throughput_corpus | +0.63% | −0.33% |
+
+The D0 block case was 16.4% slower than rc0.1 in the 50-sample full harness.
+The difference did not persist in a separate check using all six orders twice.
+At 1,000 calls the medians were 5.70 µs for rc0.1 and 5.65 µs for rc0.2.
+Timing 51 batches of 100 calls after 50 warm-ups gave 5.478 and 5.419 µs per
+call. The D0 suite took 0.99% and 2.40% less time respectively in those checks.
+Keep the full-mode result for the acceptance gate.
+
+In a separate eight-round comparison at 200 calls per case, starting at the CRT
+wake state cut the remaining evaluation from 60.6 to 6.3 µs. Finishing on the
+first active delta took 4.2 and 3.7 µs. Short horizons ending exactly at wake
+rose from 41.5 to 43.55 µs for CRT and from 71.85 to 73.95 µs for the other
+relay. Those horizons do not use the long tail optimization.
+
+### Retained bytes and pressure
+
+Read `Pool.stats()["tracked_bytes"]` after evaluating each relay in its own pool.
+Use 100 warm calls after four warm-ups. For the corpus runs, use 20 steps and
+initial twos, as in `pool_ram_compaction_and_evict_heap_coalescing_exact_lru`
+and `benchmarks/pool_pressure.py stream`.
+
+| Case | rc0.1 bytes | rc0.2 bytes |
+|---|---:|---:|
+| CRT | 13,060 | 15,968 |
+| Other relay | 12,500 | 17,104 |
+| 50 L0 PIDs | 58,164 | 57,148 |
+| 200 mixed PIDs at 20 steps | 209,828 | 208,628 |
+| 10,000 L0 PIDs | 16,402,124 | 16,062,536 |
+
+The two relays pay for a reusable continuation. Neither evicted any entries at
+32 KiB. At 16 KiB the second relay evicted one entry and stayed warm. At 8 KiB
+both evicted 315 entries over 105 evaluations, up from 210, while median times
+fell from 120.5 to 53.05 µs for CRT and 93.75 to 57.75 µs for the other relay.
+Six alternating pairs of 10,000-PID streams retained 2,041 IRs at 4 MiB, up
+from 1,997. Median stream time changed from 75.67 to 76.11 ms at that budget.
+
+For a changing support, start the 62-variable relay at pass 5,083. In canonical
+order, select the first nine zero coordinates of its first cycle. Toggle these
+to one according to masks 0 through 499, then replay all 500. Use a fresh 32 KiB
+pool, warm the seed once, allow 200 passes and stop on the drain. In eight
+alternating pairs, all state digests matched and all stops were at pass 100.
+Median private-byte growth between warm-up and replay completion fell from
+1,228,800 bytes to zero. This process counter includes allocator effects. The
+old derived-region map was outside pool accounting. Median replay time per
+query fell from 26.28 to 16.43 µs.
+
 ## Acceptance Gate (Required by `AGENTS.md`)
 
 Every proposed optimization must pass:

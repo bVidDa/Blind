@@ -597,3 +597,155 @@ fn microbench_50_pids_cold_save_readonly_load_and_mmap() {
         "[wave20_bench_50_pids] cook={cook_us}us cold_save_oneshot={cold_save_us}us cold_load_ro={cold_load_us}us single_reload_ro={single_reload_us}us mmap_export={exp_us}us mmap_open_50_hydrate={mm_us}us payload_bytes={payload_b}"
     );
 }
+
+#[test]
+fn pressure_admits_recent_ir_with_aliases_and_preserves_pending_writes() {
+    use blind_core::PoolConfig;
+    use blind_store::codec_bin::{decode_region, encode_region};
+
+    let db = TempArtifact::new("pressure", "sqlite");
+    let nodes = [ord(&[0], &[], &[1])];
+    let newest = enc_pid(&nodes);
+    let alias = encode(&nodes, &Limits::l0()).unwrap().0;
+    let older = enc_pid(&[ord(&[0], &[], &[1, 2])]);
+    let mut source = Pool::default();
+    let hot = source.analyze(&newest, &Limits::default(), None).unwrap();
+    let cold = source.analyze(&older, &Limits::default(), None).unwrap();
+    let large_pid = enc_pid(&[
+        ord(&[0], &[], &[1]),
+        ord(&[1], &[], &[2]),
+        ord(&[2], &[], &[3]),
+    ]);
+    let large = source
+        .analyze(&large_pid, &Limits::default(), None)
+        .unwrap();
+    assert_ne!(hot.ir_hash, cold.ir_hash);
+    assert_eq!(
+        source.analyze(&alias, &Limits::l0(), None).unwrap().ir_hash,
+        hot.ir_hash
+    );
+    let capacity = decode_region(&encode_region(&hot)).unwrap().approx_bytes();
+    assert!(
+        decode_region(&encode_region(&large))
+            .unwrap()
+            .approx_bytes()
+            > capacity
+    );
+    let minima = source.reverse_pid_entries().count();
+    assert!(minima > 0);
+    {
+        let mut store = DiskStore::open(db.path()).unwrap();
+        store.save_pool_delta(&mut source).unwrap();
+    }
+    Connection::open(db.path())
+        .unwrap()
+        .execute(
+            "UPDATE ir_programs SET updated_at = (ir_hash = ?1) + 2 * (ir_hash = ?2)",
+            [hot.ir_hash.0.as_slice(), large.ir_hash.0.as_slice()],
+        )
+        .unwrap();
+
+    let limited = |max_ram_bytes| {
+        Pool::new(PoolConfig {
+            max_ram_bytes,
+            ..PoolConfig::default()
+        })
+    };
+    for readonly in [true, false] {
+        let mut store = if readonly {
+            DiskStore::open_readonly(db.path()).unwrap()
+        } else {
+            DiskStore::open(db.path()).unwrap()
+        };
+        let mut pool = limited(capacity);
+        let loaded = store.load_into_pool(&mut pool).unwrap();
+        assert_eq!(loaded, 3 + minima);
+        assert_eq!(pool.stats().disk_loads, loaded as u64);
+        assert_eq!(pool.stats().evictions, 0);
+        assert_eq!(pool.reverse_pid_entries().count(), minima);
+        assert_eq!(pool.pid_index().len(), 2);
+        assert!(pool.get_ir(&cold.ir_hash).is_none());
+        for (pid, limits) in [(&newest, Limits::default()), (&alias, Limits::l0())] {
+            assert_eq!(
+                pool.analyze(pid, &limits, None).unwrap().ir_hash,
+                hot.ir_hash
+            );
+        }
+        assert_eq!(pool.stats().ir_hits, 2);
+        if !readonly {
+            assert_eq!(store.save_pool_delta(&mut pool).unwrap(), 0);
+        }
+
+        let mut tiny = limited(1);
+        assert_eq!(store.load_into_pool(&mut tiny).unwrap(), minima);
+        assert_eq!(tiny.stats().ir_entries, 0);
+        assert!(tiny.pid_index().is_empty());
+
+        let mut dirty = limited(cold.approx_bytes());
+        dirty.analyze(&older, &Limits::default(), None).unwrap();
+        store.load_into_pool(&mut dirty).unwrap();
+        assert_eq!(dirty.stats().evictions, 0);
+        assert_eq!(dirty.dirty_ir_hashes().next(), Some(&cold.ir_hash));
+        assert_eq!(dirty.dirty_pid_index_entries().count(), 1);
+        let mut other = Pool::default();
+        let stats = store
+            .load_selected(&mut other, &[(older.clone(), Limits::default())])
+            .unwrap();
+        assert_eq!(stats.matched_pids, 1);
+        assert!(other.get_ir(&cold.ir_hash).is_some());
+    }
+
+    // Explicit IR reads can leave a pool over budget. A bulk load must settle it
+    // even if the snapshot has no PID aliases and cannot admit another program.
+    Connection::open(db.path())
+        .unwrap()
+        .execute("DELETE FROM pid_index", [])
+        .unwrap();
+    let store = DiskStore::open_readonly(db.path()).unwrap();
+    let mut pool = limited(1);
+    assert!(store.load_ir(&mut pool, &hot.ir_hash).unwrap());
+    assert!(pool.stats().tracked_bytes > 1);
+    store.load_into_pool(&mut pool).unwrap();
+    assert_eq!(pool.stats().ir_entries, 0);
+    assert_eq!(pool.stats().evictions, 1);
+    assert_eq!(pool.stats().tracked_bytes, 0);
+}
+
+#[test]
+fn auxiliary_rows_do_not_displace_resident_programs() {
+    use blind_core::PoolConfig;
+    use blind_store::codec_bin::{decode_region, encode_region};
+    let db = TempArtifact::new("exact_fit", "sqlite");
+    let mut store = DiskStore::open(db.path()).unwrap();
+    let mut source = Pool::default();
+    let limits = Limits::l0();
+    for pid in 1..=200 {
+        let ir = source.analyze(&Nat::from_u64(pid), &limits, None).unwrap();
+        source
+            .evaluate(
+                &ir,
+                &vec![Nat::from_u64(2); ir.width],
+                &Nat::from_u64(20),
+                None,
+            )
+            .unwrap();
+    }
+    let bytes = source
+        .ir_entries()
+        .map(|(_, ir)| decode_region(&encode_region(ir)).unwrap().approx_bytes())
+        .sum();
+    store.save_pool_delta(&mut source).unwrap();
+    let mut pool = Pool::new(PoolConfig {
+        max_ram_bytes: bytes,
+        ..PoolConfig::default()
+    });
+    store.load_into_pool(&mut pool).unwrap();
+    assert_eq!(pool.stats().tracked_bytes, bytes);
+    assert_eq!(pool.stats().evictions, 0);
+    assert_eq!(pool.pid_index().len(), 200);
+    for pid in 1..=200 {
+        pool.analyze(&Nat::from_u64(pid), &limits, None).unwrap();
+    }
+    assert_eq!(pool.stats().ir_hits, 200);
+    assert_eq!(store.save_pool_delta(&mut pool).unwrap(), 0);
+}

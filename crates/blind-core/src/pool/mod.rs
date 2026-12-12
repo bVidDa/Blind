@@ -1,6 +1,8 @@
 pub(crate) mod evict;
 pub mod l0_cache;
 mod persist;
+mod pid_index;
+pub mod programs;
 pub mod quotient_cache;
 pub(crate) mod stop_fast;
 
@@ -44,7 +46,7 @@ pub struct Pool {
     stats: PoolStats,
     evict_heap: EvictHeap,
     power_cache: MatrixPowerCache,
-    pid_index: FxHashMap<(Nat, Limits), IrHash>,
+    pid_index: pid_index::PidIndex,
     ir_cache: FxHashMap<IrHash, CacheEntry<Arc<RegionIr>>>,
     decomp_cache: FxHashMap<IrHash, CacheEntry<CachedDecomp>>,
     matrix_cache: FxHashMap<MatrixHash, CacheEntry<Arc<NatMatrix>>>,
@@ -66,7 +68,6 @@ pub struct Pool {
     ephemeral_supports: FxHashSet<SupportHash>,
     dirty_summaries: FxHashSet<IrHash>,
     dirty_d0_links: FxHashSet<IrHash>,
-    dirty_pid_index: FxHashSet<(Nat, Limits)>,
     dirty_reverse_pids: FxHashSet<(u8, [u8; 16])>,
     dirty_power_plans: FxHashSet<MatrixHash>,
     dirty_power_products: FxHashSet<(MatrixHash, Nat)>,
@@ -98,7 +99,7 @@ impl Pool {
             stats,
             evict_heap: EvictHeap::default(),
             power_cache: MatrixPowerCache::default(),
-            pid_index: FxHashMap::default(),
+            pid_index: pid_index::PidIndex::default(),
             ir_cache: FxHashMap::default(),
             decomp_cache: FxHashMap::default(),
             matrix_cache: FxHashMap::default(),
@@ -120,7 +121,6 @@ impl Pool {
             ephemeral_supports: FxHashSet::default(),
             dirty_summaries: FxHashSet::default(),
             dirty_d0_links: FxHashSet::default(),
-            dirty_pid_index: FxHashSet::default(),
             dirty_reverse_pids: FxHashSet::default(),
             dirty_power_plans: FxHashSet::default(),
             dirty_power_products: FxHashSet::default(),
@@ -145,6 +145,11 @@ impl Pool {
     #[must_use]
     pub const fn config(&self) -> PoolConfig {
         self.config
+    }
+
+    #[must_use]
+    pub fn remaining_cache_bytes(&self) -> usize {
+        self.config.max_ram_bytes.saturating_sub(self.tracked_bytes)
     }
 
     #[must_use]
@@ -219,7 +224,7 @@ impl Pool {
         max_instructions: Option<usize>,
     ) -> Result<Arc<RegionIr>, EvalError> {
         let key = (pid.clone(), *limits);
-        if let Some(hash) = self.pid_index.get(&key).copied() {
+        if let Some(hash) = self.pid_index.forward.get(&key).copied() {
             let now = self.tick();
             if let Some(entry) = self.ir_cache.get_mut(&hash) {
                 // Instruction limits belong to this request, not the one that warmed the IR.
@@ -246,8 +251,7 @@ impl Pool {
         };
         self.register_canonical_tree(&ir);
         self.intern_ir(ir.clone());
-        self.pid_index.insert(key.clone(), ir.ir_hash);
-        self.dirty_pid_index.insert(key);
+        self.pid_index.insert(key, ir.ir_hash, true);
         update_min_pid(&mut self.ir_min_pid, ir.ir_hash, &canonical_pid);
         self.record_d0_reverse_pid(&ir, &canonical_pid);
         self.enforce_budget();
