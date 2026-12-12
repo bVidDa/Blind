@@ -151,7 +151,7 @@ class TestWave52V180(unittest.TestCase):
         return os.environ.get("BLIND_FORCE_CTYPES") != "1"
 
     def test_version_and_exports(self) -> None:
-        self.assertEqual(ba.__version__, "1.8.2")
+        self.assertEqual(ba.__version__, "1.9.0")
         for sym in (
             "build_universal_l0",
             "fuse_relays",
@@ -464,15 +464,15 @@ class TestWave52V180(unittest.TestCase):
                     "params": {
                         "protocolVersion": "2024-11-05",
                         "capabilities": {},
-                        "clientInfo": {"name": "w52-test", "version": "1.8.2"},
+                        "clientInfo": {"name": "w52-test", "version": "1.9.0"},
                     },
                 },
             )
-            self.assertEqual(init["result"]["serverInfo"]["version"], "1.8.2")
+            self.assertEqual(init["result"]["serverInfo"]["version"], "1.9.0")
 
             listed = _send_rpc(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
             names = {t["name"] for t in listed["result"]["tools"]}
-            self.assertEqual(len(names), 22)
+            self.assertEqual(len(names), 26)
             for req in (
                 "blind_build_universal_l0",
                 "blind_ehrhart_hrep",

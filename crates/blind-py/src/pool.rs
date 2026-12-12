@@ -475,6 +475,7 @@ impl AnalyzedProgram {
 
     fn eval_inner(
         &self,
+        py: Python<'_>,
         values: &Bound<'_, PyAny>,
         steps: Option<&Bound<'_, PyAny>>,
         sv: Option<usize>,
@@ -484,10 +485,19 @@ impl AnalyzedProgram {
             |s| py_to_nat(s, false, "steps must be >= 0"),
         )?;
         let initial = extract_nat_row(values, self.ir.width)?;
-        let res = lock_inner(&self.inner)
-            .pool_mut()?
-            .evaluate(&self.ir, &initial, &steps_nat, sv)
-            .map_err(eval_err_to_py)?;
+        let res = if steps_nat.to_u64().is_none_or(|t| t > 1000) {
+            py.allow_threads(|| {
+                lock_inner(&self.inner)
+                    .pool_mut()?
+                    .evaluate(&self.ir, &initial, &steps_nat, sv)
+                    .map_err(eval_err_to_py)
+            })?
+        } else {
+            lock_inner(&self.inner)
+                .pool_mut()?
+                .evaluate(&self.ir, &initial, &steps_nat, sv)
+                .map_err(eval_err_to_py)?
+        };
         self.note_bigint_if_needed(&steps_nat, &res);
         Ok(res)
     }
@@ -545,12 +555,15 @@ impl AnalyzedProgram {
     #[pyo3(signature = (values, steps=None, stop_variable=None))]
     fn evaluate(
         &self,
+        py: Python<'_>,
         values: &Bound<'_, PyAny>,
         steps: Option<&Bound<'_, PyAny>>,
         stop_variable: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<EvalResult> {
         let sv = extract_stop_var(stop_variable, self.ir.width)?;
-        Ok(EvalResult::from_rust(self.eval_inner(values, steps, sv)?))
+        Ok(EvalResult::from_rust(
+            self.eval_inner(py, values, steps, sv)?,
+        ))
     }
 
     #[pyo3(signature = (values, steps=None))]
@@ -560,7 +573,7 @@ impl AnalyzedProgram {
         values: &Bound<'_, PyAny>,
         steps: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Py<PyTuple>> {
-        let res = self.eval_inner(values, steps, None)?;
+        let res = self.eval_inner(py, values, steps, None)?;
         eval_result_tuple(py, &res.values)
     }
 

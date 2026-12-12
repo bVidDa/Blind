@@ -1,10 +1,11 @@
-"""Live real-kernel Lean 4 verifier across ALL Blind proof families (61 certificates).
+"""Live real-kernel Lean 4 verifier across ALL Blind proof families (76 certificates).
 
 Discovers `lean` on PATH, generates Lean 4
-certificates spanning every flat, hierarchical, compositional ITS, parametric, Comparator-split,
-Petri, NondetIts, BlindUniversal, BlindCircuit, BlindQdq, and BB bridge family, audits ZERO
-`axiom`/`sorry`/`admit`/Mathlib, runs the real Lean 4 kernel in a temporary directory, prints a
-summary table, and exits 0 iff 100% PASS (`>= 60/60`).
+certificates spanning every flat, hierarchical, compositional ITS, MultiLocIts, FlattenedL1,
+HierarchicalMultiLocIts, parametric, Comparator-split, Petri, NondetIts, BlindUniversal,
+BlindCircuit, BlindQdq, and BB bridge family, audits ZERO `axiom`/`sorry`/`admit`/Mathlib,
+runs the real Lean 4 kernel in a temporary directory, prints a summary table, and exits 0 iff
+100% PASS (`>= 75/75`).
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ import blind_tipl as ba  # noqa: E402
 from blind_tipl import Call, Limits, prove_never  # noqa: E402
 from blind_tipl.bb_bridge import BB_MINI_SUITE, prove_tm_holdout_nonhalt  # noqa: E402
 from lean4_corpus_v180 import build_v180_cases  # noqa: E402
+from lean4_corpus_v190 import build_v190_cases  # noqa: E402
 
 L0 = Limits(max_depth=0)
 FORBIDDEN_TOKENS = (
@@ -679,6 +681,9 @@ def build_certificate_corpus(*, quick: bool = False) -> list[LeanCertCase]:
     # 19-23. Wave 49-52 v1.8.0 Exporters (BlindUniversal, HierarchicalItsSummary, BlindCircuit, BlindQdq, bb_bridge v2)
     cases.extend(build_v180_cases(LeanCertCase, _prove_flat_case, _encode_and_prove))
 
+    # 24-30. Wave 54A/54B v1.9.0 Exporters (MultiLocIts, FlattenedL1 Stuttering, HierarchicalMultiLocIts)
+    cases.extend(build_v190_cases(LeanCertCase, _prove_flat_case, _encode_and_prove))
+
     if quick:
         return [c for c in cases if c.quick]
     return cases
@@ -795,7 +800,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     passed = sum(1 for r in results if r.passed)
-    min_required = 1 if args.quick else 60
+    min_required = 1 if args.quick else 75
     if passed == len(results) and passed >= min_required:
         return 0
     return 1

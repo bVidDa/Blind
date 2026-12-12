@@ -1,7 +1,7 @@
 //! Zero-extra-dependency JSON-RPC 2.0 stdio MCP v2 server (`blind mcp`).
 //!
 //! Maintains a persistent warm `Pool` + optional WAL v5 `DiskStore` across tool calls and serves
-//! bounded, paginated JSON responses for all 22 Blind MCP tools plus 5 read-only MCP resources.
+//! bounded, paginated JSON responses for all 26 Blind MCP tools plus 5 read-only MCP resources.
 
 use blind_bigint::Nat;
 use blind_codec::{decode, Limits};
@@ -29,6 +29,10 @@ use crate::mcp_v170::{
 use crate::mcp_v180::{
     handle_build_universal_l0, handle_census_depth1, handle_ehrhart_hrep, handle_fuse_relays,
     v180_tools_schema,
+};
+use crate::mcp_v190::{
+    handle_hoist_hierarchy, handle_hunt_prime_frontier, handle_prime_decompose,
+    handle_verify_multiloc_its, v190_tools_schema,
 };
 use crate::search_cmd::{io_result_to_json, orbit_result_to_json, parse_io_pairs, parse_nat_list};
 use crate::store_cmd::lookup_succinct_query;
@@ -316,6 +320,7 @@ fn tools_schema() -> Value {
         items.extend(research_tools_schema());
         items.extend(v170_tools_schema());
         items.extend(v180_tools_schema());
+        items.extend(v190_tools_schema());
     }
     val
 }
@@ -368,6 +373,10 @@ fn handle_tool_call(state: &mut McpState, req_id: Value, params: &Value) -> Valu
         "blind_ehrhart_hrep" => handle_ehrhart_hrep(&args),
         "blind_census_depth1" => handle_census_depth1(&args),
         "blind_fuse_relays" => handle_fuse_relays(&args),
+        "blind_prime_decompose" => handle_prime_decompose(&args),
+        "blind_hunt_prime_frontier" => handle_hunt_prime_frontier(&args),
+        "blind_verify_multiloc_its" => handle_verify_multiloc_its(&args),
+        "blind_hoist_hierarchy" => handle_hoist_hierarchy(&args),
         _ => return rpc_err(req_id, -32602, format!("unknown tool: {name}")),
     };
     match res {

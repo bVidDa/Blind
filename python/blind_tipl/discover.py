@@ -1,4 +1,4 @@
-"""Universal auto-detecting entry point (`blind_discover`) for Blind v1.8.0."""
+"""Universal auto-detecting entry point (`blind_discover`) for Blind v1.9.0."""
 
 from __future__ import annotations
 
@@ -11,6 +11,17 @@ from . import bb_bridge
 
 _BB_TM_RE = re.compile(r"^[0-9A-Za-z\-]{6,}(?:_[0-9A-Za-z\-]{6,})*$")
 _DEFAULT_PRIMES = (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37)
+
+
+def _is_multiloc_mapping(source: Mapping[str, Any]) -> bool:
+    if isinstance(source.get("its"), Mapping) and "num_locs" in source["its"]:
+        return True
+    if "num_locs" in source and isinstance(source.get("rules"), Sequence):
+        rules = source["rules"]
+        return (not rules) or any(
+            isinstance(r, Mapping) and "from_loc" in r and "to_loc" in r for r in rules
+        )
+    return False
 
 
 def _detect_format(source: Any) -> str:
@@ -30,6 +41,8 @@ def _detect_format(source: Any) -> str:
             return "pid"
         raise ValueError("could not auto-detect string format (expected Normaliz .in, bbchallenge TM, or PID)")
     if isinstance(source, Mapping):
+        if _is_multiloc_mapping(source):
+            return "multiloc_its"
         if "places" in source and "transitions" in source:
             return "petri"
         if "layers" in source or ("network" in source and ("unsafe_property" in source or "clauses" in source)):
@@ -40,7 +53,9 @@ def _detect_format(source: Any) -> str:
             return "pid"
         if "tm" in source:
             return "bbchallenge"
-        raise ValueError("could not auto-detect dict format (expected its, qdq, petri, pid, or tm)")
+        raise ValueError(
+            "could not auto-detect dict format (expected multiloc_its, its, qdq, petri, pid, or tm)"
+        )
     if isinstance(source, Sequence):
         if source and all(isinstance(x, int) and not isinstance(x, bool) for x in source):
             return "sequence"
@@ -123,7 +138,21 @@ def _discover_bb(source: str | Mapping[str, Any], *, smt2: bool, lean4: bool) ->
     }
 
 
+def _discover_multiloc_its(source: Mapping[str, Any], *, smt2: bool, lean4: bool) -> dict[str, Any]:
+    rep = ba.verify_multiloc_its(dict(source), smt2=smt2, lean4=lean4)
+    return {
+        "format": "multiloc_its",
+        "engine": "blind_its_multiloc",
+        "verdict": str(rep["status"]),
+        "smt2": rep.get("smt2"),
+        "lean4": rep.get("lean4"),
+        "details": rep,
+    }
+
+
 def _discover_its(source: Mapping[str, Any], *, smt2: bool, lean4: bool) -> dict[str, Any]:
+    if _is_multiloc_mapping(source):
+        return _discover_multiloc_its(source, smt2=smt2, lean4=lean4)
     rep = ba.verify_its(dict(source), smt2=smt2, lean4=lean4)
     return {
         "format": "its",
@@ -201,19 +230,47 @@ def _discover_pid(source: int | str | Mapping[str, Any], *, smt2: bool, lean4: b
         else [_DEFAULT_PRIMES[i % len(_DEFAULT_PRIMES)] for i in range(width)]
     )
     proof = ba.prove_never(pid, init, stop_var, limits=lim, smt2=smt2, lean4=lean4)
+    prime_summary: dict[str, Any] | None = None
+    if int(cert.get("depth", 0)) == 0:
+        l0_lim = ba.Limits(max_depth=0)
+        try:
+            l0_pid = (
+                pid
+                if (lim is not None and lim.max_depth == 0 and lim.max_deltas is None)
+                else ba.translate(pid, lim, l0_lim)
+            )
+            pd = ba.prime_decompose(l0_pid)
+            strict = pd["strict"]
+            fac = pd["factorization"]
+            prime_summary = {
+                "l0_pid": str(l0_pid),
+                "strict_hash": strict["strict_hash"],
+                "canonical_pid": strict["canonical_pid"],
+                "is_irreducible_prime": bool(fac["is_irreducible_prime"]),
+                "factor_count": len(fac["factors"]),
+                "passive_sinks": list(fac["passive_sinks"]),
+                "const_guard_count": len(fac["const_guards"]),
+                "removed_dead_ops": int(strict["removed_dead_ops"]),
+                "removed_dead_targets": int(strict["removed_dead_targets"]),
+            }
+        except (ValueError, ba.BlindError):
+            prime_summary = None
+    details: dict[str, Any] = {
+        "pid": str(pid),
+        "initial": init,
+        "stop_var": stop_var,
+        "inspect": cert,
+        "certificate": None if proof is None else proof["certificate"],
+    }
+    if prime_summary is not None:
+        details["prime_decompose"] = prime_summary
     return {
         "format": "pid",
         "engine": f"inspect+prove_never({cert.get('engine_class', 'unknown')})",
         "verdict": "never_zero" if proof is not None else "unknown",
         "smt2": None if proof is None else proof.get("smt2"),
         "lean4": None if proof is None else proof.get("lean4"),
-        "details": {
-            "pid": str(pid),
-            "initial": init,
-            "stop_var": stop_var,
-            "inspect": cert,
-            "certificate": None if proof is None else proof["certificate"],
-        },
+        "details": details,
     }
 
 
@@ -242,6 +299,8 @@ def blind_discover(
         return _discover_sequence(source, smt2=smt2)
     if resolved == "bbchallenge":
         return _discover_bb(source, smt2=smt2, lean4=lean4)
+    if resolved == "multiloc_its":
+        return _discover_multiloc_its(source, smt2=smt2, lean4=lean4)
     if resolved == "its":
         return _discover_its(source, smt2=smt2, lean4=lean4)
     if resolved == "qdq":

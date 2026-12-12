@@ -6,7 +6,7 @@ import os
 
 from ._bridge import DEFAULT_MAX_INSTRUCTIONS, FORMAT_ID, Call
 
-__version__ = "1.8.2"
+__version__ = "1.9.0"
 
 __all__ = [
     "__version__",
@@ -36,11 +36,15 @@ __all__ = [
     "decode",
     "ehrhart_hrep",
     "encode",
+    "flatten_l1_to_l0",
     "fuse_relays",
+    "hoist_hierarchy_info",
     "hunt_frontier_batch",
+    "hunt_prime_frontier",
     "leaf_matrix",
     "leaf_matrix_info",
     "lower_petri_net",
+    "prime_decompose",
     "prove_never",
     "search_sequence",
     "simd_census_l0",
@@ -52,6 +56,7 @@ __all__ = [
     "synthesize_signed_matrix",
     "translate",
     "verify_its",
+    "verify_multiloc_its",
     "verify_qdq_int8",
 ]
 
@@ -85,11 +90,15 @@ if _core_mod is not None:
     decode = _core_mod.decode
     ehrhart_hrep = _core_mod.ehrhart_hrep
     encode = _core_mod.encode
+    flatten_l1_to_l0 = _core_mod.flatten_l1_to_l0
     fuse_relays = _core_mod.fuse_relays
+    hoist_hierarchy_info = _core_mod.hoist_hierarchy_info
     hunt_frontier_batch = _core_mod.hunt_frontier_batch
+    hunt_prime_frontier = _core_mod.hunt_prime_frontier
     leaf_matrix_info = _core_mod.leaf_matrix_info
     leaf_matrix = _core_mod.leaf_matrix_info
     lower_petri_net = _core_mod.lower_petri_net
+    prime_decompose = _core_mod.prime_decompose
     prove_never = _core_mod.prove_never
     simd_census_l0 = _core_mod.simd_census_l0
     synthesize_gf2_xor = _core_mod.synthesize_gf2_xor
@@ -100,6 +109,7 @@ if _core_mod is not None:
     synthesize_signed_matrix = _core_mod.synthesize_signed_matrix
     translate = _core_mod.translate
     verify_its = _core_mod.verify_its
+    verify_multiloc_its = _core_mod.verify_multiloc_its
     verify_qdq_int8 = _core_mod.verify_qdq_int8
 else:
     from ._bridge import (
@@ -141,6 +151,13 @@ else:
         synthesize_gf2_xor,
         synthesize_mcm_shl,
         verify_qdq_int8,
+    )
+    from ._v190 import (
+        flatten_l1_to_l0,
+        hoist_hierarchy_info,
+        hunt_prime_frontier,
+        prime_decompose,
+        verify_multiloc_its,
     )
 
 from . import bb_bridge  # noqa: E402

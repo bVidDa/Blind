@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "blind-tipl"
-version = "1.8.2"
+version = "1.9.0"
 description = "Blind: High-speed, memory-governed execution and mnemotechnics engine for Integer Programming (TIPL)."
 readme = "README.md"
 requires-python = ">=3.10"
