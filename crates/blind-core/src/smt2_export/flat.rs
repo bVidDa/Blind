@@ -83,7 +83,7 @@ pub fn export_smt2_theorem(
                 ops, width, initial, sv, pid, kept_vars, inner,
             );
         }
-        ProofAxiom::HierarchicalItsSummary(_) => {
+        ProofAxiom::HierarchicalItsSummary(_) | ProofAxiom::HierarchicalMultiLocIts(_) => {
             return "; Use export_smt2_region_theorem for hierarchical regions.\n".to_owned();
         }
         ProofAxiom::SemigroupGrowthWitness { growth } => {

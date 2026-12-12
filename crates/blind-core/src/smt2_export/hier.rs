@@ -532,6 +532,9 @@ pub fn export_smt2_region_theorem(
                 hi.call_summaries.len()
             )
         }
+        ProofAxiom::HierarchicalMultiLocIts(hml) => {
+            format!("HierarchicalMultiLocIts(prefix={})", hml.prefix_steps)
+        }
         _ => return None,
     };
 
@@ -568,6 +571,16 @@ pub fn export_smt2_region_theorem(
         }
         ProofAxiom::HierarchicalItsSummary(hi) => {
             super::hier_its::emit_smt2_hier_its(&mut s, region, &root_steps, initial, sv, hi)?;
+        }
+        ProofAxiom::HierarchicalMultiLocIts(hml) => {
+            super::hier_multiloc::emit_smt2_hier_multiloc(
+                &mut s,
+                region,
+                &root_steps,
+                initial,
+                sv,
+                hml,
+            )?;
         }
         _ => return None,
     }

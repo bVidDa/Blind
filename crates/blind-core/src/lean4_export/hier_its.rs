@@ -126,7 +126,12 @@ fn fmt_aff_expr(st: &str, v: usize, delta: i64, n_expr: &str, fixed: Option<i64>
     }
 }
 
-fn emit_body_preserves_var(s: &mut String, cid: usize, body: &[CompiledStep], var: usize) {
+pub(super) fn emit_body_preserves_var(
+    s: &mut String,
+    cid: usize,
+    body: &[CompiledStep],
+    var: usize,
+) {
     let mut rws = Vec::new();
     for step in body {
         if let CompiledStep::Op { id, op } = step {
@@ -220,7 +225,7 @@ fn emit_body_zeros_lemma(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn emit_op_split_seq(
+pub(super) fn emit_op_split_seq(
     s: &mut String,
     ops: &[(usize, CompactOp)],
     width: usize,
