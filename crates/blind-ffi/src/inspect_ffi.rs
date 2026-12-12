@@ -34,6 +34,12 @@ struct ProgramResp<T> {
 }
 
 #[derive(Serialize)]
+struct BatchResp<T> {
+    ok: bool,
+    programs: T,
+}
+
+#[derive(Serialize)]
 struct ReportResp<T> {
     ok: bool,
     report: T,
@@ -251,6 +257,14 @@ pub unsafe extern "C" fn blind_prove_never_json(
     .unwrap_or_else(|_| err_json("internal panic in blind_prove_never_json"))
 }
 
+fn parse_sequence(terms: Vec<String>) -> Result<Vec<Nat>, String> {
+    let mut seq = Vec::with_capacity(terms.len());
+    for term in terms {
+        seq.push(Nat::from_decimal_str(&term).map_err(|e| format!("invalid sequence term: {e}"))?);
+    }
+    Ok(seq)
+}
+
 /// Algebraically synthesize a verified Blind PID reproducing a decimal integer sequence.
 ///
 /// # Safety
@@ -270,13 +284,10 @@ pub unsafe extern "C" fn blind_synthesize_sequence_json(
             Ok(v) => v,
             Err(e) => return err_json(format!("invalid seq_json: {e}")),
         };
-        let mut seq = Vec::with_capacity(toks.len());
-        for t in &toks {
-            match Nat::from_decimal_str(t) {
-                Ok(n) => seq.push(n),
-                Err(e) => return err_json(format!("invalid sequence term: {e}")),
-            }
-        }
+        let seq = match parse_sequence(toks) {
+            Ok(seq) => seq,
+            Err(e) => return err_json(e),
+        };
         let mo = (max_ops >= 0).then_some(max_ops as usize);
         let prog = blind_core::l0::synthesize_program_for_sequence(&seq, max_order as usize, mo);
         serialize_c_json(&ProgramResp {
@@ -285,6 +296,46 @@ pub unsafe extern "C" fn blind_synthesize_sequence_json(
         })
     }))
     .unwrap_or_else(|_| err_json("internal panic in blind_synthesize_sequence_json"))
+}
+
+/// Synthesize a batch of sequences with a shared compilation budget in bytes.
+/// Each output position contains the corresponding verified program or null.
+///
+/// # Safety
+/// `seqs_json` must be a valid NUL-terminated JSON array of arrays of decimal strings.
+#[no_mangle]
+pub unsafe extern "C" fn blind_synthesize_sequences_json(
+    seqs_json: *const c_char,
+    max_order: u32,
+    max_ops: i64,
+    max_cache_bytes: usize,
+) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        let s = match read_cstr(seqs_json) {
+            Ok(v) => v,
+            Err(e) => return err_json(e),
+        };
+        let rows: Vec<Vec<String>> = match serde_json::from_str(s) {
+            Ok(rows) => rows,
+            Err(e) => return err_json(format!("invalid seqs_json: {e}")),
+        };
+        let sequences = match rows
+            .into_iter()
+            .map(parse_sequence)
+            .collect::<Result<Vec<_>, _>>()
+        {
+            Ok(sequences) => sequences,
+            Err(e) => return err_json(e),
+        };
+        let programs = blind_core::l0::synthesize_programs_for_sequences(
+            &sequences,
+            max_order as usize,
+            (max_ops >= 0).then_some(max_ops as usize),
+            max_cache_bytes,
+        );
+        serialize_c_json(&BatchResp { ok: true, programs })
+    }))
+    .unwrap_or_else(|_| err_json("internal panic in blind_synthesize_sequences_json"))
 }
 
 /// Compute exact rational asymptotic cone densities (`ConeDensityReport`) for a flat L0 PID.

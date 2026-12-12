@@ -15,8 +15,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::inspect_py::{cert_to_py_dict, extract_quotient_budget};
 use crate::synth::{
-    eval_result_tuple, extract_nat_row, extract_stop_var, load_stats_to_dict, parse_batch_inputs,
-    parse_select_requests, path_from_py, pool_stats_to_dict,
+    eval_result_tuple, extract_nat_row, extract_stop_var, fill_nat_row, load_stats_to_dict,
+    parse_batch_inputs, parse_select_requests, path_from_py, pool_stats_to_dict,
 };
 use crate::{
     eval_err_to_py, extract_limits_arg, nat_to_py, parse_hex16, py_to_nat, py_to_nonneg_u64,
@@ -484,7 +484,8 @@ impl AnalyzedProgram {
             || Ok(Nat::ONE),
             |s| py_to_nat(s, false, "steps must be >= 0"),
         )?;
-        let initial = extract_nat_row(values, self.ir.width)?;
+        let mut initial = SmallVec::new();
+        fill_nat_row(values, self.ir.width, &mut initial)?;
         let res = if steps_nat.to_u64().is_none_or(|t| t > 1000) {
             py.allow_threads(|| {
                 lock_inner(&self.inner)
@@ -590,7 +591,8 @@ impl AnalyzedProgram {
         let sv_idx = extract_stop_var(Some(stop_variable), self.ir.width)?
             .ok_or_else(|| PyTypeError::new_err("stop_variable must be an integer"))?;
         let steps_nat = py_to_nat(steps, false, "steps must be >= 0")?;
-        let initial = extract_nat_row(values, self.ir.width)?;
+        let mut initial = SmallVec::new();
+        fill_nat_row(values, self.ir.width, &mut initial)?;
         let res = py.allow_threads(|| {
             lock_inner(&self.inner)
                 .pool_mut()?

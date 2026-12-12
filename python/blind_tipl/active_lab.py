@@ -289,6 +289,20 @@ def _generate_probe_grid(widths: Sequence[int]) -> list[tuple[int, ...]]:
     return list(dict.fromkeys(probes))
 
 
+def _sample_output(
+    ap: AnalyzedProgram, init: Sequence[int], out_var: int, start: int, count: int,
+) -> tuple[int, ...]:
+    """Sample consecutive pass boundaries, carrying the complete state after one jump."""
+    if not count:
+        return ()
+    state = ap.apply(init, steps=start)
+    values = [state[out_var]]
+    for _ in range(1, count):
+        state = ap.apply(state, steps=1)
+        values.append(state[out_var])
+    return tuple(values)
+
+
 def _match_orbit(h: Hypothesis, state: tuple[int, ...], vi: int, expected: Sequence[int], predict_n: int = 0) -> tuple[int, ...] | None:
     cur, matched, nxt = state, False, []
     try:
@@ -577,7 +591,7 @@ class ActiveScientist:
                 "method": "algebraic", "pid": pid, "limits": lim, "width": ap.width,
                 "initial_state": init, "output_var": out_var, "verified_prefix_len": len(terms),
                 "recurrence_coeffs": tuple(int(c) for c in (alg.get("recurrence_coeffs") or ())),
-                "predicted_next": tuple(int(ap.apply(init, steps=len(terms) + k)[out_var]) for k in range(pt)),
+                "predicted_next": _sample_output(ap, init, out_var, len(terms), pt),
                 "weight": weight, "raw": alg,
             }
             self._register_analyzed(pid, lim, ap, "algebraic_synthesis", weight)

@@ -73,6 +73,20 @@ def synthesize_sequence(
     return nat.take_json(ptr).get("program")
 
 
+def synthesize_sequences(
+    sequences: Iterable[Iterable[int]],
+    max_order: int,
+    max_ops: int | None,
+    max_cache_bytes: int,
+) -> list[dict | None]:
+    rows = [[str(_check_int(v, "sequence term", 0)) for v in seq] for seq in sequences]
+    nat = get_native()
+    ptr = nat.lib.blind_synthesize_sequences_json(
+        json.dumps(rows).encode("utf-8"), max_order, -1 if max_ops is None else max_ops, max_cache_bytes,
+    )
+    return nat.take_json(ptr)["programs"]
+
+
 def cone_densities(
     pid: int,
     *,

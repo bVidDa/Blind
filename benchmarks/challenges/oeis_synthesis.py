@@ -41,7 +41,7 @@ from benchmarks.challenges.common import (  # noqa: E402
 
 import blind_tipl as ba  # noqa: E402
 from blind_tipl import Pool, SequenceAtlas, SuccinctStore, behavioral_hash, build_succinct_store  # noqa: E402
-from blind_tipl.active_lab import ActiveScientist  # noqa: E402
+from blind_tipl.active_lab import ActiveScientist, _sample_output  # noqa: E402
 from blind_tipl.chemistry import NONLINEAR_TARGETS, compute_behavioral_hash, synthesize_nonlinear  # noqa: E402
 
 CHALLENGE_ID = "oeis_synthesis"
@@ -208,10 +208,9 @@ def _run_family_a_oeis(
         lim = limits_for_mode(str(res.get("limits_mode") or "d0"))
         ap = pool.analyze(pid, limits=lim)
 
-        got_prefix = tuple(int(ap.apply(init, steps=k)[out_var]) for k in range(len(entry.prefix)))
-        got_hidden = tuple(
-            int(ap.apply(init, steps=len(entry.prefix) + k)[out_var]) for k in range(len(entry.hidden))
-        )
+        split = len(entry.prefix)
+        orbit = _sample_output(ap, init, out_var, 0, split + len(entry.hidden))
+        got_prefix, got_hidden = orbit[:split], orbit[split:]
         prefix_ok, hidden_ok = got_prefix == entry.prefix, got_hidden == entry.hidden
         gen_checked += 1
         synth_hits += int(prefix_ok)

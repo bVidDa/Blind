@@ -50,6 +50,12 @@ pub(crate) fn py_to_nat(obj: &Bound<'_, PyAny>, reject_bool: bool, neg_msg: &str
     if let Ok(v) = obj.extract::<u64>() {
         return Ok(Nat::from_u64(v));
     }
+    py_to_large_nat(obj, neg_msg)
+}
+
+// Keep the conversion for wider inputs out of the per-coordinate u64 path.
+#[inline(never)]
+fn py_to_large_nat(obj: &Bound<'_, PyAny>, neg_msg: &str) -> PyResult<Nat> {
     if let Ok(v) = obj.extract::<u128>() {
         return Ok(Nat::from_u128(v));
     }
@@ -377,11 +383,7 @@ impl EvalResult {
         if let Some(cached) = self.cached_values.get() {
             return Ok(cached.clone_ref(py));
         }
-        let mut elems = Vec::with_capacity(self.values.len());
-        for v in &self.values {
-            elems.push(nat_to_py(py, v)?);
-        }
-        let tup = PyTuple::new(py, elems)?.unbind();
+        let tup = synth::eval_result_tuple(py, &self.values)?;
         let _ = self.cached_values.set(tup.clone_ref(py));
         Ok(tup)
     }
@@ -620,6 +622,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(synth::leaf_matrix, m)?)?;
     m.add_function(wrap_pyfunction!(inspect_py::prove_never, m)?)?;
     m.add_function(wrap_pyfunction!(inspect_py::synthesize_sequence, m)?)?;
+    m.add_function(wrap_pyfunction!(inspect_py::synthesize_sequences, m)?)?;
     m.add_function(wrap_pyfunction!(inspect_py::cone_densities, m)?)?;
     m.add_function(wrap_pyfunction!(inspect_py::simd_census_l0, m)?)?;
     m.add_function(wrap_pyfunction!(inspect_py::lower_petri_net, m)?)?;

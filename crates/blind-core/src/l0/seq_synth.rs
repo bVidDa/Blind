@@ -9,13 +9,12 @@
 //! 3. Strictly verifies bit-for-bit that the synthesized PID reproduces EVERY term `a_0..=a_m`
 //!    under exact literal evaluation before returning.
 
+use super::seq_matrix::{MatrixCompiler, Template};
 use blind_bigint::{BitBudget, Nat, SignedInt};
-use blind_codec::{decode, Limits};
-use blind_ir::{lower_tree, RegionIr};
 use serde::Serialize;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
-use crate::d0::{synthesize_matrix_dag, NatMatrix};
+use crate::d0::NatMatrix;
 use crate::l0::seq_hankel::{hankel_fast_screen_nat, HankelScreen};
 use crate::l0::seq_synth_hier::{
     try_synthesize_prec_call_loop, try_synthesize_prec_rational_call,
@@ -251,64 +250,10 @@ fn infer_minimal_cfinite_recurrence_from(
     None
 }
 
-/// Compile a target square `NatMatrix` + principal initial state `init_p` + principal output coord
-/// `out_p` into a verified `SynthesizedSequenceProgram` using `synthesize_matrix_dag` and checking
-/// exact literal reproduction of `seq[0..seq.len()]`!
-fn compile_and_verify_matrix(
-    mat: &NatMatrix,
-    init_p: &[Nat],
-    out_p: usize,
-    seq: &[Nat],
-    method: SeqSynthMethod,
-    recurrence_coeffs: Option<Vec<String>>,
-    max_ops: Option<usize>,
-) -> Option<SynthesizedSequenceProgram> {
-    let syn = synthesize_matrix_dag(mat, max_ops).ok()?;
-    let lim = Limits::d0();
-    let nodes = decode(&syn.pid, &lim, None).ok()?;
-    let ir = lower_tree(&nodes).ok()?;
-    let mut init_encoded = vec![Nat::ZERO; ir.width];
-    for (p_idx, val) in init_p.iter().enumerate() {
-        let enc_idx = *syn.indexmap.get(p_idx)? as usize;
-        if enc_idx >= ir.width {
-            return None;
-        }
-        init_encoded[enc_idx] = val.clone();
-    }
-    let out_enc = *syn.indexmap.get(out_p)? as usize;
-    if init_encoded[out_enc] != seq[0] {
-        return None;
-    }
-
-    // Strictly verify every single step `t = 1..seq.len()` via exact literal evaluation!
-    let bgt = BitBudget::default();
-    let mut cur = init_encoded.clone();
-    for expected in seq.iter().skip(1) {
-        let step_res = eval_region_literal(&ir, &cur, &Nat::ONE, None, &bgt).ok()?;
-        cur = step_res.values;
-        if &cur[out_enc] != expected {
-            return None;
-        }
-    }
-
-    Some(SynthesizedSequenceProgram {
-        pid: syn.pid.to_decimal_string(),
-        width: ir.width,
-        ops_count: syn.ops.len(),
-        output_var: out_enc,
-        initial_state: init_encoded.iter().map(Nat::to_decimal_string).collect(),
-        recurrence_coeffs,
-        method,
-        verified_prefix_len: seq.len(),
-        limits_mode: "d0".to_string(),
-        depth: 0,
-    })
-}
-
 /// Try exact periodic cycle synthesis (`a_{t+p} = a_t`, `1 <= p <= 6`).
 fn try_synthesize_periodic(
     seq: &[Nat],
-    max_ops: Option<usize>,
+    compiler: &mut MatrixCompiler,
 ) -> Option<SynthesizedSequenceProgram> {
     for p in 1..=6usize {
         if seq.len() < 2 * p {
@@ -322,14 +267,13 @@ fn try_synthesize_periodic(
             }
             let mat = NatMatrix::from_dense(p, p, data);
             let init_p: Vec<Nat> = seq[..p].to_vec();
-            if let Some(res) = compile_and_verify_matrix(
+            if let Some(res) = compiler.compile_and_verify(
                 &mat,
                 &init_p,
                 0,
                 seq,
                 SeqSynthMethod::PeriodicCycleDag { period: p },
                 None,
-                max_ops,
             ) {
                 return Some(res);
             }
@@ -338,18 +282,10 @@ fn try_synthesize_periodic(
     None
 }
 
-struct CachedPascalTemplate {
-    pid: String,
-    ir: Arc<RegionIr>,
-    ops_count: usize,
-    indexmap: Vec<u32>,
-    out_enc: usize,
-}
-
 /// Maximum polynomial degree synthesized via exact Pascal forward-difference TIPL construction.
 pub const MAX_PASCAL_DEGREE: usize = 10;
 
-static PASCAL_TEMPLATES: [OnceLock<Option<CachedPascalTemplate>>; MAX_PASCAL_DEGREE] = [
+static PASCAL_TEMPLATES: [OnceLock<Option<Template>>; MAX_PASCAL_DEGREE] = [
     OnceLock::new(),
     OnceLock::new(),
     OnceLock::new(),
@@ -362,7 +298,7 @@ static PASCAL_TEMPLATES: [OnceLock<Option<CachedPascalTemplate>>; MAX_PASCAL_DEG
     OnceLock::new(),
 ];
 
-fn get_pascal_template(deg: usize) -> Option<&'static CachedPascalTemplate> {
+fn get_pascal_template(deg: usize) -> Option<&'static Template> {
     let slot = PASCAL_TEMPLATES.get(deg.checked_sub(1)?)?;
     slot.get_or_init(|| {
         let dim = deg + 1;
@@ -374,27 +310,13 @@ fn get_pascal_template(deg: usize) -> Option<&'static CachedPascalTemplate> {
             }
         }
         let mat = NatMatrix::from_dense(dim, dim, data);
-        let syn = synthesize_matrix_dag(&mat, None).ok()?;
-        let lim = Limits::d0();
-        let nodes = decode(&syn.pid, &lim, None).ok()?;
-        let ir = lower_tree(&nodes).ok()?;
-        let out_enc = *syn.indexmap.first()? as usize;
-        if out_enc >= ir.width {
-            return None;
-        }
-        Some(CachedPascalTemplate {
-            pid: syn.pid.to_decimal_string(),
-            ir,
-            ops_count: syn.ops.len(),
-            indexmap: syn.indexmap,
-            out_enc,
-        })
+        Template::compile(&mat, None)
     })
     .as_ref()
 }
 
 fn verify_cached_pascal(
-    tpl: &CachedPascalTemplate,
+    tpl: &Template,
     init_p: &[Nat],
     seq: &[Nat],
     deg: usize,
@@ -407,14 +329,15 @@ fn verify_cached_pascal(
         }
         init_encoded[enc_idx] = val.clone();
     }
-    if init_encoded[tpl.out_enc] != seq[0] {
+    let out_enc = *tpl.indexmap.first()? as usize;
+    if init_encoded.get(out_enc)? != &seq[0] {
         return None;
     }
     let mut cur = init_encoded.clone();
     if let Some(ops) = tpl.ir.flat_ops() {
         for expected in seq.iter().skip(1) {
             step_ops_nat(ops, &mut cur);
-            if &cur[tpl.out_enc] != expected {
+            if &cur[out_enc] != expected {
                 return None;
             }
         }
@@ -423,7 +346,7 @@ fn verify_cached_pascal(
         for expected in seq.iter().skip(1) {
             let step_res = eval_region_literal(&tpl.ir, &cur, &Nat::ONE, None, &bgt).ok()?;
             cur = step_res.values;
-            if &cur[tpl.out_enc] != expected {
+            if &cur[out_enc] != expected {
                 return None;
             }
         }
@@ -431,8 +354,8 @@ fn verify_cached_pascal(
     Some(SynthesizedSequenceProgram {
         pid: tpl.pid.clone(),
         width: tpl.ir.width,
-        ops_count: tpl.ops_count,
-        output_var: tpl.out_enc,
+        ops_count: tpl.ops,
+        output_var: out_enc,
         initial_state: init_encoded.iter().map(Nat::to_decimal_string).collect(),
         recurrence_coeffs: None,
         method: SeqSynthMethod::PolynomialPascalDag { degree: deg },
@@ -472,7 +395,7 @@ fn build_shifted_pascal_matrix(shift: usize, deg: usize) -> NatMatrix {
 fn try_synthesize_polynomial_pascal(
     seq: &[Nat],
     screen: &HankelScreen,
-    max_ops: Option<usize>,
+    compiler: &mut MatrixCompiler,
 ) -> Option<SynthesizedSequenceProgram> {
     if seq.len() < 4 {
         return None;
@@ -520,20 +443,19 @@ fn try_synthesize_polynomial_pascal(
                 .map(|r| r[0].to_nat().unwrap_or(Nat::ZERO))
                 .collect();
             if let Some(tpl) = get_pascal_template(deg) {
-                if max_ops.is_none_or(|cap| tpl.ops_count <= cap) {
+                if compiler.max_ops().is_none_or(|cap| tpl.ops <= cap) {
                     if let Some(res) = verify_cached_pascal(tpl, &init_diffs[..dim], seq, deg) {
                         return Some(res);
                     }
                 } else {
                     let mat = build_shifted_pascal_matrix(0, deg);
-                    if let Some(res) = compile_and_verify_matrix(
+                    if let Some(res) = compiler.compile_and_verify(
                         &mat,
                         &init_diffs[..dim],
                         0,
                         seq,
                         SeqSynthMethod::PolynomialPascalDag { degree: deg },
                         None,
-                        max_ops,
                     ) {
                         return Some(res);
                     }
@@ -557,14 +479,13 @@ fn try_synthesize_polynomial_pascal(
                     init_p.push(r[shift].to_nat().unwrap_or(Nat::ZERO));
                 }
                 let mat = build_shifted_pascal_matrix(shift, deg);
-                if let Some(res) = compile_and_verify_matrix(
+                if let Some(res) = compiler.compile_and_verify(
                     &mat,
                     &init_p,
                     0,
                     seq,
                     SeqSynthMethod::PolynomialPascalDag { degree: deg },
                     None,
-                    max_ops,
                 ) {
                     return Some(res);
                 }
@@ -616,7 +537,7 @@ fn try_synthesize_affine_from_cfinite(
     seq: &[Nat],
     d: usize,
     coeffs: &[SignedInt],
-    max_ops: Option<usize>,
+    compiler: &mut MatrixCompiler,
 ) -> Option<SynthesizedSequenceProgram> {
     if d < 2 || coeffs.len() != d + 1 || coeffs[0] != SignedInt::ONE {
         return None;
@@ -676,14 +597,13 @@ fn try_synthesize_affine_from_cfinite(
     let mut init_p: Vec<Nat> = seq[..d_aff].to_vec();
     init_p.push(c0);
     let rec_strs: Vec<String> = coeffs.iter().map(ToString::to_string).collect();
-    compile_and_verify_matrix(
+    compiler.compile_and_verify(
         &mat,
         &init_p,
         0,
         seq,
         SeqSynthMethod::AffineCompanionDag { order: d_aff },
         Some(rec_strs),
-        max_ops,
     )
 }
 
@@ -691,7 +611,7 @@ fn try_synthesize_affine_from_cfinite(
 /// or when `max_order == 1` prevents order-2 homogeneous Hankel inference.
 fn try_synthesize_affine_order1(
     seq: &[Nat],
-    max_ops: Option<usize>,
+    compiler: &mut MatrixCompiler,
 ) -> Option<SynthesizedSequenceProgram> {
     if seq.len() < 4 {
         return None;
@@ -722,14 +642,13 @@ fn try_synthesize_affine_order1(
         c1_neg.to_string(),
         SignedInt::from_nat(&w).to_string(),
     ];
-    compile_and_verify_matrix(
+    compiler.compile_and_verify(
         &mat,
         &init_p,
         0,
         seq,
         SeqSynthMethod::AffineCompanionDag { order: 1 },
         Some(rec_strs),
-        max_ops,
     )
 }
 
@@ -738,7 +657,7 @@ fn try_synthesize_affine_order1(
 fn try_synthesize_signed_order2(
     seq: &[Nat],
     coeffs: &[SignedInt],
-    max_ops: Option<usize>,
+    compiler: &mut MatrixCompiler,
 ) -> Option<SynthesizedSequenceProgram> {
     if coeffs.len() != 3
         || coeffs[0] != SignedInt::ONE
@@ -822,36 +741,65 @@ fn try_synthesize_signed_order2(
     let mat = NatMatrix::from_dense(2, 2, vec![ma, mb, mc, md]);
     let init_p = vec![seq[0].clone(), v0];
     let rec_strs: Vec<String> = coeffs.iter().map(ToString::to_string).collect();
-    compile_and_verify_matrix(
+    compiler.compile_and_verify(
         &mat,
         &init_p,
         0,
         seq,
         SeqSynthMethod::SignedOrder2MatrixDag,
         Some(rec_strs),
-        max_ops,
     )
 }
 
-/// Synthesize a verified compact Blind PID reproducing `seq = [a_0, a_1, ..., a_m]` from step 0.
+/// Synthesize a verified compact Blind PID reproducing the sequence from step zero.
 #[must_use]
 pub fn synthesize_program_for_sequence(
     seq: &[Nat],
     max_order: usize,
     max_ops: Option<usize>,
 ) -> Option<SynthesizedSequenceProgram> {
+    synthesize(seq, max_order, &mut MatrixCompiler::new(max_ops, 0))
+}
+
+/// Synthesize in input order. Reuse up to four certified D0 templates within this call.
+/// `max_cache_bytes` bounds estimated template storage (capped at 8192). Zero disables reuse.
+#[must_use]
+pub fn synthesize_programs_for_sequences(
+    sequences: &[Vec<Nat>],
+    max_order: usize,
+    max_ops: Option<usize>,
+    max_cache_bytes: usize,
+) -> Vec<Option<SynthesizedSequenceProgram>> {
+    let cap = if sequences.len() > 1 {
+        max_cache_bytes
+    } else {
+        0
+    };
+    let mut compiler = MatrixCompiler::new(max_ops, cap);
+    sequences
+        .iter()
+        .map(|seq| synthesize(seq, max_order, &mut compiler))
+        .collect()
+}
+
+fn synthesize(
+    seq: &[Nat],
+    max_order: usize,
+    compiler: &mut MatrixCompiler,
+) -> Option<SynthesizedSequenceProgram> {
+    let max_ops = compiler.max_ops();
     if seq.len() < 3 {
         return None;
     }
     // 1. Periodic cycles (constant, period 2..=6).
-    if let Some(res) = try_synthesize_periodic(seq, max_ops) {
+    if let Some(res) = try_synthesize_periodic(seq, compiler) {
         return Some(res);
     }
     // Fast < 1 us modular Hankel + finite-difference pre-screen over F_P (zero BigInt allocs).
     let screen = hankel_fast_screen_nat(seq);
     // 2. Non-negative forward finite-difference Pascal/unipotent synthesis (`deg 1..=10`)
     //    in O(N) before Hankel Gaussian elimination!
-    if let Some(res) = try_synthesize_polynomial_pascal(seq, &screen, max_ops) {
+    if let Some(res) = try_synthesize_polynomial_pascal(seq, &screen, compiler) {
         return Some(res);
     }
     // 3. C-finite synthesis (positive companion, affine D0 companion, signed order-2 2x2 realization).
@@ -880,30 +828,29 @@ pub fn synthesize_program_for_sequence(
             let mat = NatMatrix::from_dense(d, d, data);
             let init_p: Vec<Nat> = seq[..d].to_vec();
             let rec_strs: Vec<String> = coeffs.iter().map(ToString::to_string).collect();
-            if let Some(res) = compile_and_verify_matrix(
+            if let Some(res) = compiler.compile_and_verify(
                 &mat,
                 &init_p,
                 0,
                 seq,
                 SeqSynthMethod::CompanionDag { order: d },
                 Some(rec_strs),
-                max_ops,
             ) {
                 return Some(res);
             }
         }
         // 3b. Affine D0 companion recurrence (`P(1) == 0`, e.g. Mersenne `a_{n+1} = 2*a_n + 1`).
-        if let Some(res) = try_synthesize_affine_from_cfinite(seq, d, &coeffs, max_ops) {
+        if let Some(res) = try_synthesize_affine_from_cfinite(seq, d, &coeffs, compiler) {
             return Some(res);
         }
         // 3c. Signed order-2 trace/det nonnegative 2x2 realization (e.g. EvenFibonacci).
         if d == 2 {
-            if let Some(res) = try_synthesize_signed_order2(seq, &coeffs, max_ops) {
+            if let Some(res) = try_synthesize_signed_order2(seq, &coeffs, compiler) {
                 return Some(res);
             }
         }
     } else if screen.min_lrs_order_mod_p <= 2 {
-        if let Some(res) = try_synthesize_affine_order1(seq, max_ops) {
+        if let Some(res) = try_synthesize_affine_order1(seq, compiler) {
             return Some(res);
         }
     }

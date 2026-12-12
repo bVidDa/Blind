@@ -29,6 +29,68 @@ python benchmarks/run.py --mode quick --compare benchmarks/results/baseline.json
 .\target\release\blind.exe census --start 1 --count 1000000 --quotient
 ```
 
+## RC2 internal sequence benchmarks (rc1.1 to rc1.2)
+
+Use the release build with `python -B benchmarks/sequence_batches.py --rounds 41`.
+Set `BLIND_FORCE_CTYPES=1` for the other binding. Each process interleaves the
+variants in seeded random order, checks complete results and discards a warmup.
+These are local Windows x64 measurements. The table gives the median of five PyO3 process medians
+in microseconds per item. The baseline uses separate scalar calls on the
+same rc1.2 build. The last two rows isolate observation and index construction.
+
+| Input | Separate | Grouped | Speedup |
+|---|---:|---:|---:|
+| One Fibonacci prefix | 59.90 | 60.80 | 0.99× |
+| Fibonacci and Lucas | 59.85 | 32.00 | 1.87× |
+| 32 seeds, one recurrence | 60.61 | 5.55 | 10.92× |
+| 32 seeds, four recurrences | 65.72 | 11.55 | 5.69× |
+| 32 seeds, five cyclic recurrences | 65.70 | 35.63 | 1.84× |
+| 16 distinct matrices | 66.38 | 65.72 | 1.01× |
+| 10 seeds above 128 bits | 87.75 | 38.95 | 2.25× |
+| Full local OEIS catalog, 30 entries | 40.41 | 38.26 | 1.06× |
+| Three predictions for each of 29 solved prefixes | 7.66 | 2.63 | 2.91× |
+| Ten L0 queries over 400 PIDs | 2384.24 | 810.52 | 2.94× |
+
+Use the scalar API for a single sequence. On distinct matrices, disabling
+template retention took 64.58 µs per item. Group inputs with related transitions when possible.
+A separate ctypes run (21 rounds) measured 7.26× on one recurrence and 4.49×
+on four. The atlas comparison measures two existing API usage patterns and
+includes pool construction and cleanup. Prediction timings exclude synthesis.
+
+### North Star control
+
+The quick run matched all 24 cases at 1.008× overall. For the release comparison,
+alternate rc1.1 and rc1.2 PyO3 extensions in fresh processes, using
+`python benchmarks/run.py --mode full` for each arm. Across 16 pairs, take
+the median p50 per case, then the geometric mean of the case time ratios
+within each suite. Negative changes indicate lower latency.
+
+| Suite | Time change vs rc1.1 |
+|---|---:|
+| d0_core | −0.66% |
+| l0_deltas | −1.98% |
+| hierarchy_xd | −3.23% |
+| mnemotechnics | −1.40% |
+| throughput_corpus | −11.00% |
+
+All reported RAM and SQLite sizes matched in every pair. This measures the
+existing pool and disk workloads. The new batch's 8 KiB ceiling covers estimated
+template storage only, as specified in [ADR 0018](adr/0018-sequence-batches.md).
+The PyO3 tuple conversion also removes one temporary vector per state.
+
+Individual measurements fluctuate. The largest increase in the full comparison
+was `xd_triangular_100k` (2.60 to 2.65 µs). A follow-up across 16 process
+pairs timed 31 blocks of 100 calls per case in the hierarchy suite. The
+increase did not reproduce (2.501 vs 2.396 µs, rc1.1 followed by rc1.2).
+A separate D0 and L0 control timed 31 blocks of 250 calls after warmup,
+alternating 48 process pairs. PID 7 took 0.333 vs 0.356 µs and quadratic
+induction took 7.441 vs 7.468 µs. No case in that control had a higher
+median. These local results cannot guarantee a speedup for every input or host.
+
+Both bindings reproduced 1,252 scalar descriptors from rc1.1 across four
+limit combinations. Six batch budgets gave 7,512 matching outputs per binding,
+including unsolved prefixes. These counts include repeated inputs.
+
 ## SQLite maintenance comparison
 
 The [v5 snapshot decision](adr/0015-compact-sqlite-snapshots.md) restores single-transaction creation and limits write tracking to cases that can reuse it. These are local Windows measurements. Each of three PyO3 binaries ran the five quick suites in 12 fresh Python processes, with the order rotated and reversed. The harness and inputs stayed fixed. Entries below are medians of the per-run p50s. Each quick run includes one first save and seven incremental saves per case.

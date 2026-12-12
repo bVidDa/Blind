@@ -3,6 +3,15 @@
 All notable changes to **Blind** are documented in this file.
 Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
+## [1.9.0-rc1.2] - 2026-12-12
+
+Internal RC2 checkpoint on top of rc1.1. The published package version stays at 1.9.1.
+
+- Added ordered batch synthesis for related sequences through Rust, PyO3 and ctypes. The optional compilation cache holds at most four verified D0 templates and expires at the end of each batch. Every prefix is checked independently.
+- ActiveScientist predictions and consecutive OEIS and Ehrhart checks advance from the complete previous state after one initial jump. Isolated horizons and timed synthesis calls retain their original semantics.
+- PyO3 fills the state buffer in place and builds result tuples without a temporary vector of Python objects.
+- Documented scoped SequenceAtlas reuse and added `benchmarks/sequence_batches.py` for reproducible comparisons.
+
 ## [1.9.0-rc1.1] - 2026-12-12
 
 Internal RC2 checkpoint on top of 1.9.1. The published package version stays at 1.9.1.

@@ -125,14 +125,7 @@ pub(crate) fn prove_never(
     Ok(out.into_any().unbind())
 }
 
-#[pyfunction]
-#[pyo3(signature = (sequence, *, max_order=5, max_ops=None))]
-pub(crate) fn synthesize_sequence(
-    py: Python<'_>,
-    sequence: &Bound<'_, PyAny>,
-    max_order: usize,
-    max_ops: Option<usize>,
-) -> PyResult<Py<PyAny>> {
+fn sequence_terms(sequence: &Bound<'_, PyAny>) -> PyResult<Vec<blind_bigint::Nat>> {
     let mut seq = Vec::new();
     for item in sequence.try_iter()? {
         seq.push(crate::py_to_nat(
@@ -141,6 +134,18 @@ pub(crate) fn synthesize_sequence(
             "sequence terms must be >= 0",
         )?);
     }
+    Ok(seq)
+}
+
+#[pyfunction]
+#[pyo3(signature = (sequence, *, max_order=5, max_ops=None))]
+pub(crate) fn synthesize_sequence(
+    py: Python<'_>,
+    sequence: &Bound<'_, PyAny>,
+    max_order: usize,
+    max_ops: Option<usize>,
+) -> PyResult<Py<PyAny>> {
+    let seq = sequence_terms(sequence)?;
     let res = py.allow_threads(|| {
         blind_core::l0::synthesize_program_for_sequence(&seq, max_order, max_ops)
     });
@@ -152,6 +157,33 @@ pub(crate) fn synthesize_sequence(
         }
         None => Ok(py.None()),
     }
+}
+
+#[pyfunction]
+#[pyo3(signature = (sequences, max_order, max_ops, max_cache_bytes))]
+pub(crate) fn synthesize_sequences(
+    py: Python<'_>,
+    sequences: &Bound<'_, PyAny>,
+    max_order: usize,
+    max_ops: Option<usize>,
+    max_cache_bytes: usize,
+) -> PyResult<Py<PyAny>> {
+    let rows = sequences
+        .try_iter()?
+        .map(|row| sequence_terms(&row?))
+        .collect::<PyResult<Vec<_>>>()?;
+    let json = py
+        .allow_threads(move || {
+            let programs = blind_core::l0::synthesize_programs_for_sequences(
+                &rows,
+                max_order,
+                max_ops,
+                max_cache_bytes,
+            );
+            serde_json::to_string(&programs)
+        })
+        .map_err(|e| PyRuntimeError::new_err(format!("serialize error: {e}")))?;
+    parse_json_exact(py, &json)
 }
 
 #[pyfunction]

@@ -128,6 +128,40 @@ python benchmarks/run.py --mode quick --compare benchmarks/results/latest.json
 
 In Python, `blind_tipl.simd_census_l0` / `blind_tipl.hunt_frontier_batch` / `blind_tipl.census` run deterministic AVX2 SIMD censuses and multithreaded frontier hunts, `blind_tipl.prove_never` emits verified non-termination certificates alongside zero-`axiom` Lean 4.36.0 (`lean4=True`, `parametric=True`, `split_spec=True`, flat & hierarchical `depth >= 1`) and pure-`LIA` SMT-LIB2 (`smt2=True`, flat & hierarchical `depth >= 1`) proofs, `blind_tipl.verify_its` / `verify_qdq_int8` / `decide_skolem_lrs` / `lower_petri_net` / `bb_bridge` expose exact ITS, signed INT8 QDQ, signed Skolem, Petri-net, and BB(6) verification, `blind_tipl.synthesize_mcm_shl` / `synthesize_gf2_xor` synthesize verified MCM shift-add/sub and `GF(2)` XOR hardware/crypto SLPs, `blind_tipl.SuccinctStore` / `build_succinct_store` / `behavioral_hash` provide `<0.3 ms` mmap behavioral indexing, `blind_tipl.chemistry` exposes 5 sound AST combinators and 7 verified nonlinear synthesis targets (`BidirectionalSynthesizer`), `blind_tipl.SequenceAtlas` / `search_sequence` / `synthesize_sequence` / `cone_densities` provide exact zero-float sequence search, `seq_synth` (deg `<= 8` / quasi period `<= 6`), and 12D Ehrhart 2.0 densities, `Pool.inspect(pid)` / `AnalyzedProgram.inspect()` emit `ProgramCertificate` radiographs, and `Pool.attach_disk` / `load_selected_disk` / `flush_disk` / `prune_disk` manage persistent SQLite v5 WAL sessions across `_core` (PyO3) and `_bridge` (`ctypes`) with 100% parity.
 
+### Related sequences and repeated searches (RC2)
+
+Use `synthesize_sequence` for one prefix. When several prefixes may share a transition,
+`synthesize_sequences` returns the same descriptors in input order, including `None`
+for unsolved rows. The batch shares one `max_order` and `max_ops` setting.
+
+```python
+import blind_tipl as blind
+
+fib, lucas = blind.synthesize_sequences([
+    (1, 1, 2, 3, 5, 8, 13, 21),
+    (2, 1, 3, 4, 7, 11, 18, 29),
+])
+assert fib["pid"] == lucas["pid"]
+assert fib["initial_state"] != lucas["initial_state"]
+
+def search_prefixes(prefixes):
+    with blind.Pool() as pool:
+        atlas = blind.SequenceAtlas(limits=blind.Limits(max_depth=0))
+        atlas.index_range(pool, start=1, count=400)
+        return [atlas.query_orbit((1, 1), prefix=p) for p in prefixes]
+```
+
+The Rust batch keeps up to four certified D0 templates for one call. The default
+`max_cache_bytes=8192` is also the ceiling for estimated retained template bytes.
+Use zero to disable reuse for unrelated inputs. The batch materializes its inputs and outputs, so split
+large streams into related groups. Each result carries its own `limits_mode`.
+Use `Limits(max_deltas=0)` for `d0` and `Limits()` for `canonical`.
+
+For repeated searches over the same PID range and language, build one atlas and
+reuse it for `query_orbit` or `query_io`. Index each range once because indexing
+adds weight. The atlas holds Python objects and analyzed handles outside the
+pool's RAM accounting. Release it after the queries. See [ADR 0018](docs/adr/0018-sequence-batches.md).
+
 ## Contributing & AI Benchmark Rules
 
 Blind is designed as a **rigorous engineering benchmark for both human contributors and AI models**.

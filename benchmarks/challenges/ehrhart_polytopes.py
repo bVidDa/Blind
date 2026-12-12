@@ -34,6 +34,7 @@ for _entry in (_REPO_ROOT, _REPO_ROOT / "python"):
         sys.path.insert(0, str(_entry))
 
 import blind_tipl as ba  # noqa: E402
+from blind_tipl.active_lab import _sample_output  # noqa: E402
 from benchmarks.challenges.common import (  # noqa: E402
     CaseResult,
     ChallengeReport,
@@ -441,8 +442,8 @@ def _run_family_2_ehrhart(
         method_str = _format_method(syn.get("method"))
         ap = pool.analyze(pid, limits=d0)
 
-        got_prefix = tuple(int(ap.apply(init, steps=r)[out_var]) for r in range(len(prefix)))
-        got_hidden = tuple(int(ap.apply(init, steps=len(prefix) + k)[out_var]) for k in range(len(hidden)))
+        orbit = _sample_output(ap, init, out_var, 0, len(prefix) + len(hidden))
+        got_prefix, got_hidden = orbit[:len(prefix)], orbit[len(prefix):]
         lead_vol = _py_ehrhart_leading_coeff(prefix, spec.degree)
 
         got_big_vec, blind_p50, blind_p95 = time_us(
@@ -541,7 +542,7 @@ def _run_family_3_frobenius_and_frontier(
         init[idx[period]] = 1
         init_t = tuple(init)
 
-        got_prefix = [int(ap.apply(init_t, steps=n)[idx[0]]) for n in range(period + 20)]
+        got_prefix = _sample_output(ap, init_t, idx[0], 0, period + 20)
         gaps = [n for n in range(period + 20) if got_prefix[n] == 0]
         g_obs = max(gaps) if gaps else -1
 
@@ -551,7 +552,7 @@ def _run_family_3_frobenius_and_frontier(
         py_res, py_p50, _ = time_us(
             lambda m=mat, v=dp[:period] + [1]: _py_mat_pow_vec(m, v, big_n), rounds=rounds, warmup=1
         )
-        verified = got_prefix == dp[: period + 20] and g_obs == g_exp and len(gaps) == genus_exp and got_big == exp_big == py_res[0]
+        verified = got_prefix == tuple(dp[: period + 20]) and g_obs == g_exp and len(gaps) == genus_exp and got_big == exp_big == py_res[0]
         frob_ok += int(verified)
         speedup = round(py_p50 / max(blind_p50, 0.01), 2)
         cases.append(CaseResult(
@@ -578,7 +579,7 @@ def _run_family_3_frobenius_and_frontier(
     assert syn_mc is not None
     mc_pid, mc_ov, mc_init = int(syn_mc["pid"]), int(syn_mc["output_var"]), tuple(int(x) for x in syn_mc["initial_state"])
     mc_ap = pool.analyze(mc_pid, limits=d0)
-    mc_got_hid = tuple(int(mc_ap.apply(mc_init, steps=6 + k)[mc_ov]) for k in range(4))
+    mc_got_hid = _sample_output(mc_ap, mc_init, mc_ov, 6, 4)
     mc_vec, mc_blind_p50, _ = time_us(lambda: mc_ap.apply(mc_init, steps=_HUGE_DILATION), rounds=rounds, warmup=1)
     mc_got_big, mc_exp_big = int(mc_vec[mc_ov]), 15 * (_HUGE_DILATION**2) + 6 * _HUGE_DILATION
     mc_py_big, mc_py_p50, _ = time_us(lambda: _py_lagrange_eval_exact(r43_seq[:6], 2, _HUGE_DILATION), rounds=rounds, warmup=1)
@@ -616,8 +617,8 @@ def _run_family_3_frobenius_and_frontier(
             continue
         q_pid, q_ov, q_init = int(syn_q["pid"]), int(syn_q["output_var"]), tuple(int(x) for x in syn_q["initial_state"])
         q_ap = pool.analyze(q_pid, limits=d0)
-        got_p = tuple(int(q_ap.apply(q_init, steps=r)[q_ov]) for r in range(len(pref)))
-        got_h = tuple(int(q_ap.apply(q_init, steps=len(pref) + k)[q_ov]) for k in range(len(hid)))
+        orbit = _sample_output(q_ap, q_init, q_ov, 0, len(pref) + len(hid))
+        got_p, got_h = orbit[:len(pref)], orbit[len(pref):]
         q_vec, q_p50, _ = time_us(lambda prog=q_ap, st=q_init, tr=big_r: prog.apply(st, steps=tr), rounds=rounds, warmup=1)
         got_big, exp_big, slope = int(q_vec[q_ov]), fn(big_r), pref[period] - pref[0]
         py_big, py_q_p50, _ = time_us(lambda tr=big_r, pr=period, pf=pref, ss=slope: pf[tr % pr] + ss * (tr // pr), rounds=rounds, warmup=1)

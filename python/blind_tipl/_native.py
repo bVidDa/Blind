@@ -244,6 +244,11 @@ class NativeLib:
         lib.blind_synthesize_sequence_json.argtypes = [c_char_p, c_u32, c_i64]
         lib.blind_synthesize_sequence_json.restype = c_void_p
 
+        # Earlier 1.9.1 libraries still support the scalar API.
+        if hasattr(lib, "blind_synthesize_sequences_json"):
+            lib.blind_synthesize_sequences_json.argtypes = [c_char_p, c_u32, c_i64, c_usize]
+            lib.blind_synthesize_sequences_json.restype = c_void_p
+
         lib.blind_cone_densities_json.argtypes = [c_char_p, c_i64, c_char_p]
         lib.blind_cone_densities_json.restype = c_void_p
 

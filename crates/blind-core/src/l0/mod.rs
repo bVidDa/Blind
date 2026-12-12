@@ -36,6 +36,7 @@ pub mod returns;
 mod returns_loops;
 pub mod scc_dag;
 pub mod seq_hankel;
+mod seq_matrix;
 pub mod seq_synth;
 pub mod seq_synth_hier;
 pub mod seq_synth_quasi;
@@ -142,8 +143,8 @@ pub use seq_hankel::{
     HANKEL_MOD_P,
 };
 pub use seq_synth::{
-    infer_minimal_cfinite_recurrence, synthesize_program_for_sequence, SeqSynthMethod,
-    SynthesizedSequenceProgram,
+    infer_minimal_cfinite_recurrence, synthesize_program_for_sequence,
+    synthesize_programs_for_sequences, SeqSynthMethod, SynthesizedSequenceProgram,
 };
 pub use seq_synth_hier::{
     infer_linear_multiplicative_recurrence, infer_rational_p_recurrence, infer_stern_diatomic,

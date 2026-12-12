@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable
 
-from ._bridge import DEFAULT_MAX_INSTRUCTIONS, FORMAT_ID, Call
+from ._bridge import DEFAULT_MAX_INSTRUCTIONS, FORMAT_ID, Call, _check_int
 
 __version__ = "1.9.1"
 
@@ -53,6 +54,7 @@ __all__ = [
     "synthesize_matrix",
     "synthesize_mcm_shl",
     "synthesize_sequence",
+    "synthesize_sequences",
     "synthesize_signed_matrix",
     "translate",
     "verify_its",
@@ -163,3 +165,23 @@ else:
 from . import bb_bridge  # noqa: E402
 from .discover import blind_discover  # noqa: E402
 from .search import SequenceAtlas, search_sequence  # noqa: E402
+
+
+def synthesize_sequences(
+    sequences: Iterable[Iterable[int]], *, max_order: int = 5, max_ops: int | None = None,
+    max_cache_bytes: int = 8192,
+) -> list[dict | None]:
+    """Synthesize related sequences in order, preserving None for unsolved prefixes.
+
+    Reuse up to four certified D0 templates for this call only. The estimated
+    template budget is capped at 8192 bytes. Pass zero to disable reuse.
+    """
+    order = _check_int(max_order, "max_order", 1)
+    ops = None if max_ops is None else _check_int(max_ops, "max_ops", 1)
+    budget = min(_check_int(max_cache_bytes, "max_cache_bytes", 0), 8192)
+    if order >= 2**32 or (ops is not None and ops >= 2**63):
+        raise OverflowError("synthesis limit exceeds the native argument range")
+    if _core_mod is not None:
+        return _core_mod.synthesize_sequences(sequences, order, ops, budget)
+    from . import _v130
+    return _v130.synthesize_sequences(sequences, order, ops, budget)

@@ -633,9 +633,21 @@ pub(crate) fn extract_nat_row(
     obj: &Bound<'_, PyAny>,
     width: usize,
 ) -> PyResult<SmallVec<[Nat; 16]>> {
-    let mut vals: SmallVec<[Nat; 16]> = SmallVec::with_capacity(width.min(64));
+    let mut vals = SmallVec::new();
+    fill_nat_row(obj, width, &mut vals)?;
+    Ok(vals)
+}
+
+/// Fill the caller's state buffer directly on the single-evaluation path.
+pub(crate) fn fill_nat_row(
+    obj: &Bound<'_, PyAny>,
+    width: usize,
+    vals: &mut SmallVec<[Nat; 16]>,
+) -> PyResult<()> {
+    debug_assert!(vals.is_empty());
+    vals.reserve_exact(width.min(64));
     if let Ok(tup) = obj.downcast::<PyTuple>() {
-        for item in tup.iter() {
+        for item in tup.iter_borrowed() {
             vals.push(py_to_nat(&item, false, "state values must be nonnegative")?);
         }
     } else if let Ok(lst) = obj.downcast::<PyList>() {
@@ -657,7 +669,7 @@ pub(crate) fn extract_nat_row(
             vals.len()
         )));
     }
-    Ok(vals)
+    Ok(())
 }
 
 pub(crate) fn extract_stop_var(
@@ -674,12 +686,21 @@ pub(crate) fn extract_stop_var(
     Ok(Some(sv as usize))
 }
 
-pub(crate) fn eval_result_tuple(py: Python<'_>, values: &[Nat]) -> PyResult<Py<PyTuple>> {
-    let mut elems = Vec::with_capacity(values.len());
-    for v in values {
-        elems.push(nat_to_py(py, v)?);
+// Convert straight into the result tuple, without a temporary vector of Python objects.
+struct StateValue<'a>(&'a Nat);
+
+impl<'py> IntoPyObject<'py> for StateValue<'_> {
+    type Target = PyAny;
+    type Output = Bound<'py, PyAny>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        Ok(nat_to_py(py, self.0)?.into_bound(py))
     }
-    Ok(PyTuple::new(py, elems)?.unbind())
+}
+
+pub(crate) fn eval_result_tuple(py: Python<'_>, values: &[Nat]) -> PyResult<Py<PyTuple>> {
+    Ok(PyTuple::new(py, values.iter().map(StateValue))?.unbind())
 }
 
 pub(crate) fn extract_u64_2d_buffer(
