@@ -3,12 +3,28 @@
 All notable changes to **Blind** are documented in this file.
 Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
-## Unreleased (`v1.9.0-dev`)
+## [1.9.0] - 2026-12-12
 
-Merged from `dev1.9.0-RC1` (`rc0.1` + `rc0.2`; package version remains `1.8.2` until `v1.9.0` is cut):
+Waves 53–56 + `dev1.9.0-RC1` (`rc0.1`/`rc0.2`): 3-Level Prime PID Sieve (`99.05%` 28-bit Frontier Filter), `MultiLocIts` CFG Verification Engine, Hybrid `L1 -> L0` Stuttering Flattening & `HierarchicalMultiLocIts`, Cross-Level `L1`/`L2`/`L3` Mazurkiewicz Hoisting (`111x` speedup), Deterministic Parallel `blind-circuit` (`7.7x` AES) & `blind-ehrhart` (`3.4x` `B_4`), Blind Studio v3, GIL-Free Heavy `AnalyzedProgram` Eval, 26 MCP Tools & `76/76` Live Lean 4.36.0 Kernel Verification.
 
 - **Pool Pressure, Handle Reuse & O(1) Alias Eviction (`rc0.1`):** Reuse pool-local program IDs across repeated analyses and equivalent sublanguages (preserving handles after LRU eviction while checking every request's limits), evict only the departing IR's PID aliases via compact owner lists, and bound bulk v5 SQLite hydration under memory pressure (`51.6 MiB -> 0 MiB` handle growth, `11.5x` faster 1 MiB load). See [ADR 0016](docs/adr/0016-pool-pressure.md) and [pool measurements](docs/BENCHMARKS.md#pool-pressure-rc01).
 - **Budgeted L0 Residual Plan Reuse (`rc0.2`):** Reuse the reachable part of an L0 plan after dormant D0 jumps, advance independent residual components to the exact STOP date, route unit transfers via D0 functional powering without dense matrices, and replace the unbudgeted 512-entry derived-region map with one LRU-budgeted reduction per resident plan (`-61.1%` `l0_deltas`, `9.7x` faster CRT wake-up). See [ADR 0017](docs/adr/0017-l0-residuals.md) and [L0 measurements](docs/BENCHMARKS.md#l0-wake-up-rc02).
+- **Wave 53 — 3-Level Prime PID Sieve & Exact Rewrite Algebra (`blind_ir::prime_sieve`, `blind_core::l0::prime_frontier`):**
+  - Strictly separated Level 1 exact $\mathbb{N}^W$-equivalent `StrictNormalForm` (rank-$\le 4$ dead-op/dead-target elimination + Mazurkiewicz trace canonicalization + alpha-renaming, reducing e.g. `PID 16,777,232 -> PID 8`), Level 2 `PrimeFactorization` (disjoint connected-component factorization $P = P_1 \otimes \dots \otimes P_k$, passive sinks, and preserved const-guard static bifurcations), and Level 3 `AsymptoticConjugacy` (explicitly marked asymptotic-only).
+  - Added fast zero-heap stack-decoded `hunt_prime_frontier` filtering `99.05%` of the 28-bit L0 frontier before instantiating `Pool` or the prover.
+- **Wave 54A — `blind-its` v2 Multi-Location CFG Engine (`MultiLocIts`):**
+  - Added zero-float `MultiLocIts` CFG verification (`PerLocOctagon`, `PerLocFarkasPolyhedron`, `PerLocModular`, `PerLocRanking`, `FinitePathTermination`) with independent certificate micro-verification, exact BFS counterexamples, pure-`LIA` SMT-LIB2 (`z3`) export, and zero-`axiom` Lean 4.36.0 (`namespace BlindIts`) proof export.
+- **Wave 54B — Hybrid `L1 -> L0` Stuttering Flattening & Complete `L1 -> MultiLocIts` Verification:**
+  - Added `flatten_l1_to_l0` (1-token `JZDEC` phase automaton with exact $k+1$ stuttering simulation on `PID 342,709,206,928,087`) and `ProofAxiom::HierarchicalMultiLocIts` covering 100% of `L1` guard arities (0/1/2-guard `CALL` bodies + mid-pass `x[sv] == 0` drops restored in post-ops) with live Z3 and Lean 4.36.0 proofs, plus pure-Python multi-location `.ari` / `.smt2` parsers (`benchmarks/challenges/multiloc_formats.py`).
+- **Wave 55A — Cross-Level `L1`/`L2`/`L3` Mazurkiewicz Hoisting & Sibling Fusion (`blind_ir::hier_hoist`, `blind_core::hierarchy::hoist_eval`):**
+  - Added sound port-signature Mazurkiewicz sibling fusion and loop-invariant disjoint child hoisting (`analyze_hoist_plan`, `verify_hoist_soundness`, `eval_hoisted_hierarchy`) preserving exact `STOP` and `BitBudget` semantics (`111x` speedup on hoisted hierarchical workloads).
+- **Wave 55B — Deterministic Parallel `blind-circuit` & `blind-ehrhart` Engines:**
+  - Added deterministic `std::thread::scope` multi-threaded search in `blind-circuit` (`7.7x` speedup on AES `32x32` MixColumns) and parallel cone decomposition in `blind-ehrhart` (`3.4x` speedup on Birkhoff `B_4`).
+- **Wave 56 — Blind Studio v3, Full-Stack `v1.9.0` Parity, GIL-Free Heavy Eval, 26 MCP Tools & `76/76` Live Lean 4.36.0:**
+  - Built offline zero-CDN, XSS-safe **Blind Studio v3** (`ui_studio.html`/`css`/`js` + `ui_studio.rs` + Python `studio_api.py` `/api/discover` bridge) with 4 tabs (Prime PID Explorer, Proof & Verification Lab, Circuit & Polytope Studio, Universal Discover) while preserving all legacy `blind ui` endpoints.
+  - Exposed `prime_decompose`, `hunt_prime_frontier`, `verify_multiloc_its`, `flatten_l1_to_l0`, and `hoist_hierarchy_info` across PyO3 (`blind-py`), C ABI (`blind-ffi`), and Python (`blind_tipl._v190`) with 100% PyO3 == `BLIND_FORCE_CTYPES=1` parity; released the GIL inside `AnalyzedProgram::eval_inner` for heavy evaluations (`steps > 1000`); updated `blind_discover` for multi-location ITS auto-detection and L0 PID `prime_decompose` summaries.
+  - Expanded stdio MCP v2 server to **26 tools + 5 resources** (`blind_prime_decompose`, `blind_hunt_prime_frontier`, `blind_verify_multiloc_its`, `blind_hoist_hierarchy`) and expanded `scripts/verify_lean4_kernel.py` (`lean4_corpus_v190.py`) to **76/76 live Lean 4.36.0 kernel-verified theorems**.
+  - **Version Bump:** Bumped workspace crates (`Cargo.toml`), `pyproject.toml`, `blind_tipl.__version__`, and MCP server version to **`1.9.0`**.
 
 ## [1.8.2] - 2026-12-12
 

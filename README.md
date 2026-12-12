@@ -2,13 +2,20 @@
 
 > **The Integer Programming Language (TIPL) — Speed, with Memory as the final word.**
 
-Blind (`v1.8.2`) is a high-performance `MIT OR Apache-2.0` Rust + Python (`blind-tipl`) engine for compiling, analyzing, accelerating, proving, synthesizing, and caching programs encoded under the immutable `pid-tree-v1` bijection and the `.xd` textual language.
+Blind (`v1.9.0`) is a high-performance `MIT OR Apache-2.0` Rust + Python (`blind-tipl`) engine for compiling, analyzing, accelerating, proving, synthesizing, and caching programs encoded under the immutable `pid-tree-v1` bijection and the `.xd` textual language.
 
 Every positive integer $n \in \mathbb{N}^+$ decodes uniquely to an exact counter-machine tree operating on $\mathbb{N}^W$. Blind executes those programs at astronomical horizons ($T = 10^{12}$ and beyond) without losing exactness, certifies non-termination with standalone zero-`axiom` Lean 4 proofs and pure-`LIA` SMT-LIB2 (`z3`) verification scripts, bounds RAM via content-addressed structural interning, and persists durable mathematical facts to SQLite WAL v5 and zero-copy `BLNDSUCC` mmap snapshots.
 
 ---
 
-## Highlights in `v1.8.2` / `v1.8.1` / `v1.8.0`
+## Highlights in `v1.9.0`
+
+- **3-Level Prime PID Sieve & 28-bit Frontier Filter (Wave 53):** Strict $\mathbb{N}^W$-equivalent `StrictNormalForm` (`PID 16,777,232 -> PID 8`), connected-component `PrimeFactorization` with passive sinks and preserved const-guard bifurcations, asymptotic-only `AsymptoticConjugacy`, and fast zero-heap `hunt_prime_frontier` filtering `99.05%` of the 28-bit L0 frontier before hitting `Pool` or the prover.
+- **Multi-Location CFG Engine (`MultiLocIts`) & Hybrid `L1` Verification (Waves 54A–54B):** Added zero-float `verify_multiloc_its` (`PerLocOctagon`, `PerLocFarkasPolyhedron`, `PerLocModular`, `PerLocRanking`, `FinitePathTermination`) with pure-`LIA` SMT-LIB2 + Lean 4.36.0 proofs, `flatten_l1_to_l0` exact 1-token `JZDEC` stuttering flattening (`PID 342,709,206,928,087`), `ProofAxiom::HierarchicalMultiLocIts` (100% `L1` guard arities + mid-pass `x[sv]==0` drops), and multi-location `.ari`/`.smt2` parsers (`multiloc_formats.py`).
+- **Cross-Level Mazurkiewicz Hoisting & Deterministic Parallel Engines (Waves 55A–55B):** Added `hoist_hierarchy_info` / `eval_hoisted_hierarchy` (`111x` speedup on hoisted `L1`/`L2`/`L3` hierarchies with exact `STOP`/`BitBudget` soundness) and deterministic `std::thread::scope` parallel engines in `blind-circuit` (`7.7x` AES `32x32`) and `blind-ehrhart` (`3.4x` Birkhoff `B_4`), plus `rc0.1` pool handle reuse / O(1) alias eviction and `rc0.2` budgeted L0 residual plan reuse.
+- **Blind Studio v3, GIL-Free Heavy Eval, 26 MCP Tools & `76/76` Live Lean 4.36.0 (Wave 56):** Upgraded `blind ui` to offline 4-tab **Blind Studio v3** (`/api/prime-sieve`, `/api/prove`, `/api/its`, `/api/circuit`, `/api/ehrhart`, `/api/health`, plus Python `/api/discover` bridge and full legacy endpoint compatibility), released the Python GIL on heavy `AnalyzedProgram` evaluations (`steps > 1000`), expanded `blind_discover` with multi-loc ITS + L0 PID prime summaries, added **4 new MCP tools (`26 tools + 5 resources`)**, and verified **76/76 live Lean 4.36.0 kernel theorems** with 100% PyO3 == `BLIND_FORCE_CTYPES=1` parity.
+
+### Previous `v1.8.x` Highlights
 
 - **Hardening & Compact SQLite v5 Snapshots (`v1.8.2`, [ADR 0015](docs/adr/0015-compact-sqlite-snapshots.md)):** Fixed projected `STOP` evaluation under tight bit budgets, `max_instructions` enforcement on cached `analyze`, D0 support eviction safety, stale LRU flag preservation, malformed delta validation in octagon proofs, dyadic search-weight high-bit alignment, and Python `ctypes` pool retention; added single-transaction compact `memdb`/`WITHOUT ROWID` v5 snapshots (21–38% smaller DB, 45–50% smaller WAL, ~2.0 ms first save) and portable Lean 4 CI/local checks.
 
@@ -39,15 +46,15 @@ Every positive integer $n \in \mathbb{N}^+$ decodes uniquely to an exact counter
   [6] blind-py & blind-ffi    ── GIL-free PyO3 `_core` (`memoryview`/NumPy batches, `SuccinctStore`, `hunt_frontier_batch`, BigInt),
                                  panic-safe C ABI (`cdylib`) fallback (`BLIND_FORCE_CTYPES=1`)
   [5] blind-cli               ── `decode`, `translate`, `eval`, `inspect`, `prove` (`--lean4`/`--smt2`), `search-seq`, `store`,
-                                 `mcp` (22 tools + 5 resources), lazy `DiskWindow` `repl`, parallel/SIMD `census`, `synth-matrix`, `leaf-matrix`, `ui`
+                                 `mcp` (26 tools + 5 resources), lazy `DiskWindow` `repl`, parallel/SIMD `census`, `synth-matrix`, `leaf-matrix`, `ui` (Blind Studio v3)
   [4] blind-store             ── Versioned SQLite WAL v5 (`pid_index`, `reverse_pids`, `d0_entries`, `hier_entries`, `DiskWindow`),
                                  `SequenceAtlas`, zero-copy mmap `BLNDSUCC` `SuccinctStore` + 128-bit `behavioral_hash`
-  [3] blind-core + satellites ── L0 universal/relay-fusion/Axioms 8–16/SinkProjected/Ehrhart 2.0/AVX2 SIMD/signed Skolem LRS,
-                                 `blind-ehrhart` (Barvinok H-rep/Normaliz `.in`), `blind-its` (`NondetIts`), `blind-circuit` v2 (`cols<=128`),
-                                 zero-`axiom` Lean 4.36.0 (`61/61`: `BlindCert`, `BlindIts`, `BlindUniversal`, `BlindCircuit`, `BlindQdq`),
+  [3] blind-core + satellites ── L0 universal/relay-fusion/prime-frontier/Axioms 8–16/SinkProjected/Ehrhart 2.0/AVX2 SIMD/signed Skolem LRS,
+                                 `blind-ehrhart` (parallel Barvinok H-rep/Normaliz `.in`), `blind-its` (`NondetIts` + `MultiLocIts`), `blind-circuit` v2 (parallel `cols<=128`),
+                                 zero-`axiom` Lean 4.36.0 (`76/76`: `BlindCert`, `BlindIts`, `BlindUniversal`, `BlindCircuit`, `BlindQdq`),
                                  `seq_synth` (Hankel `F_p` deg `<= 10`), `d0/` (`EdgeDd` v3 `rel<=256`, signed `INT8 QDQ`),
-                                 Hierarchy compositional `CALL -> blind-its` (`HierarchicalItsSummary`) + `Pool::inspect`
-  [2] blind-ir                ── Canonical `RegionIr` + `IrHash`, rank-4 coexistence pruning, dead-at-cut, reservoir closure
+                                 Hierarchy `L1 -> L0` stuttering + `HierarchicalMultiLocIts` + `HierarchicalItsSummary` + Mazurkiewicz hoisting + `Pool::inspect`
+  [2] blind-ir                ── Canonical `RegionIr` + `IrHash`, Prime PID Sieve, cross-level `hier_hoist`, rank-4 coexistence pruning, dead-at-cut, reservoir closure
   [1] blind-codec + bigint    ── Immutable `pid-tree-v1` bijection + `SmallNat` (`u64` inline -> `BigUint`) + `BitBudget`
 ```
 

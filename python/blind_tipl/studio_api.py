@@ -20,6 +20,7 @@ _VALID_FORMATS = frozenset({
     "sequence",
     "normaliz",
     "its",
+    "multiloc_its",
     "qdq",
     "petri",
     "bbchallenge",

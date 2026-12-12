@@ -1,3 +1,7 @@
+use crate::ui_studio::{
+    api_circuit, api_ehrhart, api_health, api_its, api_prime_sieve, api_prove, STUDIO_CSS,
+    STUDIO_HTML, STUDIO_JS,
+};
 use crate::{format_ops_json, hex16, json_esc, leaf_from_pid, synth_nat_core, synth_signed_core};
 use blind_bigint::Nat;
 use blind_codec::Limits;
@@ -43,7 +47,7 @@ pub fn run_ui(args: UiArgs) -> R<()> {
                 400,
                 "Bad Request",
                 JCT,
-                format!(r#"{{"error":"{}"}}"#, json_esc(&e)),
+                format!(r#"{{"ok":false,"error":"{}"}}"#, json_esc(&e)),
             )
         });
         let h = format!("HTTP/1.1 {c} {m}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b.len());
@@ -56,14 +60,29 @@ pub fn run_ui(args: UiArgs) -> R<()> {
 fn dispatch(s: &TcpStream, db: Option<&Path>, pool: &mut Pool) -> R<Resp> {
     let (m, p, b) = read_http(s)?;
     let ht = "text/html; charset=utf-8";
-    let m405 = r#"{"error":"method not allowed"}"#.into();
+    let ct_css = "text/css; charset=utf-8";
+    let ct_js = "application/javascript; charset=utf-8";
+    let m405 = r#"{"ok":false,"error":"method not allowed"}"#.into();
     Ok(match (m.as_str(), p.as_str()) {
-        ("GET", "/" | "/index.html") => (200, "OK", ht, include_str!("ui.html").into()),
+        ("GET", "/" | "/index.html") => (200, "OK", ht, STUDIO_HTML.into()),
+        ("GET", "/ui_studio.css") => (200, "OK", ct_css, STUDIO_CSS.into()),
+        ("GET", "/ui_studio.js") => (200, "OK", ct_js, STUDIO_JS.into()),
+        ("GET", "/api/health") => (200, "OK", JCT, api_health()),
+        ("POST", "/api/prime-sieve") => (200, "OK", JCT, api_prime_sieve(&b)?),
+        ("POST", "/api/prove") => (200, "OK", JCT, api_prove(pool, &b)?),
+        ("POST", "/api/its") => (200, "OK", JCT, api_its(&b)?),
+        ("POST", "/api/circuit") => (200, "OK", JCT, api_circuit(&b)?),
+        ("POST", "/api/ehrhart") => (200, "OK", JCT, api_ehrhart(&b)?),
         ("POST", "/api/synth-matrix") => (200, "OK", JCT, api_synth(&b, false)?),
         ("POST", "/api/synth-signed") => (200, "OK", JCT, api_synth(&b, true)?),
         ("POST", "/api/synth-leaf") => (200, "OK", JCT, api_synth_leaf(&b)?),
         ("POST", "/api/reverse-lookup") => (200, "OK", JCT, api_reverse(db, pool, &b)?),
-        ("GET" | "POST", _) => (404, "Not Found", JCT, r#"{"error":"not found"}"#.into()),
+        ("GET" | "POST", _) => (
+            404,
+            "Not Found",
+            JCT,
+            r#"{"ok":false,"error":"not found"}"#.into(),
+        ),
         _ => (405, "Method Not Allowed", JCT, m405),
     })
 }
