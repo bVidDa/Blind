@@ -3,6 +3,7 @@ pub mod decompose;
 pub mod hash;
 pub mod ir;
 pub mod lower;
+pub mod prime_sieve;
 
 pub use coexistence::{
     cook_coexistence, prune_coexistence_prefix, recognize_coexistence, CoexistencePrefix,
@@ -16,6 +17,10 @@ pub use decompose::{
 pub use hash::{Hasher128, IrHash};
 pub use ir::{CompactOp, PortSignature, RegionIr, RegionItem};
 pub use lower::{lower_tree, region_from_flat_ops};
+pub use prime_sieve::{
+    asymptotic_conjugacy_l0, ops_commute, prime_factorize_l0, prime_normalize_l0,
+    AsymptoticConjugacy, ConstGuardBranch, PrimeFactor, PrimeFactorization, StrictNormalForm,
+};
 
 #[cfg(test)]
 mod tests {
@@ -111,5 +116,68 @@ mod tests {
         let tail_shrink = prune_post_pass1(&ops_shrink, 5).expect("1 stays inductive");
         assert_eq!(tail_shrink.len(), 1); // only (0||3) survives; 1 and 2 are both inductive!
         assert!(!tail_shrink.iter().any(CompactOp::is_delta));
+    }
+
+    #[test]
+    fn prime_sieve_strict_reduction_commutation_and_conjugacy_levels() {
+        let decode_ops = |pid: u64| -> (Vec<CompactOp>, usize) {
+            let tree = decode(&Nat::from_u64(pid), &Limits::l0(), None).unwrap();
+            let ir = lower_tree(&tree).unwrap();
+            (ir.flat_ops().unwrap().to_vec(), ir.width)
+        };
+        let ((ops_big, w_big), (ops_8, w_8)) = (decode_ops(16_777_232), decode_ops(8));
+        let (nf_big, nf_8) = (
+            prime_normalize_l0(&ops_big, w_big),
+            prime_normalize_l0(&ops_8, w_8),
+        );
+        assert_eq!(nf_big.strict_hash, nf_8.strict_hash);
+        assert_eq!(nf_big.removed_dead_ops, 2);
+        assert_eq!(nf_big.canonical_to_orig, vec![0, 1, 2]);
+
+        let wipe = vec![
+            CompactOp::from_slices(&[0], &[], &[1, 2]),
+            CompactOp::from_slices(&[1], &[], &[]),
+        ];
+        assert_eq!(prime_normalize_l0(&wipe, 3).removed_dead_targets, 1);
+        let guarded = vec![
+            CompactOp::from_slices(&[0], &[], &[1]),
+            CompactOp::from_slices(&[1], &[2], &[]),
+        ];
+        assert_eq!(prime_normalize_l0(&guarded, 3).removed_dead_targets, 0);
+        let delta = vec![
+            CompactOp::from_slices(&[0], &[], &[1]),
+            CompactOp::from_slices(&[1, 2], &[], &[]),
+        ];
+        assert_eq!(prime_normalize_l0(&delta, 3).removed_dead_targets, 0);
+
+        let a = vec![
+            CompactOp::from_slices(&[0], &[], &[2]),
+            CompactOp::from_slices(&[1], &[], &[2]),
+        ];
+        let b = vec![a[1], a[0]];
+        assert!(ops_commute(&a[0], &a[1]));
+        assert_eq!(
+            prime_normalize_l0(&a, 3).strict_hash,
+            prime_normalize_l0(&b, 3).strict_hash
+        );
+        let tricky = vec![
+            CompactOp::from_slices(&[5], &[], &[1, 4]),
+            CompactOp::from_slices(&[0, 4], &[], &[6]),
+            CompactOp::from_slices(&[1, 2], &[], &[7]),
+        ];
+        let nf1 = prime_normalize_l0(&tricky, 8);
+        let nf2 = prime_normalize_l0(&nf1.ops, nf1.active_width);
+        assert_eq!(nf1.ops, nf2.ops);
+        assert_eq!(nf1.strict_hash, nf2.strict_hash);
+
+        let ((ops1, w1), (ops2, w2)) = (decode_ops(1861), decode_ops(2083));
+        assert_ne!(
+            prime_normalize_l0(&ops1, w1).strict_hash,
+            prime_normalize_l0(&ops2, w2).strict_hash
+        );
+        assert_eq!(
+            asymptotic_conjugacy_l0(&ops1, w1).asymptotic_min_rotation_hash,
+            asymptotic_conjugacy_l0(&ops2, w2).asymptotic_min_rotation_hash
+        );
     }
 }

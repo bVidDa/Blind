@@ -1,9 +1,10 @@
+use serde::Serialize;
 use std::sync::Arc;
 
 use crate::hash::IrHash;
 
 /// Cache-friendly compact ordinary instruction (32 bytes).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct CompactOp {
     pub sources: [u32; 2],
     pub guards: [u32; 2],
