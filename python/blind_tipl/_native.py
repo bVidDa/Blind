@@ -183,6 +183,10 @@ class NativeLib:
         lib.blind_pool_stats_json.argtypes = [c_void_p]
         lib.blind_pool_stats_json.restype = c_void_p
 
+        if hasattr(lib, "blind_pool_shrink_to_fit"):
+            lib.blind_pool_shrink_to_fit.argtypes = [c_void_p]
+            lib.blind_pool_shrink_to_fit.restype = c_int
+
         lib.blind_pool_save_disk.argtypes = [c_void_p, c_char_p]
         lib.blind_pool_save_disk.restype = c_void_p
 

@@ -15,14 +15,18 @@ use blind_core::proof_cert::{
     export_lean4_theorem, verify_proof_certificate, ProofAxiom, ProofCertificate,
 };
 use blind_core::smt2_export::export_smt2_theorem;
-use blind_ir::past::{inv_prog_concrete, InDegreeKind};
-use blind_ir::{lower_tree, CompactOp};
+use blind_ir::past::{
+    inv_prog_concrete, inv_region_concrete, past_ancestor_tree as core_past_ancestor_tree,
+    InDegreeKind, PastTreeResult,
+};
+use blind_ir::{lower_tree, region_from_flat_ops, CompactOp, RegionIr, RegionItem};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyBool, PySequence, PyString};
 use serde_json::{json, Value};
 use smallvec::SmallVec;
-use std::sync::OnceLock;
+use std::collections::HashSet;
+use std::sync::{Arc, OnceLock};
 
 static JSON_LOADS: OnceLock<Py<PyAny>> = OnceLock::new();
 
@@ -48,6 +52,222 @@ fn parse_limits_str(s: &str) -> PyResult<Limits> {
             "unknown limits {other:?}; expected 'l0', 'd0', or 'canonical'"
         ))),
     }
+}
+
+pub(crate) struct LimitsArg(Limits);
+
+impl<'py> FromPyObject<'py> for LimitsArg {
+    fn extract_bound(ob: &Bound<'py, PyAny>) -> PyResult<Self> {
+        if ob.is_none() {
+            return Ok(Self(Limits::default()));
+        }
+        if let Ok(s) = ob.extract::<String>() {
+            return Ok(Self(parse_limits_str(&s)?));
+        }
+        if let Ok(lim) = ob.extract::<PyRef<'py, crate::Limits>>() {
+            return Ok(Self(lim.inner));
+        }
+        Err(PyTypeError::new_err(
+            "limits must be 'l0', 'd0', 'canonical', Limits, or None",
+        ))
+    }
+}
+
+fn in_degree_kind_str(kind: InDegreeKind) -> &'static str {
+    match kind {
+        InDegreeKind::GardenOfEden => "GardenOfEden",
+        InDegreeKind::Finite => "Finite",
+        InDegreeKind::InfiniteRay => "InfiniteRay",
+        InDegreeKind::Unknown => "Unknown",
+    }
+}
+
+fn count_region_ops(ir: &RegionIr) -> usize {
+    ir.items
+        .iter()
+        .map(|item| match item {
+            RegionItem::FlatBlock(ops) => ops.len(),
+            RegionItem::CallNode { child, .. } => 1 + count_region_ops(child),
+        })
+        .sum()
+}
+
+fn extract_region(
+    program: &Bound<'_, PyAny>,
+    width: Option<usize>,
+    lim: &Limits,
+) -> PyResult<(Arc<RegionIr>, usize, Option<String>)> {
+    if program.is_instance_of::<PyBool>() {
+        return Err(PyTypeError::new_err(
+            "program must be a positive PID or a sequence of (sources, guards, targets) ops",
+        ));
+    }
+    if !program.is_instance_of::<PyString>() {
+        if let Ok(seq) = program.downcast::<PySequence>() {
+            let len = seq.len()?;
+            let mut ops = Vec::with_capacity(len);
+            let mut max_v = 0usize;
+            for i in 0..len {
+                let row = seq.get_item(i)?;
+                let rseq = row.downcast::<PySequence>()?;
+                if rseq.len()? != 3 {
+                    return Err(PyValueError::new_err(
+                        "each op must be a (sources, guards, targets) triple",
+                    ));
+                }
+                let s = extract_u32_vec(&rseq.get_item(0)?)?;
+                let g = extract_u32_vec(&rseq.get_item(1)?)?;
+                let t = extract_u32_vec(&rseq.get_item(2)?)?;
+                for &v in s.iter().chain(&g).chain(&t) {
+                    max_v = max_v.max(v as usize + 1);
+                }
+                ops.push(CompactOp::from_slices(&s, &g, &t));
+            }
+            let eff_w = match width {
+                Some(w) if w < max_v => {
+                    return Err(PyValueError::new_err(format!(
+                        "width {w} is smaller than maximum variable index + 1 ({max_v})"
+                    )));
+                }
+                Some(w) => w,
+                None => max_v,
+            };
+            return Ok((region_from_flat_ops(ops, eff_w), eff_w, None));
+        }
+    }
+
+    let pid_nat = if program.is_instance_of::<PyString>() {
+        let s = program.extract::<String>()?;
+        Nat::from_decimal_str(s.trim())
+            .map_err(|e| PyValueError::new_err(format!("invalid PID: {e}")))?
+    } else {
+        crate::py_to_nat(program, true, "program PID must be >= 1")?
+    };
+    if pid_nat.is_zero() {
+        return Err(PyValueError::new_err("program PID must be >= 1"));
+    }
+    let nodes = codec_decode(&pid_nat, lim, None)
+        .map_err(|e| PyValueError::new_err(format!("decode failed: {e}")))?;
+    let ir = lower_tree(&nodes).map_err(|e| PyValueError::new_err(format!("lower failed: {e}")))?;
+    let eff_w = match width {
+        Some(w) if w < ir.width => {
+            return Err(PyValueError::new_err(format!(
+                "width {w} is smaller than decoded program width {}",
+                ir.width
+            )));
+        }
+        Some(w) => w,
+        None => ir.width,
+    };
+    Ok((ir, eff_w, Some(pid_nat.to_decimal_string())))
+}
+
+fn compute_region_past_tree(
+    ir: &RegionIr,
+    root: &[Nat],
+    max_depth: usize,
+    max_nodes: usize,
+    stop_var: Option<usize>,
+) -> (&'static str, PastTreeResult) {
+    if let Some(ops) = ir.flat_ops() {
+        let root_info = inv_prog_concrete(ops, ir.width, root, 16);
+        let tree = core_past_ancestor_tree(ops, ir.width, root, max_depth, max_nodes, stop_var);
+        return (in_degree_kind_str(root_info.kind), tree);
+    }
+    let root_req = max_nodes.clamp(16, 256);
+    let root_info = inv_region_concrete(ir, root, root_req);
+    let root_kind = in_degree_kind_str(root_info.kind);
+    if max_nodes == 0 {
+        return (
+            root_kind,
+            PastTreeResult {
+                layer_counts: Vec::new(),
+                saturated: false,
+                hit_infinite_ray: false,
+                total_nodes: 0,
+            },
+        );
+    }
+    let mut visited: HashSet<Vec<Nat>> = HashSet::new();
+    let root_vec = root.to_vec();
+    visited.insert(root_vec.clone());
+    let mut frontier = vec![root_vec];
+    let mut layer_counts = vec![1usize];
+    let mut total_nodes = 1usize;
+    let mut hit_infinite_ray = false;
+    let mut saturated = false;
+    let mut cached_root = Some(root_info);
+
+    for _depth in 1..=max_depth {
+        let mut next_frontier: Vec<Vec<Nat>> = Vec::new();
+        let mut any_truncated = false;
+        let mut hit_budget = false;
+
+        for node in &frontier {
+            let remaining = max_nodes.saturating_sub(total_nodes);
+            let req = remaining.saturating_add(4).min(max_nodes.max(16));
+            let info = match cached_root.take() {
+                Some(ri) => ri,
+                None => inv_region_concrete(ir, node, req),
+            };
+            if info.kind == InDegreeKind::Unknown {
+                any_truncated = true;
+                continue;
+            }
+            if info.kind == InDegreeKind::InfiniteRay {
+                let ray_runs = match stop_var {
+                    None => true,
+                    Some(sv) => info.predecessors.iter().any(|p| !p[sv].is_zero()),
+                };
+                if ray_runs {
+                    hit_infinite_ray = true;
+                }
+            }
+            if info.truncated {
+                any_truncated = true;
+            }
+            for pred in info.predecessors {
+                if let Some(sv) = stop_var {
+                    if pred[sv].is_zero() {
+                        continue;
+                    }
+                }
+                if total_nodes >= max_nodes {
+                    hit_budget = true;
+                    break;
+                }
+                if visited.insert(pred.clone()) {
+                    total_nodes += 1;
+                    next_frontier.push(pred);
+                }
+            }
+            if hit_budget {
+                break;
+            }
+        }
+
+        if next_frontier.is_empty() {
+            if !hit_infinite_ray && !any_truncated && !hit_budget {
+                saturated = true;
+            }
+            break;
+        }
+        layer_counts.push(next_frontier.len());
+        frontier = next_frontier;
+        if hit_budget || total_nodes >= max_nodes {
+            break;
+        }
+    }
+
+    (
+        root_kind,
+        PastTreeResult {
+            layer_counts,
+            saturated,
+            hit_infinite_ray,
+            total_nodes,
+        },
+    )
 }
 
 fn extract_u32_vec(obj: &Bound<'_, PyAny>) -> PyResult<Vec<u32>> {
@@ -199,18 +419,18 @@ fn encode_l0_ops_pid(ops: &[CompactOp]) -> Option<String> {
         .map(|(pid, _)| pid.to_decimal_string())
 }
 
-/// Exact 1-step concrete backward pre-image `P^{-1}(state)` for a flat L0 program.
+/// Exact 1-step concrete backward pre-image `P^{-1}(state)` for flat L0 or hierarchical `CALL` regions.
 #[pyfunction]
-#[pyo3(signature = (program, state, width=None, max_preds=64, limits="l0"))]
+#[pyo3(signature = (program, state, width=None, max_preds=64, limits=LimitsArg(Limits::l0())))]
 pub(crate) fn past_predecessors(
     py: Python<'_>,
     program: &Bound<'_, PyAny>,
     state: &Bound<'_, PyAny>,
     width: Option<usize>,
     max_preds: usize,
-    limits: &str,
+    limits: LimitsArg,
 ) -> PyResult<Py<PyAny>> {
-    let (ops, eff_width, pid_str) = extract_program(program, width, limits)?;
+    let (mut ir, eff_width, pid_str) = extract_region(program, width, &limits.0)?;
     let mut state_nat = extract_nat_vec(state, "state")?;
     if state_nat.len() > eff_width {
         return Err(PyValueError::new_err(format!(
@@ -221,13 +441,16 @@ pub(crate) fn past_predecessors(
     state_nat.resize(eff_width, Nat::ZERO);
 
     let val = py.allow_threads(|| {
-        let info = inv_prog_concrete(&ops, eff_width, &state_nat, max_preds);
-        let kind_str = match info.kind {
-            InDegreeKind::GardenOfEden => "GardenOfEden",
-            InDegreeKind::Finite => "Finite",
-            InDegreeKind::InfiniteRay => "InfiniteRay",
-            InDegreeKind::Unknown => "Unknown",
+        let ops_count = count_region_ops(&ir);
+        let info = if let Some(ops) = ir.flat_ops() {
+            inv_prog_concrete(ops, eff_width, &state_nat, max_preds)
+        } else {
+            if ir.width != eff_width {
+                Arc::make_mut(&mut ir).width = eff_width;
+            }
+            inv_region_concrete(&ir, &state_nat, max_preds)
         };
+        let kind_str = in_degree_kind_str(info.kind);
         let preds: Vec<Vec<String>> = info
             .predecessors
             .iter()
@@ -236,13 +459,72 @@ pub(crate) fn past_predecessors(
         json!({
             "pid": pid_str,
             "width": eff_width,
-            "ops_count": ops.len(),
+            "ops_count": ops_count,
             "state": state_nat.iter().map(Nat::to_decimal_string).collect::<Vec<_>>(),
             "in_degree_kind": kind_str,
             "exact_count": info.exact_count,
             "truncated": info.truncated,
             "has_sink_op": info.has_sink_op,
             "predecessors": preds,
+        })
+    });
+    value_to_py(py, &val)
+}
+
+/// Bounded BFS backward ancestor tree `P^{-k}(root)` for flat L0 or hierarchical `CALL` regions.
+#[pyfunction]
+#[pyo3(signature = (prog, root, *, max_depth=4, max_nodes=256, stop_variable=None, limits=LimitsArg(Limits::default())))]
+pub(crate) fn past_ancestor_tree(
+    py: Python<'_>,
+    prog: &Bound<'_, PyAny>,
+    root: &Bound<'_, PyAny>,
+    max_depth: usize,
+    max_nodes: usize,
+    stop_variable: Option<usize>,
+    limits: LimitsArg,
+) -> PyResult<Py<PyAny>> {
+    let (mut ir, raw_width, pid_str) = extract_region(prog, None, &limits.0)?;
+    let mut root_nat = extract_nat_vec(root, "root")?;
+    let eff_width = if pid_str.is_none() {
+        raw_width.max(root_nat.len())
+    } else {
+        raw_width
+    };
+    if root_nat.len() > eff_width {
+        return Err(PyValueError::new_err(format!(
+            "root length {} exceeds program width {eff_width}",
+            root_nat.len()
+        )));
+    }
+    root_nat.resize(eff_width, Nat::ZERO);
+    if let Some(sv) = stop_variable {
+        if eff_width == 0 || sv >= eff_width {
+            return Err(PyValueError::new_err(format!(
+                "stop_variable {sv} out of range for width {eff_width}"
+            )));
+        }
+    }
+    if ir.width != eff_width {
+        Arc::make_mut(&mut ir).width = eff_width;
+    }
+
+    let val = py.allow_threads(|| {
+        let (kind_str, tree) =
+            compute_region_past_tree(&ir, &root_nat, max_depth, max_nodes, stop_variable);
+        json!({
+            "pid": pid_str,
+            "width": eff_width,
+            "depth": ir.depth,
+            "has_calls": ir.has_calls,
+            "root": root_nat.iter().map(Nat::to_decimal_string).collect::<Vec<_>>(),
+            "max_depth": max_depth,
+            "max_nodes": max_nodes,
+            "stop_variable": stop_variable,
+            "in_degree_kind": kind_str,
+            "layer_counts": tree.layer_counts,
+            "saturated": tree.saturated,
+            "hit_infinite_ray": tree.hit_infinite_ray,
+            "total_nodes": tree.total_nodes,
         })
     });
     value_to_py(py, &val)

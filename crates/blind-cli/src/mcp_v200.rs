@@ -10,7 +10,7 @@ use blind_codec::{decode as codec_decode, encode as codec_encode, Limits, Node, 
 use blind_core::circuit::{certify_aes_mixcolumns_92_xor, certify_gf2_circuit};
 use blind_core::its::decide_bb_tm;
 use blind_ir::{lower_tree, prime_factorize_l0, CompactOp};
-use blind_store::{inverse_search_primes, PrimeAtlas};
+use blind_store::{inverse_search_primes, inverse_search_primes_partial, PrimeAtlas};
 use blind_table::{
     inspect_table_cell, render_table_window, TableCellQuery, TableCoord, TableLimitsKind,
     TableMode, TableWindowQuery,
@@ -462,34 +462,20 @@ pub(crate) fn handle_prime_atlas_search(args: &Value) -> Result<Value, String> {
     let limits = limits_str(parse_limits_kind(
         args.get("limits").and_then(Value::as_str).unwrap_or("l0"),
     )?);
-    let atlas = PrimeAtlas::build_range(p0, count, limits);
 
-    if let Some(pairs_arr) = args.get("pairs").and_then(Value::as_array) {
-        let mut pairs: Vec<(Vec<u64>, Vec<u64>)> = Vec::with_capacity(pairs_arr.len());
-        for (idx, p) in pairs_arr.iter().enumerate() {
-            let pair_arr = p
-                .as_array()
-                .filter(|a| a.len() == 2)
-                .ok_or_else(|| format!("pairs[{idx}] must be [in_vec, out_vec]"))?;
-            let parse_v = |v: &Value, lbl: &str| -> Result<Vec<u64>, String> {
-                v.as_array()
-                    .ok_or_else(|| format!("pairs[{idx}].{lbl} must be an array"))?
-                    .iter()
-                    .enumerate()
-                    .map(|(j, x)| {
-                        x.as_u64().ok_or_else(|| {
-                            format!("pairs[{idx}].{lbl}[{j}] must be a nonnegative u64")
-                        })
-                    })
-                    .collect()
-            };
-            pairs.push((parse_v(&pair_arr[0], "in")?, parse_v(&pair_arr[1], "out")?));
-        }
+    if let Some(pairs_val) = args.get("pairs").filter(|v| !v.is_null()) {
+        let (pairs, has_wildcard) = crate::mcp_v220::parse_partial_pairs(pairs_val, "pairs")?;
         let max_depth = args
             .get("max_compose_depth")
             .and_then(Value::as_u64)
             .unwrap_or(2) as usize;
-        let res = inverse_search_primes(&atlas, &pairs, max_depth);
+        let atlas = PrimeAtlas::build_range_for_inverse(p0, count, limits);
+        let res = if has_wildcard {
+            inverse_search_primes_partial(&atlas, &pairs, max_depth)
+        } else {
+            let exact = crate::mcp_v220::partial_to_exact_pairs(pairs);
+            inverse_search_primes(&atlas, &exact, max_depth)
+        };
         return Ok(json!({
             "mode": "inverse_search",
             "found": res.found,
@@ -502,6 +488,8 @@ pub(crate) fn handle_prime_atlas_search(args: &Value) -> Result<Value, String> {
             "limits": atlas.limits_kind(),
         }));
     }
+
+    let atlas = PrimeAtlas::build_range(p0, count, limits);
 
     let st = atlas.stats();
     let sample: Vec<Value> = atlas

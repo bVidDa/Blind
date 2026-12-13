@@ -445,7 +445,7 @@ class Wave60V200Tests(unittest.TestCase):
         resps = {r["id"]: r for r in (json.loads(line) for line in proc.stdout.splitlines() if line.strip())}
         self.assertEqual(resps[1]["result"]["serverInfo"]["version"], "2.1.1")
         names = [t["name"] for t in resps[2]["result"]["tools"]]
-        self.assertEqual(len(names), 32)
+        self.assertEqual(len(names), 34)
         for tool in (
             "blind_render_table_window",
             "blind_prime_atlas_search",

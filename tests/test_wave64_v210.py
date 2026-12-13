@@ -454,7 +454,7 @@ class TestWave64V210(unittest.TestCase):
         }
         self.assertEqual(resps[1]["result"]["serverInfo"]["version"], "2.1.1")
         names = [t["name"] for t in resps[2]["result"]["tools"]]
-        self.assertEqual(len(names), 32)
+        self.assertEqual(len(names), 34)
         self.assertIn("blind_past_forest", names)
         self.assertIn("blind_prune_cone", names)
 

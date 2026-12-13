@@ -288,7 +288,7 @@ class TestWave48CircuitBindings(unittest.TestCase):
 
             listed = _send_rpc(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
             names = {t["name"] for t in listed["result"]["tools"]}
-            self.assertEqual(len(names), 32)
+            self.assertEqual(len(names), 34)
             self.assertIn("blind_synthesize_mcm_shl", names)
             self.assertIn("blind_synthesize_gf2_xor", names)
 

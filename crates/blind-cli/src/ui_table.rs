@@ -13,6 +13,7 @@ use crate::mcp_v200::{
     certify_gf2_circuit_report, decide_bb_tm_report, inspect_table_cell_report,
     render_table_window_report,
 };
+use crate::mcp_v220::past_ancestor_tree_report;
 
 pub(crate) const TABLE_JS: &str = include_str!("ui_table.js");
 pub(crate) const TABLE_CSS: &str = include_str!("ui_table.css");
@@ -53,4 +54,9 @@ pub(crate) fn api_bb_decide(body: &[u8]) -> Result<String, String> {
 pub(crate) fn api_circuit_certify(body: &[u8]) -> Result<String, String> {
     let req = parse_body_obj(body)?;
     with_ok_true(certify_gf2_circuit_report(&req)?)
+}
+
+pub(crate) fn api_past_tree(body: &[u8]) -> Result<String, String> {
+    let req = parse_body_obj(body)?;
+    with_ok_true(past_ancestor_tree_report(&req)?)
 }

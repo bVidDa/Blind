@@ -17,8 +17,10 @@ use blind_core::its::decide_bb_tm as core_decide_bb_tm;
 use blind_ir::{lower_tree, prime_factorize_l0, CompactOp};
 use blind_store::{
     inverse_search_primes as store_inverse_search_primes,
-    inverse_search_primes_batch as store_inverse_search_primes_batch, InversePrimeResult,
-    PrimeAtlas,
+    inverse_search_primes_batch as store_inverse_search_primes_batch,
+    inverse_search_primes_partial as store_inverse_search_primes_partial,
+    inverse_search_primes_partial_batch as store_inverse_search_primes_partial_batch,
+    InversePrimeResult, PrimeAtlas,
 };
 use blind_table::{
     inspect_table_cell as table_inspect_cell, render_table_window as table_render_window,
@@ -26,7 +28,7 @@ use blind_table::{
 };
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyAny, PyBool, PyString};
+use pyo3::types::{PyAny, PyBool, PyBytes, PyDict, PyString};
 use serde_json::{json, Value};
 use smallvec::SmallVec;
 use std::sync::OnceLock;
@@ -177,7 +179,7 @@ fn extract_prime_factor_pids(pid_str: &str, limits: TableLimitsKind) -> Vec<Stri
 
 /// Render an exact 2D window of La Gran Tabla (`blind-table`).
 #[pyfunction]
-#[pyo3(signature = (p0=None, s0=None, rows=64, cols=64, coord="godel", mode="one_step", horizon=1, limits="l0", prime_only=false, morton_width=4))]
+#[pyo3(signature = (p0=None, s0=None, rows=64, cols=64, coord="godel", mode="one_step", horizon=1, limits="l0", prime_only=false, morton_width=4, as_bytes=false))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_table_window(
     py: Python<'_>,
@@ -191,6 +193,7 @@ pub(crate) fn render_table_window(
     limits: &str,
     prime_only: bool,
     morton_width: usize,
+    as_bytes: bool,
 ) -> PyResult<Py<PyAny>> {
     let p0_s = match p0.filter(|v| !v.is_none()) {
         Some(v) => py_to_dec_string(v, "p0")?,
@@ -204,8 +207,8 @@ pub(crate) fn render_table_window(
     let (mode_k, mode_name) = parse_mode(mode, horizon)?;
     let limits_k = parse_limits_kind(limits)?;
 
-    let val = py
-        .allow_threads(|| -> Result<Value, String> {
+    let res = py
+        .allow_threads(|| {
             let query = TableWindowQuery {
                 p0: p0_s.clone(),
                 rows,
@@ -217,25 +220,48 @@ pub(crate) fn render_table_window(
                 prime_only,
                 fate_max_steps: None,
             };
-            let res = table_render_window(&query)?;
-            Ok(json!({
-                "p0": p0_s,
-                "s0": s0_s,
-                "rows": res.rows,
-                "cols": res.cols,
-                "coord": coord_str(res.coord),
-                "mode": mode_name,
-                "horizon": horizon,
-                "limits": limits_str(res.limits),
-                "prime_only": prime_only,
-                "morton_width": morton_width,
-                "pids": res.pids,
-                "codes": res.codes,
-                "magnitudes": res.magnitudes,
-                "stats": res.stats,
-            }))
+            table_render_window(&query)
         })
         .map_err(PyValueError::new_err)?;
+
+    if as_bytes {
+        let meta = json!({
+            "p0": p0_s,
+            "s0": s0_s,
+            "rows": res.rows,
+            "cols": res.cols,
+            "coord": coord_str(res.coord),
+            "mode": mode_name,
+            "horizon": horizon,
+            "limits": limits_str(res.limits),
+            "prime_only": prime_only,
+            "morton_width": morton_width,
+            "pids": res.pids,
+            "stats": res.stats,
+        });
+        let obj = value_to_py(py, &meta)?;
+        let dict = obj.bind(py).downcast::<PyDict>()?;
+        dict.set_item("codes", PyBytes::new(py, &res.codes))?;
+        dict.set_item("magnitudes", PyBytes::new(py, &res.magnitudes))?;
+        return Ok(obj);
+    }
+
+    let val = json!({
+        "p0": p0_s,
+        "s0": s0_s,
+        "rows": res.rows,
+        "cols": res.cols,
+        "coord": coord_str(res.coord),
+        "mode": mode_name,
+        "horizon": horizon,
+        "limits": limits_str(res.limits),
+        "prime_only": prime_only,
+        "morton_width": morton_width,
+        "pids": res.pids,
+        "codes": res.codes,
+        "magnitudes": res.magnitudes,
+        "stats": res.stats,
+    });
     value_to_py(py, &val)
 }
 
@@ -375,8 +401,12 @@ pub(crate) fn build_prime_atlas(
     value_to_py(py, &val)
 }
 
-fn extract_prime_pairs(pairs: &Bound<'_, PyAny>) -> PyResult<Vec<(Vec<u64>, Vec<u64>)>> {
-    let mut parsed_pairs: Vec<(Vec<u64>, Vec<u64>)> = Vec::new();
+type PrimePairs = Vec<(Vec<u64>, Vec<u64>)>;
+type PartialPrimePairs = Vec<(Vec<u64>, Vec<Option<u64>>)>;
+
+fn extract_prime_pairs(pairs: &Bound<'_, PyAny>) -> PyResult<(PartialPrimePairs, bool)> {
+    let mut parsed_pairs: PartialPrimePairs = Vec::new();
+    let mut has_wildcard = false;
     for pair_obj in pairs.try_iter()? {
         let pair = pair_obj?;
         let mut items = Vec::with_capacity(2);
@@ -394,11 +424,24 @@ fn extract_prime_pairs(pairs: &Bound<'_, PyAny>) -> PyResult<Vec<(Vec<u64>, Vec<
         }
         let mut out = Vec::new();
         for x in items[1].try_iter()? {
-            out.push(crate::py_to_nonneg_u64(&x?, "pairs output")?);
+            let elem = x?;
+            if elem.is_none() {
+                has_wildcard = true;
+                out.push(None);
+            } else {
+                out.push(Some(crate::py_to_nonneg_u64(&elem, "pairs output")?));
+            }
         }
         parsed_pairs.push((inp, out));
     }
-    Ok(parsed_pairs)
+    Ok((parsed_pairs, has_wildcard))
+}
+
+fn partial_to_exact_pairs(pairs: PartialPrimePairs) -> PrimePairs {
+    pairs
+        .into_iter()
+        .map(|(inp, out)| (inp, out.into_iter().map(Option::unwrap).collect()))
+        .collect()
 }
 
 fn inverse_result_to_json(res: InversePrimeResult, atlas: &PrimeAtlas) -> Value {
@@ -414,7 +457,7 @@ fn inverse_result_to_json(res: InversePrimeResult, atlas: &PrimeAtlas) -> Value 
     })
 }
 
-/// Compositional inverse program synthesis over `PrimeAtlas`.
+/// Compositional inverse program synthesis over `PrimeAtlas` (supports `None` output wildcards).
 #[pyfunction]
 #[pyo3(signature = (pairs, p0=None, count=10000, limits="l0", max_compose_depth=2))]
 pub(crate) fn inverse_search_primes(
@@ -431,10 +474,15 @@ pub(crate) fn inverse_search_primes(
     };
     PrimeAtlas::validate_range(p0_u, count).map_err(PyValueError::new_err)?;
     let limits_s = limits_str(parse_limits_kind(limits)?);
-    let parsed_pairs = extract_prime_pairs(pairs)?;
+    let (parsed_pairs, has_wildcard) = extract_prime_pairs(pairs)?;
     let val = py.allow_threads(|| {
-        let atlas = PrimeAtlas::build_range(p0_u, count, limits_s);
-        let res = store_inverse_search_primes(&atlas, &parsed_pairs, max_compose_depth);
+        let atlas = PrimeAtlas::build_range_for_inverse(p0_u, count, limits_s);
+        let res = if has_wildcard {
+            store_inverse_search_primes_partial(&atlas, &parsed_pairs, max_compose_depth)
+        } else {
+            let exact = partial_to_exact_pairs(parsed_pairs);
+            store_inverse_search_primes(&atlas, &exact, max_compose_depth)
+        };
         inverse_result_to_json(res, &atlas)
     });
     value_to_py(py, &val)
@@ -458,15 +506,26 @@ pub(crate) fn inverse_search_primes_batch(
     PrimeAtlas::validate_range(p0_u, count).map_err(PyValueError::new_err)?;
     let limits_s = limits_str(parse_limits_kind(limits)?);
     let mut parsed_queries = Vec::new();
+    let mut any_wildcard = false;
     for q_obj in queries.try_iter()? {
-        parsed_queries.push(extract_prime_pairs(&q_obj?)?);
+        let (q, wc) = extract_prime_pairs(&q_obj?)?;
+        any_wildcard |= wc;
+        parsed_queries.push(q);
     }
     if parsed_queries.is_empty() {
         return value_to_py(py, &Value::Array(Vec::new()));
     }
     let val = py.allow_threads(|| {
-        let atlas = PrimeAtlas::build_range(p0_u, count, limits_s);
-        let results = store_inverse_search_primes_batch(&atlas, &parsed_queries, max_compose_depth);
+        let atlas = PrimeAtlas::build_range_for_inverse(p0_u, count, limits_s);
+        let results = if any_wildcard {
+            store_inverse_search_primes_partial_batch(&atlas, &parsed_queries, max_compose_depth)
+        } else {
+            let exact: Vec<PrimePairs> = parsed_queries
+                .into_iter()
+                .map(partial_to_exact_pairs)
+                .collect();
+            store_inverse_search_primes_batch(&atlas, &exact, max_compose_depth)
+        };
         Value::Array(
             results
                 .into_iter()

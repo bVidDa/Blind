@@ -55,6 +55,7 @@ __all__ = [
     "leaf_matrix",
     "leaf_matrix_info",
     "lower_petri_net",
+    "past_ancestor_tree",
     "past_forest_profile",
     "past_predecessors",
     "path_is_feasible",
@@ -129,6 +130,7 @@ if _core_mod is not None:
     leaf_matrix_info = _core_mod.leaf_matrix_info
     leaf_matrix = _core_mod.leaf_matrix_info
     lower_petri_net = _core_mod.lower_petri_net
+    past_ancestor_tree = _core_mod.past_ancestor_tree
     past_forest_profile = _core_mod.past_forest_profile
     past_predecessors = _core_mod.past_predecessors
     path_is_feasible = _core_mod.path_is_feasible
@@ -214,6 +216,7 @@ else:
         PathCone,
         backward_basin_prove,
         cone_router_prove,
+        past_ancestor_tree,
         past_forest_profile,
         past_predecessors,
         path_is_feasible,

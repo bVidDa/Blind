@@ -195,6 +195,13 @@ impl Pool {
         pool_stats_to_dict(py, &s)
     }
 
+    fn shrink_to_fit(&self, py: Python<'_>) -> PyResult<()> {
+        py.allow_threads(|| {
+            lock_inner(&self.inner).pool_mut()?.shrink_to_fit();
+            Ok(())
+        })
+    }
+
     #[pyo3(signature = (path, full_sync=false))]
     fn save(
         &self,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import ctypes
 import json
 from collections.abc import Iterable
@@ -52,6 +53,7 @@ def render_table_window(
     limits: str = "l0",
     prime_only: bool = False,
     morton_width: int = 4,
+    as_bytes: bool = False,
 ) -> dict[str, Any]:
     """Render an exact 2D window of La Gran Tabla (Godel p-adic or Morton Z-order)."""
     hor = _check_int(horizon, "horizon", 0)
@@ -69,6 +71,11 @@ def render_table_window(
         "prime_only": bool(prime_only),
         "morton_width": _check_int(morton_width, "morton_width", 1),
     }
+    if as_bytes:
+        rep = _call_json_query("blind_render_table_window_b64_json", payload)
+        rep["codes"] = base64.b64decode(rep.pop("codes_b64"))
+        rep["magnitudes"] = base64.b64decode(rep.pop("magnitudes_b64"))
+        return rep
     return _call_json_query("blind_render_table_window_json", payload)
 
 
@@ -108,20 +115,29 @@ def _atlas_payload(p0: int | str, count: int, limits: str) -> dict[str, Any]:
     return {"p0": p0_s, "count": cnt, "limits": str(limits)}
 
 
-def _norm_pairs(pairs: Iterable[tuple[Iterable[int], Iterable[int]]]) -> list[list[list[int]]]:
-    norm_pairs: list[list[list[int]]] = []
+def _norm_pairs(
+    pairs: Iterable[tuple[Iterable[int], Iterable[int | None]]],
+) -> list[list[list[int | None]]]:
+    norm_pairs: list[list[list[int | None]]] = []
     for pair in pairs:
         items = list(pair)
         if len(items) != 2:
             raise ValueError("each pair must have 2 vectors (in, out)")
-        inp = [_check_int(x, "pairs input", 0) for x in items[0]]
-        out = [_check_int(x, "pairs output", 0) for x in items[1]]
-        for x in inp:
-            if x > _U64_MAX:
+        inp: list[int | None] = []
+        for x in items[0]:
+            v = _check_int(x, "pairs input", 0)
+            if v > _U64_MAX:
                 raise OverflowError("pairs input exceeds u64")
-        for x in out:
-            if x > _U64_MAX:
-                raise OverflowError("pairs output exceeds u64")
+            inp.append(v)
+        out: list[int | None] = []
+        for x in items[1]:
+            if x is None:
+                out.append(None)
+            else:
+                v = _check_int(x, "pairs output", 0)
+                if v > _U64_MAX:
+                    raise OverflowError("pairs output exceeds u64")
+                out.append(v)
         norm_pairs.append([inp, out])
     return norm_pairs
 
@@ -136,13 +152,13 @@ def build_prime_atlas(
 
 
 def inverse_search_primes(
-    pairs: Iterable[tuple[Iterable[int], Iterable[int]]],
+    pairs: Iterable[tuple[Iterable[int], Iterable[int | None]]],
     p0: int | str = 1,
     count: int = 10000,
     limits: str = "l0",
     max_compose_depth: int = 2,
 ) -> dict[str, Any]:
-    """Compositional inverse program synthesis over PrimeAtlas."""
+    """Compositional inverse program synthesis over PrimeAtlas (supports None output wildcards)."""
     payload = _atlas_payload(p0, count, limits)
     payload["max_compose_depth"] = _check_int(max_compose_depth, "max_compose_depth", 0)
     payload["pairs"] = _norm_pairs(pairs)
@@ -150,7 +166,7 @@ def inverse_search_primes(
 
 
 def inverse_search_primes_batch(
-    queries: Iterable[Iterable[tuple[Iterable[int], Iterable[int]]]],
+    queries: Iterable[Iterable[tuple[Iterable[int], Iterable[int | None]]]],
     p0: int | str = 1,
     count: int = 10000,
     limits: str = "l0",

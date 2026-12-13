@@ -900,28 +900,25 @@ class Pool:
     def stats(self) -> dict:
         return _take_json(self._nat, self._nat.lib.blind_pool_stats_json(self._require_ptr()), strip_ok=True)
 
+    def shrink_to_fit(self) -> None:
+        if self._nat.lib.blind_pool_shrink_to_fit(self._require_ptr()) != 0:
+            raise RuntimeError("failed to shrink Pool")
+
     def save(self, path: str | Path, full_sync: bool = False) -> dict:
-        ptr_h = self._require_ptr()
-        path_b = str(path).encode("utf-8")
-        ptr = (
-            self._nat.lib.blind_pool_save_disk_ex(ptr_h, path_b, 1)
-            if full_sync
-            else self._nat.lib.blind_pool_save_disk(ptr_h, path_b)
-        )
+        ptr_h, path_b = self._require_ptr(), str(path).encode("utf-8")
+        fn = self._nat.lib.blind_pool_save_disk_ex if full_sync else self._nat.lib.blind_pool_save_disk
+        ptr = fn(ptr_h, path_b, 1) if full_sync else fn(ptr_h, path_b)
         return _take_json(self._nat, ptr, strip_ok=True)
 
     def save_disk(self, path: str | Path, full_sync: bool = False) -> dict:
         return self.save(path, full_sync=full_sync)
 
     def load(self, path: str | Path) -> dict:
-        ptr_h = self._require_ptr()
-        return _take_json(
-            self._nat, self._nat.lib.blind_pool_load_disk(ptr_h, str(path).encode("utf-8")), strip_ok=True
-        )
+        ptr = self._nat.lib.blind_pool_load_disk(self._require_ptr(), str(path).encode("utf-8"))
+        return _take_json(self._nat, ptr, strip_ok=True)
 
     def load_selected_disk(self, path: str | Path, requests) -> dict:
-        ptr_h = self._require_ptr()
-        payload = []
+        ptr_h, payload = self._require_ptr(), []
         for item in requests:
             if isinstance(item, (tuple, list)):
                 if len(item) != 2:
@@ -932,20 +929,12 @@ class Pool:
             pid_i = _check_int(raw_pid, "pid", 1)
             if lim is not None and not isinstance(lim, Limits):
                 raise TypeError("limits must be Limits or None")
-            lim_obj = (
-                None
-                if lim is None
-                else {
-                    "max_depth": lim.max_depth,
-                    "max_deltas": lim.max_deltas,
-                    "max_variables": lim.max_variables,
-                    "max_children": lim.max_children,
-                }
-            )
+            lim_obj = None if lim is None else {
+                "max_depth": lim.max_depth, "max_deltas": lim.max_deltas,
+                "max_variables": lim.max_variables, "max_children": lim.max_children,
+            }
             payload.append({"pid": str(pid_i), "limits": lim_obj})
-        ptr = self._nat.lib.blind_pool_load_selected_disk(
-            ptr_h, str(path).encode("utf-8"), json.dumps(payload).encode("utf-8")
-        )
+        ptr = self._nat.lib.blind_pool_load_selected_disk(ptr_h, str(path).encode("utf-8"), json.dumps(payload).encode("utf-8"))
         return _take_json(self._nat, ptr, strip_ok=True)
 
     def attach_disk(self, path: str | Path) -> int:

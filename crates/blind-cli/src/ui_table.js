@@ -1,6 +1,6 @@
 /*
- * Blind Studio v4.1 — Grand Table Atlas Frontend (ES2020, strict, 100% offline, XSS-safe DOM).
- * Endpoints: POST /api/table-window, POST /api/table-cell, POST /api/prove
+ * Blind Studio v4.2 — Grand Table Atlas Frontend (ES2020, strict, 100% offline, XSS-safe DOM).
+ * Endpoints: POST /api/table-window, POST /api/table-cell, POST /api/past_tree, POST /api/prove
  */
 (() => {
   "use strict";
@@ -40,6 +40,7 @@
     ["Unique Past (deg\u207b=1)", [59, 130, 246], [37, 99, 235]],
     ["Finite Funnel (deg\u207b\u22652)", [245, 158, 11], [217, 119, 6]],
     ["Infinite Ray (deg\u207b=\u221e)", [217, 70, 239], [162, 28, 175]],
+    ["Unknown (CALL)", [100, 116, 139], [148, 163, 184]],
   ];
 
   const el = (tag, cls, text) => {
@@ -572,9 +573,10 @@
       const cntRaw = cell.in_degree_count !== undefined && cell.in_degree_count !== null ? cell.in_degree_count : null;
       const isGoE = Boolean(kindRaw && /garden|eden|goe/i.test(kindRaw));
       const isRay = Boolean(kindRaw && /inf|ray/i.test(kindRaw));
+      const isUnk = Boolean(kindRaw && /unknown/i.test(kindRaw));
       const kindCls = !kindRaw ? "muted" : isGoE ? "strict" : isRay ? "barvinok"
-        : /finite/i.test(kindRaw) ? (Number(cntRaw) === 1 ? "lean" : "warn") : "muted";
-      const degTxt = cntRaw !== null ? `deg\u207b = ${cntRaw}` : isRay ? "deg\u207b = \u221e" : isGoE ? "deg\u207b = 0" : "deg\u207b = \u2014";
+        : isUnk ? "muted" : /finite/i.test(kindRaw) ? (Number(cntRaw) === 1 ? "lean" : "warn") : "muted";
+      const degTxt = cntRaw !== null ? `deg\u207b = ${cntRaw}` : isRay ? "deg\u207b = \u221e" : isGoE ? "deg\u207b = 0" : isUnk ? "deg\u207b = ?" : "deg\u207b = \u2014";
       degRow.append(badge(kindRaw || "\u2014", kindCls), el("span", "past-deg-count", degTxt));
       headRow.append(el("strong", "", "Forest of the Past (P\u207b\u00b9)"), degRow);
       card.appendChild(headRow);
@@ -624,7 +626,62 @@
       } else {
         card.appendChild(el("div", "past-empty", "\u2014"));
       }
+      card.appendChild(buildAncestorTreeSection(cell));
       return card;
+    }
+
+    function buildAncestorTreeSection(cell) {
+      const details = el("details", "past-tree-details");
+      const summary = el("summary", "past-meta-k", "Ancestor Tree (P\u207b\u1d4f BFS)");
+      const body = el("div", "past-tree-body");
+      const ctrl = el("div", "table-prove-bar");
+      const depthInp = el("input"); depthInp.type = "number"; depthInp.min = "0"; depthInp.max = "16"; depthInp.value = "4";
+      const nodesInp = el("input"); nodesInp.type = "number"; nodesInp.min = "1"; nodesInp.max = "2048"; nodesInp.value = "256";
+      const out = el("div", "past-tree-out");
+      out.appendChild(el("div", "past-empty", "Expand or click Compute to inspect backward ancestor layers."));
+      let loadedOnce = false;
+
+      async function loadTree() {
+        const md = Math.min(16, Math.max(0, Number(depthInp.value) || 0));
+        const mn = Math.min(2048, Math.max(1, Number(nodesInp.value) || 256));
+        runBtn.disabled = true;
+        out.replaceChildren(el("div", "preset-label", `Computing ancestor tree for PID ${shortBig(cell.pid)}\u2026`));
+        try {
+          const d = await postJson("/api/past_tree", {
+            pid: String(cell.pid),
+            root: normStateIn(cell.state_in),
+            max_depth: md,
+            max_nodes: mn,
+            limits: cell.limits || st.limits,
+          });
+          const resFrag = document.createDocumentFragment();
+          const bgs = el("div", "badge-group");
+          const kind = String(d.in_degree_kind || "Unknown");
+          bgs.append(
+            badge(kind, /garden|eden/i.test(kind) ? "strict" : /ray/i.test(kind) ? "barvinok" : /unknown/i.test(kind) ? "muted" : "lean"),
+            badge(d.saturated ? "Saturated" : "Unsaturated", d.saturated ? "strict" : "warn"),
+            badge(`Nodes: ${d.total_nodes ?? 0}`, "muted"),
+          );
+          if (d.hit_infinite_ray) bgs.appendChild(badge("Hit Infinite Ray", "barvinok"));
+          if (d.has_calls) bgs.appendChild(badge(`CALL depth ${d.depth ?? 1}`, "gf2"));
+          resFrag.appendChild(bgs);
+          const layers = Array.isArray(d.layer_counts) ? d.layer_counts : [];
+          const layerTxt = layers.length ? layers.map((cnt, i) => `L${i}: ${cnt}`).join(" \u2192 ") : "(empty)";
+          resFrag.appendChild(el("div", "past-tree-layers", layerTxt));
+          out.replaceChildren(resFrag);
+        } catch (err) {
+          out.replaceChildren(el("div", "err-banner", `Ancestor Tree Error: ${err && err.message ? err.message : String(err)}`));
+        } finally {
+          runBtn.disabled = false;
+        }
+      }
+
+      const runBtn = mkBtn("Compute Tree", "btn-sm", () => { loadedOnce = true; loadTree(); });
+      ctrl.append(mkField("Depth", depthInp, "field field-sm"), mkField("Nodes", nodesInp, "field field-sm"), runBtn);
+      body.append(ctrl, out);
+      details.append(summary, body);
+      details.addEventListener("toggle", () => { if (details.open && !loadedOnce) { loadedOnce = true; loadTree(); } });
+      return details;
     }
 
     // === Activation, Resize, and Theme Sync ===

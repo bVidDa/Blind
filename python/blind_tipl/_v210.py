@@ -7,7 +7,7 @@ import json
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-from ._bridge import _check_int
+from ._bridge import Limits, _check_int
 from ._native import get_native
 
 DEFAULT_MAX_RAYS = 256
@@ -410,23 +410,59 @@ class PathCone:
 # ============================================================================
 
 
+def _norm_limits(limits: Any) -> Any:
+    if limits is None:
+        return None
+    if isinstance(limits, str):
+        return limits
+    if isinstance(limits, Limits):
+        return {
+            "max_depth": limits.max_depth,
+            "max_deltas": limits.max_deltas,
+            "max_variables": limits.max_variables,
+            "max_children": limits.max_children,
+        }
+    raise TypeError("limits must be 'l0', 'd0', 'canonical', Limits, or None")
+
+
 def past_predecessors(
     program: Any,
     state: Iterable[int | str],
     width: int | None = None,
     max_preds: int = 64,
-    limits: str = "l0",
+    limits: Any = "l0",
 ) -> dict[str, Any]:
-    """Compute exact 1-step concrete backward pre-image P^{-1}(state)."""
+    """Compute exact 1-step concrete backward pre-image P^{-1}(state) for flat or CALL regions."""
     payload: dict[str, Any] = {
         "program": _norm_program(program),
         "state": _norm_nat_seq(state, "state"),
         "max_preds": _check_int(max_preds, "max_preds", 0),
-        "limits": str(limits),
+        "limits": _norm_limits(limits),
     }
     if width is not None:
         payload["width"] = _check_int(width, "width", 0)
     return _call_json_query("blind_past_predecessors_json", payload)
+
+
+def past_ancestor_tree(
+    prog: Any,
+    root: Iterable[int | str],
+    *,
+    max_depth: int = 4,
+    max_nodes: int = 256,
+    stop_variable: int | None = None,
+    limits: Any = None,
+) -> dict[str, Any]:
+    """Compute bounded BFS backward ancestor tree P^{-k}(root) for flat or CALL regions."""
+    payload: dict[str, Any] = {
+        "program": _norm_program(prog),
+        "root": _norm_nat_seq(root, "root"),
+        "max_depth": _check_int(max_depth, "max_depth", 0),
+        "max_nodes": _check_int(max_nodes, "max_nodes", 0),
+        "stop_variable": None if stop_variable is None else _check_int(stop_variable, "stop_variable", 0),
+        "limits": _norm_limits(limits),
+    }
+    return _call_json_query("blind_past_ancestor_tree_json", payload)
 
 
 def past_forest_profile(

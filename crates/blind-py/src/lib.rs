@@ -658,6 +658,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(v200::synthesize_gf2_v3, m)?)?;
     m.add_function(wrap_pyfunction!(v200::decide_bb_tm, m)?)?;
     m.add_function(wrap_pyfunction!(v210::past_predecessors, m)?)?;
+    m.add_function(wrap_pyfunction!(v210::past_ancestor_tree, m)?)?;
     m.add_function(wrap_pyfunction!(v210::past_forest_profile, m)?)?;
     m.add_function(wrap_pyfunction!(v210::backward_basin_prove, m)?)?;
     m.add_function(wrap_pyfunction!(v210::cone_router_prove, m)?)?;

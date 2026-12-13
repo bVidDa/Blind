@@ -3,7 +3,8 @@ use crate::ui_studio::{
     STUDIO_HTML, STUDIO_JS,
 };
 use crate::ui_table::{
-    api_bb_decide, api_circuit_certify, api_table_cell, api_table_window, TABLE_CSS, TABLE_JS,
+    api_bb_decide, api_circuit_certify, api_past_tree, api_table_cell, api_table_window, TABLE_CSS,
+    TABLE_JS,
 };
 use crate::{format_ops_json, hex16, json_esc, leaf_from_pid, synth_nat_core, synth_signed_core};
 use blind_bigint::Nat;
@@ -81,6 +82,7 @@ fn dispatch(s: &TcpStream, db: Option<&Path>, pool: &mut Pool) -> R<Resp> {
         ("POST", "/api/ehrhart") => (200, "OK", JCT, api_ehrhart(&b)?),
         ("POST", "/api/table-window") => (200, "OK", JCT, api_table_window(&b)?),
         ("POST", "/api/table-cell") => (200, "OK", JCT, api_table_cell(&b)?),
+        ("POST", "/api/past_tree") => (200, "OK", JCT, api_past_tree(&b)?),
         ("POST", "/api/bb-decide") => (200, "OK", JCT, api_bb_decide(&b)?),
         ("POST", "/api/circuit-certify") => (200, "OK", JCT, api_circuit_certify(&b)?),
         ("POST", "/api/synth-matrix") => (200, "OK", JCT, api_synth(&b, false)?),
