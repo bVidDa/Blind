@@ -13,3 +13,4 @@ mod wave30_succinct_store;
 mod wave58_prime_atlas;
 mod wave64_mitm_atlas;
 mod wave66_mitm_v220;
+mod wave72_persist_v230;

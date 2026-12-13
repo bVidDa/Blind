@@ -582,7 +582,7 @@ fn hydrate_hier_for_ir(
     ir_hash: IrHash,
 ) -> Result<(usize, Vec<IrHash>, Vec<MatrixHash>), StoreError> {
     let mut stmt = conn.prepare_cached(
-        "SELECT slot, entry_key, value FROM hier_entries WHERE ir_hash = ?1 ORDER BY slot ASC",
+        "SELECT slot, entry_key, value FROM hier_entries WHERE ir_hash = ?1 AND slot BETWEEN 100 AND 103 ORDER BY slot ASC",
     )?;
     let mut rows = stmt.query([ir_hash.0.as_slice()])?;
     let mut entry = HierEntry {
@@ -614,8 +614,9 @@ pub(crate) fn load_all_hier_entries(
     conn: &Connection,
     pool: &mut Pool,
 ) -> Result<usize, StoreError> {
-    let mut stmt =
-        conn.prepare("SELECT ir_hash, slot, entry_key, value FROM hier_entries ORDER BY slot ASC")?;
+    let mut stmt = conn.prepare(
+        "SELECT ir_hash, slot, entry_key, value FROM hier_entries WHERE slot BETWEEN 100 AND 103 ORDER BY slot ASC",
+    )?;
     let mut rows = stmt.query([])?;
     let mut by_ir: FxHashMap<IrHash, (HierEntry, usize)> = FxHashMap::default();
     let (mut count, mut extra_irs, mut extra_mats) = (0usize, Vec::new(), Vec::new());

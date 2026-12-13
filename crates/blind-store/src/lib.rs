@@ -4,6 +4,7 @@ pub mod entries;
 pub mod fast_io;
 pub mod mmap_index;
 pub mod orbit_bridge;
+pub mod persist_v230;
 pub mod power_hier;
 pub mod prime_atlas;
 pub mod prime_inverse;
@@ -41,6 +42,13 @@ pub use crate::behavioral_index::{
 pub use crate::entries::{DeltaSaveStats, SLOT_FIRST_ZERO, SLOT_LEAF_OR_GUARD, SLOT_SUPPORT_ORBIT};
 pub use crate::mmap_index::{
     encode_pid_key, MmapEntryRef, MmapIndex, MmapRecord, StratifiedMmapIndex,
+};
+pub use crate::persist_v230::{
+    decode_past_forest, decode_phase_atlas, decode_quotient_record, encode_past_forest,
+    encode_phase_atlas, encode_prime_atlas_key, encode_quotient_record,
+    encode_quotient_reverse_key, ConeIneqRecord, ConeRecord, PastForestRecord, PhaseAtlasRecord,
+    PhaseDensityRecord, PhaseRegionRecord, QuotientRecord, SENTINEL_GLOBAL_HASH, SLOT_PAST_FOREST,
+    SLOT_PHASE_ATLAS, SLOT_PRIME_ATLAS, SLOT_QUOTIENT_FORWARD, SLOT_QUOTIENT_REVERSE,
 };
 pub use crate::power_hier::{
     SLOT_HIER_DAG, SLOT_HIER_ORBIT, SLOT_HIER_PAYMENT, SLOT_HIER_STOP, SLOT_POWER_BASIS,
@@ -439,7 +447,7 @@ impl DiskStore {
                 [],
             )?;
             let orphan_hier_deleted = tx.execute(
-                "DELETE FROM hier_entries WHERE ir_hash NOT IN (SELECT ir_hash FROM ir_programs)",
+                "DELETE FROM hier_entries WHERE slot < 110 AND ir_hash NOT IN (SELECT ir_hash FROM ir_programs)",
                 [],
             )?;
             let orphan_entries_deleted = tx.execute(
