@@ -15,9 +15,10 @@ use blind_codec::{decode, Limits};
 use blind_core::census::classify_region_engine;
 use blind_core::l0::{classify_ops_monotonicity, decode_l0_u64_to_compact, MonotonicityClass};
 use blind_core::literal::{exec_op_nat, try_step_ops_u64};
-use blind_ir::past::{box_goe_permille, compute_backward_basin};
+use blind_ir::past::{box_goe_permille, compute_backward_basin, is_conservative_ops};
 use blind_ir::{irreducible_prime_hash_l0, lower_tree, region_from_flat_ops, CompactOp};
 use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 
 use crate::StoreError;
 
@@ -192,6 +193,33 @@ pub fn prime_atlas_probes(width: usize) -> [Vec<u64>; 4] {
     [p0, p1, p2, p3]
 }
 
+/// Execute 1 pass of flat L0 `ops` on `input` into `out` with zero heap allocations
+/// on the `u64` fast path (falling back to `Nat` only on `u64` overflow).
+#[inline]
+pub(crate) fn step_ops_exact_u64_into(
+    ops: &[CompactOp],
+    input: &[u64],
+    out: &mut SmallVec<[u64; 8]>,
+) -> bool {
+    out.clear();
+    out.extend_from_slice(input);
+    if try_step_ops_u64(ops, out.as_mut_slice()) {
+        return true;
+    }
+    let mut nat_state: Vec<Nat> = input.iter().copied().map(Nat::from_u64).collect();
+    for op in ops {
+        exec_op_nat(op, &mut nat_state);
+    }
+    out.clear();
+    for v in nat_state {
+        let Some(u) = v.to_u64() else {
+            return false;
+        };
+        out.push(u);
+    }
+    true
+}
+
 /// Execute 1 pass of flat L0 `ops` on `input` exactly (with `Nat` overflow fallback).
 #[must_use]
 pub(crate) fn step_ops_exact_u64(ops: &[CompactOp], input: &[u64]) -> Option<Vec<u64>> {
@@ -262,7 +290,13 @@ impl FlatDecoder {
     }
 }
 
-fn scan_chunk(start: u128, count: u64, is_l0: bool, limits: Limits) -> Vec<PrimeAtlasEntry> {
+fn scan_chunk(
+    start: u128,
+    count: u64,
+    is_l0: bool,
+    limits: Limits,
+    include_taxonomy: bool,
+) -> Vec<PrimeAtlasEntry> {
     let mut decoder = FlatDecoder::new();
     let mut out = Vec::new();
 
@@ -292,13 +326,19 @@ fn scan_chunk(start: u128, count: u64, is_l0: bool, limits: Limits) -> Vec<Prime
         let strict_hash = fold_hash128_to_u64(strict_hash_128);
         let is_zero_test_capable =
             classify_ops_monotonicity(ops, width) == MonotonicityClass::ZeroTestCapable;
-        let (goe_permille, is_conservative) = box_goe_permille(ops, width, 3);
-        let basin = compute_backward_basin(ops, width, 0, 4, 16);
-        let finite_basin_depth = basin
-            .saturated
-            .then(|| u16::try_from(basin.layers).unwrap_or(u16::MAX));
-        let ir = region_from_flat_ops(ops.to_vec(), width);
-        let engine_class = classify_region_engine(&ir).label();
+        let (goe_permille, is_conservative, finite_basin_depth, engine_class) = if include_taxonomy
+        {
+            let (goe, cons) = box_goe_permille(ops, width, 3);
+            let basin = compute_backward_basin(ops, width, 0, 4, 16);
+            let depth = basin
+                .saturated
+                .then(|| u16::try_from(basin.layers).unwrap_or(u16::MAX));
+            let ir = region_from_flat_ops(ops.to_vec(), width);
+            let cls = classify_region_engine(&ir).label();
+            (goe, cons, depth, cls)
+        } else {
+            (0, is_conservative_ops(ops), None, "InverseLite".to_string())
+        };
 
         out.push(PrimeAtlasEntry {
             pid,
@@ -374,10 +414,7 @@ impl PrimeAtlas {
         Ok(())
     }
 
-    /// Scan `[p0, p0 + count)` under `limits_kind` (`"l0"`, `"d0"`, or `"canonical"`)
-    /// and index ONLY genuinely irreducible flat L0 primes.
-    #[must_use]
-    pub fn build_range(p0: u128, count: u64, limits_kind: &str) -> Self {
+    fn build_range_inner(p0: u128, count: u64, limits_kind: &str, include_taxonomy: bool) -> Self {
         let count = representable_count(p0, count);
         let p0 = p0.max(1);
         let (canonical_kind, limits) = parse_limits_kind(limits_kind);
@@ -396,7 +433,7 @@ impl PrimeAtlas {
         };
 
         let entries = if n_threads <= 1 {
-            scan_chunk(p0, count, is_l0, limits)
+            scan_chunk(p0, count, is_l0, limits, include_taxonomy)
         } else {
             let chunk_size = count.div_ceil(n_threads as u64);
             let mut merged = Vec::new();
@@ -411,7 +448,9 @@ impl PrimeAtlas {
                         break;
                     };
                     let c_len = (count - off).min(chunk_size);
-                    handles.push(scope.spawn(move || scan_chunk(c_start, c_len, is_l0, limits)));
+                    handles.push(scope.spawn(move || {
+                        scan_chunk(c_start, c_len, is_l0, limits, include_taxonomy)
+                    }));
                 }
                 for h in handles {
                     merged.extend(h.join().expect("PrimeAtlas worker panicked"));
@@ -422,6 +461,21 @@ impl PrimeAtlas {
 
         // Workers are joined in ascending range order.
         Self::indexed(canonical_kind, count, entries, true)
+    }
+
+    /// Scan `[p0, p0 + count)` under `limits_kind` (`"l0"`, `"d0"`, or `"canonical"`)
+    /// and index ONLY genuinely irreducible flat L0 primes.
+    #[must_use]
+    pub fn build_range(p0: u128, count: u64, limits_kind: &str) -> Self {
+        Self::build_range_inner(p0, count, limits_kind, true)
+    }
+
+    /// Scan `[p0, p0 + count)` under `limits_kind` (`"l0"`, `"d0"`, or `"canonical"`)
+    /// for compositional inverse synthesis, skipping expensive Forest-of-the-Past taxonomy
+    /// (`box_goe_permille`, `compute_backward_basin`, `classify_region_engine`).
+    #[must_use]
+    pub fn build_range_for_inverse(p0: u128, count: u64, limits_kind: &str) -> Self {
+        Self::build_range_inner(p0, count, limits_kind, false)
     }
 
     #[must_use]

@@ -12,3 +12,4 @@ mod wave25_seq_search;
 mod wave30_succinct_store;
 mod wave58_prime_atlas;
 mod wave64_mitm_atlas;
+mod wave66_mitm_v220;

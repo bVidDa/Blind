@@ -1,25 +1,14 @@
-//! Wave 64A: Meet-in-the-Middle (MITM) Compositional Inverse Synthesis (`P2 o P1` and `P3 o P2 o P1`)
-//! powered by `blind_ir::past::inv_prog_concrete` exact backward pre-images.
+//! Wave 64A / Wave 66: Shared Meet-in-the-Middle (MITM) Index & Depth-2 Synthesis (`P2 o P1`),
+//! supporting both exact full-vector and partial/wildcard (`Option<u64>`) observations.
 //!
-//! For Depth-2 (`P2 o P1`):
-//! 1. Build a linear `O(N)` forward hash index mapping `z_0 = P1(x_primary)` -> candidate `P1`s,
-//!    plus per-coordinate buckets for unmodified-coordinate fallback filtering.
-//! 2. For each candidate outer prime `P2` (with embedding `emb`):
-//!    - Prune immediately in `O(1)` via `always_zero_mask` vs non-zero outputs.
-//!    - Compute exact `inv = inv_prog_concrete(&P2.ops, P2.width, &y_primary_sub, 64)`.
-//!    - If `inv.kind == GardenOfEden`: PRUNE `P2` IMMEDIATELY IN `O(1)` (>60% of states!).
-//!    - If `inv.kind == Finite && !inv.truncated`: look up every concrete predecessor `z` in the
-//!      forward hash index in `O(|preds|)` — zero inner loop over `N`!
-//!    - If `inv.kind == InfiniteRay || inv.truncated`: prune via `has_concrete_predecessor` on
-//!      remaining pairs, probe the up-to-64 returned predecessors, then fall back cleanly over
-//!      unmodified-coordinate buckets for 100% completeness on sink/high-in-degree primes.
-//!
-//! For Depth-3 (`P3 o P2 o P1`, when `max_compose_depth >= 3`):
-//! 1. Forward half: build bounded deduplicated 2-step states `z_2 = P2(P1(x_primary))` in two tiers
-//!    (Tier 0: natural-order embeddings; Tier 1: expanded permuted embeddings).
-//! 2. Backward half: intersect with exact `P3^{-1}(y_primary)` via the shared MITM backward engine.
-//! 3. Recompose `P1 ++ P2 ++ P3` into a minimal valid TIPL PID with 100% mandatory literal
-//!    verification via `Pool::evaluate` across ALL I/O pairs.
+//! Zero-churn design:
+//! - [`ForwardIndex`] stores all state vectors in ONE flat contiguous `data: Vec<u64>` buffer
+//!   (`stride = width`), indexed by `FxHashMap<u64, SmallVec<[u32; 2]>>` with zero `Vec<u64>`
+//!   heap copies per state, `u32` IDs in `by_coord`, and inline `SmallVec<[T; 4]>` member buckets.
+//! - All inner stepping loops use `step_ops_exact_u64_into` + stack `SmallVec<[u64; 8]>` scratch
+//!   buffers for zero heap allocations on the `u64` fast path.
+//! - [`BackwardAction`] separates pre-image computation (`inv_prog_concrete` + Garden-of-Eden
+//!   pruning) from index probing so Depth-3 can lazily cache Tier-0 plans and reuse them in Tier-1.
 
 use blind_bigint::Nat;
 use blind_ir::past::{has_concrete_predecessor, inv_prog_concrete, InDegreeKind};
@@ -27,72 +16,178 @@ use blind_ir::CompactOp;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
-use crate::prime_atlas::step_ops_exact_u64;
+use crate::prime_atlas::step_ops_exact_u64_into;
 use crate::prime_inverse::{
-    encode_ops_exact_order, generate_injective_embeddings, remap_ops, DecodedPrime,
-    InversePrimeResult, SearchCtx, MAX_EMBEDDINGS_PER_WIDTH, MAX_PERM_WIDTH,
+    encode_ops_exact_order, generate_permutations, remap_ops, DecodedPrime, InversePrimeResult,
+    OutputSlice, SearchCtx, MAX_EMBEDDINGS_PER_WIDTH, MAX_PERM_WIDTH,
 };
 
-const MITM_PREDS_CAP: usize = 64;
-const MAX_D3_TIER0_EMBS: usize = 256;
-const MAX_D3_TIER1_EMBS: usize = 512;
-const MAX_D3_P1_UNIQUE: usize = 512;
-const MAX_D3_BUCKET: usize = 16;
-const MAX_D3_FWD_ENTRIES: usize = 131_072;
-const MAX_D3_FALLBACK_STATES: usize = 4_096;
+pub(crate) const MITM_PREDS_CAP: usize = 64;
 
-struct PrimeEmb {
-    prime_idx: usize,
-    emb: SmallVec<[u32; MAX_PERM_WIDTH]>,
-    is_natural_order: bool,
-    full_always_zero: u64,
-    full_modified: u64,
+pub(crate) struct PrimeEmb {
+    pub(crate) prime_idx: usize,
+    pub(crate) emb: SmallVec<[u32; MAX_PERM_WIDTH]>,
+    pub(crate) is_natural_order: bool,
+    pub(crate) full_always_zero: u64,
+    pub(crate) full_modified: u64,
 }
 
-struct ForwardIndex<T> {
-    states: Vec<Vec<u64>>,
-    table: FxHashMap<Vec<u64>, usize>,
-    members: Vec<Vec<T>>,
-    by_coord: Vec<FxHashMap<u64, Vec<usize>>>,
+#[inline]
+pub(crate) fn hash_u64_slice(slice: &[u64]) -> u64 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let mut h = (slice.len() as u64).wrapping_mul(K);
+    for &v in slice {
+        h = (h.rotate_left(5) ^ v).wrapping_mul(K);
+    }
+    h ^ (h >> 32)
+}
+
+/// Zero-churn flat forward state index: ONE contiguous `data: Vec<u64>` buffer (`stride = width`),
+/// hash table `FxHashMap<u64, SmallVec<[u32; 2]>>` verifying exact slice equality against `data`,
+/// `u32` IDs in `by_coord`, and inline `SmallVec<[T; 4]>` member lists.
+pub(crate) struct ForwardIndex<T> {
+    stride: usize,
+    num_states: usize,
+    data: Vec<u64>,
+    table: FxHashMap<u64, SmallVec<[u32; 2]>>,
+    pub(crate) members: Vec<SmallVec<[T; 4]>>,
+    pub(crate) by_coord: Vec<FxHashMap<u64, Vec<u32>>>,
 }
 
 impl<T> ForwardIndex<T> {
-    fn new(width: usize) -> Self {
+    pub(crate) fn with_capacity(width: usize, est_states: usize) -> Self {
         Self {
-            states: Vec::new(),
-            table: FxHashMap::default(),
-            members: Vec::new(),
+            stride: width,
+            num_states: 0,
+            data: Vec::with_capacity(est_states.saturating_mul(width)),
+            table: FxHashMap::with_capacity_and_hasher(est_states, Default::default()),
+            members: Vec::with_capacity(est_states),
             by_coord: (0..width).map(|_| FxHashMap::default()).collect(),
         }
     }
 
-    fn is_empty(&self) -> bool {
-        self.states.is_empty()
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.num_states == 0
     }
 
-    fn insert_state(&mut self, state: &[u64]) -> usize {
-        if let Some(&id) = self.table.get(state) {
-            return id;
-        }
-        let id = self.states.len();
+    #[inline]
+    pub(crate) fn num_states(&self) -> usize {
+        self.num_states
+    }
+
+    #[inline]
+    pub(crate) fn state(&self, id: usize) -> &[u64] {
+        let s = id * self.stride;
+        &self.data[s..s + self.stride]
+    }
+
+    #[inline]
+    pub(crate) fn lookup_with_hash(&self, h: u64, state: &[u64]) -> Option<u32> {
+        debug_assert_eq!(state.len(), self.stride);
+        let bucket = self.table.get(&h)?;
+        bucket
+            .iter()
+            .copied()
+            .find(|&id| self.state(id as usize) == state)
+    }
+
+    #[inline]
+    pub(crate) fn lookup(&self, state: &[u64]) -> Option<u32> {
+        self.lookup_with_hash(hash_u64_slice(state), state)
+    }
+
+    #[inline]
+    pub(crate) fn insert_new_with_hash(&mut self, h: u64, state: &[u64]) -> u32 {
+        debug_assert_eq!(state.len(), self.stride);
+        let id = self.num_states as u32;
+        self.num_states += 1;
+        self.data.extend_from_slice(state);
         for (v, &val) in state.iter().enumerate() {
             self.by_coord[v].entry(val).or_default().push(id);
         }
-        let owned = state.to_vec();
-        self.table.insert(owned.clone(), id);
-        self.states.push(owned);
-        self.members.push(Vec::new());
+        self.table.entry(h).or_default().push(id);
+        self.members.push(SmallVec::new());
         id
+    }
+
+    #[inline]
+    pub(crate) fn insert_state(&mut self, state: &[u64]) -> u32 {
+        let h = hash_u64_slice(state);
+        if let Some(id) = self.lookup_with_hash(h, state) {
+            return id;
+        }
+        self.insert_new_with_hash(h, state)
+    }
+
+    /// Intersect `by_coord` buckets for every specified `(coord, value)` constraint, iterating
+    /// the smallest bucket first and verifying exact equality on all remaining constraints.
+    pub(crate) fn for_each_matching_coords<R>(
+        &self,
+        req_coords: &[(usize, u64)],
+        mut f: impl FnMut(u32) -> Option<R>,
+    ) -> Option<R> {
+        if req_coords.is_empty() {
+            for id in 0..self.num_states {
+                if let Some(res) = f(id as u32) {
+                    return Some(res);
+                }
+            }
+            return None;
+        }
+        let mut best_pos = 0usize;
+        let mut best_bucket: Option<&[u32]> = None;
+        for (pos, &(c, val)) in req_coords.iter().enumerate() {
+            let bucket = self.by_coord[c].get(&val)?;
+            if best_bucket.is_none_or(|b| bucket.len() < b.len()) {
+                best_bucket = Some(bucket.as_slice());
+                best_pos = pos;
+            }
+        }
+        let bucket = best_bucket?;
+        for &id in bucket {
+            let st = self.state(id as usize);
+            let mut ok = true;
+            for (pos, &(c, val)) in req_coords.iter().enumerate() {
+                if pos != best_pos && st[c] != val {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                if let Some(res) = f(id) {
+                    return Some(res);
+                }
+            }
+        }
+        None
     }
 }
 
-struct MitmEnv<'a> {
-    primes: &'a [DecodedPrime],
-    embs: &'a [PrimeEmb],
-    primary_idx: usize,
-    secondary_idx: Option<usize>,
-    out_nz_mask: u64,
-    y_nat_pairs: Vec<Vec<Nat>>,
+pub(crate) struct MitmEnv<'a> {
+    pub(crate) primes: &'a [DecodedPrime],
+    pub(crate) embs: &'a [PrimeEmb],
+    pub(crate) primary_idx: usize,
+    pub(crate) secondary_idx: Option<usize>,
+    pub(crate) out_nz_mask: u64,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum BackwardAction {
+    Pruned,
+    FiniteFull {
+        pred_start: u32,
+        pred_len: u16,
+    },
+    FinitePartial {
+        pred_start: u32,
+        pred_len: u16,
+    },
+    Fallback {
+        pred_start: u32,
+        pred_len: u16,
+        all_emb_known: bool,
+    },
 }
 
 fn compute_local_always_zero_mask(ops: &[CompactOp]) -> u64 {
@@ -136,7 +231,57 @@ fn remap_mask(local_mask: u64, emb: &[u32]) -> u64 {
     full
 }
 
-fn build_prime_embeddings(primes: &[DecodedPrime], target_vars: &[u32]) -> Vec<PrimeEmb> {
+fn generate_injective_embeddings(vars: &[u32], k: usize, limit: usize) -> Vec<(Vec<u32>, bool)> {
+    let mut out = Vec::new();
+    if k == 0 || k > vars.len() {
+        return out;
+    }
+    fn combs(
+        vars: &[u32],
+        start: usize,
+        k: usize,
+        comb: &mut Vec<u32>,
+        out: &mut Vec<(Vec<u32>, bool)>,
+        limit: usize,
+    ) {
+        if out.len() >= limit {
+            return;
+        }
+        if comb.len() == k {
+            out.push((comb.clone(), true));
+            return;
+        }
+        for i in start..vars.len() {
+            if vars.len() - i < k - comb.len() {
+                break;
+            }
+            comb.push(vars[i]);
+            combs(vars, i + 1, k, comb, out, limit);
+            comb.pop();
+        }
+    }
+    let mut comb = Vec::with_capacity(k);
+    combs(vars, 0, k, &mut comb, &mut out, limit);
+    if (2..=MAX_PERM_WIDTH).contains(&k) && out.len() < limit {
+        let bases: Vec<Vec<u32>> = out.iter().map(|(c, _)| c.clone()).collect();
+        for c in bases {
+            let mut perms = Vec::new();
+            generate_permutations(&c, &mut perms);
+            for p in perms.into_iter().skip(1) {
+                if out.len() >= limit {
+                    return out;
+                }
+                out.push((p, false));
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn build_prime_embeddings(
+    primes: &[DecodedPrime],
+    target_vars: &[u32],
+) -> Vec<PrimeEmb> {
     let max_w = target_vars.len().min(MAX_PERM_WIDTH);
     let mut emb_by_w: Vec<Vec<(Vec<u32>, bool)>> = vec![Vec::new(); max_w + 1];
     for (k, slot) in emb_by_w.iter_mut().enumerate().skip(1) {
@@ -172,48 +317,54 @@ fn build_prime_embeddings(primes: &[DecodedPrime], target_vars: &[u32]) -> Vec<P
     out
 }
 
-/// Select the primary probe pair (maximizing non-zero outputs and minimizing coordinate sum for
-/// maximum Garden-of-Eden pruning and compact finite pre-images) plus an optional secondary pair
-/// prioritizing a distinct output zero-mask (so guarded/zero-test primes are distinguished).
-fn select_probe_order(pairs: &[(Vec<u64>, Vec<u64>)]) -> (usize, Option<usize>) {
+fn out_stats<O: OutputSlice>(y: &O) -> (usize, usize, u128) {
+    let (mut known, mut nz, mut sum) = (0usize, 0usize, 0u128);
+    for i in 0..y.len() {
+        if let Some(v) = y.known_val(i) {
+            known += 1;
+            if v > 0 {
+                nz += 1;
+            }
+            sum += u128::from(v);
+        }
+    }
+    (known, nz, sum)
+}
+
+/// Select the primary probe pair (maximizing known & non-zero outputs and minimizing coordinate
+/// sum for maximum Garden-of-Eden pruning and compact finite pre-images) plus an optional
+/// secondary pair prioritizing a distinct output zero-mask.
+pub(crate) fn select_probe_order<O: OutputSlice>(
+    pairs: &[(Vec<u64>, O)],
+) -> (usize, Option<usize>) {
     let mut order: Vec<usize> = (0..pairs.len()).collect();
     order.sort_by(|&a, &b| {
         let (xa, ya) = &pairs[a];
         let (xb, yb) = &pairs[b];
-        let ch_a = xa != ya;
-        let ch_b = xb != yb;
-        let nz_a = ya.iter().filter(|&&v| v > 0).count();
-        let nz_b = yb.iter().filter(|&&v| v > 0).count();
-        let sum_a: u128 = ya.iter().map(|&v| u128::from(v)).sum();
-        let sum_b: u128 = yb.iter().map(|&v| u128::from(v)).sum();
-        ch_b.cmp(&ch_a)
+        let (known_a, nz_a, sum_a) = out_stats(ya);
+        let (known_b, nz_b, sum_b) = out_stats(yb);
+        let ch_a = !ya.all_match(xa);
+        let ch_b = !yb.all_match(xb);
+        known_b
+            .cmp(&known_a)
+            .then_with(|| ch_b.cmp(&ch_a))
             .then_with(|| nz_b.cmp(&nz_a))
             .then_with(|| sum_a.cmp(&sum_b))
             .then_with(|| a.cmp(&b))
     });
     let primary = order[0];
-    let nz_mask = |v: &[u64]| -> u64 {
-        v.iter().enumerate().fold(
-            0u64,
-            |m, (i, &x)| {
-                if x > 0 && i < 64 {
-                    m | (1u64 << i)
-                } else {
-                    m
-                }
-            },
-        )
-    };
-    let p_mask = nz_mask(&pairs[primary].1);
+    let p_mask = pairs[primary].1.nonzero_mask();
     let secondary = order
         .iter()
         .copied()
         .skip(1)
-        .filter(|&i| pairs[i] != pairs[primary])
+        .filter(|&i| !(pairs[i].0 == pairs[primary].0 && pairs[i].1 == pairs[primary].1))
         .min_by_key(|&i| {
-            let m = nz_mask(&pairs[i].1);
+            let m = pairs[i].1.nonzero_mask();
+            let (known, _, _) = out_stats(&pairs[i].1);
             (
                 usize::from(m == p_mask),
+                std::cmp::Reverse(known),
                 std::cmp::Reverse((m ^ p_mask).count_ones()),
                 i,
             )
@@ -222,14 +373,20 @@ fn select_probe_order(pairs: &[(Vec<u64>, Vec<u64>)]) -> (usize, Option<usize>) 
 }
 
 #[inline]
-fn step_embedded(ops: &[CompactOp], emb: &[u32], full_in: &[u64], out: &mut Vec<u64>) -> bool {
-    let mut sub_in: SmallVec<[u64; MAX_PERM_WIDTH]> = SmallVec::with_capacity(emb.len());
+pub(crate) fn step_embedded(
+    ops: &[CompactOp],
+    emb: &[u32],
+    full_in: &[u64],
+    out: &mut SmallVec<[u64; 8]>,
+) -> bool {
+    let mut sub_in: SmallVec<[u64; 8]> = SmallVec::with_capacity(emb.len());
     for &v in emb {
         sub_in.push(full_in[v as usize]);
     }
-    let Some(sub_out) = step_ops_exact_u64(ops, &sub_in) else {
+    let mut sub_out: SmallVec<[u64; 8]> = SmallVec::new();
+    if !step_ops_exact_u64_into(ops, &sub_in, &mut sub_out) {
         return false;
-    };
+    }
     out.clear();
     out.extend_from_slice(full_in);
     for (i, &v) in emb.iter().enumerate() {
@@ -239,42 +396,62 @@ fn step_embedded(ops: &[CompactOp], emb: &[u32], full_in: &[u64], out: &mut Vec<
 }
 
 #[inline]
-fn matches_embedded(
+pub(crate) fn matches_embedded<O: OutputSlice>(
     ops: &[CompactOp],
     emb: &[u32],
     full_mod_mask: u64,
     full_in: &[u64],
-    full_exp: &[u64],
+    full_exp: &O,
 ) -> bool {
-    for (v, (&a, &b)) in full_in.iter().zip(full_exp.iter()).enumerate() {
-        if ((full_mod_mask >> v) & 1) == 0 && a != b {
+    for (v, &a) in full_in.iter().enumerate() {
+        if ((full_mod_mask >> v) & 1) == 0 && !full_exp.matches_val(v, a) {
             return false;
         }
     }
-    let mut sub_in: SmallVec<[u64; MAX_PERM_WIDTH]> = SmallVec::with_capacity(emb.len());
+    let mut sub_in: SmallVec<[u64; 8]> = SmallVec::with_capacity(emb.len());
     for &v in emb {
         sub_in.push(full_in[v as usize]);
     }
-    let Some(sub_out) = step_ops_exact_u64(ops, &sub_in) else {
+    let mut sub_out: SmallVec<[u64; 8]> = SmallVec::new();
+    if !step_ops_exact_u64_into(ops, &sub_in, &mut sub_out) {
         return false;
-    };
+    }
     emb.iter()
         .enumerate()
-        .all(|(i, &v)| sub_out[i] == full_exp[v as usize])
+        .all(|(i, &v)| full_exp.matches_val(v as usize, sub_out[i]))
 }
 
 #[inline]
-fn extract_sub_nat(full: &[Nat], emb: &[u32], buf: &mut SmallVec<[Nat; MAX_PERM_WIDTH]>) {
+fn extract_sub_nat<O: OutputSlice>(
+    full: &O,
+    emb: &[u32],
+    buf: &mut SmallVec<[Nat; MAX_PERM_WIDTH]>,
+) -> bool {
     buf.clear();
     for &v in emb {
-        buf.push(full[v as usize].clone());
+        let Some(val) = full.known_val(v as usize) else {
+            return false;
+        };
+        buf.push(Nat::from_u64(val));
     }
+    true
 }
 
 #[inline]
-fn lift_pred_to_u64(pred_sub: &[Nat], emb: &[u32], base_y: &[u64], out: &mut Vec<u64>) -> bool {
+fn lift_pred_full<O: OutputSlice>(
+    pred_sub: &[Nat],
+    emb: &[u32],
+    base_y: &O,
+    width: usize,
+    out: &mut SmallVec<[u64; 8]>,
+) -> bool {
     out.clear();
-    out.extend_from_slice(base_y);
+    for v in 0..width {
+        let Some(val) = base_y.known_val(v) else {
+            return false;
+        };
+        out.push(val);
+    }
     for (i, &v) in emb.iter().enumerate() {
         let Some(val) = pred_sub[i].to_u64() else {
             return false;
@@ -284,28 +461,41 @@ fn lift_pred_to_u64(pred_sub: &[Nat], emb: &[u32], base_y: &[u64], out: &mut Vec
     true
 }
 
-fn compute_out_nz_mask(pairs: &[(Vec<u64>, Vec<u64>)]) -> u64 {
+#[inline]
+fn extract_pred_sub_u64(pred_sub: &[Nat], out: &mut SmallVec<[u64; 8]>) -> bool {
+    out.clear();
+    for n in pred_sub {
+        let Some(val) = n.to_u64() else {
+            return false;
+        };
+        out.push(val);
+    }
+    true
+}
+
+pub(crate) fn compute_out_nz_mask<O: OutputSlice>(pairs: &[(Vec<u64>, O)]) -> u64 {
     let mut mask = 0u64;
     for (_, exp) in pairs {
-        for (v, &val) in exp.iter().enumerate() {
-            if val > 0 && v < 64 {
-                mask |= 1u64 << v;
-            }
-        }
+        mask |= exp.nonzero_mask();
     }
     mask
 }
 
-fn is_noop_on_all_pairs(ops: &[CompactOp], emb: &[u32], pairs: &[(Vec<u64>, Vec<u64>)]) -> bool {
-    let mut sub_in: SmallVec<[u64; MAX_PERM_WIDTH]> = SmallVec::with_capacity(emb.len());
+fn is_noop_on_all_pairs<O: OutputSlice>(
+    ops: &[CompactOp],
+    emb: &[u32],
+    pairs: &[(Vec<u64>, O)],
+) -> bool {
+    let mut sub_in: SmallVec<[u64; 8]> = SmallVec::with_capacity(emb.len());
+    let mut sub_out: SmallVec<[u64; 8]> = SmallVec::new();
     for (inp, _) in pairs {
         sub_in.clear();
         for &v in emb {
             sub_in.push(inp[v as usize]);
         }
-        let Some(sub_out) = step_ops_exact_u64(ops, &sub_in) else {
+        if !step_ops_exact_u64_into(ops, &sub_in, &mut sub_out) {
             return false;
-        };
+        }
         if sub_out.as_slice() != sub_in.as_slice() {
             return false;
         }
@@ -313,19 +503,21 @@ fn is_noop_on_all_pairs(ops: &[CompactOp], emb: &[u32], pairs: &[(Vec<u64>, Vec<
     true
 }
 
-fn other_pairs_all_have_predecessor(
+fn other_pairs_all_have_predecessor<O: OutputSlice>(
     ops: &[CompactOp],
     width: usize,
     emb: &[u32],
-    y_nat_pairs: &[Vec<Nat>],
+    pairs: &[(Vec<u64>, O)],
     primary_idx: usize,
     sub_buf: &mut SmallVec<[Nat; MAX_PERM_WIDTH]>,
 ) -> bool {
-    for (j, y_nat) in y_nat_pairs.iter().enumerate() {
+    for (j, (_, exp)) in pairs.iter().enumerate() {
         if j == primary_idx {
             continue;
         }
-        extract_sub_nat(y_nat, emb, sub_buf);
+        if !extract_sub_nat(exp, emb, sub_buf) {
+            continue;
+        }
         if !has_concrete_predecessor(ops, width, sub_buf) {
             return false;
         }
@@ -333,20 +525,23 @@ fn other_pairs_all_have_predecessor(
     true
 }
 
-fn smallest_unmodified_bucket<'a>(
+fn smallest_unmodified_bucket<'a, O: OutputSlice>(
     full_mod_mask: u64,
     width: usize,
-    y_primary: &[u64],
-    by_coord: &'a [FxHashMap<u64, Vec<usize>>],
-) -> Option<Option<&'a [usize]>> {
-    let mut best: Option<&'a [usize]> = None;
+    y_primary: &O,
+    by_coord: &'a [FxHashMap<u64, Vec<u32>>],
+) -> Option<Option<&'a [u32]>> {
+    let mut best: Option<&'a [u32]> = None;
     let mut saw_unmodified = false;
-    for u in 0..width {
+    for (u, coord_map) in by_coord.iter().enumerate().take(width) {
         if ((full_mod_mask >> u) & 1) != 0 {
             continue;
         }
+        let Some(val) = y_primary.known_val(u) else {
+            continue;
+        };
         saw_unmodified = true;
-        let Some(bucket) = by_coord[u].get(&y_primary[u]) else {
+        let Some(bucket) = coord_map.get(&val) else {
             return Some(None);
         };
         if best.is_none_or(|b| bucket.len() < b.len()) {
@@ -360,133 +555,277 @@ fn smallest_unmodified_bucket<'a>(
     }
 }
 
-/// Shared MITM backward intersection engine: iterates every outer prime embedding, prunes
-/// `GardenOfEden` in `O(1)` via `inv_prog_concrete`, performs `O(|preds|)` hash lookup when
-/// `Finite && !truncated`, and falls back cleanly over unmodified-coordinate buckets on
-/// `InfiniteRay` or truncated pre-images.
-fn backward_intersect<T, F>(
+/// Compute the backward pre-image plan for one outer embedding `pe_out`, appending any `u64`
+/// predecessor coordinates to `pred_data`.
+pub(crate) fn compute_backward_action<O: OutputSlice>(
     env: &MitmEnv<'_>,
-    index: &ForwardIndex<T>,
-    fallback_cap: usize,
-    ctx: &mut SearchCtx<'_>,
-    mut on_hit: F,
-) -> Option<InversePrimeResult>
-where
-    F: FnMut(&[T], &PrimeEmb, &mut SearchCtx<'_>) -> Option<InversePrimeResult>,
-{
+    pe_out: &PrimeEmb,
+    ctx: &SearchCtx<'_, O>,
+    y_sub_buf: &mut SmallVec<[Nat; MAX_PERM_WIDTH]>,
+    z_buf: &mut SmallVec<[u64; 8]>,
+    pred_data: &mut Vec<u64>,
+) -> BackwardAction {
+    if (pe_out.full_always_zero & env.out_nz_mask) != 0 {
+        return BackwardAction::Pruned;
+    }
     let y_primary = &ctx.pairs[env.primary_idx].1;
-    let mut y_sub_buf: SmallVec<[Nat; MAX_PERM_WIDTH]> = SmallVec::new();
-    let mut z_buf = Vec::with_capacity(ctx.width);
+    let all_y_known = O::is_exact() || y_primary.all_known();
+    let p_out = &env.primes[pe_out.prime_idx];
 
-    for pe_out in env.embs {
-        if (pe_out.full_always_zero & env.out_nz_mask) != 0 {
-            continue;
-        }
-        let p_out = &env.primes[pe_out.prime_idx];
-        extract_sub_nat(
-            &env.y_nat_pairs[env.primary_idx],
-            &pe_out.emb,
-            &mut y_sub_buf,
-        );
-        let inv = inv_prog_concrete(&p_out.ops, p_out.width, &y_sub_buf, MITM_PREDS_CAP);
-
-        if inv.kind == InDegreeKind::GardenOfEden {
-            continue;
-        }
-
-        if inv.kind == InDegreeKind::Finite && !inv.truncated {
-            for pred_sub in &inv.predecessors {
-                if !lift_pred_to_u64(pred_sub, &pe_out.emb, y_primary, &mut z_buf) {
-                    continue;
-                }
-                if let Some(&state_id) = index.table.get(&z_buf) {
-                    if let Some(res) = on_hit(&index.members[state_id], pe_out, ctx) {
-                        return Some(res);
-                    }
-                }
-            }
-            continue;
-        }
-
+    if !extract_sub_nat(y_primary, &pe_out.emb, y_sub_buf) {
         if !other_pairs_all_have_predecessor(
             &p_out.ops,
             p_out.width,
             &pe_out.emb,
-            &env.y_nat_pairs,
+            ctx.pairs,
             env.primary_idx,
-            &mut y_sub_buf,
+            y_sub_buf,
         ) {
-            continue;
+            return BackwardAction::Pruned;
         }
+        return BackwardAction::Fallback {
+            pred_start: 0,
+            pred_len: 0,
+            all_emb_known: false,
+        };
+    }
 
+    let inv = inv_prog_concrete(&p_out.ops, p_out.width, y_sub_buf, MITM_PREDS_CAP);
+    if inv.kind == InDegreeKind::GardenOfEden {
+        return BackwardAction::Pruned;
+    }
+
+    let finite_complete = inv.kind == InDegreeKind::Finite && !inv.truncated;
+    if !finite_complete
+        && !other_pairs_all_have_predecessor(
+            &p_out.ops,
+            p_out.width,
+            &pe_out.emb,
+            ctx.pairs,
+            env.primary_idx,
+            y_sub_buf,
+        )
+    {
+        return BackwardAction::Pruned;
+    }
+
+    let pred_start = pred_data.len() as u32;
+    let mut pred_len = 0u16;
+    if all_y_known {
         for pred_sub in &inv.predecessors {
-            if !lift_pred_to_u64(pred_sub, &pe_out.emb, y_primary, &mut z_buf) {
-                continue;
-            }
-            if let Some(&state_id) = index.table.get(&z_buf) {
-                if let Some(res) = on_hit(&index.members[state_id], pe_out, ctx) {
-                    return Some(res);
-                }
+            if lift_pred_full(pred_sub, &pe_out.emb, y_primary, ctx.width, z_buf) {
+                pred_data.extend_from_slice(z_buf);
+                pred_len = pred_len.saturating_add(1);
             }
         }
-
-        match smallest_unmodified_bucket(
-            pe_out.full_modified,
-            ctx.width,
-            y_primary,
-            &index.by_coord,
-        ) {
-            Some(None) => continue,
-            Some(Some(bucket)) => {
-                for &state_id in bucket.iter().take(fallback_cap) {
-                    if !matches_embedded(
-                        &p_out.ops,
-                        &pe_out.emb,
-                        pe_out.full_modified,
-                        &index.states[state_id],
-                        y_primary,
-                    ) {
-                        continue;
-                    }
-                    if let Some(res) = on_hit(&index.members[state_id], pe_out, ctx) {
-                        return Some(res);
-                    }
-                }
-            }
-            None => {
-                for (state_id, z0) in index.states.iter().enumerate().take(fallback_cap) {
-                    if !matches_embedded(
-                        &p_out.ops,
-                        &pe_out.emb,
-                        pe_out.full_modified,
-                        z0,
-                        y_primary,
-                    ) {
-                        continue;
-                    }
-                    if let Some(res) = on_hit(&index.members[state_id], pe_out, ctx) {
-                        return Some(res);
-                    }
-                }
+    } else {
+        for pred_sub in &inv.predecessors {
+            if extract_pred_sub_u64(pred_sub, z_buf) {
+                pred_data.extend_from_slice(z_buf);
+                pred_len = pred_len.saturating_add(1);
             }
         }
     }
 
+    if finite_complete {
+        if pred_len == 0 {
+            BackwardAction::Pruned
+        } else if all_y_known {
+            BackwardAction::FiniteFull {
+                pred_start,
+                pred_len,
+            }
+        } else {
+            BackwardAction::FinitePartial {
+                pred_start,
+                pred_len,
+            }
+        }
+    } else {
+        BackwardAction::Fallback {
+            pred_start,
+            pred_len,
+            all_emb_known: true,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn probe_partial_preds<T, O, F>(
+    index: &ForwardIndex<T>,
+    pe_out: &PrimeEmb,
+    y_primary: &O,
+    width: usize,
+    pred_data: &[u64],
+    pred_start: u32,
+    pred_len: u16,
+    ctx: &mut SearchCtx<'_, O>,
+    on_hit: &mut F,
+) -> Option<InversePrimeResult>
+where
+    O: OutputSlice,
+    F: FnMut(&[T], &PrimeEmb, &mut SearchCtx<'_, O>) -> Option<InversePrimeResult>,
+{
+    let emb_len = pe_out.emb.len();
+    let mut emb_mask = 0u64;
+    for &v in &pe_out.emb {
+        emb_mask |= 1u64 << v;
+    }
+    let mut base_coords: SmallVec<[(usize, u64); 8]> = SmallVec::new();
+    for u in 0..width {
+        if ((emb_mask >> u) & 1) == 0 {
+            if let Some(val) = y_primary.known_val(u) {
+                base_coords.push((u, val));
+            }
+        }
+    }
+    let mut req: SmallVec<[(usize, u64); 8]> = SmallVec::with_capacity(base_coords.len() + emb_len);
+    for k in 0..usize::from(pred_len) {
+        let s = pred_start as usize + k * emb_len;
+        req.clear();
+        req.extend_from_slice(&base_coords);
+        for (i, &v) in pe_out.emb.iter().enumerate() {
+            req.push((v as usize, pred_data[s + i]));
+        }
+        if let Some(res) = index.for_each_matching_coords(&req, |state_id| {
+            on_hit(&index.members[state_id as usize], pe_out, ctx)
+        }) {
+            return Some(res);
+        }
+    }
     None
 }
 
-fn verify_and_build_composition_2(
+#[allow(clippy::too_many_arguments)]
+fn probe_full_preds<T, O, F>(
+    index: &ForwardIndex<T>,
+    pe_out: &PrimeEmb,
+    width: usize,
+    pred_data: &[u64],
+    pred_start: u32,
+    pred_len: u16,
+    ctx: &mut SearchCtx<'_, O>,
+    on_hit: &mut F,
+) -> Option<InversePrimeResult>
+where
+    O: OutputSlice,
+    F: FnMut(&[T], &PrimeEmb, &mut SearchCtx<'_, O>) -> Option<InversePrimeResult>,
+{
+    for k in 0..usize::from(pred_len) {
+        let s = pred_start as usize + k * width;
+        if let Some(state_id) = index.lookup(&pred_data[s..s + width]) {
+            if let Some(res) = on_hit(&index.members[state_id as usize], pe_out, ctx) {
+                return Some(res);
+            }
+        }
+    }
+    None
+}
+
+/// Probe `index` using a precomputed [`BackwardAction`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn probe_backward_action<T, O, F>(
+    env: &MitmEnv<'_>,
+    pe_out: &PrimeEmb,
+    action: BackwardAction,
+    pred_data: &[u64],
+    index: &ForwardIndex<T>,
+    fallback_cap: usize,
+    partial_fallback_cap: usize,
+    ctx: &mut SearchCtx<'_, O>,
+    on_hit: &mut F,
+) -> Option<InversePrimeResult>
+where
+    O: OutputSlice,
+    F: FnMut(&[T], &PrimeEmb, &mut SearchCtx<'_, O>) -> Option<InversePrimeResult>,
+{
+    let y_primary = &ctx.pairs[env.primary_idx].1;
+    let width = ctx.width;
+    match action {
+        BackwardAction::Pruned => None,
+        BackwardAction::FiniteFull {
+            pred_start,
+            pred_len,
+        } => probe_full_preds(
+            index, pe_out, width, pred_data, pred_start, pred_len, ctx, on_hit,
+        ),
+        BackwardAction::FinitePartial {
+            pred_start,
+            pred_len,
+        } => probe_partial_preds(
+            index, pe_out, y_primary, width, pred_data, pred_start, pred_len, ctx, on_hit,
+        ),
+        BackwardAction::Fallback {
+            pred_start,
+            pred_len,
+            all_emb_known,
+        } => {
+            let all_y_known = O::is_exact() || y_primary.all_known();
+            if pred_len > 0 {
+                if all_y_known {
+                    if let Some(res) = probe_full_preds(
+                        index, pe_out, width, pred_data, pred_start, pred_len, ctx, on_hit,
+                    ) {
+                        return Some(res);
+                    }
+                } else if all_emb_known {
+                    if let Some(res) = probe_partial_preds(
+                        index, pe_out, y_primary, width, pred_data, pred_start, pred_len, ctx,
+                        on_hit,
+                    ) {
+                        return Some(res);
+                    }
+                }
+            }
+
+            let p_out = &env.primes[pe_out.prime_idx];
+            let cap = if all_emb_known {
+                fallback_cap
+            } else {
+                partial_fallback_cap
+            };
+            let mut try_state = |state_id: usize, ctx: &mut SearchCtx<'_, O>| {
+                if matches_embedded(
+                    &p_out.ops,
+                    &pe_out.emb,
+                    pe_out.full_modified,
+                    index.state(state_id),
+                    y_primary,
+                ) {
+                    on_hit(&index.members[state_id], pe_out, ctx)
+                } else {
+                    None
+                }
+            };
+            match smallest_unmodified_bucket(
+                pe_out.full_modified,
+                width,
+                y_primary,
+                &index.by_coord,
+            ) {
+                Some(None) => None,
+                Some(Some(bucket)) => bucket
+                    .iter()
+                    .take(cap)
+                    .find_map(|&sid| try_state(sid as usize, ctx)),
+                None => (0..index.num_states().min(cap)).find_map(|sid| try_state(sid, ctx)),
+            }
+        }
+    }
+}
+
+fn verify_and_build_composition_2<O: OutputSlice>(
     primes: &[DecodedPrime],
     pe1: &PrimeEmb,
     pe2: &PrimeEmb,
     primary_idx: usize,
-    ctx: &mut SearchCtx<'_>,
+    ctx: &mut SearchCtx<'_, O>,
 ) -> Option<InversePrimeResult> {
     let p1 = &primes[pe1.prime_idx];
     let p2 = &primes[pe2.prime_idx];
     ctx.candidates_checked += 1;
 
-    let mut mid = Vec::with_capacity(ctx.width);
+    let mut mid: SmallVec<[u64; 8]> = SmallVec::with_capacity(ctx.width);
     for (j, (inp, exp)) in ctx.pairs.iter().enumerate() {
         if j == primary_idx {
             continue;
@@ -518,10 +857,10 @@ fn verify_and_build_composition_2(
 }
 
 /// Depth-2 Meet-in-the-Middle compositional inverse synthesis (`P2 o P1`).
-pub(crate) fn try_composition_2_mitm(
+pub(crate) fn try_composition_2_mitm<O: OutputSlice>(
     primes: &[DecodedPrime],
     target_vars: &[u32],
-    ctx: &mut SearchCtx<'_>,
+    ctx: &mut SearchCtx<'_, O>,
 ) -> Option<InversePrimeResult> {
     if target_vars.is_empty() || ctx.width > 64 {
         return None;
@@ -533,10 +872,10 @@ pub(crate) fn try_composition_2_mitm(
 
     let (primary_idx, secondary_idx) = select_probe_order(ctx.pairs);
     let (x_primary, y_primary) = &ctx.pairs[primary_idx];
-    let y_primary_nonzero = y_primary.iter().any(|&v| v != 0);
+    let y_primary_nonzero = y_primary.any_nonzero();
 
-    let mut index: ForwardIndex<usize> = ForwardIndex::new(ctx.width);
-    let mut step_buf = Vec::with_capacity(ctx.width);
+    let mut index: ForwardIndex<u32> = ForwardIndex::with_capacity(ctx.width, embs.len().min(2048));
+    let mut step_buf: SmallVec<[u64; 8]> = SmallVec::with_capacity(ctx.width);
     for (emb_idx, pe1) in embs.iter().enumerate() {
         let p1 = &primes[pe1.prime_idx];
         if !step_embedded(&p1.ops, &pe1.emb, x_primary, &mut step_buf) {
@@ -551,7 +890,7 @@ pub(crate) fn try_composition_2_mitm(
             continue;
         }
         let id = index.insert_state(&step_buf);
-        index.members[id].push(emb_idx);
+        index.members[id as usize].push(emb_idx as u32);
     }
     if index.is_empty() {
         return None;
@@ -563,318 +902,49 @@ pub(crate) fn try_composition_2_mitm(
         primary_idx,
         secondary_idx,
         out_nz_mask: compute_out_nz_mask(ctx.pairs),
-        y_nat_pairs: ctx
-            .pairs
-            .iter()
-            .map(|(_, y)| y.iter().copied().map(Nat::from_u64).collect())
-            .collect(),
     };
 
-    backward_intersect(&env, &index, usize::MAX, ctx, |members, pe2, ctx| {
+    let mut y_sub_buf: SmallVec<[Nat; MAX_PERM_WIDTH]> = SmallVec::new();
+    let mut z_buf: SmallVec<[u64; 8]> = SmallVec::with_capacity(ctx.width);
+    let mut pred_data: Vec<u64> = Vec::with_capacity(MITM_PREDS_CAP * ctx.width);
+    let mut on_hit = |members: &[u32], pe2: &PrimeEmb, ctx: &mut SearchCtx<'_, O>| {
         for &emb1_idx in members {
-            if let Some(res) =
-                verify_and_build_composition_2(primes, &embs[emb1_idx], pe2, primary_idx, ctx)
-            {
+            if let Some(res) = verify_and_build_composition_2(
+                primes,
+                &embs[emb1_idx as usize],
+                pe2,
+                primary_idx,
+                ctx,
+            ) {
                 return Some(res);
             }
         }
         None
-    })
-}
-
-struct D3P1Entry {
-    emb1_idx: usize,
-    z1_primary: Vec<u64>,
-    z1_secondary: Vec<u64>,
-    z1_all: Vec<Vec<u64>>,
-}
-
-struct D3PairEntry {
-    emb1_idx: usize,
-    emb2_idx: usize,
-    z2_secondary: Vec<u64>,
-    extra_sig: u64,
-}
-
-fn is_p2_noop_on_z1_all(ops: &[CompactOp], emb: &[u32], z1_all: &[Vec<u64>]) -> (bool, u64) {
-    let mut sub_in: SmallVec<[u64; MAX_PERM_WIDTH]> = SmallVec::with_capacity(emb.len());
-    let mut all_noop = true;
-    let mut sig = 0xcbf2_9ce4_8422_2325u64;
-    for z in z1_all {
-        sub_in.clear();
-        for &v in emb {
-            sub_in.push(z[v as usize]);
-        }
-        let Some(sub_out) = step_ops_exact_u64(ops, &sub_in) else {
-            return (true, 0);
-        };
-        if sub_out.as_slice() != sub_in.as_slice() {
-            all_noop = false;
-        }
-        for &val in &sub_out {
-            sig ^= val;
-            sig = sig.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    }
-    (all_noop, sig)
-}
-
-fn verify_and_build_composition_3(
-    primes: &[DecodedPrime],
-    pe1: &PrimeEmb,
-    pe2: &PrimeEmb,
-    pe3: &PrimeEmb,
-    primary_idx: usize,
-    ctx: &mut SearchCtx<'_>,
-) -> Option<InversePrimeResult> {
-    let p1 = &primes[pe1.prime_idx];
-    let p2 = &primes[pe2.prime_idx];
-    let p3 = &primes[pe3.prime_idx];
-    ctx.candidates_checked += 1;
-
-    let mut mid1 = Vec::with_capacity(ctx.width);
-    let mut mid2 = Vec::with_capacity(ctx.width);
-    for (j, (inp, exp)) in ctx.pairs.iter().enumerate() {
-        if j == primary_idx {
-            continue;
-        }
-        if !step_embedded(&p1.ops, &pe1.emb, inp, &mut mid1)
-            || !step_embedded(&p2.ops, &pe2.emb, &mid1, &mut mid2)
-            || !matches_embedded(&p3.ops, &pe3.emb, pe3.full_modified, &mid2, exp)
-        {
-            return None;
-        }
-    }
-
-    let ops1 = remap_ops(&p1.ops, &pe1.emb);
-    let ops2 = remap_ops(&p2.ops, &pe2.emb);
-    let ops3 = remap_ops(&p3.ops, &pe3.emb);
-    let mut composed = Vec::with_capacity(ops1.len() + ops2.len() + ops3.len());
-    composed.extend_from_slice(&ops1);
-    composed.extend_from_slice(&ops2);
-    composed.extend_from_slice(&ops3);
-
-    let pid_nat = encode_ops_exact_order(&composed, &ctx.limits)?;
-    if ctx.verify_pid_literal(&pid_nat) {
-        return Some(InversePrimeResult::success(
-            Some(pid_nat.to_decimal_string()),
-            "Composition3",
-            vec![p1.pid.to_string(), p2.pid.to_string(), p3.pid.to_string()],
-            ctx.pairs.len(),
-            ctx.candidates_checked,
-        ));
-    }
-    None
-}
-
-fn run_d3_tier(
-    env: &MitmEnv<'_>,
-    fwd_emb_indices: &[usize],
-    ctx: &mut SearchCtx<'_>,
-) -> Option<InversePrimeResult> {
-    let (x_primary, y_primary) = &ctx.pairs[env.primary_idx];
-    let y_primary_nonzero = y_primary.iter().any(|&v| v != 0);
-
-    // Step 1: Deduplicated 1-step forward states `(z1_primary, z1_secondary)` with full `z1_all`.
-    let mut p1_seen: FxHashMap<(Vec<u64>, Vec<u64>), usize> = FxHashMap::default();
-    let mut p1_list: Vec<D3P1Entry> = Vec::new();
-    let mut buf_p = Vec::with_capacity(ctx.width);
-    let mut buf_s = Vec::with_capacity(ctx.width);
-
-    for &emb1_idx in fwd_emb_indices {
-        if p1_list.len() >= MAX_D3_P1_UNIQUE {
-            break;
-        }
-        let pe1 = &env.embs[emb1_idx];
-        let p1 = &env.primes[pe1.prime_idx];
-        if !step_embedded(&p1.ops, &pe1.emb, x_primary, &mut buf_p) {
-            continue;
-        }
-        if y_primary_nonzero && buf_p.iter().all(|&v| v == 0) {
-            continue;
-        }
-        if let Some(sec_idx) = env.secondary_idx {
-            if !step_embedded(&p1.ops, &pe1.emb, &ctx.pairs[sec_idx].0, &mut buf_s) {
-                continue;
-            }
-        } else {
-            buf_s.clear();
-        }
-        let mut z1_all = Vec::with_capacity(ctx.pairs.len());
-        let (mut all_ok, mut all_noop) = (true, true);
-        for (inp, _) in ctx.pairs {
-            let mut z = Vec::with_capacity(ctx.width);
-            if !step_embedded(&p1.ops, &pe1.emb, inp, &mut z) {
-                all_ok = false;
-                break;
-            }
-            if z.as_slice() != inp.as_slice() {
-                all_noop = false;
-            }
-            z1_all.push(z);
-        }
-        if !all_ok || all_noop {
-            continue;
-        }
-        let cnt = p1_seen.entry((buf_p.clone(), buf_s.clone())).or_insert(0);
-        if *cnt >= 2 {
-            continue;
-        }
-        *cnt += 1;
-        p1_list.push(D3P1Entry {
-            emb1_idx,
-            z1_primary: buf_p.clone(),
-            z1_secondary: buf_s.clone(),
-            z1_all,
-        });
-    }
-    if p1_list.is_empty() {
-        return None;
-    }
-
-    // Step 2: Bounded 2-step forward index `z2_primary = P2(P1(x_primary))`.
-    let mut index: ForwardIndex<D3PairEntry> = ForwardIndex::new(ctx.width);
-    let mut total_entries = 0usize;
-
-    'fwd2: for p1_ent in &p1_list {
-        for &emb2_idx in fwd_emb_indices {
-            if total_entries >= MAX_D3_FWD_ENTRIES {
-                break 'fwd2;
-            }
-            let pe2 = &env.embs[emb2_idx];
-            let p2 = &env.primes[pe2.prime_idx];
-            if !step_embedded(&p2.ops, &pe2.emb, &p1_ent.z1_primary, &mut buf_p) {
-                continue;
-            }
-            if y_primary_nonzero && buf_p.iter().all(|&v| v == 0) {
-                continue;
-            }
-            if env.secondary_idx.is_some() {
-                if !step_embedded(&p2.ops, &pe2.emb, &p1_ent.z1_secondary, &mut buf_s) {
-                    continue;
-                }
-            } else {
-                buf_s.clear();
-            }
-            let extra_sig = if buf_p == p1_ent.z1_primary && buf_s == p1_ent.z1_secondary {
-                let (all_noop, sig) = is_p2_noop_on_z1_all(&p2.ops, &pe2.emb, &p1_ent.z1_all);
-                if all_noop {
-                    continue;
-                }
-                sig
-            } else {
-                0
-            };
-            let id = index.insert_state(&buf_p);
-            let bucket = &mut index.members[id];
-            if bucket.len() >= MAX_D3_BUCKET {
-                continue;
-            }
-            if bucket
-                .iter()
-                .filter(|e| e.z2_secondary == buf_s && e.extra_sig == extra_sig)
-                .count()
-                >= 2
-            {
-                continue;
-            }
-            bucket.push(D3PairEntry {
-                emb1_idx: p1_ent.emb1_idx,
-                emb2_idx,
-                z2_secondary: buf_s.clone(),
-                extra_sig,
-            });
-            total_entries += 1;
-        }
-    }
-    if index.is_empty() {
-        return None;
-    }
-
-    // Step 3: Shared MITM backward intersection across ALL `embs` with O(1) GoE pruning.
-    backward_intersect(
-        env,
-        &index,
-        MAX_D3_FALLBACK_STATES,
-        ctx,
-        |members, pe3, ctx| {
-            let p3 = &env.primes[pe3.prime_idx];
-            for entry in members {
-                if let Some(sec_idx) = env.secondary_idx {
-                    if !matches_embedded(
-                        &p3.ops,
-                        &pe3.emb,
-                        pe3.full_modified,
-                        &entry.z2_secondary,
-                        &ctx.pairs[sec_idx].1,
-                    ) {
-                        continue;
-                    }
-                }
-                if let Some(res) = verify_and_build_composition_3(
-                    env.primes,
-                    &env.embs[entry.emb1_idx],
-                    &env.embs[entry.emb2_idx],
-                    pe3,
-                    env.primary_idx,
-                    ctx,
-                ) {
-                    return Some(res);
-                }
-            }
-            None
-        },
-    )
-}
-
-/// Depth-3 Meet-in-the-Middle compositional inverse synthesis (`P3 o P2 o P1`).
-pub(crate) fn try_composition_3_mitm(
-    primes: &[DecodedPrime],
-    target_vars: &[u32],
-    ctx: &mut SearchCtx<'_>,
-) -> Option<InversePrimeResult> {
-    if target_vars.is_empty() || ctx.width > 64 {
-        return None;
-    }
-    let embs = build_prime_embeddings(primes, target_vars);
-    if embs.is_empty() {
-        return None;
-    }
-
-    let (primary_idx, secondary_idx) = select_probe_order(ctx.pairs);
-    let env = MitmEnv {
-        primes,
-        embs: &embs,
-        primary_idx,
-        secondary_idx,
-        out_nz_mask: compute_out_nz_mask(ctx.pairs),
-        y_nat_pairs: ctx
-            .pairs
-            .iter()
-            .map(|(_, y)| y.iter().copied().map(Nat::from_u64).collect())
-            .collect(),
     };
 
-    let tier0: Vec<usize> = embs
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| e.is_natural_order)
-        .map(|(i, _)| i)
-        .take(MAX_D3_TIER0_EMBS)
-        .collect();
-    if !tier0.is_empty() {
-        if let Some(res) = run_d3_tier(&env, &tier0, ctx) {
+    for pe_out in env.embs {
+        pred_data.clear();
+        let action = compute_backward_action(
+            &env,
+            pe_out,
+            ctx,
+            &mut y_sub_buf,
+            &mut z_buf,
+            &mut pred_data,
+        );
+        if let Some(res) = probe_backward_action(
+            &env,
+            pe_out,
+            action,
+            &pred_data,
+            &index,
+            usize::MAX,
+            usize::MAX,
+            ctx,
+            &mut on_hit,
+        ) {
             return Some(res);
         }
     }
-
-    let tier1_len = embs.len().min(MAX_D3_TIER1_EMBS);
-    if tier1_len > tier0.len() {
-        let tier1: Vec<usize> = (0..tier1_len).collect();
-        if let Some(res) = run_d3_tier(&env, &tier1, ctx) {
-            return Some(res);
-        }
-    }
-
     None
 }
