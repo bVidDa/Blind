@@ -58,7 +58,7 @@ pub(crate) const IR_ENTRY_OVERHEAD: usize = map_entry_overhead::<IrHash, CacheEn
     + map_entry_overhead::<IrHash, CacheEntry<[usize; 2]>>() // amortized L0PlanCache slot
     + ARC_CONTROL_BYTES // amortized Arc<L0Plan> control block
     + 2 * EVICT_SLOT_BYTES
-    + 64; // allocator rounding + uncounted L0Plan mask vectors
+    + 256; // allocator rounding + uncounted L0Plan mask vectors + ProgramRegistry slot overhead
 
 /// Per-entry overhead for `decomp_cache` (`FxHashMap<IrHash, CacheEntry<CachedDecomp>>` + `evict_heap`).
 pub(crate) const DECOMP_ENTRY_OVERHEAD: usize =
@@ -424,6 +424,7 @@ impl Pool {
             || set_is_bloated(&self.dirty_irs)
             || set_is_bloated(&self.dirty_d0_links)
             || set_is_bloated(&self.dirty_reverse_pids)
+            || self.pid_index.is_bloated(COMPACT_MIN_LEN_FLOOR)
             || self.evict_heap.heap.capacity()
                 > 2 * self.live_cache_entries().max(COMPACT_MIN_LEN_FLOOR)
     }
@@ -460,7 +461,7 @@ impl Pool {
         self.clean_hier_fps.shrink_to_fit();
         self.hoist_plans.shrink_to_fit();
 
-        self.pid_index.forward.shrink_to_fit();
+        self.pid_index.shrink_to_fit();
 
         self.power_cache.plans.shrink_to_fit();
         self.power_cache.products.shrink_to_fit();

@@ -493,6 +493,8 @@ class AnalyzedProgram:
         self._in_buf, self._out_buf = pool._u64_buffers(self.width)
         self._prefer_bin_steps: int | None = None
         self._needs_bigint: bool = False
+        if pool._ptr and hasattr(pool._nat.lib, "blind_pool_acquire_program"):
+            pool._nat.lib.blind_pool_acquire_program(pool._ptr, self.program_id)
 
     @classmethod
     def _from_meta_c(cls, pool: Pool, meta: BlindProgramMetaC) -> AnalyzedProgram:
@@ -511,7 +513,14 @@ class AnalyzedProgram:
         obj._in_buf, obj._out_buf = pool._u64_buffers(obj.width)
         obj._prefer_bin_steps = None
         obj._needs_bigint = False
+        if pool._ptr and hasattr(pool._nat.lib, "blind_pool_acquire_program"):
+            pool._nat.lib.blind_pool_acquire_program(pool._ptr, obj.program_id)
         return obj
+
+    def __del__(self) -> None:
+        pool = getattr(self, "_pool", None)
+        if pool is not None and pool._ptr and hasattr(pool._nat.lib, "blind_pool_release_program"):
+            pool._nat.lib.blind_pool_release_program(pool._ptr, self.program_id)
 
     @property
     def ir_hash(self) -> str:

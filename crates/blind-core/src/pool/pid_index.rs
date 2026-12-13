@@ -96,6 +96,22 @@ impl PidIndex {
         fresh
     }
 
+    pub(super) fn shrink_to_fit(&mut self) {
+        self.forward.shrink_to_fit();
+        self.dirty.shrink_to_fit();
+        if let Some(clean) = &mut self.clean {
+            clean.shrink_to_fit();
+        }
+    }
+
+    pub(super) fn is_bloated(&self, floor: usize) -> bool {
+        self.dirty.capacity() > 4 * self.dirty.len().max(floor)
+            || self
+                .clean
+                .as_ref()
+                .is_some_and(|c| c.capacity() > 4 * c.len().max(floor))
+    }
+
     pub(super) fn evict(&mut self, hash: IrHash) {
         if self.clean.is_none() {
             let mut owners = Owners::default();

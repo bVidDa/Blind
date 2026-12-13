@@ -55,10 +55,38 @@ pub unsafe extern "C" fn blind_pool_shrink_to_fit(pool: *mut BlindPool) -> c_int
         if pool.is_null() {
             return -1;
         }
-        (&mut *pool).pool.shrink_to_fit();
+        let bp = &mut *pool;
+        bp.pool.shrink_to_fit();
+        bp.programs.prune_and_shrink(&bp.pool);
         0
     }))
     .unwrap_or(-1)
+}
+
+/// Increment the live-handle refcount for `program_id` in `pool`.
+///
+/// # Safety
+/// `pool` must be a valid pointer returned by `blind_pool_new` (or null).
+#[no_mangle]
+pub unsafe extern "C" fn blind_pool_acquire_program(pool: *mut BlindPool, program_id: u64) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !pool.is_null() {
+            (&mut *pool).programs.acquire(program_id);
+        }
+    }));
+}
+
+/// Decrement the live-handle refcount for `program_id` in `pool`.
+///
+/// # Safety
+/// `pool` must be a valid pointer returned by `blind_pool_new` (or null).
+#[no_mangle]
+pub unsafe extern "C" fn blind_pool_release_program(pool: *mut BlindPool, program_id: u64) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !pool.is_null() {
+            (&mut *pool).programs.release(program_id);
+        }
+    }));
 }
 
 /// Render an exact 2D window of La Gran Tabla returning compact base64-encoded `codes_b64`

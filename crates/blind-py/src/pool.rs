@@ -137,7 +137,7 @@ impl Pool {
         let analyze = |mut guard: MutexGuard<'_, PoolInner>| -> PyResult<(Arc<RegionIr>, u64)> {
             let (pool, programs) = guard.pool_and_programs()?;
             let (id, ir) = programs
-                .analyze(pool, &pid_nat, &lim, max_inst)
+                .analyze_tracked(pool, &pid_nat, &lim, max_inst)
                 .map_err(eval_err_to_py)?;
             if ir.width > 64 && !guard.wide_widths.contains(&ir.width) {
                 guard.wide_widths.push(ir.width);
@@ -197,7 +197,10 @@ impl Pool {
 
     fn shrink_to_fit(&self, py: Python<'_>) -> PyResult<()> {
         py.allow_threads(|| {
-            lock_inner(&self.inner).pool_mut()?.shrink_to_fit();
+            let mut guard = lock_inner(&self.inner);
+            let (pool, programs) = guard.pool_and_programs()?;
+            pool.shrink_to_fit();
+            programs.prune_and_shrink(pool);
             Ok(())
         })
     }
@@ -464,6 +467,15 @@ pub struct AnalyzedProgram {
     has_calls: bool,
     needs_bigint: AtomicBool,
     prefer_bin_steps: Mutex<Option<u64>>,
+}
+
+impl Drop for AnalyzedProgram {
+    fn drop(&mut self) {
+        let mut guard = lock_inner(&self.inner);
+        if guard.pool.is_some() {
+            guard.programs.release(self.program_id);
+        }
+    }
 }
 
 impl AnalyzedProgram {

@@ -186,6 +186,12 @@ class NativeLib:
         if hasattr(lib, "blind_pool_shrink_to_fit"):
             lib.blind_pool_shrink_to_fit.argtypes = [c_void_p]
             lib.blind_pool_shrink_to_fit.restype = c_int
+        if hasattr(lib, "blind_pool_acquire_program"):
+            lib.blind_pool_acquire_program.argtypes = [c_void_p, c_u64]
+            lib.blind_pool_acquire_program.restype = None
+        if hasattr(lib, "blind_pool_release_program"):
+            lib.blind_pool_release_program.argtypes = [c_void_p, c_u64]
+            lib.blind_pool_release_program.restype = None
 
         lib.blind_pool_save_disk.argtypes = [c_void_p, c_char_p]
         lib.blind_pool_save_disk.restype = c_void_p
