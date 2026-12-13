@@ -1,5 +1,5 @@
 /*
- * Blind Studio v4 — Grand Table Atlas Frontend (ES2020, strict, 100% offline, XSS-safe DOM).
+ * Blind Studio v4.1 — Grand Table Atlas Frontend (ES2020, strict, 100% offline, XSS-safe DOM).
  * Endpoints: POST /api/table-window, POST /api/table-cell, POST /api/prove
  */
 (() => {
@@ -15,6 +15,8 @@
       p0: "281474976710656", s0: "1000000000000000000000000000000", coord: "godel", mode: "one_step", prime_only: false },
     { id: "morton48", name: "Morton Hypercube", sub: "p0=2^48, s0=10^30 \u00b7 Morton \u00b7 1-Step",
       p0: "281474976710656", s0: "1000000000000000000000000000000", coord: "morton", mode: "one_step", prime_only: false },
+    { id: "past_forest", name: "Past Forest (Primes)", sub: "p0=1, s0=1 \u00b7 G\u00f6del \u00b7 Past P\u207b\u00b9 \u00b7 Primes",
+      p0: "1", s0: "1", rows: 64, cols: 64, coord: "godel", mode: "past", prime_only: true },
   ];
 
   // Accessible high-contrast palettes: [label, darkRgb, lightRgb]
@@ -32,6 +34,12 @@
     ["ProvedNever", [16, 185, 129], [5, 150, 105]],
     ["Diverges", [249, 115, 22], [234, 88, 12]],
     ["Open", [6, 182, 212], [8, 145, 178]],
+  ];
+  const PAST_PALETTE = [
+    ["Garden of Eden (deg\u207b=0)", [16, 185, 129], [5, 150, 105]],
+    ["Unique Past (deg\u207b=1)", [59, 130, 246], [37, 99, 235]],
+    ["Finite Funnel (deg\u207b\u22652)", [245, 158, 11], [217, 119, 6]],
+    ["Infinite Ray (deg\u207b=\u221e)", [217, 70, 239], [162, 28, 175]],
   ];
 
   const el = (tag, cls, text) => {
@@ -68,6 +76,9 @@
   const fmtX100 = (v, ratio) => (v === null || v === undefined ? "-"
     : !Number.isFinite(Number(v)) ? String(v)
     : `${(Number(v) / 100).toFixed(2)}${ratio ? "\u00d7" : "%"}`);
+  const fmtPermille = (v) => (v === null || v === undefined ? "\u2014"
+    : !Number.isFinite(Number(v)) ? String(v)
+    : `${(Number(v) / 10).toFixed(1)}%`);
   const normStateIn = (raw) => {
     if (Array.isArray(raw)) return raw.map((x) => String(x).trim());
     if (typeof raw === "number") return [String(Math.max(0, Math.trunc(raw)))];
@@ -121,17 +132,18 @@
     // === Header & Telemetry Strip ===
     const head = el("div", "panel-head"), headTxt = el("div"), headBadges = el("div", "badge-group");
     headTxt.append(el("h1", "", "Grand Table Atlas \u2014 G(p, s)"),
-      el("p", "subtitle", "Arbitrary-precision G\u00f6del p-adic & Morton Z-Order 2D phase map over TIPL programs. Scroll to zoom, drag to pan with BigInt exactness, click any cell to inspect & formally prove."));
-    headBadges.append(badge("BigInt Exact", "strict"), badge("G\u00f6del / Morton", "prime"), badge("Canvas2D HiDPI", "lean"));
+      el("p", "subtitle", "Arbitrary-precision G\u00f6del p-adic & Morton Z-Order bidirectional phase map (P forward & P\u207b\u00b9 Forest of the Past / Garden of Eden). Scroll to zoom, drag to pan, click any cell to inspect & prove."));
+    headBadges.append(badge("BigInt Exact", "strict"), badge("G\u00f6del / Morton", "prime"), badge("P / P\u207b\u00b9 Past", "gf2"), badge("Canvas2D HiDPI", "lean"));
     head.append(headTxt, headBadges);
 
-    const telemGrid = el("div", "table-telemetry"), telemVals = {};
+    const telemGrid = el("div", "table-telemetry"), telemVals = {}, telemCards = {};
     [["elapsed_us", "Elapsed", "accent"], ["cells_per_sec", "Throughput", "strict"],
       ["horizontal_collapse", "Horiz. Collapse", ""], ["suffix_sharing", "Suffix Sharing", ""],
       ["morton_affine_rows", "Morton Affine", ""], ["noop_pct", "No-op %", ""], ["primes_rendered", "Primes Rendered", "prime"],
+      ["goe_pct", "GoE %", "goe hidden"], ["inf_ray_pct", "Infinite Ray %", "ray hidden"],
     ].forEach(([key, label, cls]) => {
       const card = el("div", cls ? `telem-card ${cls}` : "telem-card"), val = el("div", "telem-v", "-");
-      telemVals[key] = val; card.append(el("div", "telem-k", label), val); telemGrid.appendChild(card);
+      telemCards[key] = card; telemVals[key] = val; card.append(el("div", "telem-k", label), val); telemGrid.appendChild(card);
     });
 
     // === Left Control Bar ===
@@ -170,9 +182,14 @@
     const gridMortonPair = el("div", "table-field-pair");
     gridMortonPair.append(mkField("Grid Size", gridSelect), mkField("Morton Width", mwSelect));
 
-    const modeSeg = el("div", "table-seg"), modeBtns = {};
-    [["one_step", "1-Step \u0394"], ["horizon", "T-Step"], ["fate", "Fate G^(\u221e)"]].forEach(([v, lbl]) => {
+    const modeSeg = el("div", "table-seg table-seg-mode"), modeBtns = {};
+    [["one_step", "1-Step \u0394", "1-Step State Delta"],
+      ["horizon", "T-Step", "T-Step Horizon"],
+      ["fate", "Fate G^(\u221e)", "Asymptotic Fate G^(\u221e)"],
+      ["past", "Past / GoE (P\u207b\u00b9)", "Past / Garden of Eden (P\u207b\u00b9)"],
+    ].forEach(([v, lbl, title]) => {
       const b = mkBtn(lbl, "table-seg-btn", () => { st.mode = v; st.activePreset = null; syncInputs(); fetchWindow(); });
+      b.dataset.mode = v; b.title = title;
       modeBtns[v] = b; modeSeg.appendChild(b);
     });
 
@@ -223,7 +240,7 @@
     const inspectorCol = el("aside", "table-inspector"), inspHead = el("div", "table-section-title"), inspBody = el("div", "output-area");
     inspHead.append(el("span", "", "Cell Inspector"), badge("1-Click", "lean"));
     inspBody.appendChild(el("div", "table-inspector-empty",
-      "Click any cell on the Grand Table Atlas to inspect its TIPL tree, prime factorization, state transition, rational multiplier, and Lean 4 / SMT-LIB2 proof."));
+      "Click any cell on the Grand Table Atlas to inspect its TIPL tree, prime factorization, forward transition (P), Forest of the Past (P\u207b\u00b9), and Lean 4 / SMT-LIB2 proof."));
     inspectorCol.append(inspHead, inspBody);
 
     const layout = el("div", "table-layout");
@@ -231,7 +248,8 @@
     root.replaceChildren(head, telemGrid, layout);
 
     // === Helpers ===
-    const paletteFor = (mode) => (mode === "fate" ? FATE_PALETTE : STEP_PALETTE);
+    const paletteFor = (mode) => (mode === "fate" ? FATE_PALETTE : mode === "past" ? PAST_PALETTE : STEP_PALETTE);
+    const countsFor = (d) => (!d || !d.stats ? null : (d.mode || st.mode) === "fate" ? d.stats.fate_counts : (d.mode || st.mode) === "past" ? d.stats.past_counts : null);
     const codeAt = (d, r, c) => (!d || !d.codes ? 0 : Array.isArray(d.codes[r]) ? Number(d.codes[r][c] ?? 0) : Number(d.codes[r * d.cols + c] ?? 0));
     const magAt = (d, r, c) => (!d || !d.magnitudes ? 128 : Array.isArray(d.magnitudes[r]) ? Number(d.magnitudes[r][c] ?? 128) : Number(d.magnitudes[r * d.cols + c] ?? 128));
     const pidAt = (d, r) => (d && Array.isArray(d.pids) && d.pids[r] != null ? String(d.pids[r]) : (parseBigPos(d ? d.p0 : st.p0, st.p0) + BigInt(r)).toString());
@@ -250,30 +268,36 @@
       gridSelect.value = String(st.rows); mwSelect.value = String(st.morton_width); mwSelect.disabled = st.coord !== "morton";
       limitsSelect.value = st.limits; horInput.value = String(st.horizon); horInput.disabled = st.mode !== "horizon";
       primeChk.checked = st.prime_only;
-      Object.entries(coordBtns).forEach(([k, b]) => b.classList.toggle("active", k === st.coord));
-      Object.entries(modeBtns).forEach(([k, b]) => b.classList.toggle("active", k === st.mode));
+      Object.entries(coordBtns).forEach(([k, b]) => { b.classList.toggle("active", k === st.coord); b.setAttribute("aria-pressed", String(k === st.coord)); });
+      Object.entries(modeBtns).forEach(([k, b]) => { b.classList.toggle("active", k === st.mode); b.setAttribute("aria-pressed", String(k === st.mode)); });
       presetBtns.forEach((b, id) => b.classList.toggle("active", id === st.activePreset));
+      const isPast = st.mode === "past";
+      telemCards.goe_pct.classList.toggle("hidden", !isPast);
+      telemCards.inf_ray_pct.classList.toggle("hidden", !isPast);
     }
 
     function applyPreset(p) {
       st.p0 = parseBigPos(p.p0, 1n); st.s0 = parseBigPos(p.s0, 1n);
+      if (p.rows) st.rows = p.rows;
+      if (p.cols) st.cols = p.cols;
       st.coord = p.coord; st.mode = p.mode; st.prime_only = Boolean(p.prime_only);
       st.activePreset = p.id; syncInputs(); fetchWindow();
     }
 
-    function renderLegend(mode, fateCounts) {
+    function renderLegend(mode, counts) {
       const pal = paletteFor(mode), light = isLight(), frag = document.createDocumentFragment();
       pal.forEach(([name, rgbD, rgbL], idx) => {
         const item = el("span", "legend-item"), sw = el("span", "legend-swatch");
         sw.style.backgroundColor = rgbCss(light ? rgbL : rgbD);
-        const cnt = (mode === "fate" && Array.isArray(fateCounts) && fateCounts[idx] !== undefined) ? ` (${fateCounts[idx]})` : "";
+        const showCnt = (mode === "fate" || mode === "past") && Array.isArray(counts) && counts[idx] !== undefined;
+        const cnt = showCnt ? ` (${counts[idx]})` : "";
         item.append(sw, el("span", "", `${idx}:${name}${cnt}`)); frag.appendChild(item);
       });
       legendBar.replaceChildren(frag);
     }
 
     function updateTelemetry(d) {
-      const s = (d && d.stats) || {};
+      const s = (d && d.stats) || {}, effMode = (d && d.mode) || st.mode;
       telemVals.elapsed_us.textContent = fmtUs(s.elapsed_us);
       telemVals.cells_per_sec.textContent = fmtRate(s.cells_per_sec);
       telemVals.horizontal_collapse.textContent = fmtX100(s.horizontal_collapse_x100, true);
@@ -281,10 +305,19 @@
       telemVals.morton_affine_rows.textContent = s.morton_affine_rows !== undefined ? String(s.morton_affine_rows) : "-";
       telemVals.noop_pct.textContent = s.noop_permille !== undefined ? `${(Number(s.noop_permille) / 10).toFixed(1)}%` : "-";
       telemVals.primes_rendered.textContent = s.primes_rendered !== undefined ? String(s.primes_rendered) : "-";
+      const isPast = effMode === "past";
+      telemCards.goe_pct.classList.toggle("hidden", !isPast);
+      telemCards.inf_ray_pct.classList.toggle("hidden", !isPast);
+      if (isPast) {
+        const pc = Array.isArray(s.past_counts) && s.past_counts.length >= 4 ? s.past_counts : null;
+        const pTot = pc ? pc.reduce((a, x) => a + Math.max(0, Number(x) || 0), 0) : 0;
+        telemVals.goe_pct.textContent = (pc && pTot > 0) ? `${((Number(pc[0]) || 0) * 100 / pTot).toFixed(1)}% (${pc[0]})` : "\u2014";
+        telemVals.inf_ray_pct.textContent = (pc && pTot > 0) ? `${((Number(pc[3]) || 0) * 100 / pTot).toFixed(1)}% (${pc[3]})` : "\u2014";
+      }
       const pEnd = parseBigPos(d.p0, st.p0) + BigInt(Math.max(0, (d.rows || 1) - 1));
       const sEnd = parseBigPos(d.s0, st.s0) + BigInt(Math.max(0, (d.cols || 1) - 1));
       rangeTxt.textContent = `p: [${shortBig(d.p0)} .. ${shortBig(pEnd)}] \u00d7 s: [${shortBig(d.s0)} .. ${shortBig(sEnd)}] (${d.rows}\u00d7${d.cols} ${d.coord})`;
-      renderLegend(d.mode || st.mode, s.fate_counts);
+      renderLegend(effMode, countsFor(d));
     }
 
     // === Canvas2D Rendering ===
@@ -297,7 +330,10 @@
       for (let r = 0; r < rows; r += 1) {
         for (let c = 0; c < cols; c += 1) {
           const code = codeAt(d, r, c), mag = magAt(d, r, c), base = (pal[code] || pal[0])[idxRgb];
-          const f = (code === 0 && mode !== "fate") ? 1.0 : (0.72 + (Math.min(255, Math.max(0, mag)) / 255) * 0.42);
+          const m = Math.min(255, Math.max(0, mag)) / 255;
+          let f = 1.0;
+          if (mode === "past") f = code === 2 ? (0.56 + m * 0.58) : code === 3 ? (0.88 + m * 0.22) : 1.0;
+          else if (code !== 0 || mode === "fate") f = 0.72 + m * 0.42;
           const p = (r * cols + c) * 4;
           buf[p] = Math.min(255, Math.round(base[0] * f));
           buf[p + 1] = Math.min(255, Math.round(base[1] * f));
@@ -450,7 +486,7 @@
       inspBody.replaceChildren(el("div", "table-inspector-empty", `Inspecting PID ${shortBig(pid)}, s = ${shortBig(s)}\u2026`));
       try {
         const cell = await postJson("/api/table-cell", {
-          pid: String(pid), s: String(s), coord: st.coord, horizon: st.horizon, limits: st.limits, morton_width: st.morton_width,
+          pid: String(pid), s: String(s), coord: st.coord, mode: st.mode, horizon: st.horizon, limits: st.limits, morton_width: st.morton_width,
         });
         if (seq !== st.cellSeq) return;
         renderInspector(cell);
@@ -487,12 +523,12 @@
       facCard.append(el("strong", "", "Prime Factorization"), el("div", "", facTxt));
 
       const transCard = el("div", "mini-card");
-      transCard.append(el("strong", "", "Exact State Transition"), el("div", "", `in:    ${fmtVec(cell.state_in)}`),
+      transCard.append(el("strong", "", "Where It Goes \u2014 Exact Transition (P)"), el("div", "", `in:    ${fmtVec(cell.state_in)}`),
         el("div", "", `out:   ${fmtVec(cell.state_out)}`), el("div", "", `delta: ${fmtVec(cell.delta)}`));
       if (cell.next_s_preview !== undefined && cell.next_s_preview !== null) {
         transCard.appendChild(el("div", "", `next_s: ${String(cell.next_s_preview)}`));
       }
-      frag.append(facCard, transCard);
+      frag.append(facCard, transCard, buildPastCard(cell));
 
       const proveBar = el("div", "table-prove-bar"), svInput = el("input"), proofOut = el("div", "table-proof-out");
       svInput.type = "number"; svInput.min = "0"; svInput.value = "0";
@@ -534,6 +570,68 @@
       inspBody.replaceChildren(frag);
     }
 
+    function buildPastCard(cell) {
+      const card = el("div", "mini-card past-card");
+      const headRow = el("div", "past-card-head"), degRow = el("div", "past-deg-row");
+      const kindRaw = cell.in_degree_kind !== undefined && cell.in_degree_kind !== null ? String(cell.in_degree_kind) : null;
+      const cntRaw = cell.in_degree_count !== undefined && cell.in_degree_count !== null ? cell.in_degree_count : null;
+      const isGoE = Boolean(kindRaw && /garden|eden|goe/i.test(kindRaw));
+      const isRay = Boolean(kindRaw && /inf|ray/i.test(kindRaw));
+      const kindCls = !kindRaw ? "muted" : isGoE ? "strict" : isRay ? "barvinok"
+        : /finite/i.test(kindRaw) ? (Number(cntRaw) === 1 ? "lean" : "warn") : "muted";
+      const degTxt = cntRaw !== null ? `deg\u207b = ${cntRaw}` : isRay ? "deg\u207b = \u221e" : isGoE ? "deg\u207b = 0" : "deg\u207b = \u2014";
+      degRow.append(badge(kindRaw || "\u2014", kindCls), el("span", "past-deg-count", degTxt));
+      headRow.append(el("strong", "", "Forest of the Past (P\u207b\u00b9)"), degRow);
+      card.appendChild(headRow);
+
+      const meta = el("div", "past-meta-grid");
+      const goeBox = el("div", "past-meta-item");
+      goeBox.append(el("div", "past-meta-k", "Row GoE Density"), el("div", "past-meta-v", fmtPermille(cell.row_goe_permille)));
+      meta.appendChild(goeBox);
+      if (cell.backward_basin_depth !== undefined && cell.backward_basin_depth !== null) {
+        const bd = cell.backward_basin_depth;
+        const bTxt = (typeof bd === "number" || /^\d+$/.test(String(bd).trim())) ? `Saturated at depth ${bd}` : String(bd);
+        const basinBox = el("div", "past-meta-item");
+        basinBox.append(el("div", "past-meta-k", "Backward Basin"), el("div", "past-meta-v", bTxt));
+        meta.appendChild(basinBox);
+      }
+      card.appendChild(meta);
+
+      const predLbl = el("div", "past-meta-k", "Predecessors Sample P\u207b\u00b9(s)");
+      card.appendChild(predLbl);
+      if (Array.isArray(cell.predecessors_sample)) {
+        if (!cell.predecessors_sample.length) {
+          card.appendChild(el("div", "past-empty", isGoE ? "None \u2014 Garden of Eden leaf (no predecessor)" : "None"));
+        } else {
+          const list = el("div", "pred-list"), sample = cell.predecessors_sample.slice(0, 6);
+          const statusNote = el("div", "past-empty hidden");
+          sample.forEach((item) => {
+            const isObj = item !== null && typeof item === "object" && !Array.isArray(item);
+            const vec = isObj && "state" in item ? item.state : item;
+            const predS = isObj && item.s !== undefined && item.s !== null ? String(item.s) : null;
+            const vecStr = fmtVec(vec), lbl = predS ? `${vecStr} (s=${shortBig(predS)})` : vecStr;
+            const chip = mkBtn(lbl, "pred-chip", () => {
+              if (predS) { inspectCell(cell.pid, predS); return; }
+              list.querySelectorAll(".pred-chip.active").forEach((c) => c.classList.remove("active"));
+              chip.classList.add("active");
+              copyText(vecStr, null);
+              statusNote.textContent = `Selected predecessor ${vecStr} (copied)`;
+              statusNote.classList.remove("hidden");
+            });
+            chip.title = predS ? `Inspect predecessor s = ${predS}` : `Click to select & copy ${vecStr}`;
+            list.appendChild(chip);
+          });
+          card.append(list, statusNote);
+          if (cell.predecessors_sample.length > 6) {
+            card.appendChild(el("div", "past-empty", `+${cell.predecessors_sample.length - 6} more predecessors`));
+          }
+        }
+      } else {
+        card.appendChild(el("div", "past-empty", "\u2014"));
+      }
+      return card;
+    }
+
     // === Activation, Resize, and Theme Sync ===
     function onActivate() {
       syncInputs(); renderLegend(st.mode, null);
@@ -549,7 +647,7 @@
       new MutationObserver(() => {
         if (st.windowData) {
           buildOffscreen(st.windowData);
-          renderLegend(st.windowData.mode || st.mode, st.windowData.stats && st.windowData.stats.fate_counts);
+          renderLegend(st.windowData.mode || st.mode, countsFor(st.windowData));
           drawCanvas();
         } else renderLegend(st.mode, null);
       }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
