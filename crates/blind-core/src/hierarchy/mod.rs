@@ -5,6 +5,7 @@ pub mod hier_prove;
 pub mod hoist_eval;
 pub mod inductive;
 pub mod l1_flatten;
+pub mod l1_reduce;
 pub mod lift;
 pub mod macro_lower;
 pub mod multiloc_prove;
@@ -24,6 +25,7 @@ pub use hier_prove::{
     region_support_closure, verify_proof_region_certificate,
 };
 pub use l1_flatten::{flatten_l1_to_l0, FlattenedL1};
+pub use l1_reduce::{emit_lean4_l1_reduce, reduce_l1_to_l0, L1ReduceRegime, L1Reduction};
 pub use multiloc_prove::{
     lower_l1_to_multiloc_its, try_prove_hier_multiloc, verify_hier_multiloc_cert, HierMultiLocCert,
     LoweredHierMultiLoc,
