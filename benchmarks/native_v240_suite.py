@@ -186,7 +186,7 @@ def run_v240_suite(bt: Any, *, rounds: int = 7, quick: bool = False) -> list[dic
         lambda: bt.trace_genealogy(
             6399,
             [3, 10**18, 0],
-            stop_var=0,
+            stop_variable=0,
             limits="l0",
             past_depth=4,
             future_steps=6,
@@ -205,7 +205,7 @@ def run_v240_suite(bt: Any, *, rounds: int = 7, quick: bool = False) -> list[dic
         lambda: bt.trace_genealogy(
             19,
             [0, 0],
-            stop_var=0,
+            stop_variable=0,
             limits="canonical",
             past_depth=3,
             future_steps=4,
