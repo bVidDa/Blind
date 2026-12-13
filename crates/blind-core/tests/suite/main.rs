@@ -58,3 +58,4 @@ mod wave53_prime_sieve;
 mod wave54_hier_multiloc;
 mod wave55_hier_hoist;
 mod wave62_past_basin;
+mod wave68_prime_frontier;
