@@ -52,6 +52,8 @@ pub mod simd_census;
 pub mod sink_slice;
 pub mod skolem_signed;
 pub mod tropical_octagon;
+pub mod universal_cts;
+pub mod universal_cts_lean4;
 pub mod universal_l0;
 
 pub use blind_query::{
@@ -199,4 +201,15 @@ pub use sink_slice::{
 pub use tropical_octagon::{
     find_inductive_dominant_deltas, step_pass_octagon, try_prove_never_octagon,
     verify_octagon_never_cert, DominantDelta, OctagonBound, OctagonDbm, OctagonNeverCert,
+};
+pub use universal_cts::{
+    build_universal_cts_l0, compile_fused_l0, compile_two_tag_to_cts, decode_cts_data,
+    encode_cts_cursor, encode_cts_data, encode_cts_program, eval_cts_reference,
+    eval_fused_reference, eval_two_tag_reference, eval_universal_cts_l0, universal_cts_program,
+    CtsEvalResult, FusedEvalResult, FusedL0Instr, TwoTagEvalResult, TwoTagSystem,
+    UniversalCtsEvalResult, UniversalCtsMachine, CTS_HALT_STATE, CTS_REG_B, CTS_REG_C, CTS_REG_D,
+    CTS_REG_M, CTS_REG_P, CTS_REG_T,
+};
+pub use universal_cts_lean4::{
+    export_lean4_fused_soundness, export_lean4_universal_cts_soundness,
 };
