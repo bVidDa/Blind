@@ -12,9 +12,9 @@ use crate::ir::CompactOp;
 use crate::past::symbolic::{enumerate_forward_pieces, ForwardPiece, PastCone, MAX_PAST_VARS};
 
 const EXACT_COUNT_STEP_BUDGET: usize = 8_192;
-const SINK_PROBE_MAX_D: u64 = 64;
-const BOX_EXACT_MAX_STATES: u64 = 4_096;
-const BOX_SAMPLE_COUNT: u64 = 512;
+pub(crate) const SINK_PROBE_MAX_D: u64 = 64;
+pub(crate) const BOX_EXACT_MAX_STATES: u64 = 4_096;
+pub(crate) const BOX_SAMPLE_COUNT: u64 = 512;
 
 /// Exact classification of the in-degree `|P^{-1}(y)|` of a concrete state `y ∈ N^W`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -25,6 +25,8 @@ pub enum InDegreeKind {
     Finite,
     /// Infinitely many predecessors via a dissipation/sink ray (`|P^{-1}(y)| == +infinity`).
     InfiniteRay,
+    /// In-degree could not be soundly determined within budget or nesting depth (e.g. `depth >= 2`).
+    Unknown,
 }
 
 /// Exact concrete 1-pass pre-image summary for a concrete post-state `y ∈ N^W`.
@@ -171,7 +173,7 @@ impl InvAcc {
     }
 }
 
-fn op_mentions_any(ops: &[CompactOp], vars: &[u32]) -> bool {
+pub(crate) fn op_mentions_any(ops: &[CompactOp], vars: &[u32]) -> bool {
     for op in ops {
         if op.src_slice().iter().any(|v| vars.contains(v))
             || op.guard_slice().iter().any(|v| vars.contains(v))
@@ -235,7 +237,7 @@ fn push_eq_pair<const N: usize>(rows: &mut Vec<([i128; N], bool)>, r: [i128; N],
     rows.push((neg_r, false));
 }
 
-fn piece_has_sink_recession(piece: &ForwardPiece, width: usize, srcs: &[u32]) -> bool {
+pub(crate) fn piece_has_sink_recession(piece: &ForwardPiece, width: usize, srcs: &[u32]) -> bool {
     let mut rows: Vec<([i128; MAX_PAST_VARS], bool)> = Vec::new();
     for &(u, _) in &piece.cone.ineqs {
         let mut r = [0i128; MAX_PAST_VARS];
@@ -272,7 +274,7 @@ fn piece_has_sink_recession(piece: &ForwardPiece, width: usize, srcs: &[u32]) ->
 
 /// Exact rational upper bound on `d = vals[s0] · x - y[s0]` over a bounded forward piece.
 /// Returns `None` if `y` doesn't fit in `i64` or bound exceeds `u64` search cap.
-fn bounded_piece_max_d(
+pub(crate) fn bounded_piece_max_d(
     piece: &ForwardPiece,
     width: usize,
     srcs: &[u32],
@@ -783,7 +785,7 @@ pub fn past_ancestor_tree(
 }
 
 #[inline]
-fn splitmix64(state: &mut u64) -> u64 {
+pub(crate) fn splitmix64(state: &mut u64) -> u64 {
     *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
     let mut z = *state;
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -793,56 +795,9 @@ fn splitmix64(state: &mut u64) -> u64 {
 
 /// Exact (for small boxes `w <= 4`, `(bound+1)^w <= 4096`) or deterministic canonical grid
 /// Garden-of-Eden density in permille (`0..=1000`), paired with `is_conservative: bool`.
+///
+/// Routed through [`crate::past::PreparedPastOps`] + zero-churn stack `u64` inversion.
 #[must_use]
 pub fn box_goe_permille(ops: &[CompactOp], width: usize, bound: u64) -> (u32, bool) {
-    let is_cons = is_conservative_ops(ops);
-    if width == 0 {
-        return (0, is_cons);
-    }
-    let side = bound.saturating_add(1);
-    let exact_total = if width <= 4 {
-        side.checked_pow(width as u32)
-            .filter(|&n| n <= BOX_EXACT_MAX_STATES)
-    } else {
-        None
-    };
-
-    if let Some(total) = exact_total {
-        let mut goe = 0u64;
-        let mut state = vec![Nat::ZERO; width];
-        for idx in 0..total {
-            let mut rem = idx;
-            for slot in &mut state {
-                *slot = Nat::from_u64(rem % side);
-                rem /= side;
-            }
-            if !has_concrete_predecessor(ops, width, &state) {
-                goe += 1;
-            }
-        }
-        let permille = ((u128::from(goe) * 1000) / u128::from(total)) as u32;
-        return (permille, is_cons);
-    }
-
-    // Deterministic sample over [0..=bound]^width.
-    let mut rng = 0x51A7_E9C3_B04D_2211u64 ^ ((width as u64) << 32) ^ bound;
-    let mut goe = 0u64;
-    let mut state = vec![Nat::ZERO; width];
-    for s in 0..BOX_SAMPLE_COUNT {
-        match s {
-            0 => state.fill(Nat::ZERO),
-            1 => state.fill(Nat::from_u64(1.min(bound))),
-            2 => state.fill(Nat::from_u64(bound)),
-            _ => {
-                for slot in &mut state {
-                    *slot = Nat::from_u64(splitmix64(&mut rng) % side);
-                }
-            }
-        }
-        if !has_concrete_predecessor(ops, width, &state) {
-            goe += 1;
-        }
-    }
-    let permille = ((u128::from(goe) * 1000) / u128::from(BOX_SAMPLE_COUNT)) as u32;
-    (permille, is_cons)
+    crate::past::fast_u64::box_goe_permille_fast(ops, width, bound)
 }

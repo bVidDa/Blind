@@ -94,9 +94,9 @@ pub struct TableWindowStats {
     pub primes_rendered: u64,
     /// Per-fate counts `[Fixed, Periodic, Halts, ProvedNever, Diverges, Open]`.
     pub fate_counts: [u64; 6],
-    /// Per-past counts `[GardenOfEden, InDeg1, FiniteFunnel, InfiniteRay]`.
+    /// Per-past counts `[GardenOfEden, InDeg1, FiniteFunnel, InfiniteRay, Unknown]`.
     #[serde(default)]
-    pub past_counts: [u64; 4],
+    pub past_counts: [u64; 5],
 }
 
 /// Rendered 2D window result ready for visualization or serialization.

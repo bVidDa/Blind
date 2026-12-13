@@ -28,11 +28,12 @@ pub use hier_hoist::{
 pub use ir::{CompactOp, PortIds, PortSignature, RegionIr, RegionItem};
 pub use lower::{lower_tree, region_from_flat_ops};
 pub use past::{
-    box_goe_permille, compute_backward_basin, cone_subsumes, has_concrete_predecessor,
-    inv_prog_concrete, is_conservative_ops, is_symbolic_garden_of_eden, past_ancestor_tree,
-    pullback_op, pullback_op_checked, pullback_prog, state_in_basin, step_op_nat, step_ops_nat,
+    box_goe_permille, box_goe_permille_fast, compute_backward_basin, cone_subsumes,
+    has_concrete_predecessor, has_concrete_predecessor_u64, inv_prog_concrete, inv_region_concrete,
+    is_conservative_ops, is_symbolic_garden_of_eden, past_ancestor_tree, pullback_op,
+    pullback_op_checked, pullback_prog, state_in_basin, step_op_nat, step_ops_nat,
     step_ops_nat_in_place, BackwardBasinResult, InDegreeKind, PastCellInfo, PastCone,
-    PastConeLimit, PastExpr, PastTreeResult, MAX_PAST_INEQS, MAX_PAST_VARS,
+    PastConeLimit, PastExpr, PastTreeResult, PreparedPastOps, MAX_PAST_INEQS, MAX_PAST_VARS,
 };
 pub use prime_sieve::{
     asymptotic_conjugacy_l0, irreducible_prime_hash_l0, ops_commute, prime_factorize_l0,

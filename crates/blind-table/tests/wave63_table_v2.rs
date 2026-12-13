@@ -554,6 +554,7 @@ fn table_mode_past_and_bidirectional_inspector_forward_verified() {
                 InDegreeKind::GardenOfEden => "GardenOfEden",
                 InDegreeKind::Finite => "Finite",
                 InDegreeKind::InfiniteRay => "InfiniteRay",
+                InDegreeKind::Unknown => "Unknown",
             };
             assert_eq!(detail.in_degree_kind, expected_kind);
 

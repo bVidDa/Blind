@@ -146,6 +146,9 @@ fn concrete_inversion_soundness_and_completeness_across_180_l0_pids() {
                     assert_eq!(info.exact_count, None);
                     assert!(info.truncated);
                 }
+                InDegreeKind::Unknown => {
+                    panic!("flat inv_prog_concrete must not return Unknown for PID {pid} y={y:?}");
+                }
             }
         }
     }
