@@ -47,7 +47,7 @@ pub fn inspect_table_cell(query: &TableCellQuery) -> Result<TableCellDetail, Str
 
     let mut pool = Pool::default();
     let steps = match query.mode {
-        TableMode::OneStep | TableMode::Fate | TableMode::Past => 1,
+        TableMode::OneStep | TableMode::Fate | TableMode::Past | TableMode::Age => 1,
         TableMode::Horizon(k) => k,
     };
     let state_out = if let (Some(ops), 1) = (ir.flat_ops(), steps) {

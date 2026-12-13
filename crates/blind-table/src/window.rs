@@ -8,6 +8,7 @@ use blind_ir::{region_from_flat_ops, CompactOp, RegionIr};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+use crate::age_render::{render_godel_age, render_morton_age};
 use crate::classify::{
     classify_transition_nat, classify_transition_u128, classify_transition_u64, CellCode,
     FastHashMap,
@@ -33,6 +34,7 @@ pub enum TableMode {
     Horizon(u64),
     Fate,
     Past,
+    Age,
 }
 
 /// Program sublanguage space for `pid-tree-v1` decoding.
@@ -97,6 +99,9 @@ pub struct TableWindowStats {
     /// Per-past counts `[GardenOfEden, InDeg1, FiniteFunnel, InfiniteRay, Unknown]`.
     #[serde(default)]
     pub past_counts: [u64; 5],
+    /// Per-age counts `[GardenOfEden, ExactFinite, InfiniteCycle, InfiniteRay, Unknown]`.
+    #[serde(default)]
+    pub age_counts: [u64; 5],
 }
 
 /// Rendered 2D window result ready for visualization or serialization.
@@ -213,6 +218,9 @@ pub fn render_table_window(query: &TableWindowQuery) -> Result<TableWindowResult
             (TableCoord::Godel, TableMode::Past) => {
                 render_godel_past(&dag, &s0, cols, &mut codes, &mut magnitudes, &mut stats);
             }
+            (TableCoord::Godel, TableMode::Age) => {
+                render_godel_age(&dag, &s0, cols, &mut codes, &mut magnitudes, &mut stats);
+            }
             (TableCoord::Morton, TableMode::OneStep) => {
                 render_morton_onestep(&dag, &s0, cols, &mut codes, &mut magnitudes, &mut stats)?;
             }
@@ -240,6 +248,9 @@ pub fn render_table_window(query: &TableWindowQuery) -> Result<TableWindowResult
             }
             (TableCoord::Morton, TableMode::Past) => {
                 render_morton_past(&dag, &s0, cols, &mut codes, &mut magnitudes, &mut stats);
+            }
+            (TableCoord::Morton, TableMode::Age) => {
+                render_morton_age(&dag, &s0, cols, &mut codes, &mut magnitudes, &mut stats);
             }
         }
     }

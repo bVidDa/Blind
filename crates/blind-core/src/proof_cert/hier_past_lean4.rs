@@ -1,21 +1,21 @@
 //! Zero-axiom, zero-sorry, zero-Mathlib Lean 4.36.0 certifier for hierarchical `CALL`
-//! backward pre-image infinite rays (`InDegreeKind::InfiniteRay`).
+//! backward pre-image infinite rays (`InDegreeKind::InfiniteRay`) and Hierarchical Axiom 18
+//! (`HierBackwardBasinCert`).
 //!
-//! Emits a standalone Lean 4 module defining explicit TIPL `evalOp`, `stepBody`, `iterBody`,
-//! and `evalCall` (plus `evalRegion` for multi-item regions) semantics for a depth-1 `CALL`
-//! `RegionIr`, and formally proves both:
-//! 1. `theorem <theorem_name> (k : Nat) : evalCall (witness k) = target` (or `evalRegion`),
-//! 2. `theorem <theorem_name>_injective (k1 k2 : Nat) (h : witness k1 = witness k2) : k1 = k2`.
+//! Planning and discovery live here; Lean 4.36.0 code emission lives in
+//! `hier_past_lean4_emit.rs`.
 //!
 //! Zero floating-point arithmetic, `wasm32`-clean.
 
 use blind_bigint::{BitBudget, Nat};
 use blind_ir::past::{inv_prog_concrete, InDegreeKind};
 use blind_ir::{CompactOp, RegionIr, RegionItem};
-use core::fmt::Write;
 
 use crate::literal::{step_ops_nat, step_region_literal};
+use crate::proof_cert::hier_past_lean4_emit::emit_call_infinite_ray_module;
 use crate::proof_cert::valid_proof_ops;
+
+pub use crate::proof_cert::hier_past_lean4_emit::emit_lean4_hier_backward_basin;
 
 const MAX_CERT_WIDTH: usize = 64;
 const MAX_CYCLE_PERIOD: u64 = 16;
@@ -24,33 +24,33 @@ const MAX_CONCRETE_CALL_STEPS: u64 = 32;
 const MAX_INTERMEDIATE_PREDS: usize = 32;
 
 /// Affine state `(s, d)` representing `s[v] + d[v] * k` for `k : Nat`.
-type AffineState = (Vec<Nat>, Vec<Nat>);
+pub(super) type AffineState = (Vec<Nat>, Vec<Nat>);
 
 /// Single op trace: `(op_idx, guard_taken, delta_le, out_state)`.
-type OpStepTrace = (usize, Option<bool>, Option<bool>, AffineState);
+pub(super) type OpStepTrace = (usize, Option<bool>, Option<bool>, AffineState);
 
 #[derive(Clone, Debug)]
-enum CallPlan {
+pub(super) enum CallPlan {
     Simple(bool, AffineState, AffineState),
     HeaderCycle(u64, AffineState, AffineState),
     BodySink(u64, Vec<OpStepTrace>, Vec<Nat>, AffineState, AffineState),
 }
 
 #[derive(Clone, Debug)]
-enum ItemPlan {
+pub(super) enum ItemPlan {
     Flat(AffineState, Vec<OpStepTrace>),
     Call(usize, CallPlan),
 }
 
-struct CompiledCall {
-    id: usize,
-    timer: usize,
-    guard: Option<usize>,
-    counter: Option<usize>,
-    body: Vec<(usize, CompactOp)>,
+pub(crate) struct CompiledCall {
+    pub id: usize,
+    pub timer: usize,
+    pub guard: Option<usize>,
+    pub counter: Option<usize>,
+    pub body: Vec<(usize, CompactOp)>,
 }
 
-enum CompiledItem {
+pub(crate) enum CompiledItem {
     Flat(Vec<(usize, CompactOp)>),
     Call(CompiledCall),
 }
@@ -78,7 +78,7 @@ fn eval_aff(st: &AffineState, k: u64) -> Vec<Nat> {
         .collect()
 }
 
-fn is_valid_lean_ident(name: &str) -> bool {
+pub(super) fn is_valid_lean_ident(name: &str) -> bool {
     let mut chars = name.chars();
     chars
         .next()
@@ -86,7 +86,7 @@ fn is_valid_lean_ident(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '\'')
 }
 
-fn dedup_guards(op: &CompactOp) -> Vec<usize> {
+pub(crate) fn dedup_guards(op: &CompactOp) -> Vec<usize> {
     let mut out = Vec::with_capacity(2);
     for &g in op.guard_slice() {
         if !out.contains(&(g as usize)) {
@@ -114,7 +114,7 @@ fn item_mentions(item: &CompiledItem, v: usize) -> bool {
     }
 }
 
-fn compile_depth1_region(ir: &RegionIr) -> Option<Vec<CompiledItem>> {
+pub(crate) fn compile_depth1_region(ir: &RegionIr) -> Option<Vec<CompiledItem>> {
     if ir.width == 0 || ir.width > MAX_CERT_WIDTH || !ir.has_calls {
         return None;
     }
@@ -282,7 +282,6 @@ fn certify_call_step(call: &CompiledCall, st: &AffineState) -> Option<(CallPlan,
     }
     let raw: Vec<CompactOp> = call.body.iter().map(|&(_, op)| op).collect();
 
-    // Header-draining cycle: counter == None, d == p * e_timer, s[timer] == p.
     let only_t =
         st.1.iter()
             .enumerate()
@@ -312,7 +311,6 @@ fn certify_call_step(call: &CompiledCall, st: &AffineState) -> Option<(CallPlan,
         }
     }
 
-    // Body sink ray: d[timer] == 0, s[timer] == iters >= 1, first stepBody kills d.
     if st.1[call.timer].is_zero() {
         let iters = st.0[call.timer].to_u64()?;
         if (1..=MAX_CONCRETE_CALL_STEPS).contains(&iters)
@@ -622,272 +620,6 @@ fn discover_certified_ray(
     None
 }
 
-// ============================================================================
-// Lean 4.36.0 Code Emission (zero axiom, zero sorry, zero Mathlib)
-// ============================================================================
-
-fn fmt_list(items: impl IntoIterator<Item = String>) -> String {
-    format!("[{}]", items.into_iter().collect::<Vec<_>>().join(", "))
-}
-
-fn fmt_var_pat(p: &str, w: usize) -> String {
-    fmt_list((0..w).map(|i| format!("{p}{i}")))
-}
-
-fn fmt_affine_coord(s: &Nat, d: &Nat) -> String {
-    if d.is_zero() {
-        s.to_decimal_string()
-    } else if d == &Nat::ONE {
-        if s.is_zero() {
-            "k".into()
-        } else {
-            format!("k + {}", s.to_decimal_string())
-        }
-    } else if s.is_zero() {
-        format!("{} * k", d.to_decimal_string())
-    } else {
-        format!("{} * k + {}", d.to_decimal_string(), s.to_decimal_string())
-    }
-}
-
-fn fmt_aff(st: &AffineState) -> String {
-    fmt_list(
-        st.0.iter()
-            .zip(&st.1)
-            .map(|(sv, dv)| fmt_affine_coord(sv, dv)),
-    )
-}
-
-fn fmt_add_mult(base: &str, amt: &str, mult: usize) -> String {
-    match (base, mult) {
-        ("0", 0) => "0".into(),
-        ("0", 1) => amt.into(),
-        ("0", 2) => format!("{amt} + {amt}"),
-        (b, 0) => b.into(),
-        (b, 1) => format!("{b} + {amt}"),
-        (b, 2) => format!("{b} + {amt} + {amt}"),
-        (b, m) => format!("{b} + {m} * {amt}"),
-    }
-}
-
-fn emit_eval_op(s: &mut String, width: usize, op_idx: usize, op: &CompactOp) {
-    let pat = fmt_var_pat("x", width);
-    let guards = dedup_guards(op);
-    let mut mults = vec![0usize; width];
-    for &t in op.target_slice() {
-        mults[t as usize] += 1;
-    }
-    let _ = writeln!(s, "def evalOp{op_idx} : List Nat → List Nat\n  | {pat} =>");
-    let mut ind = "    ".to_string();
-    if !guards.is_empty() {
-        let cond = guards
-            .iter()
-            .map(|&g| format!("x{g} > 0"))
-            .collect::<Vec<_>>()
-            .join(" ∧ ");
-        let _ = writeln!(s, "{ind}if {cond} then");
-        ind.push_str("  ");
-    }
-    if op.nsrc == 1 {
-        let s0 = op.sources[0] as usize;
-        let amt = format!("x{s0}");
-        let body = fmt_list((0..width).map(|v| {
-            fmt_add_mult(
-                &if v == s0 { "0".into() } else { format!("x{v}") },
-                &amt,
-                mults[v],
-            )
-        }));
-        let _ = writeln!(s, "{ind}{body}");
-    } else {
-        let (a, b) = (op.sources[0] as usize, op.sources[1] as usize);
-        let branch = |lo: usize, hi: usize| {
-            let amt = format!("x{lo}");
-            fmt_list((0..width).map(|v| {
-                let base = if v == lo {
-                    "0".into()
-                } else if v == hi {
-                    format!("x{hi} - x{lo}")
-                } else {
-                    format!("x{v}")
-                };
-                fmt_add_mult(&base, &amt, mults[v])
-            }))
-        };
-        let _ = writeln!(
-            s,
-            "{ind}if x{a} ≤ x{b} then\n{ind}  {}\n{ind}else\n{ind}  {}",
-            branch(a, b),
-            branch(b, a)
-        );
-    }
-    if !guards.is_empty() {
-        let _ = writeln!(s, "    else\n      {pat}");
-    }
-    let _ = writeln!(s, "  | st => st\n");
-}
-
-fn call_names(single: bool, id: usize) -> (String, String, String) {
-    if single {
-        ("stepBody".into(), "iterBody".into(), "evalCall".into())
-    } else {
-        (
-            format!("stepBody{id}"),
-            format!("iterBody{id}"),
-            format!("evalCall{id}"),
-        )
-    }
-}
-
-fn emit_call_defs(s: &mut String, width: usize, call: &CompiledCall, single: bool) {
-    for &(op_idx, op) in &call.body {
-        emit_eval_op(s, width, op_idx, &op);
-    }
-    let (sb, ib, ec) = call_names(single, call.id);
-    let body_e = call.body.iter().fold("st".to_string(), |acc, &(id, _)| {
-        format!("evalOp{id} ({acc})")
-    });
-    let _ = writeln!(s, "def {sb} (st : List Nat) : List Nat :=\n  {body_e}\n");
-
-    let (px, py, t) = (fmt_var_pat("x", width), fmt_var_pat("y", width), call.timer);
-    let exit = |dn: &str| {
-        fmt_list((0..width).map(|v| {
-            let mut e = format!("y{v}");
-            if v == t {
-                e = format!("{e} - {dn}");
-            }
-            if call.counter == Some(v) {
-                e = format!("{e} + {dn}");
-            }
-            e
-        }))
-    };
-    if let Some(g) = call.guard {
-        let _ = writeln!(
-            s,
-            "def {ib} : Nat → Nat → List Nat → List Nat × Nat\n\
-             \x20 | 0, done, st => (st, done)\n\
-             \x20 | n + 1, done, st => match st with\n\
-             \x20   | {px} => if x{g} > 0 then {ib} n (done + 1) ({sb} {px}) else ({px}, done)\n\
-             \x20   | _ => (st, done)\n\n\
-             def {ec} : List Nat → List Nat\n\
-             \x20 | {px} => if x{t} > 0 ∧ x{g} > 0 then match {ib} x{t} 0 {px} with\n\
-             \x20     | ({py}, done) => {}\n\
-             \x20     | (st, _) => st\n\
-             \x20   else {px}\n\
-             \x20 | st => st\n",
-            exit("done")
-        );
-    } else {
-        let _ = writeln!(
-            s,
-            "def {ib} : Nat → List Nat → List Nat\n\
-             \x20 | 0, st => st\n\
-             \x20 | n + 1, st => {ib} n ({sb} st)\n\n\
-             def {ec} : List Nat → List Nat\n\
-             \x20 | {px} => if x{t} > 0 then match {ib} x{t} {px} with\n\
-             \x20     | {py} => {}\n\
-             \x20     | st => st\n\
-             \x20   else {px}\n\
-             \x20 | st => st\n",
-            exit(&format!("x{t}"))
-        );
-    }
-}
-
-fn emit_op_trace(s: &mut String, in_st: &AffineState, steps: &[OpStepTrace], ind: &str) {
-    let mut cur = in_st.clone();
-    for (idx, (op_idx, gt, dl, out)) in steps.iter().enumerate() {
-        let (in_e, out_e) = (fmt_aff(&cur), fmt_aff(out));
-        let _ = writeln!(
-            s,
-            "{ind}have hop{idx} : evalOp{op_idx} {in_e} = {out_e} := by"
-        );
-        if gt.is_none() && dl.is_none() {
-            let _ = writeln!(
-                s,
-                "{ind}  simp only [evalOp{op_idx}] <;> (try dsimp only) <;> (try simp only [List.cons.injEq]) <;> repeat (first | constructor | omega)"
-            );
-        } else {
-            let _ = writeln!(s, "{ind}  simp only [evalOp{op_idx}]");
-            for taken in [*gt, *dl].into_iter().flatten() {
-                let dead = if taken { "isFalse" } else { "isTrue" };
-                let _ = writeln!(s, "{ind}  split; case {dead} => omega");
-            }
-            let _ = writeln!(
-                s,
-                "{ind}  first | rfl | ((try dsimp only); (try simp only [List.cons.injEq]); repeat (first | constructor | omega))"
-            );
-        }
-        let _ = writeln!(s, "{ind}rw [hop{idx}]");
-        cur = out.clone();
-    }
-}
-
-const CLOSE_LIST_EQ: &str =
-    "first | rfl | ((try dsimp only); (try simp only [List.cons.injEq]); repeat (first | constructor | omega))";
-
-fn emit_call_lemmas(s: &mut String, call: &CompiledCall, plan: &CallPlan, single: bool) {
-    let (sb, ib, ec) = call_names(single, call.id);
-    let op_names: Vec<String> = call
-        .body
-        .iter()
-        .map(|&(id, _)| format!("evalOp{id}"))
-        .collect();
-    let simp_body = if op_names.is_empty() {
-        format!("{ib}, {sb}")
-    } else {
-        format!("{ib}, {sb}, {}", op_names.join(", "))
-    };
-    match plan {
-        CallPlan::Simple(has_k, in_st, out_st) => {
-            let b = if *has_k { " (k : Nat)" } else { "" };
-            let _ = writeln!(s, "private theorem {ec}_step_proof{b} : {ec} {} = {} := by\n  simp [{ec}, {simp_body}]\n", fmt_aff(in_st), fmt_aff(out_st));
-        }
-        CallPlan::HeaderCycle(period, in_st, out_st) => {
-            let st_tv = fmt_list(out_st.0.iter().enumerate().map(|(i, v)| {
-                if i == call.timer {
-                    "tv".into()
-                } else {
-                    v.to_decimal_string()
-                }
-            }));
-            let (p, in_e, out_e) = (*period, fmt_aff(in_st), fmt_aff(out_st));
-            let tv_e = fmt_affine_coord(&in_st.0[call.timer], &in_st.1[call.timer]);
-            let (lemmas, hiter) = if call.guard.is_some() {
-                (
-                    format!("private theorem {ib}_p (rem done tv : Nat) : {ib} (rem + {p}) done {st_tv} = {ib} rem (done + {p}) {st_tv} := by simp [{simp_body}, Nat.add_assoc]\nprivate theorem {ib}_cyc (n done tv : Nat) : {ib} (n * {p}) done {st_tv} = ({st_tv}, done + n * {p}) := by\n  induction n generalizing done with\n  | zero => simp [{ib}]\n  | succ m ih => rw [Nat.succ_mul, {ib}_p, ih]; congr 1; omega"),
-                    format!("have hiter : {ib} ({tv_e}) 0 {in_e} = ({in_e}, {tv_e}) := by\n    have hmul : {tv_e} = (k + 1) * {p} := by omega\n    have hc := {ib}_cyc (k + 1) 0 ({tv_e}); rw [← hmul] at hc; simpa using hc"),
-                )
-            } else {
-                (
-                    format!("private theorem {ib}_p (rem tv : Nat) : {ib} (rem + {p}) {st_tv} = {ib} rem {st_tv} := by simp [{simp_body}]\nprivate theorem {ib}_cyc (n tv : Nat) : {ib} (n * {p}) {st_tv} = {st_tv} := by\n  induction n with\n  | zero => rfl\n  | succ m ih => rw [Nat.succ_mul, {ib}_p]; exact ih"),
-                    format!("have hiter : {ib} ({tv_e}) {in_e} = {in_e} := by\n    have hmul : {tv_e} = (k + 1) * {p} := by omega\n    have hc := {ib}_cyc (k + 1) ({tv_e}); rw [← hmul] at hc; exact hc"),
-                )
-            };
-            let _ = writeln!(s, "{lemmas}\nprivate theorem {ec}_step_proof (k : Nat) : {ec} {in_e} = {out_e} := by\n  simp only [{ec}]; split; case isFalse => omega\n  {hiter}\n  rw [hiter]; {CLOSE_LIST_EQ}\n");
-        }
-        CallPlan::BodySink(iters, trace, after_first, in_st, out_st) => {
-            let (in_e, out_e) = (fmt_aff(in_st), fmt_aff(out_st));
-            let after_e = fmt_list(after_first.iter().map(Nat::to_decimal_string));
-            let _ = writeln!(s, "private theorem {sb}_collapse (k : Nat) : {sb} {in_e} = {after_e} := by\n  unfold {sb}");
-            emit_op_trace(s, in_st, trace, "  ");
-            let rem = iters - 1;
-            let fsimp = if rem == 0 {
-                ib.as_str()
-            } else {
-                simp_body.as_str()
-            };
-            let h1 = if call.guard.is_some() {
-                format!("have h1 : {ib} {iters} 0 {in_e} = {ib} {rem} 1 {after_e} := by\n    simp only [{ib}]; split; case isFalse => omega\n    rw [{sb}_collapse k]")
-            } else {
-                format!("have h1 : {ib} {iters} {in_e} = {ib} {rem} {after_e} := by simp only [{ib}]; rw [{sb}_collapse k]")
-            };
-            let _ = writeln!(s, "\nprivate theorem {ec}_step_proof (k : Nat) : {ec} {in_e} = {out_e} := by\n  simp only [{ec}]; split; case isFalse => omega\n  {h1}\n  rw [h1]; simp [{fsimp}]\n");
-        }
-    }
-}
-
 /// Export a standalone, zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.36.0 proof
 /// certifying that `ir` has infinitely many pairwise-distinct predecessors mapping to `target`
 /// in 1 outer step.
@@ -902,82 +634,13 @@ pub fn export_lean4_call_infinite_ray(
     }
     let compiled = compile_depth1_region(ir)?;
     let (base, dir, plans) = discover_certified_ray(ir, &compiled, target)?;
-    let (width, single) = (
+    Some(emit_call_infinite_ray_module(
         ir.width,
-        matches!(compiled.as_slice(), [CompiledItem::Call(_)]),
-    );
-    let mut s = String::with_capacity(4096);
-    let _ = writeln!(
-        s,
-        "-- Blind v2.2.0 Zero-Axiom Lean 4.36.0 Certificate: Hierarchical CALL Past InfiniteRay\n\
-         -- Pure Lean 4 core (zero axiom, zero sorry, zero admit, zero Mathlib, zero native_decide).\n\
-         namespace BlindHierPast\n\nset_option linter.unusedVariables false\n\n\
-         def target : List Nat := {}\n\ndef witness (k : Nat) : List Nat := {}\n",
-        fmt_list(target.iter().map(Nat::to_decimal_string)),
-        fmt_aff(&(base, dir.clone()))
-    );
-    for item in &compiled {
-        match item {
-            CompiledItem::Flat(ops) => ops
-                .iter()
-                .for_each(|&(i, op)| emit_eval_op(&mut s, width, i, &op)),
-            CompiledItem::Call(call) => emit_call_defs(&mut s, width, call, single),
-        }
-    }
-    let top_fn = if single {
-        "evalCall"
-    } else {
-        let mut expr = "st".to_string();
-        for item in &compiled {
-            match item {
-                CompiledItem::Flat(ops) => ops
-                    .iter()
-                    .for_each(|&(id, _)| expr = format!("evalOp{id} ({expr})")),
-                CompiledItem::Call(call) => expr = format!("evalCall{} ({expr})", call.id),
-            }
-        }
-        let _ = writeln!(
-            s,
-            "def evalRegion (st : List Nat) : List Nat :=\n  {expr}\n"
-        );
-        "evalRegion"
-    };
-    for (item, plan) in compiled.iter().zip(&plans) {
-        if let (CompiledItem::Call(call), ItemPlan::Call(_, cp)) = (item, plan) {
-            emit_call_lemmas(&mut s, call, cp, single);
-        }
-    }
-    let _ = writeln!(
-        s,
-        "theorem {theorem_name} (k : Nat) : {top_fn} (witness k) = target := by"
-    );
-    if single {
-        let _ = writeln!(s, "  exact evalCall_step_proof k\n");
-    } else {
-        let _ = writeln!(s, "  unfold evalRegion witness target");
-        for plan in &plans {
-            match plan {
-                ItemPlan::Flat(in_st, steps) => emit_op_trace(&mut s, in_st, steps, "  "),
-                ItemPlan::Call(id, CallPlan::Simple(false, _, _)) => {
-                    let _ = writeln!(s, "  rw [evalCall{id}_step_proof]");
-                }
-                ItemPlan::Call(id, _) => {
-                    let _ = writeln!(s, "  rw [evalCall{id}_step_proof k]");
-                }
-            }
-        }
-        let _ = writeln!(s);
-    }
-    let nz_idx = dir
-        .iter()
-        .position(|dv| !dv.is_zero())
-        .expect("nonzero ray dir");
-    let _ = writeln!(
-        s,
-        "theorem {theorem_name}_injective (k1 k2 : Nat) (h : witness k1 = witness k2) : k1 = k2 := by\n\
-         \x20 have hcoord := congrArg (fun l => l.getD {nz_idx} 0) h\n\
-         \x20 simp only [witness, List.getD_cons_zero, List.getD_cons_succ] at hcoord\n\
-         \x20 omega\n\nend BlindHierPast"
-    );
-    Some(s)
+        &compiled,
+        target,
+        &base,
+        &dir,
+        &plans,
+        theorem_name,
+    ))
 }

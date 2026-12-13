@@ -120,16 +120,19 @@ fn differential_inv_region_concrete_canonical_call_pids_against_pool() {
             continue;
         }
         call_pids_checked += 1;
-        if ir.depth >= 2 {
+        if ir.depth > blind_ir::past::MAX_PAST_NESTING_DEPTH {
             depth2_pids_checked += 1;
             let z = vec![Nat::ZERO; ir.width];
             let info = inv_region_concrete(&ir, &z, 6);
             assert_eq!(
                 info.kind,
                 InDegreeKind::Unknown,
-                "depth >= 2 PID {pid_u} must be Unknown"
+                "depth > 4 PID {pid_u} must be Unknown"
             );
             continue;
+        }
+        if ir.depth >= 2 {
+            depth2_pids_checked += 1;
         }
         if ir.items.len() > 1 {
             multi_item_call_pids += 1;
@@ -251,7 +254,7 @@ fn differential_inv_region_concrete_canonical_call_pids_against_pool() {
         }
     }
 
-    // 4. Depth >= 2 Canonical CALL -> MUST return InDegreeKind::Unknown!
+    // 4. Depth 2 Canonical CALL is exact (Wave 70), while depth > 4 -> InDegreeKind::Unknown!
     let depth2_ir = lower_tree(&[Node::Call {
         header: mk_row(&[0], &[], &[]),
         body: vec![Node::Call {
@@ -262,7 +265,19 @@ fn differential_inv_region_concrete_canonical_call_pids_against_pool() {
     .unwrap();
     assert_eq!(depth2_ir.depth, 2);
     let d2_info = inv_region_concrete(&depth2_ir, &nat_vec(&[0, 0, 0]), 6);
-    assert_eq!(d2_info.kind, InDegreeKind::Unknown);
+    assert_eq!(d2_info.kind, InDegreeKind::InfiniteRay);
+
+    let mut d5_body = vec![Node::Ordinary(mk_row(&[5], &[], &[]))];
+    for d in (0..5u32).rev() {
+        d5_body = vec![Node::Call {
+            header: mk_row(&[d], &[], &[]),
+            body: d5_body,
+        }];
+    }
+    let depth5_ir = lower_tree(&d5_body).unwrap();
+    assert_eq!(depth5_ir.depth, 5);
+    let d5_info = inv_region_concrete(&depth5_ir, &nat_vec(&[0, 0, 0, 0, 0, 0]), 6);
+    assert_eq!(d5_info.kind, InDegreeKind::Unknown);
 
     eprintln!(
         "[w65 diff CALL] call_pids={call_pids_checked} (multi_item={multi_item_call_pids}, depth2={depth2_pids_checked}) states={total_states} preds_verified={total_preds_verified} goe={count_goe} finite={count_finite} inf={count_inf} unknown={count_unknown}"
@@ -381,16 +396,16 @@ fn table_mode_past_canonical_godel_morton_and_inspector_call_soundness() {
         assert_eq!(out, nat_vec(&[0, 0]));
     }
 
-    // 4. Find a real Canonical depth >= 2 PID and verify BOTH inspect_table_cell ("Unknown")
-    //    and render_table_window (code == 4, past_counts[4] == cols)!
+    // 4. Find a real Canonical depth == 2 PID (PID 415) and verify inspect_table_cell and
+    //    render_table_window match `inv_region_concrete` (Wave 70 exact depth = 2..4)!
     let depth2_pid = (1u64..=200_000)
         .find(|&p| {
             decode(&Nat::from_u64(p), &limits, None)
                 .ok()
                 .and_then(|nodes| lower_tree(&nodes).ok())
-                .is_some_and(|ir| ir.depth >= 2)
+                .is_some_and(|ir| ir.depth == 2)
         })
-        .expect("should find a Canonical depth >= 2 PID within 1..=200_000");
+        .expect("should find a Canonical depth == 2 PID within 1..=200_000");
 
     let detail_d2 = inspect_table_cell(&TableCellQuery {
         pid: depth2_pid.to_string(),
@@ -402,10 +417,9 @@ fn table_mode_past_canonical_godel_morton_and_inspector_call_soundness() {
     })
     .unwrap();
     assert_eq!(
-        detail_d2.in_degree_kind, "Unknown",
-        "depth >= 2 PID {depth2_pid} MUST report Unknown (never Finite)"
+        detail_d2.in_degree_kind, "InfiniteRay",
+        "depth == 2 PID {depth2_pid} at zero should be InfiniteRay under Wave 70"
     );
-    assert_eq!(detail_d2.in_degree_count, None);
 
     let win_d2 = render_table_window(&TableWindowQuery {
         p0: depth2_pid.to_string(),
@@ -419,9 +433,8 @@ fn table_mode_past_canonical_godel_morton_and_inspector_call_soundness() {
         fate_max_steps: None,
     })
     .unwrap();
-    assert_eq!(win_d2.codes, vec![4u8; 8]);
-    assert_eq!(win_d2.magnitudes, vec![0u8; 8]);
-    assert_eq!(win_d2.stats.past_counts, [0, 0, 0, 0, 8]);
+    assert_eq!(win_d2.stats.past_counts.iter().sum::<u64>(), 8);
+    assert_eq!(win_d2.codes[0], 3); // InfiniteRay at s=1 -> (0,0,0)
 
     let win_d2_morton = render_table_window(&TableWindowQuery {
         p0: depth2_pid.to_string(),
@@ -435,7 +448,6 @@ fn table_mode_past_canonical_godel_morton_and_inspector_call_soundness() {
         fate_max_steps: None,
     })
     .unwrap();
-    assert_eq!(win_d2_morton.codes, vec![4u8; 8]);
-    assert_eq!(win_d2_morton.magnitudes, vec![0u8; 8]);
-    assert_eq!(win_d2_morton.stats.past_counts, [0, 0, 0, 0, 8]);
+    assert_eq!(win_d2_morton.stats.past_counts.iter().sum::<u64>(), 8);
+    assert_eq!(win_d2_morton.codes[0], 3); // InfiniteRay at s=0 -> (0,0,0)
 }

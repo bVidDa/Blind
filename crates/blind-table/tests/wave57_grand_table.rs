@@ -54,7 +54,7 @@ fn literal_oracle_cell(
                 .unwrap()
                 .values
         }
-        TableMode::Fate | TableMode::Past => unreachable!(),
+        TableMode::Fate | TableMode::Past | TableMode::Age => unreachable!(),
     };
     classify_transition_nat(&state_in, &state_out)
 }

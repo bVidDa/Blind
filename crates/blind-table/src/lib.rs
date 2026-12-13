@@ -13,6 +13,7 @@
 //! - **Asymptotic Fate Map** (`fate`) classifying `G^(inf)(p, s)` into `Fixed`, `Periodic`,
 //!   `Halts`, `ProvedNever`, `Diverges`, or `Open` with zero oracle discrepancies.
 
+pub mod age_render;
 pub mod classify;
 pub mod fate;
 pub mod fate_morton;

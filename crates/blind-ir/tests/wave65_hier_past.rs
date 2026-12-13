@@ -298,7 +298,7 @@ fn hier_past_depth1_semantics_and_depth2_unknown() {
     assert_eq!(p2.kind, InDegreeKind::InfiniteRay);
     assert_eq!(p2.predecessors.len(), 6);
 
-    // 6. Depth >= 2 nested CALL -> MUST return InDegreeKind::Unknown (never Finite or GoE!).
+    // 6. Depth 2..=4 nested CALL is exact (Wave 70), while depth > 4 -> InDegreeKind::Unknown.
     let depth2_ir = lower_tree(&[Node::Call {
         header: mk_row(&[0], &[], &[]),
         body: vec![Node::Call {
@@ -309,8 +309,21 @@ fn hier_past_depth1_semantics_and_depth2_unknown() {
     .unwrap();
     assert_eq!(depth2_ir.depth, 2);
     let d2_info = inv_region_concrete(&depth2_ir, &nat_vec(&[0, 0, 0]), 6);
-    assert_eq!(d2_info.kind, InDegreeKind::Unknown);
+    assert_eq!(d2_info.kind, InDegreeKind::InfiniteRay);
     assert_eq!(d2_info.exact_count, None);
+
+    let mut depth5_body = vec![Node::Ordinary(mk_row(&[5], &[], &[]))];
+    for d in (0..5u32).rev() {
+        depth5_body = vec![Node::Call {
+            header: mk_row(&[d], &[], &[]),
+            body: depth5_body,
+        }];
+    }
+    let depth5_ir = lower_tree(&depth5_body).unwrap();
+    assert_eq!(depth5_ir.depth, 5);
+    let d5_info = inv_region_concrete(&depth5_ir, &nat_vec(&[0, 0, 0, 0, 0, 0]), 6);
+    assert_eq!(d5_info.kind, InDegreeKind::Unknown);
+    assert_eq!(d5_info.exact_count, None);
 
     // 7. Flat RegionIr delegates identically.
     let flat_ir: Arc<RegionIr> =

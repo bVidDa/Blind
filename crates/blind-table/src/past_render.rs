@@ -8,7 +8,9 @@
 //! - `code 4`: `Unknown` (`mag = 0`, e.g. nesting `depth >= 2` or budget-exceeded `CALL`)
 
 use blind_bigint::Nat;
-use blind_ir::past::{inv_prog_concrete, inv_region_concrete, InDegreeKind, PastCellInfo};
+use blind_ir::past::{
+    inv_prog_concrete, inv_region_concrete, InDegreeKind, PastCellInfo, MAX_PAST_NESTING_DEPTH,
+};
 use blind_ir::{CompactOp, RegionIr};
 
 use crate::classify::FastHashMap;
@@ -176,7 +178,7 @@ pub fn render_godel_past(
                 stats.past_counts[4] += cols as u64;
                 continue;
             };
-            if region.depth >= 2 {
+            if region.depth > MAX_PAST_NESTING_DEPTH {
                 row_codes.fill(4);
                 row_mags.fill(0);
                 stats.past_counts[4] += cols as u64;
@@ -329,7 +331,7 @@ pub fn render_morton_past(
                 stats.past_counts[4] += cols as u64;
                 continue;
             };
-            if region.depth >= 2 {
+            if region.depth > MAX_PAST_NESTING_DEPTH {
                 row_codes.fill(4);
                 row_mags.fill(0);
                 stats.past_counts[4] += cols as u64;
