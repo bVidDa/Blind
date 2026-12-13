@@ -141,7 +141,7 @@ MIDORI_4X4 = [
 
 class TestWave48CircuitBindings(unittest.TestCase):
     def test_exports_and_bb_bridge(self) -> None:
-        self.assertEqual(ba.__version__, "2.3.0")
+        self.assertEqual(ba.__version__, "2.4.0")
         self.assertIs(ba.bb_bridge, bb_bridge)
         self.assertIn("synthesize_mcm_shl", ba.__all__)
         self.assertIn("synthesize_gf2_xor", ba.__all__)
@@ -280,15 +280,15 @@ class TestWave48CircuitBindings(unittest.TestCase):
                     "params": {
                         "protocolVersion": "2024-11-05",
                         "capabilities": {},
-                        "clientInfo": {"name": "w48-test", "version": "2.3.0"},
+                        "clientInfo": {"name": "w48-test", "version": "2.4.0"},
                     },
                 },
             )
-            self.assertEqual(init["result"]["serverInfo"]["version"], "2.3.0")
+            self.assertEqual(init["result"]["serverInfo"]["version"], "2.4.0")
 
             listed = _send_rpc(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
             names = {t["name"] for t in listed["result"]["tools"]}
-            self.assertEqual(len(names), 39)
+            self.assertEqual(len(names), 44)
             self.assertIn("blind_synthesize_mcm_shl", names)
             self.assertIn("blind_synthesize_gf2_xor", names)
 

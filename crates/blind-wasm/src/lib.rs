@@ -5,6 +5,7 @@
 //! with zero `wasm-bindgen` and zero JS build tooling.
 
 pub mod dispatch;
+mod dispatch_ext;
 
 use std::alloc::{alloc, dealloc, Layout};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -122,7 +123,7 @@ mod tests {
     fn dispatch_health_and_errors() {
         let rep = call(json!({ "action": "health" }));
         assert_eq!(rep["version"], WASM_VERSION);
-        assert!(rep["actions"].as_array().unwrap().len() >= 10);
+        assert_eq!(rep["actions"].as_array().unwrap().len(), 14);
 
         let err: Value = serde_json::from_str(&dispatch_json("{bad")).unwrap();
         assert_eq!(err["ok"], false);
@@ -240,5 +241,85 @@ mod tests {
         assert_eq!(sieve["pid"], "1771");
         assert!(sieve["class"].is_string());
         assert_eq!(sieve["strict_hash"].as_str().unwrap().len(), 32);
+    }
+
+    #[test]
+    fn dispatch_macro_pyramid_and_query_programs() {
+        let pyr = call(json!({
+            "action": "macro_pyramid",
+            "p0": 1,
+            "total_span": 10000,
+            "num_tiles": 16,
+            "sample_per_tile": 64,
+            "include_phase_sample": true,
+        }));
+        assert_eq!(pyr["p0"], 1);
+        assert_eq!(pyr["total_span"], 10000);
+        assert_eq!(pyr["num_tiles"], 16);
+        assert_eq!(pyr["total_scanned"], 10000);
+        assert_eq!(pyr["total_primes"], 176);
+        assert_eq!(pyr["tiles"].as_array().unwrap().len(), 16);
+
+        let qry = call(json!({
+            "action": "query_programs",
+            "start": 6000,
+            "count": 2000,
+            "prime_only": true,
+            "require_age_tube": true,
+            "limit": 16,
+        }));
+        assert_eq!(qry["scanned"], 2000);
+        let hit_pids: Vec<u64> = qry["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["pid"].as_u64().unwrap())
+            .collect();
+        assert!(hit_pids.contains(&6399), "expected PID 6399 in {hit_pids:?}");
+        assert!(hit_pids.contains(&7303), "expected PID 7303 in {hit_pids:?}");
+        assert!(hit_pids.contains(&7627), "expected PID 7627 in {hit_pids:?}");
+    }
+
+    #[test]
+    fn dispatch_genealogy() {
+        let gen = call(json!({
+            "action": "genealogy",
+            "pid": "6399",
+            "state": ["3", "1000000000000000000", "0"],
+            "stop_variable": 0,
+            "limits": "l0",
+            "past_depth": 4,
+            "max_past_nodes": 32,
+            "future_steps": 8,
+        }));
+        assert_eq!(gen["pid"], "6399");
+        assert_eq!(gen["age_kind"], "ExactFinite");
+        assert_eq!(gen["exact_age"], "333333333333333334");
+        assert_eq!(gen["primordial"], json!(["2", "0", "1"]));
+        assert_eq!(gen["phase"], "Diverges");
+        assert_eq!(gen["proven_never"], true);
+    }
+
+    #[test]
+    fn dispatch_universal_cts() {
+        let cts = call(json!({
+            "action": "universal_cts",
+            "lean4": false,
+            "productions": ["0", ""],
+            "init_bits": "1",
+            "max_steps": 50000,
+        }));
+        assert_eq!(cts["pid_bits"], 785);
+        assert_eq!(cts["width"], 38);
+        assert_eq!(cts["ops_count"], 52);
+        assert_eq!(cts["guard_count"], 0);
+        assert_eq!(cts["num_regs"], 6);
+        assert_eq!(cts["num_states"], 25);
+        assert!(cts["lean4"].is_null());
+        assert_eq!(cts["eval"]["halted"], true);
+        assert_eq!(cts["eval"]["ref_halted"], true);
+        assert_eq!(cts["eval"]["exact_match"], true);
+        assert_eq!(cts["eval"]["final_d"], "0");
+        assert_eq!(cts["eval"]["final_m"], "0");
     }
 }

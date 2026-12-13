@@ -149,7 +149,7 @@ def _eval_under_ctypes(code: str) -> Any:
 
 class Wave60V200Tests(unittest.TestCase):
     def test_version_and_v200_exports(self) -> None:
-        self.assertEqual(ba.__version__, "2.3.0")
+        self.assertEqual(ba.__version__, "2.4.0")
         for sym in (
             "render_table_window",
             "inspect_table_cell",
@@ -300,7 +300,7 @@ class Wave60V200Tests(unittest.TestCase):
 
             code, _, raw = _http_req(f"{base}/api/health")
             self.assertEqual(code, 200)
-            self.assertEqual(json.loads(raw)["version"], "2.3.0")
+            self.assertEqual(json.loads(raw)["version"], "2.4.0")
 
             # POST /api/table-window
             code, _, raw = _http_req(
@@ -388,7 +388,7 @@ class Wave60V200Tests(unittest.TestCase):
                 "params": {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {},
-                    "clientInfo": {"name": "w60b-test", "version": "2.3.0"},
+                    "clientInfo": {"name": "w60b-test", "version": "2.4.0"},
                 },
             },
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
@@ -443,9 +443,9 @@ class Wave60V200Tests(unittest.TestCase):
             check=True,
         )
         resps = {r["id"]: r for r in (json.loads(line) for line in proc.stdout.splitlines() if line.strip())}
-        self.assertEqual(resps[1]["result"]["serverInfo"]["version"], "2.3.0")
+        self.assertEqual(resps[1]["result"]["serverInfo"]["version"], "2.4.0")
         names = [t["name"] for t in resps[2]["result"]["tools"]]
-        self.assertEqual(len(names), 39)
+        self.assertEqual(len(names), 44)
         for tool in (
             "blind_render_table_window",
             "blind_prime_atlas_search",

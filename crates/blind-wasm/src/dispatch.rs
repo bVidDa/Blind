@@ -37,6 +37,10 @@ const SUPPORTED_ACTIONS: &[&str] = &[
     "reduce_l1",
     "compile_tipl",
     "prime_sieve",
+    "macro_pyramid",
+    "query_programs",
+    "genealogy",
+    "universal_cts",
 ];
 
 fn err_str(msg: impl Into<String>) -> String {
@@ -72,7 +76,10 @@ pub fn dispatch_json(req_str: &str) -> String {
         "reduce_l1" => handle_reduce_l1(&req),
         "compile_tipl" => handle_compile_tipl(&req),
         "prime_sieve" => handle_prime_sieve(&req),
-        // Phase 2 hooks: macro_pyramid, query_programs, genealogy, universal_cts
+        "macro_pyramid" => crate::dispatch_ext::handle_macro_pyramid(&req),
+        "query_programs" => crate::dispatch_ext::handle_query_programs(&req),
+        "genealogy" => crate::dispatch_ext::handle_genealogy(&req),
+        "universal_cts" => crate::dispatch_ext::handle_universal_cts(&req),
         other => Err(format!("unknown action {other:?}")),
     };
     match res {
@@ -137,7 +144,7 @@ fn parse_table_coord(v: Option<&Value>) -> Result<TableCoord, String> {
     }
 }
 
-fn parse_table_limits(v: Option<&Value>) -> Result<TableLimitsKind, String> {
+pub(crate) fn parse_table_limits(v: Option<&Value>) -> Result<TableLimitsKind, String> {
     match v.and_then(Value::as_str).unwrap_or("l0").to_ascii_lowercase().as_str() {
         "l0" => Ok(TableLimitsKind::L0),
         "d0" => Ok(TableLimitsKind::D0),
@@ -162,7 +169,7 @@ fn parse_table_mode(req: &Value) -> Result<TableMode, String> {
     }
 }
 
-fn parse_decimal_field(v: Option<&Value>, default_val: &str, name: &str) -> Result<String, String> {
+pub(crate) fn parse_decimal_field(v: Option<&Value>, default_val: &str, name: &str) -> Result<String, String> {
     match v {
         None | Some(Value::Null) => Ok(default_val.to_string()),
         Some(Value::String(s)) => Ok(s.trim().to_string()),
@@ -204,7 +211,7 @@ fn parse_pid_val(v: &Value) -> Result<Nat, String> {
     Ok(pid)
 }
 
-fn parse_nat_vec(v: &Value, ctx: &str) -> Result<Vec<Nat>, String> {
+pub(crate) fn parse_nat_vec(v: &Value, ctx: &str) -> Result<Vec<Nat>, String> {
     let arr = v.as_array().ok_or_else(|| format!("{ctx} must be an array"))?;
     let mut out = Vec::with_capacity(arr.len());
     for (i, item) in arr.iter().enumerate() {

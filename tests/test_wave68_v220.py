@@ -457,7 +457,7 @@ class TestWave68V220(unittest.TestCase):
             r["id"]: r for r in (json.loads(line) for line in proc.stdout.splitlines() if line.strip())
         }
         names = [t["name"] for t in resps[2]["result"]["tools"]]
-        self.assertEqual(len(names), 39)
+        self.assertEqual(len(names), 44)
         self.assertIn("blind_past_ancestor_tree", names)
         self.assertIn("blind_inverse_search_batch", names)
 

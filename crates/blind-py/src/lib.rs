@@ -25,6 +25,7 @@ mod v190;
 mod v200;
 mod v210;
 mod v230;
+mod v240;
 
 pyo3::create_exception!(_core, BlindError, PyValueError);
 pyo3::create_exception!(_core, BudgetError, BlindError);
@@ -679,5 +680,11 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(v230::load_phase_atlas_disk, m)?)?;
     m.add_function(wrap_pyfunction!(v230::save_quotient_disk, m)?)?;
     m.add_function(wrap_pyfunction!(v230::lookup_quotient_disk, m)?)?;
+    m.add_function(wrap_pyfunction!(v240::render_macro_pyramid, m)?)?;
+    m.add_function(wrap_pyfunction!(v240::query_programs, m)?)?;
+    m.add_function(wrap_pyfunction!(v240::trace_genealogy, m)?)?;
+    m.add_function(wrap_pyfunction!(v240::build_universal_cts_l0, m)?)?;
+    m.add_function(wrap_pyfunction!(v240::eval_universal_cts_l0, m)?)?;
+    m.add_function(wrap_pyfunction!(v240::compile_tipl_source, m)?)?;
     Ok(())
 }

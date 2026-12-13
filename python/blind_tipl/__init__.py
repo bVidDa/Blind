@@ -7,7 +7,7 @@ from collections.abc import Iterable
 
 from ._bridge import DEFAULT_MAX_INSTRUCTIONS, FORMAT_ID, Call, _check_int
 
-__version__ = "2.3.0"
+__version__ = "2.4.0"
 
 __all__ = [
     "__version__",
@@ -34,10 +34,12 @@ __all__ = [
     "build_phase_atlas",
     "build_prime_atlas",
     "build_succinct_store",
+    "build_universal_cts_l0",
     "build_universal_l0",
     "census",
     "census_depth1_frontier",
     "certify_gf2_circuit",
+    "compile_tipl_source",
     "cone_densities",
     "cone_router_prove",
     "decide_bb_tm",
@@ -45,6 +47,7 @@ __all__ = [
     "decode",
     "ehrhart_hrep",
     "encode",
+    "eval_universal_cts_l0",
     "flatten_l1_to_l0",
     "fuse_relays",
     "hier_backward_basin_prove",
@@ -71,8 +74,10 @@ __all__ = [
     "prime_decompose_level3",
     "prove_never",
     "prune_cone_dead_ops",
+    "query_programs",
     "query_sign_possibilities",
     "reduce_l1_to_l0",
+    "render_macro_pyramid",
     "render_table_window",
     "resolve_delta_sign",
     "resolve_delta_sign_batch",
@@ -89,6 +94,7 @@ __all__ = [
     "synthesize_sequence",
     "synthesize_sequences",
     "synthesize_signed_matrix",
+    "trace_genealogy",
     "translate",
     "verify_its",
     "verify_multiloc_its",
@@ -121,10 +127,12 @@ if _core_mod is not None:
     build_phase_atlas = _core_mod.build_phase_atlas
     build_prime_atlas = _core_mod.build_prime_atlas
     build_succinct_store = _core_mod.build_succinct_store
+    build_universal_cts_l0 = _core_mod.build_universal_cts_l0
     build_universal_l0 = _core_mod.build_universal_l0
     census = _core_mod.census
     census_depth1_frontier = _core_mod.census_depth1_frontier
     certify_gf2_circuit = _core_mod.certify_gf2_circuit
+    compile_tipl_source = _core_mod.compile_tipl_source
     cone_densities = _core_mod.cone_densities
     cone_router_prove = _core_mod.cone_router_prove
     decide_bb_tm = _core_mod.decide_bb_tm
@@ -132,6 +140,7 @@ if _core_mod is not None:
     decode = _core_mod.decode
     ehrhart_hrep = _core_mod.ehrhart_hrep
     encode = _core_mod.encode
+    eval_universal_cts_l0 = _core_mod.eval_universal_cts_l0
     flatten_l1_to_l0 = _core_mod.flatten_l1_to_l0
     fuse_relays = _core_mod.fuse_relays
     hier_backward_basin_prove = _core_mod.hier_backward_basin_prove
@@ -158,8 +167,10 @@ if _core_mod is not None:
     prime_decompose_level3 = _core_mod.prime_decompose_level3
     prove_never = _core_mod.prove_never
     prune_cone_dead_ops = _core_mod.prune_cone_dead_ops
+    query_programs = _core_mod.query_programs
     query_sign_possibilities = _core_mod.query_sign_possibilities
     reduce_l1_to_l0 = _core_mod.reduce_l1_to_l0
+    render_macro_pyramid = _core_mod.render_macro_pyramid
     render_table_window = _core_mod.render_table_window
     resolve_delta_sign = _core_mod.resolve_delta_sign
     resolve_delta_sign_batch = _core_mod.resolve_delta_sign_batch
@@ -174,6 +185,7 @@ if _core_mod is not None:
     synthesize_mcm_shl = _core_mod.synthesize_mcm_shl
     synthesize_sequence = _core_mod.synthesize_sequence
     synthesize_signed_matrix = _core_mod.synthesize_signed_matrix
+    trace_genealogy = _core_mod.trace_genealogy
     translate = _core_mod.translate
     verify_its = _core_mod.verify_its
     verify_multiloc_its = _core_mod.verify_multiloc_its
@@ -263,6 +275,14 @@ else:
         save_phase_atlas_disk,
         save_prime_atlas_disk,
         save_quotient_disk,
+    )
+    from ._v240 import (
+        build_universal_cts_l0,
+        compile_tipl_source,
+        eval_universal_cts_l0,
+        query_programs,
+        render_macro_pyramid,
+        trace_genealogy,
     )
 
 from . import bb_bridge, bb_decider  # noqa: E402
