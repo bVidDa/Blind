@@ -3,6 +3,25 @@
 All notable changes to **Blind** are documented in this file.
 Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
+## [2.2.0] - 2026-12-13
+
+Waves 65–68: **Hierarchical `CALL` Past-Forest (`inv_region_concrete` & `InDegreeKind::Unknown`)**, **`41×–52×` Zero-Churn `box_goe_permille`**, **Inverse-Lite `PrimeAtlas` & Zero-Churn Incremental Depth-3 MITM with `None` Wildcards**, **Real `Pool` RAM Accounting & `shrink_to_fit()`**, **Zero-Allocation Stack-First `PathCone` (`blind-cone` v2.1)**, **Zero-Copy `as_bytes=True` Grand Table (`512×512`) & Blind Studio v4.2**, **`89×` Parallel `hunt_prime_frontier` (`14.8M PIDs/s`, 4M-PID `28–31b` Expedition)**, **34 MCP Tools**, & **`110/110` Live Lean 4.36.0 Kernel Verification**.
+
+- **Wave 65 — Hierarchical `CALL` Past-Forest & Zero-Churn `u64` GoE (`crates/blind-ir/src/past/{fast_u64.rs, hier_past.rs}`, `crates/blind-table`):**
+  - Fixed `mode="past"` soundness on hierarchical `CALL` regions: added `InDegreeKind::Unknown` (`code = 4`, `TableWindowStats::past_counts: [u64; 5]`) and implemented exact depth-1 `CALL` backward inversion `inv_region_concrete` (certifying `PID 19` at `(0, 0)` as `InfiniteRay` with verified concrete witnesses, `PID 20`/`21`/`41`, and degrading `depth >= 2` honestly to `Unknown`; verified across 324 Canonical CALL PIDs / 7,966 concrete predecessors against `Pool::evaluate`).
+  - Added stack-first zero-churn `PreparedPastOps` / `box_goe_permille_fast` (`fast_u64.rs`), cutting `box_goe_permille` by **`41×–52×`** with bit-identical parity on all 176 L0 primes in `1..=10,000`.
+- **Wave 66 — Inverse-Lite `PrimeAtlas`, Zero-Churn MITM & Wildcard `None` Synthesis (`crates/blind-store`):**
+  - Added `PrimeAtlas::build_range_for_inverse` skipping unused Past-Forest taxonomy (`15 ms → 2 ms` on 10k; `BLNDPRAT` v2 unchanged) and `step_ops_exact_u64_into` zero-alloc stepping.
+  - Split MITM into `prime_inverse_mitm.rs` + `prime_inverse_d3.rs` with a flat contiguous `ForwardIndex` (zero duplicate `Vec<u64>` keys), flat `sec_data`, and incremental Tier 0 → Tier 1 expansion.
+  - Added partial-observation inverse synthesis (`PartialIoPair`, `inverse_search_primes_partial`, `inverse_search_primes_partial_batch`) supporting `None`/`null` output wildcards across depths 1, 2, and 3 in Rust, C-FFI, PyO3, `ctypes`, and MCP.
+- **Wave 67 — Real `Pool` RAM Accounting, Stack-First `blind-cone` & Zero-Copy Grand Table / Studio v4.2 (`crates/blind-core/src/pool/budget.rs`, `crates/blind-cone`, `crates/blind-ffi`, `crates/blind-py`, `crates/blind-cli`):**
+  - Added accurate per-entry overhead tracking (`tracked_bytes` within `1.03×` of real heap on 50k unbounded), amortized auto-compaction on eviction bursts, and `Pool::shrink_to_fit()` (`4 MiB` cap heap cut from `12.42 MiB → 5.38 MB`).
+  - Refactored `blind-cone` `PathCone` (`I128History` + flat SoA `DdConeI128`) to **0 allocs / 0 B churn** and `1.39 µs/call` (`3.29×` faster) on 4D `PathCone + split_ternary`.
+  - Added zero-copy `render_table_window(..., as_bytes=True)` (`512×512` Python e2e cut from `50.65 ms / 25.15 MB` to **`5.81 ms / 0.56 MB`** with 100% `PyO3 == ctypes` parity), exposed `past_ancestor_tree`, upgraded **Blind Studio v4.2** (`4: Unknown (CALL)` swatch + `/api/past_tree` DOM-only inspector), and expanded MCP to **34 tools** (`mcp_v220.rs`: `blind_past_ancestor_tree`, `blind_inverse_search_batch`).
+- **Wave 68 — Parallel `hunt_prime_frontier` (`14.8M PIDs/s`), `CALL` Lean 4 Certifier & `110/110` Live Kernel (`crates/blind-ir/src/prime_sieve.rs`, `crates/blind-core/src/{l0/prime_frontier.rs, proof_cert/hier_past_lean4.rs}`, `scripts/lean4_v220_certs.py`, `benchmarks/native_v220_suite.py`, `docs/research/expedition_28_31b_v220.md`):**
+  - Added zero-heap `classify_prime_sieve_l0` + deterministic `std::thread::scope` parallel `hunt_prime_frontier` (`wasm32`-clean; **`112k → 10.0M–14.8M PIDs/s`**, `89×–132×` speedup) and ran a real 4,000,000-PID `28–31b` expedition (`41,215` irreducible primes in `270 ms`).
+  - Added zero-axiom Lean 4.36.0 `CALL` `InfiniteRay` certifier (`export_lean4_call_infinite_ray`) with injectivity proofs for `PID 19/20/21/41` and expanded the live Lean 4.36.0 kernel corpus to **`110/110` PASS** (`0` `axiom`/`sorry`/`admit`/`Mathlib`/`native_decide`).
+
 ## [2.1.1] - 2026-12-13
 
 Maintenance & Performance Polish (integrating `dev2.0.0-RC1` fixes + compact `PrimeAtlas` + batch MITM synthesis):

@@ -368,7 +368,7 @@ class TestWave68V220(unittest.TestCase):
                 "params": {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {},
-                    "clientInfo": {"name": "w68-test", "version": "2.1.1"},
+                    "clientInfo": {"name": "w68-test", "version": "2.2.0"},
                 },
             },
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
