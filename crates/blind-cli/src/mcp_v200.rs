@@ -35,7 +35,7 @@ pub(crate) fn v200_tools_schema() -> Vec<Value> {
                     "rows": { "type": "integer", "minimum": 1, "maximum": 512, "default": 32 },
                     "cols": { "type": "integer", "minimum": 1, "maximum": 512, "default": 32 },
                     "coord": { "type": "string", "enum": ["godel", "morton"], "default": "godel" },
-                    "mode": { "type": "string", "enum": ["one_step", "horizon", "fate", "past"], "default": "one_step" },
+                    "mode": { "type": "string", "enum": ["one_step", "horizon", "fate", "past", "age"], "default": "one_step" },
                     "horizon": { "type": "integer", "minimum": 1, "maximum": 256, "default": 1 },
                     "limits": { "type": "string", "enum": ["l0", "d0", "canonical"], "default": "l0" },
                     "prime_only": { "type": "boolean", "default": false },
@@ -139,8 +139,9 @@ fn parse_mode(s: &str, horizon: u64) -> Result<(TableMode, &'static str), String
         "horizon" | "t_step" => Ok((TableMode::Horizon(horizon), "horizon")),
         "fate" => Ok((TableMode::Fate, "fate")),
         "past" | "preimage" | "goe" => Ok((TableMode::Past, "past")),
+        "age" | "past_age" => Ok((TableMode::Age, "age")),
         other => Err(format!(
-            "unknown mode {other:?}; expected 'one_step', 'horizon', 'fate', or 'past'"
+            "unknown mode {other:?}; expected 'one_step', 'horizon', 'fate', 'past', or 'age'"
         )),
     }
 }

@@ -1,6 +1,6 @@
 /*
- * Blind Studio v4.2 — Grand Table Atlas Frontend (ES2020, strict, 100% offline, XSS-safe DOM).
- * Endpoints: POST /api/table-window, POST /api/table-cell, POST /api/past_tree, POST /api/prove
+ * Blind Studio v4.3 — Grand Table Atlas Frontend (ES2020, strict, 100% offline, XSS-safe DOM).
+ * Endpoints: POST /api/table-window, POST /api/table-cell, POST /api/past_tree, POST /api/past_age, POST /api/phase_atlas, POST /api/prove
  */
 (() => {
   "use strict";
@@ -17,6 +17,8 @@
       p0: "281474976710656", s0: "1000000000000000000000000000000", coord: "morton", mode: "one_step", prime_only: false },
     { id: "past_forest", name: "Past Forest (Primes)", sub: "p0=1, s0=1 \u00b7 G\u00f6del \u00b7 Past P\u207b\u00b9 \u00b7 Primes",
       p0: "1", s0: "1", rows: 64, cols: 64, coord: "godel", mode: "past", prime_only: true },
+    { id: "age_primes", name: "Exact Age (Primes)", sub: "p0=1, s0=1 \u00b7 G\u00f6del \u00b7 Age P\u207b\u221e \u00b7 Primes",
+      p0: "1", s0: "1", rows: 64, cols: 64, coord: "godel", mode: "age", prime_only: true },
   ];
 
   // Accessible high-contrast palettes: [label, darkRgb, lightRgb]
@@ -41,6 +43,13 @@
     ["Finite Funnel (deg\u207b\u22652)", [245, 158, 11], [217, 119, 6]],
     ["Infinite Ray (deg\u207b=\u221e)", [217, 70, 239], [162, 28, 175]],
     ["Unknown (CALL)", [100, 116, 139], [148, 163, 184]],
+  ];
+  const AGE_PALETTE = [
+    ["GoE", [16, 185, 129], [5, 150, 105]],
+    ["Finite Age", [14, 165, 233], [2, 132, 199]],
+    ["Cycle", [168, 85, 247], [147, 51, 234]],
+    ["InfRay", [244, 63, 94], [225, 29, 72]],
+    ["Unknown", [100, 116, 139], [148, 163, 184]],
   ];
 
   const el = (tag, cls, text) => {
@@ -142,6 +151,7 @@
       ["horizontal_collapse", "Horiz. Collapse", ""], ["suffix_sharing", "Suffix Sharing", ""],
       ["morton_affine_rows", "Morton Affine", ""], ["noop_pct", "No-op %", ""], ["primes_rendered", "Primes Rendered", "prime"],
       ["goe_pct", "GoE %", "goe hidden"], ["inf_ray_pct", "Infinite Ray %", "ray hidden"],
+      ["age_finite_pct", "Finite Age %", "accent hidden"], ["age_cycle_ray_pct", "Cycle / InfRay", "ray hidden"],
     ].forEach(([key, label, cls]) => {
       const card = el("div", cls ? `telem-card ${cls}` : "telem-card"), val = el("div", "telem-v", "-");
       telemCards[key] = card; telemVals[key] = val; card.append(el("div", "telem-k", label), val); telemGrid.appendChild(card);
@@ -184,6 +194,7 @@
       ["horizon", "T-Step", "T-Step Horizon"],
       ["fate", "Fate G^(\u221e)", "Asymptotic Fate G^(\u221e)"],
       ["past", "Past / GoE (P\u207b\u00b9)", "Past / Garden of Eden (P\u207b\u00b9)"],
+      ["age", "Age (P\u207b\u221e)", "Exact Backward Age (GoE / Finite / Cycle / InfRay)"],
     ].forEach(([v, lbl, title]) => {
       const b = mkBtn(lbl, "table-seg-btn", () => { st.mode = v; st.activePreset = null; syncInputs(); fetchWindow(); });
       b.dataset.mode = v; b.title = title;
@@ -245,8 +256,8 @@
     root.replaceChildren(head, telemGrid, layout);
 
     // === Helpers ===
-    const paletteFor = (mode) => (mode === "fate" ? FATE_PALETTE : mode === "past" ? PAST_PALETTE : STEP_PALETTE);
-    const countsFor = (d) => (!d || !d.stats ? null : (d.mode || st.mode) === "fate" ? d.stats.fate_counts : (d.mode || st.mode) === "past" ? d.stats.past_counts : null);
+    const paletteFor = (mode) => (mode === "fate" ? FATE_PALETTE : mode === "past" ? PAST_PALETTE : mode === "age" ? AGE_PALETTE : STEP_PALETTE);
+    const countsFor = (d) => (!d || !d.stats ? null : (d.mode || st.mode) === "fate" ? d.stats.fate_counts : (d.mode || st.mode) === "past" ? d.stats.past_counts : (d.mode || st.mode) === "age" ? d.stats.age_counts : null);
     const codeAt = (d, r, c) => (!d || !d.codes ? 0 : Array.isArray(d.codes[r]) ? Number(d.codes[r][c] ?? 0) : Number(d.codes[r * d.cols + c] ?? 0));
     const magAt = (d, r, c) => (!d || !d.magnitudes ? 128 : Array.isArray(d.magnitudes[r]) ? Number(d.magnitudes[r][c] ?? 128) : Number(d.magnitudes[r * d.cols + c] ?? 128));
     const pidAt = (d, r) => (d && Array.isArray(d.pids) && d.pids[r] != null ? String(d.pids[r]) : (parseBigPos(d ? d.p0 : st.p0, st.p0) + BigInt(r)).toString());
@@ -267,9 +278,11 @@
       Object.entries(coordBtns).forEach(([k, b]) => { b.classList.toggle("active", k === st.coord); b.setAttribute("aria-pressed", String(k === st.coord)); });
       Object.entries(modeBtns).forEach(([k, b]) => { b.classList.toggle("active", k === st.mode); b.setAttribute("aria-pressed", String(k === st.mode)); });
       presetBtns.forEach((b, id) => b.classList.toggle("active", id === st.activePreset));
-      const isPast = st.mode === "past";
-      telemCards.goe_pct.classList.toggle("hidden", !isPast);
+      const isPast = st.mode === "past", isAge = st.mode === "age";
+      telemCards.goe_pct.classList.toggle("hidden", !isPast && !isAge);
       telemCards.inf_ray_pct.classList.toggle("hidden", !isPast);
+      telemCards.age_finite_pct.classList.toggle("hidden", !isAge);
+      telemCards.age_cycle_ray_pct.classList.toggle("hidden", !isAge);
     }
 
     function applyPreset(p) {
@@ -285,7 +298,7 @@
       pal.forEach(([name, rgbD, rgbL], idx) => {
         const item = el("span", "legend-item"), sw = el("span", "legend-swatch");
         sw.style.backgroundColor = rgbCss(light ? rgbL : rgbD);
-        const showCnt = (mode === "fate" || mode === "past") && Array.isArray(counts) && counts[idx] !== undefined;
+        const showCnt = (mode === "fate" || mode === "past" || mode === "age") && Array.isArray(counts) && counts[idx] !== undefined;
         const cnt = showCnt ? ` (${counts[idx]})` : "";
         item.append(sw, el("span", "", `${idx}:${name}${cnt}`)); frag.appendChild(item);
       });
@@ -301,14 +314,22 @@
       telemVals.morton_affine_rows.textContent = s.morton_affine_rows !== undefined ? String(s.morton_affine_rows) : "-";
       telemVals.noop_pct.textContent = s.noop_permille !== undefined ? `${(Number(s.noop_permille) / 10).toFixed(1)}%` : "-";
       telemVals.primes_rendered.textContent = s.primes_rendered !== undefined ? String(s.primes_rendered) : "-";
-      const isPast = effMode === "past";
-      telemCards.goe_pct.classList.toggle("hidden", !isPast);
+      const isPast = effMode === "past", isAge = effMode === "age";
+      telemCards.goe_pct.classList.toggle("hidden", !isPast && !isAge);
       telemCards.inf_ray_pct.classList.toggle("hidden", !isPast);
+      telemCards.age_finite_pct.classList.toggle("hidden", !isAge);
+      telemCards.age_cycle_ray_pct.classList.toggle("hidden", !isAge);
       if (isPast) {
         const pc = Array.isArray(s.past_counts) && s.past_counts.length >= 4 ? s.past_counts : null;
         const pTot = pc ? pc.reduce((a, x) => a + Math.max(0, Number(x) || 0), 0) : 0;
         telemVals.goe_pct.textContent = (pc && pTot > 0) ? `${((Number(pc[0]) || 0) * 100 / pTot).toFixed(1)}% (${pc[0]})` : "\u2014";
         telemVals.inf_ray_pct.textContent = (pc && pTot > 0) ? `${((Number(pc[3]) || 0) * 100 / pTot).toFixed(1)}% (${pc[3]})` : "\u2014";
+      } else if (isAge) {
+        const ac = Array.isArray(s.age_counts) && s.age_counts.length >= 5 ? s.age_counts : null;
+        const aTot = ac ? ac.reduce((a, x) => a + Math.max(0, Number(x) || 0), 0) : 0;
+        telemVals.goe_pct.textContent = (ac && aTot > 0) ? `${((Number(ac[0]) || 0) * 100 / aTot).toFixed(1)}% (${ac[0]})` : "\u2014";
+        telemVals.age_finite_pct.textContent = (ac && aTot > 0) ? `${((Number(ac[1]) || 0) * 100 / aTot).toFixed(1)}% (${ac[1]})` : "\u2014";
+        telemVals.age_cycle_ray_pct.textContent = ac ? `${ac[2]} cyc / ${ac[3]} ray` : "\u2014";
       }
       const pEnd = parseBigPos(d.p0, st.p0) + BigInt(Math.max(0, (d.rows || 1) - 1));
       const sEnd = parseBigPos(d.s0, st.s0) + BigInt(Math.max(0, (d.cols || 1) - 1));
@@ -329,6 +350,7 @@
           const m = Math.min(255, Math.max(0, mag)) / 255;
           let f = 1.0;
           if (mode === "past") f = code === 2 ? (0.56 + m * 0.58) : code === 3 ? (0.88 + m * 0.22) : 1.0;
+          else if (mode === "age") f = code === 1 ? (0.52 + m * 0.62) : 1.0;
           else if (code !== 0 || mode === "fate") f = 0.72 + m * 0.42;
           const p = (r * cols + c) * 4;
           buf[p] = Math.min(255, Math.round(base[0] * f));
@@ -627,7 +649,68 @@
         card.appendChild(el("div", "past-empty", "\u2014"));
       }
       card.appendChild(buildAncestorTreeSection(cell));
+      card.appendChild(buildAgeAtlasSection(cell));
       return card;
+    }
+
+    function buildAgeAtlasSection(cell) {
+      const details = el("details", "past-tree-details");
+      const summary = el("summary", "past-meta-k", "Exact Age (P\u207b\u221e) & PhaseAtlas");
+      const body = el("div", "past-tree-body");
+      const ctrl = el("div", "table-prove-bar");
+      const svInp = el("input"); svInp.type = "number"; svInp.min = "0"; svInp.value = "0";
+      const out = el("div", "past-tree-out");
+      out.appendChild(el("div", "past-empty", "Query /api/past_age or /api/phase_atlas for this cell."));
+      const fmtRat = (r) => (r && r.num !== undefined ? `${r.num}/${r.den}` : "-");
+
+      const ageBtn = mkBtn("Exact Age", "btn-sm", async () => {
+        ageBtn.disabled = true;
+        out.replaceChildren(el("div", "preset-label", "Computing exact age\u2026"));
+        try {
+          const d = await postJson("/api/past_age", {
+            pid: String(cell.pid), state: normStateIn(cell.state_in), limits: cell.limits || st.limits, max_steps: 64,
+          });
+          const f = document.createDocumentFragment(), b = el("div", "badge-group");
+          b.append(badge(String(d.kind || "Unknown"), d.kind === "ExactFinite" ? "lean" : d.kind === "GardenOfEden" ? "strict" : "prime"));
+          if (d.age !== null && d.age !== undefined) b.append(badge(`Age: ${d.age}`, "muted"));
+          if (d.cycle_period) b.append(badge(`Period: ${d.cycle_period}`, "warn"));
+          f.append(b, el("div", "past-tree-layers",
+            `Primordial: ${d.primordial ? fmtVec(d.primordial) : "-"} \u00b7 Leap: ${d.accelerated_steps ?? 0} \u00b7 Spine: ${d.spine_steps ?? 0}`));
+          out.replaceChildren(f);
+        } catch (err) {
+          out.replaceChildren(el("div", "err-banner", `Past Age Error: ${err && err.message ? err.message : String(err)}`));
+        } finally { ageBtn.disabled = false; }
+      });
+
+      const atlasBtn = mkBtn("PhaseAtlas", "btn-sm", async () => {
+        atlasBtn.disabled = true;
+        out.replaceChildren(el("div", "preset-label", "Building PhaseAtlas\u2026"));
+        try {
+          const sv = Math.max(0, Number(svInp.value) || 0);
+          const d = await postJson("/api/phase_atlas", {
+            pid: String(cell.pid), stop_variable: sv, state: normStateIn(cell.state_in), limits: cell.limits || st.limits,
+          });
+          if (!d.supported) {
+            out.replaceChildren(el("div", "note-banner", d.reason || "PhaseAtlas unsupported for this PID."));
+            return;
+          }
+          const f = document.createDocumentFragment(), b = el("div", "badge-group");
+          b.append(badge(`Regions: ${d.region_count}`, "prime"));
+          if (d.classification) {
+            b.append(badge(`Cell: ${d.classification.phase}`, d.classification.proven_never ? "strict" : "warn"));
+          }
+          f.append(b, el("div", "past-tree-layers",
+            `Halt ${fmtRat(d.halt_density)} \u00b7 Cyc ${fmtRat(d.cycle_density)} \u00b7 Div ${fmtRat(d.div_density)} \u00b7 Never ${fmtRat(d.never_density)} \u00b7 Open ${fmtRat(d.open_density)}`));
+          out.replaceChildren(f);
+        } catch (err) {
+          out.replaceChildren(el("div", "err-banner", `PhaseAtlas Error: ${err && err.message ? err.message : String(err)}`));
+        } finally { atlasBtn.disabled = false; }
+      });
+
+      ctrl.append(mkField("Stop", svInp, "field field-sm"), ageBtn, atlasBtn);
+      body.append(ctrl, out);
+      details.append(summary, body);
+      return details;
     }
 
     function buildAncestorTreeSection(cell) {
