@@ -19,8 +19,10 @@ pub mod fate;
 pub mod fate_morton;
 pub mod fate_ray;
 pub mod fate_tile;
+pub mod genealogy;
 pub mod godel;
 pub mod inspect;
+pub mod macro_zoom;
 pub mod morton;
 pub mod morton_zorder;
 pub mod past_render;
@@ -29,11 +31,20 @@ pub mod window;
 
 pub use classify::CellCode;
 pub use fate::{FateKind, FateOutcome};
+pub use genealogy::{
+    trace_genealogy, trace_genealogy_json, GenealogyEdge, GenealogyNode, GenealogyQuery,
+    GenealogyReport, MAX_GENEALOGY_FUTURE_STEPS, MAX_GENEALOGY_PAST_DEPTH,
+    MAX_GENEALOGY_PAST_NODES,
+};
 pub use godel::{
     compute_godel_delta_and_multiplier, exact_padic_valuation, first_primes, godel_decode_single,
     DeltaVec, GodelSieveWindow, OpNoOpFilter, RationalMultiplier,
 };
 pub use inspect::{inspect_table_cell, inspect_table_cell_json};
+pub use macro_zoom::{
+    render_macro_pyramid, render_macro_pyramid_json, render_macro_pyramid_with_threads,
+    MacroPyramidQuery, MacroPyramidReport, MacroTile, DEFAULT_SAMPLE_PER_TILE, MAX_PYRAMID_TILES,
+};
 pub use morton::{
     morton_deinterleave, morton_deinterleave_u64, morton_reinterleave, try_compile_morton_affine,
     AffineChunkPlan, MortonChunk, MortonWidthPlan,
