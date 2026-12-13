@@ -43,6 +43,9 @@ use crate::l0::modular_epoch::{
 use crate::l0::pass_polyhedron::{
     try_prove_never_pass_linear, verify_pass_linear_cert, PassLinearInvariantCert,
 };
+use crate::l0::past_basin::{
+    try_prove_never_backward_basin, verify_backward_basin_cert, BackwardBasinCert,
+};
 use crate::l0::periodic_orbit::{
     orbit_has_linear_ray, try_prove_never_periodic_orbit, verify_periodic_orbit_cert,
     PeriodicOrbitCert,
@@ -77,6 +80,7 @@ pub enum ProofError {
     InvalidPassLinearCertificate,
     InvalidModularEpochCertificate,
     InvalidConeRouterCertificate,
+    InvalidBackwardBasinCertificate,
     InvalidSinkSliceCertificate,
     InvalidHierarchicalItsCertificate,
     InvalidHierarchicalMultiLocCertificate,
@@ -121,6 +125,7 @@ pub enum ProofAxiom {
     PassLinearInvariant(PassLinearInvariantCert),
     ModularEpochReturn(ModularEpochCert),
     ConeRouterLock(ConeRouterCert),
+    BackwardBasinSaturation(BackwardBasinCert),
     SinkProjected {
         kept_vars: Vec<usize>,
         inner: Box<ProofAxiom>,
@@ -264,6 +269,8 @@ pub fn prove_never_certificate(
         ProofAxiom::ModularEpochReturn(me)
     } else if let Some(cr) = try_prove_never_cone_router(ops, width, initial, stop_var) {
         ProofAxiom::ConeRouterLock(cr)
+    } else if let Some(bb) = try_prove_never_backward_basin(ops, width, initial, stop_var) {
+        ProofAxiom::BackwardBasinSaturation(bb)
     } else {
         try_prove_never_sink_sliced(ops, width, initial, stop_var)?
     };
@@ -461,6 +468,12 @@ pub fn verify_proof_certificate(
         ProofAxiom::ConeRouterLock(cr) => {
             if cr.stop_var != sv || !verify_cone_router_cert(ops, width, initial, cr) {
                 return Err(ProofError::InvalidConeRouterCertificate);
+            }
+            Ok(())
+        }
+        ProofAxiom::BackwardBasinSaturation(bb) => {
+            if bb.stop_var != sv || !verify_backward_basin_cert(ops, width, initial, bb) {
+                return Err(ProofError::InvalidBackwardBasinCertificate);
             }
             Ok(())
         }

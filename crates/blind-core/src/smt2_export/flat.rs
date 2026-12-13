@@ -14,6 +14,7 @@ use super::{
 use crate::l0::cone_router::ConeRouterCert;
 use crate::l0::euclidean_never::{EuclideanNeverCert, EuclideanTerminalKind};
 use crate::l0::geometric_accel::{GeometricNeverCert, SaturatedTerminalCert};
+use crate::l0::past_basin::BackwardBasinCert;
 use crate::l0::periodic_orbit::PeriodicOrbitCert;
 use crate::l0::periodic_stride::PeriodicAffineStrideCert;
 use crate::l0::positive_regime::PositiveRegimeCert;
@@ -66,6 +67,7 @@ pub fn export_smt2_theorem(
             build_positive_regime_spec(ops, width, initial, sv, reg)
         }
         ProofAxiom::ConeRouterLock(cr) => build_cone_router_spec(ops, width, initial, sv, cr),
+        ProofAxiom::BackwardBasinSaturation(bb) => build_backward_basin_spec(bb),
         ProofAxiom::PassModularInvariant {
             modulus,
             residue,
@@ -530,6 +532,49 @@ fn build_cone_router_spec(
         prefix_steps: cr.transient_steps as usize,
         stride: 1,
         inv_body: fmt_and(&top),
+        extra_defs: Vec::new(),
+    }
+}
+
+fn build_backward_basin_spec(bb: &BackwardBasinCert) -> SmtInvariantSpec {
+    let cone_disjs: Vec<String> = bb
+        .cones
+        .iter()
+        .map(|c| {
+            let mut cl = Vec::new();
+            for v in 0..bb.width {
+                if (c.zero_mask >> v) & 1 != 0 {
+                    cl.push(format!("(= x{v} 0)"));
+                }
+                if (c.pos_mask >> v) & 1 != 0 {
+                    cl.push(format!("(> x{v} 0)"));
+                }
+            }
+            for (coeffs, strict) in &c.ineqs {
+                let terms: Vec<(usize, i64)> = coeffs
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .filter(|&(_, k)| k != 0)
+                    .collect();
+                cl.push(format!(
+                    "({} {} 0)",
+                    if *strict { ">" } else { ">=" },
+                    fmt_linexpr(&terms)
+                ));
+            }
+            fmt_and(&cl)
+        })
+        .collect();
+    SmtInvariantSpec {
+        axiom_label: format!(
+            "BackwardBasinSaturation(layers={}, cones={})",
+            bb.layers,
+            bb.cones.len()
+        ),
+        prefix_steps: 0,
+        stride: 1,
+        inv_body: format!("(not {})", fmt_or(&cone_disjs)),
         extra_defs: Vec::new(),
     }
 }
