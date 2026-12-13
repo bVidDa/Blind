@@ -7,7 +7,7 @@ from collections.abc import Iterable
 
 from ._bridge import DEFAULT_MAX_INSTRUCTIONS, FORMAT_ID, Call, _check_int
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 __all__ = [
     "__version__",
@@ -20,10 +20,12 @@ __all__ = [
     "EvalResult",
     "FORMAT_ID",
     "Limits",
+    "PathCone",
     "Pool",
     "SequenceAtlas",
     "StopResult",
     "SuccinctStore",
+    "backward_basin_prove",
     "batch_apply",
     "bb_bridge",
     "bb_decider",
@@ -36,6 +38,7 @@ __all__ = [
     "census_depth1_frontier",
     "certify_gf2_circuit",
     "cone_densities",
+    "cone_router_prove",
     "decide_bb_tm",
     "decide_skolem_lrs",
     "decode",
@@ -51,9 +54,17 @@ __all__ = [
     "leaf_matrix",
     "leaf_matrix_info",
     "lower_petri_net",
+    "past_forest_profile",
+    "past_predecessors",
+    "path_is_feasible",
     "prime_decompose",
+    "prime_decompose_level3",
     "prove_never",
+    "prune_cone_dead_ops",
+    "query_sign_possibilities",
     "render_table_window",
+    "resolve_delta_sign",
+    "resolve_delta_sign_batch",
     "search_sequence",
     "simd_census_l0",
     "synthesize_gf2_v3",
@@ -90,6 +101,7 @@ if _core_mod is not None:
     Pool = _core_mod.Pool
     StopResult = _core_mod.StopResult
     SuccinctStore = _core_mod.SuccinctStore
+    backward_basin_prove = _core_mod.backward_basin_prove
     batch_apply = _core_mod.batch_apply
     behavioral_hash = _core_mod.behavioral_hash
     build_prime_atlas = _core_mod.build_prime_atlas
@@ -99,6 +111,7 @@ if _core_mod is not None:
     census_depth1_frontier = _core_mod.census_depth1_frontier
     certify_gf2_circuit = _core_mod.certify_gf2_circuit
     cone_densities = _core_mod.cone_densities
+    cone_router_prove = _core_mod.cone_router_prove
     decide_bb_tm = _core_mod.decide_bb_tm
     decide_skolem_lrs = _core_mod.decide_skolem_lrs
     decode = _core_mod.decode
@@ -114,24 +127,17 @@ if _core_mod is not None:
     leaf_matrix_info = _core_mod.leaf_matrix_info
     leaf_matrix = _core_mod.leaf_matrix_info
     lower_petri_net = _core_mod.lower_petri_net
+    past_forest_profile = _core_mod.past_forest_profile
+    past_predecessors = _core_mod.past_predecessors
     path_is_feasible = _core_mod.path_is_feasible
     prime_decompose = _core_mod.prime_decompose
+    prime_decompose_level3 = _core_mod.prime_decompose_level3
     prove_never = _core_mod.prove_never
     prune_cone_dead_ops = _core_mod.prune_cone_dead_ops
     query_sign_possibilities = _core_mod.query_sign_possibilities
     render_table_window = _core_mod.render_table_window
     resolve_delta_sign = _core_mod.resolve_delta_sign
     resolve_delta_sign_batch = _core_mod.resolve_delta_sign_batch
-    __all__.extend(
-        [
-            "PathCone",
-            "path_is_feasible",
-            "prune_cone_dead_ops",
-            "query_sign_possibilities",
-            "resolve_delta_sign",
-            "resolve_delta_sign_batch",
-        ]
-    )
     simd_census_l0 = _core_mod.simd_census_l0
     synthesize_gf2_v3 = _core_mod.synthesize_gf2_v3
     synthesize_gf2_xor = _core_mod.synthesize_gf2_xor
@@ -200,6 +206,19 @@ else:
         inverse_search_primes,
         render_table_window,
         synthesize_gf2_v3,
+    )
+    from ._v210 import (
+        PathCone,
+        backward_basin_prove,
+        cone_router_prove,
+        past_forest_profile,
+        past_predecessors,
+        path_is_feasible,
+        prime_decompose_level3,
+        prune_cone_dead_ops,
+        query_sign_possibilities,
+        resolve_delta_sign,
+        resolve_delta_sign_batch,
     )
 
 from . import bb_bridge, bb_decider  # noqa: E402

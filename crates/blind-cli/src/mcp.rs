@@ -1,7 +1,7 @@
 //! Zero-extra-dependency JSON-RPC 2.0 stdio MCP v2 server (`blind mcp`).
 //!
 //! Maintains a persistent warm `Pool` + optional WAL v5 `DiskStore` across tool calls and serves
-//! bounded, paginated JSON responses for all 30 Blind MCP tools plus 5 read-only MCP resources.
+//! bounded, paginated JSON responses for all 32 Blind MCP tools plus 5 read-only MCP resources.
 
 use blind_bigint::Nat;
 use blind_codec::{decode, Limits};
@@ -38,6 +38,7 @@ use crate::mcp_v200::{
     handle_certify_gf2_circuit, handle_decide_bb_tm, handle_prime_atlas_search,
     handle_render_table_window, v200_tools_schema,
 };
+use crate::mcp_v210::{handle_past_forest, handle_prune_cone, v210_tools_schema};
 use crate::search_cmd::{io_result_to_json, orbit_result_to_json, parse_io_pairs, parse_nat_list};
 use crate::store_cmd::lookup_succinct_query;
 use crate::{format_nodes, hex16, parse_matrix_tokens, synth_nat_core, synth_signed_core};
@@ -326,6 +327,7 @@ fn tools_schema() -> Value {
         items.extend(v180_tools_schema());
         items.extend(v190_tools_schema());
         items.extend(v200_tools_schema());
+        items.extend(v210_tools_schema());
     }
     val
 }
@@ -386,6 +388,8 @@ fn handle_tool_call(state: &mut McpState, req_id: Value, params: &Value) -> Valu
         "blind_prime_atlas_search" => handle_prime_atlas_search(&args),
         "blind_certify_gf2_circuit" => handle_certify_gf2_circuit(&args),
         "blind_decide_bb_tm" => handle_decide_bb_tm(&args),
+        "blind_past_forest" => handle_past_forest(&args),
+        "blind_prune_cone" => handle_prune_cone(&args),
         _ => return rpc_err(req_id, -32602, format!("unknown tool: {name}")),
     };
     match res {

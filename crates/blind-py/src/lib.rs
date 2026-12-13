@@ -23,6 +23,7 @@ mod v170;
 mod v180;
 mod v190;
 mod v200;
+mod v210;
 
 pyo3::create_exception!(_core, BlindError, PyValueError);
 pyo3::create_exception!(_core, BudgetError, BlindError);
@@ -655,6 +656,11 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(v200::certify_gf2_circuit, m)?)?;
     m.add_function(wrap_pyfunction!(v200::synthesize_gf2_v3, m)?)?;
     m.add_function(wrap_pyfunction!(v200::decide_bb_tm, m)?)?;
+    m.add_function(wrap_pyfunction!(v210::past_predecessors, m)?)?;
+    m.add_function(wrap_pyfunction!(v210::past_forest_profile, m)?)?;
+    m.add_function(wrap_pyfunction!(v210::backward_basin_prove, m)?)?;
+    m.add_function(wrap_pyfunction!(v210::cone_router_prove, m)?)?;
+    m.add_function(wrap_pyfunction!(v210::prime_decompose_level3, m)?)?;
     m.add_function(wrap_pyfunction!(synth::hunt_frontier_batch, m)?)?;
     m.add_function(wrap_pyfunction!(succinct_py::build_succinct_store, m)?)?;
     m.add_function(wrap_pyfunction!(succinct_py::behavioral_hash, m)?)?;

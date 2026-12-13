@@ -122,8 +122,9 @@ fn parse_mode(s: &str, horizon: u64) -> PyResult<(TableMode, &'static str)> {
         "one_step" | "onestep" | "step" => Ok((TableMode::OneStep, "one_step")),
         "horizon" | "t_step" => Ok((TableMode::Horizon(horizon), "horizon")),
         "fate" => Ok((TableMode::Fate, "fate")),
+        "past" | "preimage" | "goe" => Ok((TableMode::Past, "past")),
         other => Err(PyValueError::new_err(format!(
-            "unknown mode {other:?}; expected 'one_step', 'horizon', or 'fate'"
+            "unknown mode {other:?}; expected 'one_step', 'horizon', 'fate', or 'past'"
         ))),
     }
 }
@@ -236,7 +237,8 @@ pub(crate) fn render_table_window(
 
 /// Deep exact single-cell inspection `(pid, s)` on La Gran Tabla.
 #[pyfunction]
-#[pyo3(signature = (pid=None, s=None, coord="godel", horizon=1, limits="l0", morton_width=4))]
+#[pyo3(signature = (pid=None, s=None, coord="godel", horizon=1, limits="l0", morton_width=4, mode=None))]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn inspect_table_cell(
     py: Python<'_>,
     pid: Option<&Bound<'_, PyAny>>,
@@ -245,6 +247,7 @@ pub(crate) fn inspect_table_cell(
     horizon: u64,
     limits: &str,
     morton_width: usize,
+    mode: Option<&str>,
 ) -> PyResult<Py<PyAny>> {
     let pid_s = match pid.filter(|v| !v.is_none()) {
         Some(v) => py_to_dec_string(v, "pid")?,
@@ -256,7 +259,9 @@ pub(crate) fn inspect_table_cell(
     };
     let coord_k = parse_coord(coord)?;
     let limits_k = parse_limits_kind(limits)?;
-    let mode_k = if horizon > 1 {
+    let mode_k = if let Some(m) = mode {
+        parse_mode(m, horizon)?.0
+    } else if horizon > 1 {
         TableMode::Horizon(horizon)
     } else {
         TableMode::OneStep
@@ -296,6 +301,11 @@ pub(crate) fn inspect_table_cell(
                 "fate": detail.fate,
                 "fate_detail": detail.fate_detail,
                 "next_s_preview": detail.next_s_preview,
+                "in_degree_kind": detail.in_degree_kind,
+                "in_degree_count": detail.in_degree_count,
+                "predecessors_sample": detail.predecessors_sample,
+                "row_goe_permille": detail.row_goe_permille,
+                "backward_basin_depth": detail.backward_basin_depth,
             }))
         })
         .map_err(PyValueError::new_err)?;
@@ -333,6 +343,9 @@ pub(crate) fn build_prime_atlas(
                     "strict_hash": format!("{:016x}", e.strict_hash),
                     "behavioral_hash": format!("{:016x}", e.behavioral_hash),
                     "is_zero_test_capable": e.is_zero_test_capable,
+                    "is_conservative": e.is_conservative,
+                    "goe_permille": e.goe_permille,
+                    "finite_basin_depth": e.finite_basin_depth,
                     "engine_class": e.engine_class,
                 })
             })
@@ -345,6 +358,10 @@ pub(crate) fn build_prime_atlas(
             "entry_count": st.entry_count,
             "zero_test_capable_count": st.zero_test_capable_count,
             "monotone_count": st.monotone_count,
+            "conservative_count": st.conservative_count,
+            "dissipative_count": st.dissipative_count,
+            "mean_goe_permille": st.mean_goe_permille,
+            "saturated_basin_count": st.saturated_basin_count,
             "distinct_strict_hashes": st.distinct_strict_hashes,
             "distinct_behavioral_hashes": st.distinct_behavioral_hashes,
             "max_width": st.max_width,

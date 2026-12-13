@@ -2,16 +2,11 @@
 
 from __future__ import annotations
 
-import os
 import unittest
 
 import blind_tipl as bt
 
 
-@unittest.skipIf(
-    os.environ.get("BLIND_FORCE_CTYPES") == "1" or not hasattr(bt, "resolve_delta_sign"),
-    "blind-cone bindings require PyO3 _core",
-)
 class TestBlindCone(unittest.TestCase):
     def test_stateless_forced_and_unforced(self) -> None:
         # 2D slope interval: x0 > 2*x1 => 3*x0 - 5*x1 > 0

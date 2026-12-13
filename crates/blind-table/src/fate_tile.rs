@@ -127,6 +127,35 @@ impl ParametricRowCache {
                     expected_guard_nz: gnz,
                 });
             }
+            ProofAxiom::BackwardBasinSaturation(bb)
+                if bb.stop_var == 0 && bb.width == width && self.backward_basin.is_none() =>
+            {
+                let mut cones = Vec::with_capacity(bb.cones.len());
+                let mut ok = true;
+                for spec in &bb.cones {
+                    let mut cone = PastCone {
+                        k: width,
+                        zero_mask: spec.zero_mask,
+                        pos_mask: spec.pos_mask,
+                        ineqs: Default::default(),
+                    };
+                    for (coeffs, strict) in &spec.ineqs {
+                        if coeffs.len() != width {
+                            ok = false;
+                            break;
+                        }
+                        cone.ineqs
+                            .push((blind_ir::past::PastExpr::from_slice(coeffs), *strict));
+                    }
+                    if !ok {
+                        break;
+                    }
+                    cones.push(cone);
+                }
+                if ok && !cones.is_empty() {
+                    self.backward_basin = Some(Some(cones));
+                }
+            }
             _ => {}
         }
     }

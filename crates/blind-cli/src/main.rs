@@ -6,6 +6,7 @@ mod mcp_v170;
 mod mcp_v180;
 mod mcp_v190;
 mod mcp_v200;
+mod mcp_v210;
 mod prove_cmd;
 mod repl;
 mod search_cmd;

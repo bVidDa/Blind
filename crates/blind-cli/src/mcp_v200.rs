@@ -35,7 +35,7 @@ pub(crate) fn v200_tools_schema() -> Vec<Value> {
                     "rows": { "type": "integer", "minimum": 1, "maximum": 512, "default": 32 },
                     "cols": { "type": "integer", "minimum": 1, "maximum": 512, "default": 32 },
                     "coord": { "type": "string", "enum": ["godel", "morton"], "default": "godel" },
-                    "mode": { "type": "string", "enum": ["one_step", "horizon", "fate"], "default": "one_step" },
+                    "mode": { "type": "string", "enum": ["one_step", "horizon", "fate", "past"], "default": "one_step" },
                     "horizon": { "type": "integer", "minimum": 1, "maximum": 256, "default": 1 },
                     "limits": { "type": "string", "enum": ["l0", "d0", "canonical"], "default": "l0" },
                     "prime_only": { "type": "boolean", "default": false },
@@ -56,7 +56,7 @@ pub(crate) fn v200_tools_schema() -> Vec<Value> {
                         "type": "array",
                         "description": "Optional list of [[in_vec], [out_vec]] integer state pairs for inverse synthesis"
                     },
-                    "max_compose_depth": { "type": "integer", "minimum": 1, "maximum": 2, "default": 2 }
+                    "max_compose_depth": { "type": "integer", "minimum": 1, "maximum": 3, "default": 2 }
                 }
             }
         }),
@@ -132,8 +132,9 @@ fn parse_mode(s: &str, horizon: u64) -> Result<(TableMode, &'static str), String
         "one_step" | "onestep" | "step" => Ok((TableMode::OneStep, "one_step")),
         "horizon" | "t_step" => Ok((TableMode::Horizon(horizon), "horizon")),
         "fate" => Ok((TableMode::Fate, "fate")),
+        "past" | "preimage" | "goe" => Ok((TableMode::Past, "past")),
         other => Err(format!(
-            "unknown mode {other:?}; expected 'one_step', 'horizon', or 'fate'"
+            "unknown mode {other:?}; expected 'one_step', 'horizon', 'fate', or 'past'"
         )),
     }
 }
@@ -326,6 +327,11 @@ pub(crate) fn inspect_table_cell_report(args: &Value) -> Result<Value, String> {
         "fate": detail.fate,
         "fate_detail": detail.fate_detail,
         "next_s_preview": detail.next_s_preview,
+        "in_degree_kind": detail.in_degree_kind,
+        "in_degree_count": detail.in_degree_count,
+        "predecessors_sample": detail.predecessors_sample,
+        "row_goe_permille": detail.row_goe_permille,
+        "backward_basin_depth": detail.backward_basin_depth,
     }))
 }
 
@@ -499,6 +505,9 @@ pub(crate) fn handle_prime_atlas_search(args: &Value) -> Result<Value, String> {
                 "width": e.width,
                 "ops_count": e.ops_count,
                 "is_zero_test_capable": e.is_zero_test_capable,
+                "is_conservative": e.is_conservative,
+                "goe_permille": e.goe_permille,
+                "finite_basin_depth": e.finite_basin_depth,
                 "engine_class": e.engine_class,
             })
         })
@@ -512,6 +521,10 @@ pub(crate) fn handle_prime_atlas_search(args: &Value) -> Result<Value, String> {
         "entry_count": st.entry_count,
         "zero_test_capable_count": st.zero_test_capable_count,
         "monotone_count": st.monotone_count,
+        "conservative_count": st.conservative_count,
+        "dissipative_count": st.dissipative_count,
+        "mean_goe_permille": st.mean_goe_permille,
+        "saturated_basin_count": st.saturated_basin_count,
         "distinct_strict_hashes": st.distinct_strict_hashes,
         "distinct_behavioral_hashes": st.distinct_behavioral_hashes,
         "max_width": st.max_width,
