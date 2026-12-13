@@ -7,7 +7,7 @@ from collections.abc import Iterable
 
 from ._bridge import DEFAULT_MAX_INSTRUCTIONS, FORMAT_ID, Call, _check_int
 
-__version__ = "2.2.1"
+__version__ = "2.3.0"
 
 __all__ = [
     "__version__",
@@ -31,6 +31,7 @@ __all__ = [
     "bb_decider",
     "behavioral_hash",
     "blind_discover",
+    "build_phase_atlas",
     "build_prime_atlas",
     "build_succinct_store",
     "build_universal_l0",
@@ -46,27 +47,38 @@ __all__ = [
     "encode",
     "flatten_l1_to_l0",
     "fuse_relays",
+    "hier_backward_basin_prove",
     "hoist_hierarchy_info",
     "hunt_frontier_batch",
     "hunt_prime_frontier",
     "inspect_table_cell",
+    "inverse_search_hier",
     "inverse_search_primes",
     "inverse_search_primes_batch",
     "leaf_matrix",
     "leaf_matrix_info",
+    "load_phase_atlas_disk",
+    "load_prime_atlas_disk",
+    "lookup_quotient_disk",
     "lower_petri_net",
+    "past_age",
     "past_ancestor_tree",
     "past_forest_profile",
     "past_predecessors",
     "path_is_feasible",
+    "phase_atlas_classify",
     "prime_decompose",
     "prime_decompose_level3",
     "prove_never",
     "prune_cone_dead_ops",
     "query_sign_possibilities",
+    "reduce_l1_to_l0",
     "render_table_window",
     "resolve_delta_sign",
     "resolve_delta_sign_batch",
+    "save_phase_atlas_disk",
+    "save_prime_atlas_disk",
+    "save_quotient_disk",
     "search_sequence",
     "simd_census_l0",
     "synthesize_gf2_v3",
@@ -106,6 +118,7 @@ if _core_mod is not None:
     backward_basin_prove = _core_mod.backward_basin_prove
     batch_apply = _core_mod.batch_apply
     behavioral_hash = _core_mod.behavioral_hash
+    build_phase_atlas = _core_mod.build_phase_atlas
     build_prime_atlas = _core_mod.build_prime_atlas
     build_succinct_store = _core_mod.build_succinct_store
     build_universal_l0 = _core_mod.build_universal_l0
@@ -121,27 +134,38 @@ if _core_mod is not None:
     encode = _core_mod.encode
     flatten_l1_to_l0 = _core_mod.flatten_l1_to_l0
     fuse_relays = _core_mod.fuse_relays
+    hier_backward_basin_prove = _core_mod.hier_backward_basin_prove
     hoist_hierarchy_info = _core_mod.hoist_hierarchy_info
     hunt_frontier_batch = _core_mod.hunt_frontier_batch
     hunt_prime_frontier = _core_mod.hunt_prime_frontier
     inspect_table_cell = _core_mod.inspect_table_cell
+    inverse_search_hier = _core_mod.inverse_search_hier
     inverse_search_primes = _core_mod.inverse_search_primes
     inverse_search_primes_batch = _core_mod.inverse_search_primes_batch
     leaf_matrix_info = _core_mod.leaf_matrix_info
     leaf_matrix = _core_mod.leaf_matrix_info
+    load_phase_atlas_disk = _core_mod.load_phase_atlas_disk
+    load_prime_atlas_disk = _core_mod.load_prime_atlas_disk
+    lookup_quotient_disk = _core_mod.lookup_quotient_disk
     lower_petri_net = _core_mod.lower_petri_net
+    past_age = _core_mod.past_age
     past_ancestor_tree = _core_mod.past_ancestor_tree
     past_forest_profile = _core_mod.past_forest_profile
     past_predecessors = _core_mod.past_predecessors
     path_is_feasible = _core_mod.path_is_feasible
+    phase_atlas_classify = _core_mod.phase_atlas_classify
     prime_decompose = _core_mod.prime_decompose
     prime_decompose_level3 = _core_mod.prime_decompose_level3
     prove_never = _core_mod.prove_never
     prune_cone_dead_ops = _core_mod.prune_cone_dead_ops
     query_sign_possibilities = _core_mod.query_sign_possibilities
+    reduce_l1_to_l0 = _core_mod.reduce_l1_to_l0
     render_table_window = _core_mod.render_table_window
     resolve_delta_sign = _core_mod.resolve_delta_sign
     resolve_delta_sign_batch = _core_mod.resolve_delta_sign_batch
+    save_phase_atlas_disk = _core_mod.save_phase_atlas_disk
+    save_prime_atlas_disk = _core_mod.save_prime_atlas_disk
+    save_quotient_disk = _core_mod.save_quotient_disk
     simd_census_l0 = _core_mod.simd_census_l0
     synthesize_gf2_v3 = _core_mod.synthesize_gf2_v3
     synthesize_gf2_xor = _core_mod.synthesize_gf2_xor
@@ -225,6 +249,20 @@ else:
         query_sign_possibilities,
         resolve_delta_sign,
         resolve_delta_sign_batch,
+    )
+    from ._v230 import (
+        build_phase_atlas,
+        hier_backward_basin_prove,
+        inverse_search_hier,
+        load_phase_atlas_disk,
+        load_prime_atlas_disk,
+        lookup_quotient_disk,
+        past_age,
+        phase_atlas_classify,
+        reduce_l1_to_l0,
+        save_phase_atlas_disk,
+        save_prime_atlas_disk,
+        save_quotient_disk,
     )
 
 from . import bb_bridge, bb_decider  # noqa: E402

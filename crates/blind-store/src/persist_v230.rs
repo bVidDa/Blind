@@ -23,6 +23,9 @@ use crate::prime_atlas::PrimeAtlas;
 use crate::schema::encode_limits;
 use crate::{unix_now, DiskStore, StoreError};
 
+#[path = "persist_v230_phase.rs"]
+mod phase_bridge;
+
 /// Sentinel global `ir_hash` used by cross-program indices (`SLOT_QUOTIENT_REVERSE`, `SLOT_PRIME_ATLAS`).
 pub const SENTINEL_GLOBAL_HASH: [u8; 16] = [0u8; 16];
 

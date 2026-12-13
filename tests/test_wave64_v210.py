@@ -189,7 +189,7 @@ print(json.dumps(out, sort_keys=True))
 
 class TestWave64V210(unittest.TestCase):
     def test_version_and_exports(self) -> None:
-        self.assertEqual(ba.__version__, "2.2.1")
+        self.assertEqual(ba.__version__, "2.3.0")
         for sym in (
             "PathCone",
             "resolve_delta_sign",
@@ -308,7 +308,7 @@ class TestWave64V210(unittest.TestCase):
         with _RunningStudio() as base:
             code, _, raw = _http_req(f"{base}/api/health")
             self.assertEqual(code, 200)
-            self.assertEqual(json.loads(raw)["version"], "2.2.1")
+            self.assertEqual(json.loads(raw)["version"], "2.3.0")
 
             # Static asset offline hygiene & Studio v4.1 Past bindings
             code, _, js = _http_req(f"{base}/ui_table.js")
@@ -381,7 +381,7 @@ class TestWave64V210(unittest.TestCase):
                 "params": {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {},
-                    "clientInfo": {"name": "w64b-test", "version": "2.2.1"},
+                    "clientInfo": {"name": "w64b-test", "version": "2.3.0"},
                 },
             },
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
@@ -452,9 +452,9 @@ class TestWave64V210(unittest.TestCase):
         resps = {
             r["id"]: r for r in (json.loads(line) for line in proc.stdout.splitlines() if line.strip())
         }
-        self.assertEqual(resps[1]["result"]["serverInfo"]["version"], "2.2.1")
+        self.assertEqual(resps[1]["result"]["serverInfo"]["version"], "2.3.0")
         names = [t["name"] for t in resps[2]["result"]["tools"]]
-        self.assertEqual(len(names), 34)
+        self.assertEqual(len(names), 39)
         self.assertIn("blind_past_forest", names)
         self.assertIn("blind_prune_cone", names)
 

@@ -280,6 +280,25 @@ class NativeLib:
         lib.blind_simd_census_l0_json.argtypes = [c_u64, c_u64, c_u32, c_u8]
         lib.blind_simd_census_l0_json.restype = c_void_p
 
+        for sym in (
+            "blind_inverse_search_hier_json",
+            "blind_reduce_l1_to_l0_json",
+            "blind_past_age_json",
+            "blind_hier_backward_basin_prove_json",
+            "blind_build_phase_atlas_json",
+            "blind_phase_atlas_classify_json",
+            "blind_save_prime_atlas_disk_json",
+            "blind_load_prime_atlas_disk_json",
+            "blind_save_phase_atlas_disk_json",
+            "blind_load_phase_atlas_disk_json",
+            "blind_save_quotient_disk_json",
+            "blind_lookup_quotient_disk_json",
+        ):
+            if hasattr(lib, sym):
+                fn = getattr(lib, sym)
+                fn.argtypes = [c_char_p]
+                fn.restype = c_void_p
+
     def take_cstr(self, ptr: int) -> str:
         if not ptr:
             raise RuntimeError("native FFI returned null pointer")

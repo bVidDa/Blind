@@ -1,9 +1,13 @@
 use blind_bigint::Nat;
 use blind_ir::{decompose_region, CompactOp, IrHash, RegionDecomposition, RegionIr};
+use core::cmp::Reverse;
+use rustc_hash::FxHashMap;
+use std::collections::BinaryHeap;
 use std::sync::Arc;
 
 use super::budget::{
-    decomp_singleton_bytes, decomp_tracked_bytes, guard_flow_tracked_bytes, summary_tracked_bytes,
+    decomp_singleton_bytes, decomp_tracked_bytes, guard_flow_tracked_bytes,
+    phase_atlas_tracked_bytes, summary_tracked_bytes,
 };
 use super::evict::{
     get_or_insert_guard, update_min_pid, CacheEntry, CachedDecomp, EvictKey, GuardKey,
@@ -14,7 +18,76 @@ use crate::d0::{
 };
 use crate::hierarchy::eval_region_with_pool;
 use crate::hierarchy::summary::{build_child_summary, ChildSummary};
+use crate::l0::phase_atlas::{build_phase_atlas, try_certify_never_from_atlas, PhaseAtlas};
+use crate::proof_cert::{prove_never_certificate, ProofCertificate};
 use crate::types::{EvalError, EvalResult, StopResult};
+
+/// Bounded LRU-evictable cache of `Arc<PhaseAtlas>` keyed by `(IrHash, stop_var)`,
+/// governed by `Pool::config.max_ram_bytes` with exact `PhaseAtlas::approx_bytes()` accounting.
+#[derive(Debug, Default)]
+pub(super) struct PhaseAtlasCache {
+    pub(super) entries: FxHashMap<(IrHash, usize), CacheEntry<Arc<PhaseAtlas>>>,
+    lru: BinaryHeap<Reverse<(u64, IrHash, usize)>>,
+    pub(super) hits: u64,
+    pub(super) misses: u64,
+}
+
+impl PhaseAtlasCache {
+    #[inline]
+    pub(super) fn push_touch(&mut self, ts: u64, ir_hash: IrHash, stop_var: usize) {
+        self.lru.push(Reverse((ts, ir_hash, stop_var)));
+        if self.lru.len() > self.entries.len() * 2 + 64 {
+            self.rebuild_lru();
+        }
+    }
+
+    pub(super) fn peek_oldest_live_ts(&mut self) -> Option<u64> {
+        while let Some(&Reverse((ts, h, sv))) = self.lru.peek() {
+            if self.entries.get(&(h, sv)).is_some_and(|e| e.last_used == ts) {
+                return Some(ts);
+            }
+            self.lru.pop();
+        }
+        None
+    }
+
+    pub(super) fn evict_oldest(&mut self) -> Option<usize> {
+        while let Some(Reverse((ts, h, sv))) = self.lru.pop() {
+            if self.entries.get(&(h, sv)).is_some_and(|e| e.last_used == ts) {
+                return self.entries.remove(&(h, sv)).map(|e| e.bytes);
+            }
+        }
+        if !self.entries.is_empty() {
+            self.rebuild_lru();
+            while let Some(Reverse((ts, h, sv))) = self.lru.pop() {
+                if self.entries.get(&(h, sv)).is_some_and(|e| e.last_used == ts) {
+                    return self.entries.remove(&(h, sv)).map(|e| e.bytes);
+                }
+            }
+        }
+        None
+    }
+
+    #[inline]
+    pub(super) fn lru_is_bloated(&self, floor: usize) -> bool {
+        self.lru.capacity() > 2 * self.entries.len().max(floor)
+    }
+
+    pub(super) fn rebuild_lru(&mut self) {
+        let items: Vec<_> = self
+            .entries
+            .iter()
+            .map(|(&(h, sv), e)| Reverse((e.last_used, h, sv)))
+            .collect();
+        self.lru = BinaryHeap::from(items);
+    }
+
+    pub(super) fn shrink_to_fit(&mut self) {
+        self.entries.shrink_to_fit();
+        self.rebuild_lru();
+        self.lru.shrink_to_fit();
+    }
+}
 
 impl Pool {
     pub fn intern_matrix_and_support(
@@ -438,5 +511,117 @@ impl Pool {
             self.register_canonical_tree(region);
         }
         crate::hierarchy::stop::first_zero_until(self, region, initial, steps, stop_variable)
+    }
+
+    /// Returns `(cached_entries, hits, misses)` for the Pool's `PhaseAtlas` cache.
+    #[must_use]
+    pub fn phase_atlas_cache_stats(&self) -> (usize, u64, u64) {
+        (
+            self.phase_atlases.entries.len(),
+            self.phase_atlases.hits,
+            self.phase_atlases.misses,
+        )
+    }
+
+    /// Borrow a cached `PhaseAtlas` for `(ir_hash, stop_var)` without mutating LRU order.
+    #[must_use]
+    pub fn get_phase_atlas(&self, ir_hash: &IrHash, stop_var: usize) -> Option<&Arc<PhaseAtlas>> {
+        self.phase_atlases
+            .entries
+            .get(&(*ir_hash, stop_var))
+            .map(|e| &e.value)
+    }
+
+    /// Hydrate a persisted `PhaseAtlas` into the Pool under `max_ram_bytes` budget control.
+    pub fn insert_loaded_phase_atlas(&mut self, ir_hash: IrHash, atlas: PhaseAtlas) {
+        let stop_var = atlas.stop_var;
+        let key = (ir_hash, stop_var);
+        if self.phase_atlases.entries.contains_key(&key) {
+            return;
+        }
+        let now = self.tick();
+        let bytes = phase_atlas_tracked_bytes(&atlas);
+        let arc = Arc::new(atlas);
+        self.tracked_bytes += bytes;
+        self.phase_atlases.entries.insert(
+            key,
+            CacheEntry {
+                value: arc,
+                bytes,
+                last_used: now,
+            },
+        );
+        self.phase_atlases.push_touch(now, ir_hash, stop_var);
+        self.stats.disk_loads += 1;
+        self.enforce_budget();
+    }
+
+    /// Look up or build and cache an exact `Arc<PhaseAtlas>` for a flat L0 `region` and `stop_var`.
+    pub fn get_or_build_phase_atlas(
+        &mut self,
+        region: &RegionIr,
+        stop_var: usize,
+    ) -> Option<Arc<PhaseAtlas>> {
+        let key = (region.ir_hash, stop_var);
+        let now = self.tick();
+        if let Some(entry) = self.phase_atlases.entries.get_mut(&key) {
+            entry.last_used = now;
+            let arc = Arc::clone(&entry.value);
+            self.phase_atlases.hits += 1;
+            self.phase_atlases.push_touch(now, region.ir_hash, stop_var);
+            return Some(arc);
+        }
+        let ops = region.flat_ops()?;
+        self.phase_atlases.misses += 1;
+        let atlas = build_phase_atlas(ops, region.width, stop_var)?;
+        let bytes = phase_atlas_tracked_bytes(&atlas);
+        let arc = Arc::new(atlas);
+        self.tracked_bytes += bytes;
+        self.phase_atlases.entries.insert(
+            key,
+            CacheEntry {
+                value: Arc::clone(&arc),
+                bytes,
+                last_used: now,
+            },
+        );
+        self.phase_atlases.push_touch(now, region.ir_hash, stop_var);
+        self.enforce_budget();
+        Some(arc)
+    }
+
+    /// Fast-path non-termination prover backed by the Pool's cached `PhaseAtlas`.
+    ///
+    /// When a `PhaseAtlas` is cached for `(region.ir_hash, stop_var)`, classifies `initial`
+    /// in ~50-150 ns via `try_certify_never_from_atlas` before falling back to full proof search.
+    pub fn prove_never(
+        &mut self,
+        region: &RegionIr,
+        initial: &[Nat],
+        stop_var: usize,
+        pid: Option<&Nat>,
+    ) -> Option<ProofCertificate> {
+        if let Some(ops) = region.flat_ops() {
+            let key = (region.ir_hash, stop_var);
+            let cached = if let Some(entry) = self.phase_atlases.entries.get_mut(&key) {
+                let now = self.clock.wrapping_add(1);
+                self.clock = now;
+                entry.last_used = now;
+                let arc = Arc::clone(&entry.value);
+                self.phase_atlases.hits += 1;
+                self.phase_atlases.push_touch(now, region.ir_hash, stop_var);
+                Some(arc)
+            } else {
+                None
+            };
+            if let Some(atlas) = cached {
+                if let Some(mut cert) = try_certify_never_from_atlas(ops, &atlas, initial) {
+                    cert.pid = pid.map(Nat::to_decimal_string);
+                    return Some(cert);
+                }
+            }
+            return prove_never_certificate(ops, region.width, initial, stop_var, pid);
+        }
+        crate::hierarchy::prove_never_region_certificate(region, initial, stop_var, pid)
     }
 }

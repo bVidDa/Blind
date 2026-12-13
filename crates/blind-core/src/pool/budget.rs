@@ -15,6 +15,7 @@ use crate::d0::{
     SupportMatrix,
 };
 use crate::hierarchy::summary::ChildSummary;
+use crate::l0::phase_atlas::PhaseAtlas;
 use crate::pool::evict::{CacheEntry, CachedDecomp, EvictKey, GuardKey, HierEntry};
 use crate::pool::pid_index::Alias;
 use crate::pool::Pool;
@@ -98,6 +99,13 @@ pub(crate) const SUMMARY_ENTRY_OVERHEAD: usize =
 pub(crate) const HIER_ENTRY_OVERHEAD: usize =
     map_entry_overhead::<IrHash, CacheEntry<HierEntry>>() + EVICT_SLOT_BYTES;
 
+/// Per-entry overhead for `phase_atlases` (`FxHashMap<(IrHash, usize), CacheEntry<Arc<PhaseAtlas>>>`
+/// + `Arc` control block + LRU heap slot with lazy-touch slack).
+pub(crate) const PHASE_ATLAS_ENTRY_OVERHEAD: usize =
+    map_entry_overhead::<(IrHash, usize), CacheEntry<Arc<PhaseAtlas>>>()
+        + ARC_CONTROL_BYTES
+        + 2 * size_of::<core::cmp::Reverse<(u64, IrHash, usize)>>();
+
 /// Compute tracked bytes for a runtime-interned `RegionIr`.
 /// When admitting the sole IR into an empty cache whose `max_ram_bytes` was sized tightly to
 /// fit that single IR's payload (`base <= max_ram_bytes < base + IR_ENTRY_OVERHEAD`), keep the
@@ -151,6 +159,11 @@ pub(crate) fn guard_flow_tracked_bytes(gf: &GuardFlowPlan) -> usize {
 #[inline]
 pub(crate) fn hier_tracked_bytes(he: &HierEntry) -> usize {
     he.approx_bytes() + HIER_ENTRY_OVERHEAD
+}
+
+#[inline]
+pub(crate) fn phase_atlas_tracked_bytes(atlas: &PhaseAtlas) -> usize {
+    atlas.approx_bytes() + PHASE_ATLAS_ENTRY_OVERHEAD
 }
 
 pub(crate) fn leaf_matrix_approx_bytes(lm: &LeafMatrix) -> usize {
@@ -235,14 +248,30 @@ impl Pool {
     fn enforce_budget_slow(&mut self) {
         let mut rebuilt = false;
         while self.cache_bytes() > self.config.max_ram_bytes {
+            let pa_ts = self.phase_atlases.peek_oldest_live_ts();
             let Some((ts, victim)) = self.evict_heap.pop() else {
                 if !rebuilt {
                     rebuilt = true;
                     self.rebuild_evict_heap();
                     continue;
                 }
+                if let Some(removed_bytes) = self.phase_atlases.evict_oldest() {
+                    self.tracked_bytes = self.tracked_bytes.saturating_sub(removed_bytes);
+                    self.stats.evictions += 1;
+                    self.evict_heap.evictions_since_shrink += 1;
+                    continue;
+                }
                 break;
             };
+            if pa_ts.is_some_and(|oldest| oldest < ts) {
+                self.evict_heap.push(ts, victim);
+                if let Some(removed_bytes) = self.phase_atlases.evict_oldest() {
+                    self.tracked_bytes = self.tracked_bytes.saturating_sub(removed_bytes);
+                    self.stats.evictions += 1;
+                    self.evict_heap.evictions_since_shrink += 1;
+                }
+                continue;
+            }
             macro_rules! evict_m {
                 ($map:expr, $k:expr) => {{
                     if $map.get(&$k).is_none_or(|e| e.last_used != ts) {
@@ -449,6 +478,8 @@ impl Pool {
             || map_is_bloated(&self.guard_flows)
             || map_is_bloated(&self.child_summaries)
             || map_is_bloated(&self.hier_cache)
+            || map_is_bloated(&self.phase_atlases.entries)
+            || self.phase_atlases.lru_is_bloated(COMPACT_MIN_LEN_FLOOR)
             || map_is_bloated(&self.pid_index.forward)
             || map_is_bloated(&self.evict_heap.l0_plans.entries)
             || map_is_bloated(&self.power_cache.plans)
@@ -511,6 +542,8 @@ impl Pool {
         self.evict_heap.qcache.guarded_d0.shrink_to_fit();
         self.evict_heap.qcache.lower_plans.shrink_to_fit();
         self.evict_heap.qcache.proj_cycles.shrink_to_fit();
+
+        self.phase_atlases.shrink_to_fit();
 
         self.rebuild_evict_heap();
         self.evict_heap.heap.shrink_to_fit();

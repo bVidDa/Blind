@@ -51,7 +51,7 @@ def _extract_tool_json(resp: dict) -> dict:
 
 class Wave21To26Tests(unittest.TestCase):
     def test_version_is_1_7_0(self) -> None:
-        self.assertEqual(ba.__version__, "2.2.1")
+        self.assertEqual(ba.__version__, "2.3.0")
 
     def test_wave24_cached_xd_scripts_and_compile_errors(self) -> None:
         arith = REPO_ROOT / "examples" / "arithmetic.xd"
@@ -269,12 +269,12 @@ class Wave21To26Tests(unittest.TestCase):
                         "params": {
                             "protocolVersion": "2024-11-05",
                             "capabilities": {},
-                            "clientInfo": {"name": "py-test", "version": "2.2.1"},
+                            "clientInfo": {"name": "py-test", "version": "2.3.0"},
                         },
                     },
                 )
                 self.assertEqual(init["result"]["serverInfo"]["name"], "blind")
-                self.assertEqual(init["result"]["serverInfo"]["version"], "2.2.1")
+                self.assertEqual(init["result"]["serverInfo"]["version"], "2.3.0")
 
                 # Notification produces no response
                 assert proc.stdin is not None
@@ -325,6 +325,11 @@ class Wave21To26Tests(unittest.TestCase):
                         "blind_prune_cone",
                         "blind_past_ancestor_tree",
                         "blind_inverse_search_batch",
+                        "blind_inverse_hier",
+                        "blind_reduce_l1",
+                        "blind_past_age",
+                        "blind_phase_atlas",
+                        "blind_hier_basin_prove",
                     },
                 )
 

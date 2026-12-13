@@ -129,8 +129,9 @@ fn parse_mode(s: &str, horizon: u64) -> PyResult<(TableMode, &'static str)> {
         "horizon" | "t_step" => Ok((TableMode::Horizon(horizon), "horizon")),
         "fate" => Ok((TableMode::Fate, "fate")),
         "past" | "preimage" | "goe" => Ok((TableMode::Past, "past")),
+        "age" | "past_age" => Ok((TableMode::Age, "age")),
         other => Err(PyValueError::new_err(format!(
-            "unknown mode {other:?}; expected 'one_step', 'horizon', 'fate', or 'past'"
+            "unknown mode {other:?}; expected 'one_step', 'horizon', 'fate', 'past', or 'age'"
         ))),
     }
 }

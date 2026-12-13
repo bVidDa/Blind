@@ -30,6 +30,7 @@ use crate::d0::{
 };
 use crate::hierarchy::partial_auto::PartialAutoCacheEntry;
 use crate::hierarchy::summary::ChildSummary;
+use crate::pool::disk_api::PhaseAtlasCache;
 use crate::types::{EvalError, PoolConfig, PoolStats};
 
 use budget::ir_tracked_bytes;
@@ -77,6 +78,7 @@ pub struct Pool {
     first_zero_misses: u64,
     quotient_cache: QuotientCache,
     pub(crate) hoist_plans: FxHashMap<IrHash, Option<Arc<blind_ir::HoistPlan>>>,
+    phase_atlases: PhaseAtlasCache,
 }
 
 impl Default for Pool {
@@ -131,6 +133,7 @@ impl Pool {
             first_zero_misses: 0,
             quotient_cache: QuotientCache::new(),
             hoist_plans: FxHashMap::default(),
+            phase_atlases: PhaseAtlasCache::default(),
         }
     }
 
@@ -557,5 +560,39 @@ mod tests {
         }
         assert!(pool.stats().evictions > 0);
         assert!(pool.evict_heap.len() <= pool.live_cache_entries() * 2 + 64);
+    }
+
+    #[test]
+    fn phase_atlas_cache_hits_fast_prove_never_and_evicts_under_budget() {
+        let mut pool = Pool::default();
+        let ir = region_from_flat_ops(vec![CompactOp::from_slices(&[0, 1], &[], &[2])], 3);
+        let a1 = pool.get_or_build_phase_atlas(&ir, 0).unwrap();
+        let a2 = pool.get_or_build_phase_atlas(&ir, 0).unwrap();
+        assert!(Arc::ptr_eq(&a1, &a2));
+        assert_eq!(pool.phase_atlas_cache_stats(), (1, 1, 1));
+
+        // Fast-path prove_never uses cached PhaseAtlas and returns a verified certificate.
+        let init = [Nat::from_u64(7), Nat::from_u64(3), Nat::from_u64(1)];
+        let cert = pool.prove_never(&ir, &init, 0, None).unwrap();
+        crate::verify_proof_certificate(ir.flat_ops().unwrap(), ir.width, &init, &cert).unwrap();
+        assert!(pool.phase_atlas_cache_stats().1 >= 2);
+        // Halting state returns None cleanly.
+        assert!(pool
+            .prove_never(&ir, &[Nat::from_u64(3), Nat::from_u64(7), Nat::ONE], 0, None)
+            .is_none());
+
+        // Tight budget evicts PhaseAtlas entries cleanly with zero tracked_bytes drift.
+        let mut tight = Pool::new(PoolConfig {
+            max_ram_bytes: 4096,
+            ..PoolConfig::default()
+        });
+        for p in 1u64..=80 {
+            let ir_p = tight.analyze(&Nat::from_u64(p), &Limits::l0(), None).unwrap();
+            let _ = tight.get_or_build_phase_atlas(&ir_p, 0);
+            assert!(tight.stats().tracked_bytes <= 4096 + 1024);
+        }
+        assert!(tight.stats().evictions > 0);
+        tight.shrink_to_fit();
+        assert!(tight.stats().tracked_bytes <= 4096);
     }
 }

@@ -138,7 +138,7 @@ win512 = bt.render_table_window("1", "1", 512, 512, coord="godel", mode="one_ste
 assert isinstance(win512["codes"], bytes) and len(win512["codes"]) == 512 * 512
 assert isinstance(win512["magnitudes"], bytes) and len(win512["magnitudes"]) == 512 * 512
 
-# 2. PID 19 at (0,0) -> InfiniteRay; depth >= 2 -> Unknown (code=4)
+# 2. PID 19 at (0,0) -> InfiniteRay; depth=2 (PID 415) exact under Wave 70 (InfiniteRay at 0), depth>=5 -> Unknown (code=4)
 win_p19 = bt.render_table_window(19, 1, 1, 1, coord="godel", mode="past", limits="canonical", as_bytes=True)
 cell_p19 = bt.inspect_table_cell(19, 1, coord="godel", mode="past", limits="canonical")
 preds_p19 = bt.past_predecessors(19, [0, 0], max_preds=8, limits=None)
@@ -146,6 +146,13 @@ preds_p19 = bt.past_predecessors(19, [0, 0], max_preds=8, limits=None)
 win_d2 = bt.render_table_window(d2_pid, 1, 1, 8, coord="godel", mode="past", limits="canonical", as_bytes=True)
 cell_d2 = bt.inspect_table_cell(d2_pid, 1, coord="godel", mode="past", limits="canonical")
 preds_d2 = bt.past_predecessors(d2_pid, [0] * d2_width, max_preds=8, limits=None)
+
+d5_body = (((5,), (), ()),)
+for _d in range(4, -1, -1):
+    d5_body = (bt.Call(((_d,), (), ()), d5_body),)
+d5_pid, _ = bt.encode(d5_body, index_to_name=True)
+preds_d5 = bt.past_predecessors(d5_pid, [0] * 6, max_preds=8, limits=None)
+tree_d5 = bt.past_ancestor_tree(d5_pid, [0] * 6, max_depth=3, max_nodes=32, limits=None)
 
 # 3. past_ancestor_tree (flat + CALL PID 19 + depth >= 2)
 ops_relay = [((0, 1), (), ()), ((2,), (), (1,))]
@@ -194,9 +201,11 @@ out = {
     "win_d2": {"codes": list(win_d2["codes"]), "mags": list(win_d2["magnitudes"]), "stats": win_d2["stats"]},
     "cell_d2": cell_d2,
     "preds_d2": preds_d2,
+    "preds_d5": preds_d5,
     "tree_flat": tree_flat,
     "tree_p19": tree_p19,
     "tree_d2": tree_d2,
+    "tree_d5": tree_d5,
     "inv_d1": inv_d1,
     "inv_d2": inv_d2,
     "inv_d3": inv_d3,
@@ -260,16 +269,18 @@ class TestWave68V220(unittest.TestCase):
         self.assertFalse(d_pyo3["tree_p19"]["saturated"])
         self.assertTrue(d_pyo3["tree_p19"]["has_calls"])
 
-        # depth >= 2 -> Unknown (code=4, past_counts[4] == 8)
-        self.assertEqual(d_pyo3["win_d2"]["codes"], [4] * 8)
-        self.assertEqual(d_pyo3["win_d2"]["mags"], [0] * 8)
-        self.assertEqual(d_pyo3["win_d2"]["stats"]["past_counts"], [0, 0, 0, 0, 8])
-        self.assertEqual(d_pyo3["cell_d2"]["in_degree_kind"], "Unknown")
-        self.assertEqual(d_pyo3["preds_d2"]["in_degree_kind"], "Unknown")
-        self.assertEqual(d_pyo3["tree_d2"]["in_degree_kind"], "Unknown")
-        self.assertFalse(d_pyo3["tree_d2"]["saturated"])
-        self.assertEqual(d_pyo3["tree_d2"]["layer_counts"], [1])
-        self.assertEqual(d_pyo3["tree_d2"]["total_nodes"], 1)
+        # depth == 2 (PID 415) is exact under Wave 70 (InfiniteRay at zero), while depth >= 5 -> Unknown!
+        self.assertEqual(d_pyo3["win_d2"]["codes"][0], 3)
+        self.assertEqual(sum(d_pyo3["win_d2"]["stats"]["past_counts"]), 8)
+        self.assertEqual(d_pyo3["cell_d2"]["in_degree_kind"], "InfiniteRay")
+        self.assertEqual(d_pyo3["preds_d2"]["in_degree_kind"], "InfiniteRay")
+        self.assertEqual(d_pyo3["tree_d2"]["in_degree_kind"], "InfiniteRay")
+        self.assertTrue(d_pyo3["tree_d2"]["hit_infinite_ray"])
+        self.assertEqual(d_pyo3["preds_d5"]["in_degree_kind"], "Unknown")
+        self.assertEqual(d_pyo3["tree_d5"]["in_degree_kind"], "Unknown")
+        self.assertFalse(d_pyo3["tree_d5"]["saturated"])
+        self.assertEqual(d_pyo3["tree_d5"]["layer_counts"], [1])
+        self.assertEqual(d_pyo3["tree_d5"]["total_nodes"], 1)
 
         # Flat ancestor tree
         self.assertIn(d_pyo3["tree_flat"]["in_degree_kind"], ("GardenOfEden", "Finite", "InfiniteRay"))
@@ -308,7 +319,7 @@ class TestWave68V220(unittest.TestCase):
             self.assertIn("Unknown (CALL)", js)
             self.assertIn("/api/past_tree", js)
 
-            # Table window depth >= 2 returns 5-element past_counts with code 4
+            # Table window depth == 2 (PID 415) returns 5-element past_counts with exact InfiniteRay (code 3) at s=1
             code, _, raw = _http_req(
                 f"{base}/api/table-window",
                 {
@@ -324,9 +335,9 @@ class TestWave68V220(unittest.TestCase):
             self.assertEqual(code, 200)
             win = json.loads(raw)
             self.assertTrue(win["ok"])
-            self.assertEqual(win["codes"], [4] * 8)
+            self.assertEqual(win["codes"][0], 3)
             self.assertEqual(len(win["stats"]["past_counts"]), 5)
-            self.assertEqual(win["stats"]["past_counts"][4], 8)
+            self.assertEqual(sum(win["stats"]["past_counts"]), 8)
 
             # POST /api/past_tree on PID 19 (CALL InfiniteRay)
             code, _, raw = _http_req(
@@ -340,7 +351,7 @@ class TestWave68V220(unittest.TestCase):
             self.assertTrue(t19["hit_infinite_ray"])
             self.assertFalse(t19["saturated"])
 
-            # POST /api/past_tree on depth >= 2 PID (Unknown)
+            # POST /api/past_tree on depth == 2 PID 415 (exact Wave 70 InfiniteRay)
             code, _, raw = _http_req(
                 f"{base}/api/past_tree",
                 {"pid": str(d2_pid), "root": ["0"] * d2_width, "max_depth": 3, "max_nodes": 32},
@@ -348,9 +359,8 @@ class TestWave68V220(unittest.TestCase):
             self.assertEqual(code, 200)
             td2 = json.loads(raw)
             self.assertTrue(td2["ok"])
-            self.assertEqual(td2["in_degree_kind"], "Unknown")
-            self.assertFalse(td2["saturated"])
-            self.assertEqual(td2["layer_counts"], [1])
+            self.assertEqual(td2["in_degree_kind"], "InfiniteRay")
+            self.assertTrue(td2["hit_infinite_ray"])
 
     def test_live_mcp_34_tools_and_v220_calls(self) -> None:
         exe = _blind_exe()
@@ -447,7 +457,7 @@ class TestWave68V220(unittest.TestCase):
             r["id"]: r for r in (json.loads(line) for line in proc.stdout.splitlines() if line.strip())
         }
         names = [t["name"] for t in resps[2]["result"]["tools"]]
-        self.assertEqual(len(names), 34)
+        self.assertEqual(len(names), 39)
         self.assertIn("blind_past_ancestor_tree", names)
         self.assertIn("blind_inverse_search_batch", names)
 
@@ -460,9 +470,9 @@ class TestWave68V220(unittest.TestCase):
         self.assertFalse(r3["saturated"])
 
         r4 = json.loads(resps[4]["result"]["content"][0]["text"])
-        self.assertEqual(r4["in_degree_kind"], "Unknown")
+        self.assertEqual(r4["in_degree_kind"], "InfiniteRay")
+        self.assertTrue(r4["hit_infinite_ray"])
         self.assertFalse(r4["saturated"])
-        self.assertEqual(r4["layer_counts"], [1])
 
         r5 = json.loads(resps[5]["result"]["content"][0]["text"])
         self.assertEqual(r5["query_count"], 2)
