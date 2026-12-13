@@ -62,6 +62,7 @@ mod wave67_pool_cone_mem;
 mod wave68_hier_past_lean4;
 mod wave68_prime_frontier;
 mod wave69_l1_reduce;
+mod wave70_hier_basin;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

@@ -13,6 +13,7 @@ pub mod euclidean_never;
 pub mod fast_census;
 pub mod geometric_accel;
 pub mod grading;
+pub mod hier_past_basin;
 pub mod macro_step;
 pub mod modular_epoch;
 pub mod modular_epoch_export;
@@ -90,6 +91,11 @@ pub use geometric_accel::{
 pub use grading::{
     compile_grading_plan, find_maximal_rational_grading, try_eval_graded, verify_grading,
     GradingLayer, GradingPlan, KerFaceKind,
+};
+pub use hier_past_basin::{
+    try_prove_never_hier_backward_basin, try_prove_never_hier_direct_basin,
+    try_prove_never_hier_stuttering_basin, verify_hier_backward_basin_cert, HierBackwardBasinCert,
+    HierBackwardBasinKind,
 };
 pub use macro_step::{
     detect_macro_step, macro_step_eval, run_funnel_screen, FunnelReport, MacroStepAccel,

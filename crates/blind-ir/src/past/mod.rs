@@ -3,12 +3,16 @@
 //!
 //! Zero floating-point arithmetic, zero `blind-core` dependency, `wasm32`-clean.
 
+pub mod age;
 pub mod basin;
 pub mod concrete;
 pub mod fast_u64;
 pub mod hier_past;
+mod hier_past_call;
 mod sink;
 pub mod symbolic;
+
+pub use age::{compute_past_age, compute_past_age_region, AgeKind, AgeResult};
 
 pub use basin::{compute_backward_basin, state_in_basin, BackwardBasinResult};
 pub use concrete::{
@@ -17,7 +21,7 @@ pub use concrete::{
     PastCellInfo, PastTreeResult,
 };
 pub use fast_u64::{box_goe_permille_fast, has_concrete_predecessor_u64, PreparedPastOps};
-pub use hier_past::inv_region_concrete;
+pub use hier_past::{inv_region_concrete, MAX_PAST_NESTING_DEPTH};
 pub use symbolic::{
     cone_subsumes, is_symbolic_garden_of_eden, pullback_op, pullback_op_checked, pullback_prog,
     PastCone, PastConeLimit, PastExpr, MAX_PAST_INEQS, MAX_PAST_VARS,
