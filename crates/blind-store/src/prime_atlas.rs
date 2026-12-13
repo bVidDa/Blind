@@ -1,8 +1,9 @@
-//! Wave 58: "Tabla Periodica de Primos" — `PrimeAtlas` exact irreducible L0 prime index
-//! and compact deterministic binary snapshot format (`BLNDPRAT` v1).
+//! Wave 58 / Wave 64A: "Tabla Periodica de Primos" — `PrimeAtlas` v2 exact irreducible L0 prime
+//! index with Forest of the Past taxonomy and compact deterministic binary snapshot (`BLNDPRAT` v2).
 //!
 //! Indexes ONLY genuinely irreducible flat L0 primes (`prime_factorize_l0(...).is_irreducible_prime`)
 //! along with their exact structural hashes, `ZeroTestCapable` classification, engine class,
+//! Forest of the Past taxonomy (`is_conservative`, `goe_permille`, `finite_basin_depth`),
 //! and 4 canonical deterministic I/O probe fingerprints (2 non-zero + 2 zero-containing probes).
 //!
 //! Completely independent of SQLite `SCHEMA_VERSION = 5` and `BLNDSUCC` v1.
@@ -14,13 +15,14 @@ use blind_codec::{decode, Limits};
 use blind_core::census::classify_region_engine;
 use blind_core::l0::{classify_ops_monotonicity, decode_l0_u64_to_compact, MonotonicityClass};
 use blind_core::literal::{exec_op_nat, try_step_ops_u64};
+use blind_ir::past::{box_goe_permille, compute_backward_basin};
 use blind_ir::{lower_tree, prime_factorize_l0, region_from_flat_ops, CompactOp};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::StoreError;
 
 pub const PRIME_ATLAS_MAGIC: &[u8; 8] = b"BLNDPRAT";
-pub const PRIME_ATLAS_VERSION: u32 = 1;
+pub const PRIME_ATLAS_VERSION: u32 = 2;
 const HEADER_LEN: usize = 40;
 const STACK_OPS_CAP: usize = 32;
 const FNV1A_64_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
@@ -31,7 +33,7 @@ const SMALL_PRIMES: [u64; 32] = [
     101, 103, 107, 109, 113, 127, 131,
 ];
 
-/// Exact metadata and 4-probe behavioral fingerprint for one irreducible TIPL prime PID.
+/// Exact metadata, Past-Forest taxonomy, and 4-probe behavioral fingerprint for one irreducible TIPL prime PID.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrimeAtlasEntry {
     pub pid: u128,
@@ -40,6 +42,9 @@ pub struct PrimeAtlasEntry {
     pub strict_hash: u64,
     pub behavioral_hash: u64,
     pub is_zero_test_capable: bool,
+    pub is_conservative: bool,
+    pub goe_permille: u32,
+    pub finite_basin_depth: Option<u16>,
     pub engine_class: String,
     pub io_probes: Vec<Vec<u64>>,
 }
@@ -59,6 +64,10 @@ pub struct PrimeAtlasStats {
     pub scanned_pids: u64,
     pub zero_test_capable_count: usize,
     pub monotone_count: usize,
+    pub conservative_count: usize,
+    pub dissipative_count: usize,
+    pub mean_goe_permille: u32,
+    pub saturated_basin_count: usize,
     pub distinct_strict_hashes: usize,
     pub distinct_behavioral_hashes: usize,
     pub max_width: u16,
@@ -277,6 +286,11 @@ fn scan_chunk(start: u128, count: u64, is_l0: bool, limits: Limits) -> Vec<Prime
         let strict_hash = fold_hash128_to_u64(fact.strict.strict_hash);
         let is_zero_test_capable =
             classify_ops_monotonicity(ops, width) == MonotonicityClass::ZeroTestCapable;
+        let (goe_permille, is_conservative) = box_goe_permille(ops, width, 3);
+        let basin = compute_backward_basin(ops, width, 0, 4, 16);
+        let finite_basin_depth = basin
+            .saturated
+            .then(|| u16::try_from(basin.layers).unwrap_or(u16::MAX));
         let ir = region_from_flat_ops(ops.to_vec(), width);
         let engine_class = classify_region_engine(&ir).label();
 
@@ -287,6 +301,9 @@ fn scan_chunk(start: u128, count: u64, is_l0: bool, limits: Limits) -> Vec<Prime
             strict_hash,
             behavioral_hash,
             is_zero_test_capable,
+            is_conservative,
+            goe_permille,
+            finite_basin_depth,
             engine_class,
             io_probes,
         });
@@ -439,6 +456,9 @@ impl PrimeAtlas {
     #[must_use]
     pub fn stats(&self) -> PrimeAtlasStats {
         let mut ztc = 0usize;
+        let mut conservative_count = 0usize;
+        let mut saturated_basin_count = 0usize;
+        let mut goe_sum = 0u64;
         let mut strict_set = FxHashSet::default();
         let mut beh_set = FxHashSet::default();
         let mut max_width = 0u16;
@@ -449,12 +469,24 @@ impl PrimeAtlas {
             if e.is_zero_test_capable {
                 ztc += 1;
             }
+            if e.is_conservative {
+                conservative_count += 1;
+            }
+            if e.finite_basin_depth.is_some() {
+                saturated_basin_count += 1;
+            }
+            goe_sum = goe_sum.saturating_add(u64::from(e.goe_permille));
             strict_set.insert(e.strict_hash);
             beh_set.insert(e.behavioral_hash);
             max_width = max_width.max(e.width);
             max_ops = max_ops.max(e.ops_count);
             *class_map.entry(e.engine_class.clone()).or_insert(0) += 1;
         }
+        let mean_goe_permille = if self.entries.is_empty() {
+            0
+        } else {
+            (goe_sum / (self.entries.len() as u64)) as u32
+        };
         let mut engine_class_counts: Vec<(String, usize)> = class_map.into_iter().collect();
         engine_class_counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
@@ -463,6 +495,10 @@ impl PrimeAtlas {
             scanned_pids: self.scanned_pids,
             zero_test_capable_count: ztc,
             monotone_count: self.entries.len().saturating_sub(ztc),
+            conservative_count,
+            dissipative_count: self.entries.len().saturating_sub(conservative_count),
+            mean_goe_permille,
+            saturated_basin_count,
             distinct_strict_hashes: strict_set.len(),
             distinct_behavioral_hashes: beh_set.len(),
             max_width,
@@ -471,10 +507,10 @@ impl PrimeAtlas {
         }
     }
 
-    /// Serialize to compact deterministic `BLNDPRAT` v1 binary format with 64-bit integrity checksum.
+    /// Serialize to compact deterministic `BLNDPRAT` v2 binary format with 64-bit integrity checksum.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut body = Vec::with_capacity(self.entries.len().saturating_mul(96));
+        let mut body = Vec::with_capacity(self.entries.len().saturating_mul(104));
         for e in &self.entries {
             body.extend_from_slice(&e.pid.to_le_bytes());
             body.extend_from_slice(&e.width.to_le_bytes());
@@ -482,6 +518,15 @@ impl PrimeAtlas {
             body.extend_from_slice(&e.strict_hash.to_le_bytes());
             body.extend_from_slice(&e.behavioral_hash.to_le_bytes());
             body.push(u8::from(e.is_zero_test_capable));
+            body.push(u8::from(e.is_conservative));
+            body.extend_from_slice(&e.goe_permille.to_le_bytes());
+            match e.finite_basin_depth {
+                None => body.push(0),
+                Some(d) => {
+                    body.push(1);
+                    body.extend_from_slice(&d.to_le_bytes());
+                }
+            }
 
             let cls_bytes = e.engine_class.as_bytes();
             let cls_len = u16::try_from(cls_bytes.len()).unwrap_or(u16::MAX);
@@ -511,7 +556,7 @@ impl PrimeAtlas {
         out
     }
 
-    /// Deserialize and strictly verify a `BLNDPRAT` v1 binary snapshot.
+    /// Deserialize and strictly verify a `BLNDPRAT` v2 binary snapshot.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, StoreError> {
         if bytes.len() < HEADER_LEN {
             return Err(StoreError::Decode(format!(
@@ -562,13 +607,20 @@ impl PrimeAtlas {
             let ops_count = cursor.read_u16()?;
             let strict_hash = cursor.read_u64()?;
             let behavioral_hash = cursor.read_u64()?;
-            let ztc_byte = cursor.read_u8()?;
-            let is_zero_test_capable = match ztc_byte {
-                0 => false,
-                1 => true,
+            let is_zero_test_capable = cursor.read_bool()?;
+            let is_conservative = cursor.read_bool()?;
+            let goe_permille = cursor.read_u32()?;
+            if goe_permille > 1_000 {
+                return Err(StoreError::Decode(format!(
+                    "invalid BLNDPRAT goe_permille {goe_permille} > 1000"
+                )));
+            }
+            let finite_basin_depth = match cursor.read_u8()? {
+                0 => None,
+                1 => Some(cursor.read_u16()?),
                 other => {
                     return Err(StoreError::Decode(format!(
-                        "invalid BLNDPRAT bool byte {other}"
+                        "invalid BLNDPRAT option tag {other}"
                     )))
                 }
             };
@@ -596,6 +648,9 @@ impl PrimeAtlas {
                 strict_hash,
                 behavioral_hash,
                 is_zero_test_capable,
+                is_conservative,
+                goe_permille,
+                finite_basin_depth,
                 engine_class,
                 io_probes,
             });
@@ -621,7 +676,7 @@ impl PrimeAtlas {
 }
 
 fn compute_checksum(hdr_prefix: &[u8], body: &[u8]) -> u64 {
-    let mut h = fnv1a_64_bytes(FNV1A_64_OFFSET, b"BLNDPRAT-CRC-V1");
+    let mut h = fnv1a_64_bytes(FNV1A_64_OFFSET, b"BLNDPRAT-CRC-V2");
     h = fnv1a_64_bytes(h, hdr_prefix);
     h = fnv1a_64_bytes(h, body);
     h ^ (h >> 33)
@@ -658,8 +713,22 @@ impl<'a> SliceCursor<'a> {
         Ok(self.read_bytes(1)?[0])
     }
 
+    fn read_bool(&mut self) -> Result<bool, StoreError> {
+        match self.read_u8()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            other => Err(StoreError::Decode(format!(
+                "invalid BLNDPRAT bool byte {other}"
+            ))),
+        }
+    }
+
     fn read_u16(&mut self) -> Result<u16, StoreError> {
         Ok(u16::from_le_bytes(self.read_bytes(2)?.try_into().unwrap()))
+    }
+
+    fn read_u32(&mut self) -> Result<u32, StoreError> {
+        Ok(u32::from_le_bytes(self.read_bytes(4)?.try_into().unwrap()))
     }
 
     fn read_u64(&mut self) -> Result<u64, StoreError> {

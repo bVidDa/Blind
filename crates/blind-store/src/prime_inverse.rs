@@ -1,4 +1,4 @@
-//! Wave 58: Compositional Inverse Program Synthesis over [`PrimeAtlas`].
+//! Wave 58 / Wave 64A: Compositional Inverse Program Synthesis over [`PrimeAtlas`].
 //!
 //! Given exact I/O pairs `(x_i, y_i)` in `N^W`:
 //! 1. **Identity check**: detects exact identity `x_i == y_i`.
@@ -8,9 +8,9 @@
 //!    single-prime matching against `PrimeAtlas`.
 //! 4. **Tensor Product Recombination (`P1 (x) P2 ...`)**: partitions active variables into
 //!    disjoint prime-explained components and recombines them into a single minimal valid TIPL PID.
-//! 5. **2-Step Compositional Search (`P2 o P1`)**: searches compatible prime pairs from the atlas
-//!    via intermediate-state deduplication, static zero/untouched filtering, and exact integer
-//!    beam ranking (strictly zero-float), composing `P1` then `P2` into a minimal valid TIPL PID.
+//! 5. **Meet-in-the-Middle Compositional Search (`P2 o P1` and `P3 o P2 o P1`)**: uses exact
+//!    backward pre-images `inv_prog_concrete` with `O(1)` Garden-of-Eden pruning in
+//!    `prime_inverse_mitm` to synthesize depth-2 and depth-3 compositions.
 //! 6. **Mandatory 100% Literal Verification**: NEVER returns a PID without literally decoding and
 //!    executing it through `blind-core` (`Pool::analyze` + `Pool::evaluate`) on ALL I/O pairs.
 
@@ -18,16 +18,15 @@ use blind_bigint::Nat;
 use blind_codec::{decode, encode, Limits, Node, Row};
 use blind_core::Pool;
 use blind_ir::{lower_tree, ops_commute, prime_normalize_l0, CompactOp};
-use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use crate::prime_atlas::{parse_limits_kind, prime_atlas_probes, step_ops_exact_u64, PrimeAtlas};
+use crate::prime_inverse_mitm::{try_composition_2_mitm, try_composition_3_mitm};
 
 const MAX_ENUM_SUBSET_VARS: usize = 8;
-const MAX_PERM_WIDTH: usize = 5;
+pub(crate) const MAX_PERM_WIDTH: usize = 5;
 const MAX_MAZURKIEWICZ_BRANCHES: usize = 64;
-const MAX_BEAM_P1: usize = 512;
-const MAX_EMBEDDINGS_PER_WIDTH: usize = 2048;
+pub(crate) const MAX_EMBEDDINGS_PER_WIDTH: usize = 2048;
 
 /// Result returned by [`inverse_search_primes`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,7 +51,7 @@ impl InversePrimeResult {
         }
     }
 
-    fn success(
+    pub(crate) fn success(
         pid: Option<String>,
         kind: &str,
         factor_pids: Vec<String>,
@@ -70,26 +69,18 @@ impl InversePrimeResult {
     }
 }
 
-struct DecodedPrime {
-    pid: u128,
-    width: usize,
-    ops: Vec<CompactOp>,
+pub(crate) struct DecodedPrime {
+    pub(crate) pid: u128,
+    pub(crate) width: usize,
+    pub(crate) ops: Vec<CompactOp>,
 }
 
-struct EmbeddedPrime {
-    pid: u128,
-    ops: Vec<CompactOp>,
-    touched_mask: u64,
-    always_zero_mask: u64,
-    is_natural_order: bool,
-}
-
-struct SearchCtx<'a> {
+pub(crate) struct SearchCtx<'a> {
     pool: Pool,
-    limits: Limits,
-    pairs: &'a [(Vec<u64>, Vec<u64>)],
-    width: usize,
-    candidates_checked: usize,
+    pub(crate) limits: Limits,
+    pub(crate) pairs: &'a [(Vec<u64>, Vec<u64>)],
+    pub(crate) width: usize,
+    pub(crate) candidates_checked: usize,
 }
 
 impl<'a> SearchCtx<'a> {
@@ -104,7 +95,7 @@ impl<'a> SearchCtx<'a> {
     }
 
     /// Mandatory 100% literal execution verification through `blind-core` on ALL I/O pairs.
-    fn verify_pid_literal(&mut self, pid: &Nat) -> bool {
+    pub(crate) fn verify_pid_literal(&mut self, pid: &Nat) -> bool {
         let Ok(ir) = self.pool.analyze(pid, &self.limits, None) else {
             return false;
         };
@@ -165,7 +156,7 @@ fn remap_role(xs: &[u32], map: &[u32]) -> [u32; 2] {
 }
 
 #[inline]
-fn remap_ops(ops: &[CompactOp], map: &[u32]) -> Vec<CompactOp> {
+pub(crate) fn remap_ops(ops: &[CompactOp], map: &[u32]) -> Vec<CompactOp> {
     ops.iter()
         .map(|op| CompactOp {
             sources: remap_role(op.src_slice(), map),
@@ -275,7 +266,7 @@ impl<'a> MazurkiewiczState<'a> {
 }
 
 /// Encode `ops` into the minimal valid TIPL PID whose canonical variable order is `0, 1, ...`.
-fn encode_ops_exact_order(ops: &[CompactOp], limits: &Limits) -> Option<Nat> {
+pub(crate) fn encode_ops_exact_order(ops: &[CompactOp], limits: &Limits) -> Option<Nat> {
     if ops.is_empty() {
         return None;
     }
@@ -380,7 +371,11 @@ fn generate_permutations(items: &[u32], out: &mut Vec<Vec<u32>>) {
     rec(0, &mut cur, out);
 }
 
-fn generate_injective_embeddings(vars: &[u32], k: usize, limit: usize) -> Vec<(Vec<u32>, bool)> {
+pub(crate) fn generate_injective_embeddings(
+    vars: &[u32],
+    k: usize,
+    limit: usize,
+) -> Vec<(Vec<u32>, bool)> {
     let mut out = Vec::new();
     if k == 0 || k > vars.len() {
         return out;
@@ -668,213 +663,14 @@ fn try_tensor_product(
     })
 }
 
-fn compute_always_zero_mask(ops: &[CompactOp]) -> u64 {
-    let mut z = 0u64;
-    for op in ops {
-        if op.nsrc == 1 && op.nguard == 0 {
-            let s = op.sources[0];
-            if s < 64 && !op.target_slice().contains(&s) {
-                z |= 1u64 << s;
-            }
-        }
-        for &t in op.target_slice() {
-            if t < 64 {
-                z &= !(1u64 << t);
-            }
-        }
-    }
-    z
-}
-
-fn compute_touched_mask(ops: &[CompactOp]) -> u64 {
-    let mut m = 0u64;
-    for op in ops {
-        for &v in op
-            .src_slice()
-            .iter()
-            .chain(op.guard_slice())
-            .chain(op.target_slice())
-        {
-            if v < 64 {
-                m |= 1u64 << v;
-            }
-        }
-    }
-    m
-}
-
-fn build_embedded_primes(primes: &[DecodedPrime], target_vars: &[u32]) -> Vec<EmbeddedPrime> {
-    let max_w = target_vars.len().min(MAX_PERM_WIDTH);
-    let mut emb_by_w: Vec<Vec<(Vec<u32>, bool)>> = vec![Vec::new(); max_w + 1];
-    for (k, slot) in emb_by_w.iter_mut().enumerate().skip(1) {
-        *slot = generate_injective_embeddings(target_vars, k, MAX_EMBEDDINGS_PER_WIDTH);
-    }
-    let mut out = Vec::new();
-    for p in primes {
-        if p.width == 0 || p.width > max_w {
-            continue;
-        }
-        for (emb, is_nat) in &emb_by_w[p.width] {
-            let ops = remap_ops(&p.ops, emb);
-            out.push(EmbeddedPrime {
-                pid: p.pid,
-                touched_mask: compute_touched_mask(&ops),
-                always_zero_mask: compute_always_zero_mask(&ops),
-                ops,
-                is_natural_order: *is_nat,
-            });
-        }
-    }
-    out
-}
-
-fn score_intermediate_exact(mids: &[Vec<u64>], pairs: &[(Vec<u64>, Vec<u64>)]) -> (usize, u128) {
-    let (mut matched, mut l1) = (0usize, 0u128);
-    for (mid, (_, exp)) in mids.iter().zip(pairs.iter()) {
-        for (&m, &y) in mid.iter().zip(exp.iter()) {
-            if m == y {
-                matched += 1;
-            } else {
-                l1 = l1.saturating_add(u128::from(m.abs_diff(y)));
-            }
-        }
-    }
-    (matched, l1)
-}
-
-fn try_composition_2(
-    primes: &[DecodedPrime],
-    target_vars: &[u32],
-    ctx: &mut SearchCtx<'_>,
-) -> Option<InversePrimeResult> {
-    if target_vars.is_empty() || ctx.width > 64 {
-        return None;
-    }
-    let embedded = build_embedded_primes(primes, target_vars);
-    let mut out_nz_mask = 0u64;
-    for (_, exp) in ctx.pairs {
-        for (v, &val) in exp.iter().enumerate() {
-            if val > 0 {
-                out_nz_mask |= 1u64 << v;
-            }
-        }
-    }
-    let p2_cands: Vec<&EmbeddedPrime> = embedded
-        .iter()
-        .filter(|ep| (ep.always_zero_mask & out_nz_mask) == 0)
-        .collect();
-    if p2_cands.is_empty() {
-        return None;
-    }
-
-    let mut unique_p1: FxHashMap<Vec<Vec<u64>>, usize> = FxHashMap::default();
-    let mut p1_pool: Vec<(usize, Vec<Vec<u64>>, usize, u128)> = Vec::new();
-    for (idx, ep1) in embedded.iter().enumerate() {
-        let mut mids = Vec::with_capacity(ctx.pairs.len());
-        let (mut all_noop, mut impossible) = (true, false);
-        for (inp, exp) in ctx.pairs {
-            let Some(m) = step_ops_exact_u64(&ep1.ops, inp) else {
-                impossible = true;
-                break;
-            };
-            if m != *inp {
-                all_noop = false;
-            }
-            if m.iter().all(|&v| v == 0) && exp.iter().any(|&v| v != 0) {
-                impossible = true;
-                break;
-            }
-            mids.push(m);
-        }
-        if impossible || all_noop {
-            continue;
-        }
-        if let Some(&slot) = unique_p1.get(&mids) {
-            if ep1.pid < embedded[p1_pool[slot].0].pid {
-                p1_pool[slot].0 = idx;
-            }
-        } else {
-            let (matched, l1) = score_intermediate_exact(&mids, ctx.pairs);
-            unique_p1.insert(mids.clone(), p1_pool.len());
-            p1_pool.push((idx, mids, matched, l1));
-        }
-    }
-
-    p1_pool.sort_by(|a, b| {
-        b.2.cmp(&a.2)
-            .then_with(|| a.3.cmp(&b.3))
-            .then_with(|| {
-                embedded[b.0]
-                    .is_natural_order
-                    .cmp(&embedded[a.0].is_natural_order)
-            })
-            .then_with(|| embedded[a.0].pid.cmp(&embedded[b.0].pid))
-    });
-    p1_pool.truncate(MAX_BEAM_P1);
-
-    let full_mask = if ctx.width == 64 {
-        u64::MAX
-    } else {
-        (1u64 << ctx.width) - 1
-    };
-
-    for (p1_idx, mids, _, _) in &p1_pool {
-        let ep1 = &embedded[*p1_idx];
-        let diff0: u64 = mids[0].iter().zip(ctx.pairs[0].1.iter()).enumerate().fold(
-            0u64,
-            |acc, (v, (&m, &y))| {
-                if m != y {
-                    acc | (1u64 << v)
-                } else {
-                    acc
-                }
-            },
-        );
-        for ep2 in &p2_cands {
-            if (diff0 & !ep2.touched_mask & full_mask) != 0 {
-                continue;
-            }
-            ctx.candidates_checked += 1;
-            if step_ops_exact_u64(&ep2.ops, &mids[0]).as_deref() != Some(ctx.pairs[0].1.as_slice())
-            {
-                continue;
-            }
-            let rest_ok = mids
-                .iter()
-                .zip(ctx.pairs.iter())
-                .skip(1)
-                .all(|(m, (_, y))| {
-                    step_ops_exact_u64(&ep2.ops, m).as_deref() == Some(y.as_slice())
-                });
-            if !rest_ok {
-                continue;
-            }
-            let mut composed = Vec::with_capacity(ep1.ops.len() + ep2.ops.len());
-            composed.extend_from_slice(&ep1.ops);
-            composed.extend_from_slice(&ep2.ops);
-            if let Some(pid_nat) = encode_ops_exact_order(&composed, &ctx.limits) {
-                if ctx.verify_pid_literal(&pid_nat) {
-                    return Some(InversePrimeResult::success(
-                        Some(pid_nat.to_decimal_string()),
-                        "Composition2",
-                        vec![ep1.pid.to_string(), ep2.pid.to_string()],
-                        ctx.pairs.len(),
-                        ctx.candidates_checked,
-                    ));
-                }
-            }
-        }
-    }
-    None
-}
-
 /// Compositional Inverse Program Synthesis over [`PrimeAtlas`].
 ///
 /// Recovers a minimal valid TIPL PID matching ALL `(input, output)` pairs via:
 /// - Identity detection,
 /// - Direct Prime lookup (canonical probes + permutation-aware search),
 /// - Disjoint component splitting & tensor product recombination (`P1 (x) P2`),
-/// - 2-step sequential composition (`P2 o P1`) when `max_compose_depth >= 2`.
+/// - Meet-in-the-Middle 2-step sequential composition (`P2 o P1`) when `max_compose_depth >= 2`,
+/// - Meet-in-the-Middle 3-step sequential composition (`P3 o P2 o P1`) when `max_compose_depth >= 3`.
 ///
 /// Every returned PID is 100% literally verified through `blind-core` on ALL provided pairs.
 #[must_use]
@@ -927,11 +723,21 @@ pub fn inverse_search_primes(
         return res;
     }
     if max_compose_depth >= 2 {
-        if let Some(res) = try_composition_2(&primes, &active_vars, &mut ctx) {
+        if let Some(res) = try_composition_2_mitm(&primes, &active_vars, &mut ctx) {
             return res;
         }
         if active_vars.len() < width {
-            if let Some(res) = try_composition_2(&primes, &all_vars, &mut ctx) {
+            if let Some(res) = try_composition_2_mitm(&primes, &all_vars, &mut ctx) {
+                return res;
+            }
+        }
+    }
+    if max_compose_depth >= 3 {
+        if let Some(res) = try_composition_3_mitm(&primes, &active_vars, &mut ctx) {
+            return res;
+        }
+        if active_vars.len() < width {
+            if let Some(res) = try_composition_3_mitm(&primes, &all_vars, &mut ctx) {
                 return res;
             }
         }

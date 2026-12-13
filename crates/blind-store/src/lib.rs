@@ -7,6 +7,7 @@ pub mod orbit_bridge;
 pub mod power_hier;
 pub mod prime_atlas;
 pub mod prime_inverse;
+pub(crate) mod prime_inverse_mitm;
 pub mod schema;
 pub mod select;
 pub mod seq_search;

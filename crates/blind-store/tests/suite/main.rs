@@ -10,3 +10,4 @@ mod wave24_incremental_wal;
 mod wave25_seq_search;
 mod wave30_succinct_store;
 mod wave58_prime_atlas;
+mod wave64_mitm_atlas;
