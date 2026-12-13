@@ -248,6 +248,7 @@ pub(crate) fn handle_past_forest(args: &Value) -> Result<Value, String> {
             InDegreeKind::GardenOfEden => "GardenOfEden",
             InDegreeKind::Finite => "Finite",
             InDegreeKind::InfiniteRay => "InfiniteRay",
+            InDegreeKind::Unknown => "Unknown",
         };
         let preds: Vec<Vec<String>> = info
             .predecessors

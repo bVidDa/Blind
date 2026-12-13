@@ -226,6 +226,7 @@ pub(crate) fn past_predecessors(
             InDegreeKind::GardenOfEden => "GardenOfEden",
             InDegreeKind::Finite => "Finite",
             InDegreeKind::InfiniteRay => "InfiniteRay",
+            InDegreeKind::Unknown => "Unknown",
         };
         let preds: Vec<Vec<String>> = info
             .predecessors
