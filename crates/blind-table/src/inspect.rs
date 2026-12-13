@@ -4,6 +4,9 @@ use blind_bigint::{BitBudget, Nat, SignedInt};
 use blind_codec::{decode, Node, Row};
 use blind_core::literal::{step_ops_nat, step_region_literal};
 use blind_core::Pool;
+use blind_ir::past::{
+    box_goe_permille, compute_backward_basin, inv_prog_concrete, InDegreeKind, MAX_PAST_VARS,
+};
 use blind_ir::{lower_tree, prime_factorize_l0, RegionIr, RegionItem};
 
 use crate::fate::RowFateCtx;
@@ -43,7 +46,7 @@ pub fn inspect_table_cell(query: &TableCellQuery) -> Result<TableCellDetail, Str
 
     let mut pool = Pool::default();
     let state_out = match query.mode {
-        TableMode::OneStep | TableMode::Fate => {
+        TableMode::OneStep | TableMode::Fate | TableMode::Past => {
             if let Some(ops) = ir.flat_ops() {
                 let mut y = state_in.clone();
                 step_ops_nat(ops, &mut y);
@@ -144,6 +147,38 @@ pub fn inspect_table_cell(query: &TableCellQuery) -> Result<TableCellDetail, Str
     let mut fate_ctx = RowFateCtx::from_region(&ir);
     let fate_out = fate_ctx.classify_nat(&state_in, query.fate_max_steps, &mut pool);
 
+    let (
+        in_degree_kind,
+        in_degree_count,
+        predecessors_sample,
+        row_goe_permille,
+        backward_basin_depth,
+    ) = if let Some(ops) = ir.flat_ops() {
+        let past = inv_prog_concrete(ops, width, &state_in, 6);
+        let kind_str = match past.kind {
+            InDegreeKind::GardenOfEden => "GardenOfEden",
+            InDegreeKind::Finite => "Finite",
+            InDegreeKind::InfiniteRay => "InfiniteRay",
+        }
+        .to_string();
+        let preds: Vec<Vec<String>> = past
+            .predecessors
+            .into_iter()
+            .take(6)
+            .map(|p| p.iter().map(Nat::to_decimal_string).collect())
+            .collect();
+        let (goe_pm, _) = box_goe_permille(ops, width, 3);
+        let basin_depth = if width > 0 && width <= MAX_PAST_VARS {
+            let basin = compute_backward_basin(ops, width, 0, 4, 16);
+            basin.saturated.then_some(basin.layers as u32)
+        } else {
+            None
+        };
+        (kind_str, past.exact_count, preds, Some(goe_pm), basin_depth)
+    } else {
+        ("Finite".to_string(), None, Vec::new(), None, None)
+    };
+
     Ok(TableCellDetail {
         pid: pid.to_decimal_string(),
         s: s.to_decimal_string(),
@@ -162,6 +197,11 @@ pub fn inspect_table_cell(query: &TableCellQuery) -> Result<TableCellDetail, Str
         fate: fate_out.kind,
         fate_detail: fate_out.detail,
         next_s_preview,
+        in_degree_kind,
+        in_degree_count,
+        predecessors_sample,
+        row_goe_permille,
+        backward_basin_depth,
     })
 }
 

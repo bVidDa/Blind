@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use crate::classify::FastHashMap;
+use crate::fate_ray::{detect_general_l0_divergence_nat, detect_general_l0_divergence_u64};
+use crate::fate_tile::ParametricRowCache;
 use crate::godel::{GodelSieveWindow, OpNoOpFilter};
 
 const DEFAULT_FATE_MAX_STEPS: u32 = 256;
@@ -60,7 +62,7 @@ pub struct FateOutcome {
 }
 
 impl FateOutcome {
-    fn fixed(steps: u32) -> Self {
+    pub(crate) fn fixed(steps: u32) -> Self {
         Self {
             kind: FateKind::Fixed,
             magnitude: steps.min(255) as u8,
@@ -88,7 +90,7 @@ impl FateOutcome {
         }
     }
 
-    fn proved_never(axiom: String) -> Self {
+    pub(crate) fn proved_never(axiom: String) -> Self {
         let detail = format!("ProvedNever via {axiom}");
         Self {
             kind: FateKind::ProvedNever(axiom),
@@ -124,7 +126,7 @@ pub struct RowFateCtx<'a> {
     pub has_guards: bool,
     pub var0_consumed: bool,
     pub d0_support: Option<SupportGraph>,
-    pub cached_farkas: Vec<Vec<i64>>,
+    pub cache: ParametricRowCache,
     pub cached_ir: Option<Arc<RegionIr>>,
 }
 
@@ -150,7 +152,7 @@ impl<'a> RowFateCtx<'a> {
             has_guards,
             var0_consumed,
             d0_support,
-            cached_farkas: Vec::new(),
+            cache: ParametricRowCache::default(),
             cached_ir: None,
         }
     }
@@ -171,7 +173,7 @@ impl<'a> RowFateCtx<'a> {
             has_guards: region.has_guards,
             var0_consumed: true,
             d0_support: None,
-            cached_farkas: Vec::new(),
+            cache: ParametricRowCache::default(),
             cached_ir: None,
         }
     }
@@ -220,10 +222,13 @@ impl<'a> RowFateCtx<'a> {
                 self.finish_after_overflow(ops, x0, steps_done, &state_u64, limit, check_halt, pool)
             }
             SimResult::Unresolved { state_after } => {
-                // Fast PureD0 SupportGraph exact decision before spending more steps.
+                // Fast O(1) parametric cache / PureD0 SupportGraph exact decision before spending more steps.
                 if check_halt {
                     if !self.var0_consumed {
                         return FateOutcome::proved_never("NoReachableConsumer".to_string());
+                    }
+                    if let Some(axiom) = self.cache.check_u64(ops, width, x0) {
+                        return FateOutcome::proved_never(axiom.to_string());
                     }
                     if let Some(sg) = &mut self.d0_support {
                         let mask = mask_key_from_u64(x0);
@@ -303,14 +308,23 @@ impl<'a> RowFateCtx<'a> {
             if ops.is_empty() {
                 return FateOutcome::fixed(0);
             }
-            if check_halt && !self.var0_consumed {
-                // Check if immediately fixed (1 step).
-                let mut y1 = x0.to_vec();
-                step_ops_nat(ops, &mut y1);
-                if y1 == x0 {
-                    return FateOutcome::fixed(0);
+            if check_halt {
+                if !self.var0_consumed {
+                    let mut y1 = x0.to_vec();
+                    step_ops_nat(ops, &mut y1);
+                    if y1 == x0 {
+                        return FateOutcome::fixed(0);
+                    }
+                    return FateOutcome::proved_never("NoReachableConsumer".to_string());
                 }
-                return FateOutcome::proved_never("NoReachableConsumer".to_string());
+                if let Some(axiom) = self.cache.check_nat(ops, width, x0) {
+                    let mut y1 = x0.to_vec();
+                    step_ops_nat(ops, &mut y1);
+                    if y1 == x0 {
+                        return FateOutcome::fixed(0);
+                    }
+                    return FateOutcome::proved_never(axiom.to_string());
+                }
             }
             // Fast PureD0 SupportGraph check.
             if check_halt {
@@ -343,15 +357,17 @@ impl<'a> RowFateCtx<'a> {
             match sim_flat_nat(ops, x0, nat_cap, check_halt, &budget) {
                 NatSimResult::Outcome(o) => return o,
                 NatSimResult::Unresolved(late) => {
-                    if !check_halt && !self.has_deltas {
-                        if let Some(reason) = detect_d0_divergence_nat(ops, &late, self.has_guards)
-                        {
+                    if !check_halt {
+                        if let Some(reason) = detect_general_l0_divergence_nat(ops, &late, false) {
                             return FateOutcome::diverges(reason);
                         }
                     }
                     if check_halt {
                         if let Some(o) = self.try_prove_never_flat(ops, x0, pool) {
                             return o;
+                        }
+                        if detect_general_l0_divergence_nat(ops, &late, true).is_some() {
+                            return FateOutcome::proved_never("MonotoneRay".to_string());
                         }
                     }
                     return FateOutcome::open(nat_cap);
@@ -457,14 +473,17 @@ impl<'a> RowFateCtx<'a> {
         }
         let xn: Vec<Nat> = x0.iter().copied().map(Nat::from_u64).collect();
         let late_nat: Vec<Nat> = s128.iter().copied().map(Nat::from_u128).collect();
-        if !check_halt && !self.has_deltas {
-            if let Some(reason) = detect_d0_divergence_nat(ops, &late_nat, self.has_guards) {
+        if !check_halt {
+            if let Some(reason) = detect_general_l0_divergence_nat(ops, &late_nat, false) {
                 return FateOutcome::diverges(reason);
             }
         }
         if check_halt {
             if let Some(o) = self.try_prove_never_flat(ops, &xn, pool) {
                 return o;
+            }
+            if detect_general_l0_divergence_nat(ops, &late_nat, true).is_some() {
+                return FateOutcome::proved_never("MonotoneRay".to_string());
             }
         }
         FateOutcome::open(limit)
@@ -479,25 +498,24 @@ impl<'a> RowFateCtx<'a> {
         check_halt: bool,
         pool: &mut Pool,
     ) -> FateOutcome {
+        let width = self.width;
         if check_halt {
-            // Fast reuse of cached Farkas hyperplane certificates from earlier columns in this row!
-            for y in &self.cached_farkas {
-                if farkas_dot_pos_u64(y, x0) {
-                    return FateOutcome::proved_never("FarkasDual".to_string());
-                }
+            if let Some(axiom) = self.cache.check_u64(ops, width, x0) {
+                return FateOutcome::proved_never(axiom.to_string());
             }
             let xn: Vec<Nat> = x0.iter().copied().map(Nat::from_u64).collect();
             if let Some(o) = self.try_prove_never_flat(ops, &xn, pool) {
                 return o;
             }
+            if detect_general_l0_divergence_u64(ops, late_state, true).is_some() {
+                return FateOutcome::proved_never("MonotoneRay".to_string());
+            }
             return FateOutcome::open(limit);
         }
 
-        // `x0[0] == 0`: check sound monotone / guarded-D0 divergence ray!
-        if !self.has_deltas {
-            if let Some(reason) = detect_d0_divergence_u64(ops, late_state, self.has_guards) {
-                return FateOutcome::diverges(reason);
-            }
+        // `x0[0] == 0`: check sound General-L0 affine/monotone divergence ray!
+        if let Some(reason) = detect_general_l0_divergence_u64(ops, late_state, false) {
+            return FateOutcome::diverges(reason);
         }
         FateOutcome::open(limit)
     }
@@ -509,18 +527,22 @@ impl<'a> RowFateCtx<'a> {
         pool: &mut Pool,
     ) -> Option<FateOutcome> {
         let width = self.width;
-        if let Some(cert) = prove_never_certificate(ops, width, x0, 0, None) {
-            if let ProofAxiom::FarkasDual { ref y, .. } = cert.axiom {
-                if self.cached_farkas.len() < 4
-                    && !self.cached_farkas.contains(y)
-                    && is_universal_farkas(y, ops)
-                {
-                    self.cached_farkas.push(y.clone());
-                }
+        // 1. Check existing row-level parametric cache first (O(1)).
+        if let Some(axiom) = self.cache.check_nat(ops, width, x0) {
+            return Some(FateOutcome::proved_never(axiom.to_string()));
+        }
+        // 2. Try lazy bounded backward halting basin saturation once per row (`width <= 12`).
+        if let Some(cones) = self.cache.ensure_backward_basin(ops, width) {
+            if !blind_ir::past::state_in_basin(cones, x0) {
+                return Some(FateOutcome::proved_never("BackwardBasin".to_string()));
             }
+        }
+        // 3. Full verifiable certificate prover, caching parametric witnesses for subsequent columns.
+        if let Some(cert) = prove_never_certificate(ops, width, x0, 0, None) {
+            self.cache.record_certificate(ops, width, x0, &cert);
             return Some(FateOutcome::proved_never(axiom_name(&cert.axiom)));
         }
-        // Fallback: fast Pool accelerator up to 4096 steps for delayed halting or Never proof.
+        // 4. Fallback: fast Pool accelerator up to 4096 steps for delayed halting or Never proof.
         let ir = self
             .cached_ir
             .get_or_insert_with(|| region_from_flat_ops(ops.to_vec(), width));
@@ -643,170 +665,6 @@ fn adjust_outcome_offset(o: FateOutcome, offset: u32) -> FateOutcome {
         }
         _ => o,
     }
-}
-
-/// Sound monotone/guarded-D0 ray divergence detector on `u64` states.
-///
-/// Proves unbounded divergence iff there exists period `L in 1..=16` such that:
-/// 1. `x_{L} >= x_0` coordinatewise with `d = x_L - x_0 != 0`,
-/// 2. If `has_guards`: support masks `supp(x_j) == supp(x_{L+j})` for all `0 <= j < L`,
-///    and `supp(x_{2L}) == supp(x_L)` (locking the exact linear matrix `M_L` forever),
-/// 3. `x_{2L} - x_L >= d` coordinatewise (`M_L d >= d != 0`), guaranteeing `x_{nL} >= x_0 + n*d -> inf`.
-fn detect_d0_divergence_u64(
-    ops: &[CompactOp],
-    start: &[u64],
-    has_guards: bool,
-) -> Option<&'static str> {
-    let max_l = 16usize;
-    let mut traj: Vec<Vec<u64>> = Vec::with_capacity(max_l * 2 + 1);
-    traj.push(start.to_vec());
-    let mut cur = start.to_vec();
-    for _ in 0..(max_l * 2) {
-        if !try_step_ops_u64(ops, &mut cur) {
-            break;
-        }
-        traj.push(cur.clone());
-    }
-    for l in 1..=max_l {
-        if 2 * l >= traj.len() {
-            break;
-        }
-        let s0 = &traj[0];
-        let s1 = &traj[l];
-        let s2 = &traj[2 * l];
-        let mut any_strict = false;
-        let mut mono = true;
-        for i in 0..s0.len() {
-            if s1[i] < s0[i] || s2[i] < s1[i] {
-                mono = false;
-                break;
-            }
-            let d1 = s1[i] - s0[i];
-            let d2 = s2[i] - s1[i];
-            if d2 < d1 {
-                mono = false;
-                break;
-            }
-            if d1 > 0 {
-                any_strict = true;
-            }
-        }
-        if !mono || !any_strict {
-            continue;
-        }
-        if has_guards {
-            let supp_ok = (0..=l).all(|j| {
-                traj[j]
-                    .iter()
-                    .zip(traj[j + l].iter())
-                    .all(|(&a, &b)| (a == 0) == (b == 0))
-            });
-            if !supp_ok {
-                continue;
-            }
-        }
-        return Some(if has_guards {
-            "Guarded-D0 monotone ray"
-        } else {
-            "Pure-D0 monotone ray"
-        });
-    }
-    None
-}
-
-fn detect_d0_divergence_nat(
-    ops: &[CompactOp],
-    start: &[Nat],
-    has_guards: bool,
-) -> Option<&'static str> {
-    let max_l = 8usize;
-    let mut traj: Vec<Vec<Nat>> = Vec::with_capacity(max_l * 2 + 1);
-    traj.push(start.to_vec());
-    let mut cur = start.to_vec();
-    for _ in 0..(max_l * 2) {
-        step_ops_nat(ops, &mut cur);
-        traj.push(cur.clone());
-    }
-    for l in 1..=max_l {
-        let s0 = &traj[0];
-        let s1 = &traj[l];
-        let s2 = &traj[2 * l];
-        let mut any_strict = false;
-        let mut mono = true;
-        for i in 0..s0.len() {
-            if s1[i] < s0[i] || s2[i] < s1[i] {
-                mono = false;
-                break;
-            }
-            let d1 = s1[i].sub_checked(&s0[i]).unwrap();
-            let d2 = s2[i].sub_checked(&s1[i]).unwrap();
-            if d2 < d1 {
-                mono = false;
-                break;
-            }
-            if !d1.is_zero() {
-                any_strict = true;
-            }
-        }
-        if !mono || !any_strict {
-            continue;
-        }
-        if has_guards {
-            let supp_ok = (0..=l).all(|j| {
-                traj[j]
-                    .iter()
-                    .zip(traj[j + l].iter())
-                    .all(|(a, b)| a.is_zero() == b.is_zero())
-            });
-            if !supp_ok {
-                continue;
-            }
-        }
-        return Some(if has_guards {
-            "Guarded-D0 monotone ray"
-        } else {
-            "Pure-D0 monotone ray"
-        });
-    }
-    None
-}
-
-#[inline]
-fn is_universal_farkas(y: &[i64], ops: &[CompactOp]) -> bool {
-    if y.is_empty() || y[0] <= 0 || y[1..].iter().any(|&v| v > 0) {
-        return false;
-    }
-    for op in ops {
-        let mut dot: i128 = 0;
-        for &s in op.src_slice() {
-            dot -= y[s as usize] as i128;
-        }
-        for &t in op.target_slice() {
-            dot += y[t as usize] as i128;
-        }
-        if dot < 0 {
-            return false;
-        }
-    }
-    true
-}
-
-#[inline]
-fn farkas_dot_pos_u64(y: &[i64], x: &[u64]) -> bool {
-    if y.len() != x.len() {
-        return false;
-    }
-    let mut sum: i128 = 0;
-    for (&yi, &xi) in y.iter().zip(x.iter()) {
-        let Some(p) = (yi as i128).checked_mul(xi as i128) else {
-            return false;
-        };
-        let Some(s) = sum.checked_add(p) else {
-            return false;
-        };
-        sum = s;
-    }
-    sum > 0
 }
 
 #[inline]

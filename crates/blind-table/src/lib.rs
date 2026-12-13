@@ -15,9 +15,14 @@
 
 pub mod classify;
 pub mod fate;
+pub mod fate_morton;
+pub mod fate_ray;
+pub mod fate_tile;
 pub mod godel;
 pub mod inspect;
 pub mod morton;
+pub mod morton_zorder;
+pub mod past_render;
 pub mod suffix_dag;
 pub mod window;
 

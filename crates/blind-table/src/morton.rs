@@ -9,223 +9,39 @@ use crate::classify::{
     classify_transition_nat, classify_transition_u128, classify_transition_u64, mag_nat, mag_u128,
     CellCode,
 };
+pub use crate::morton_zorder::{
+    morton_deinterleave, morton_deinterleave_u64, morton_reinterleave, MortonChunk, MortonWidthPlan,
+};
 
 const MAX_AFFINE_WIDTH: usize = 32;
 
-/// Bit-exact Morton Z-order de-interleave: `s -> (x_0, ..., x_{width-1})`.
-///
-/// Bit `k` (LSB = 0) of `s` is placed at bit `k / width` of coordinate `k % width`.
-#[must_use]
-pub fn morton_deinterleave(s: &Nat, width: usize) -> Vec<Nat> {
-    if width == 0 {
-        return Vec::new();
-    }
-    if width == 1 {
-        return vec![s.clone()];
-    }
-    if s.is_zero() {
-        return vec![Nat::ZERO; width];
-    }
-    if let Some(v) = s.to_u64() {
-        let mut out = vec![0u64; width];
-        morton_deinterleave_u64(v, width, &mut out);
-        return out.into_iter().map(Nat::from_u64).collect();
-    }
-    let bytes = s.to_le_bytes();
-    let max_coord_bytes = (bytes.len() * 8).div_ceil(width).div_ceil(8).max(1);
-    let mut coord_bytes: Vec<Vec<u8>> = (0..width).map(|_| vec![0u8; max_coord_bytes]).collect();
-    for (byte_idx, &b) in bytes.iter().enumerate() {
-        let mut mask = b;
-        while mask != 0 {
-            let tz = mask.trailing_zeros() as usize;
-            mask &= mask - 1;
-            let bit_idx = byte_idx * 8 + tz;
-            let coord = bit_idx % width;
-            let dst_bit = bit_idx / width;
-            coord_bytes[coord][dst_bit >> 3] |= 1u8 << (dst_bit & 7);
-        }
-    }
-    coord_bytes
-        .iter()
-        .map(|cb| Nat::from_le_bytes(cb))
-        .collect()
-}
-
-/// Fast `u64` Morton Z-order de-interleave into pre-zeroed `out[..width]`.
-#[inline]
-pub fn morton_deinterleave_u64(mut s: u64, width: usize, out: &mut [u64]) {
-    debug_assert_eq!(out.len(), width);
-    while s != 0 {
-        let bit_idx = s.trailing_zeros() as usize;
-        s &= s - 1;
-        let coord = bit_idx % width;
-        let dst_bit = bit_idx / width;
-        out[coord] |= 1u64 << dst_bit;
-    }
-}
-
-/// Bit-exact Morton Z-order re-interleave: `(x_0, ..., x_{W-1}) -> s`.
-///
-/// Exact inverse of [`morton_deinterleave`]: `morton_reinterleave(&morton_deinterleave(s, W)) == s`.
-#[must_use]
-pub fn morton_reinterleave(coords: &[Nat]) -> Nat {
-    let width = coords.len();
-    if width == 0 {
-        return Nat::ZERO;
-    }
-    if width == 1 {
-        return coords[0].clone();
-    }
-    let max_bits = coords.iter().map(Nat::bit_len).max().unwrap_or(0) as usize;
-    if max_bits == 0 {
-        return Nat::ZERO;
-    }
-    let total_bits = max_bits.saturating_mul(width);
-    let mut out_bytes = vec![0u8; total_bits.div_ceil(8)];
-    for (coord_idx, val) in coords.iter().enumerate() {
-        if val.is_zero() {
-            continue;
-        }
-        for (byte_idx, &b) in val.to_le_bytes().iter().enumerate() {
-            let mut mask = b;
-            while mask != 0 {
-                let tz = mask.trailing_zeros() as usize;
-                mask &= mask - 1;
-                let src_bit = byte_idx * 8 + tz;
-                let dst_bit = src_bit * width + coord_idx;
-                out_bytes[dst_bit >> 3] |= 1u8 << (dst_bit & 7);
-            }
-        }
-    }
-    Nat::from_le_bytes(&out_bytes)
-}
-
-/// Carry-free contiguous chunk of `[s0, s0 + cols)` for a fixed width `W`.
-///
-/// Every column `c` in `col_start..col_start + len` has exact state
-/// `x[v] = base[v] + dx[c_local * width + v]` with `0 <= dx <= r[v]`.
-#[derive(Clone, Debug)]
-pub struct MortonChunk {
-    pub col_start: usize,
-    pub len: usize,
-    pub width: usize,
-    pub base: Vec<Nat>,
-    pub base_u64: Option<Vec<u64>>,
-    pub r: Vec<u64>,
-    /// Row-major `dx[local_col * width + var]`.
-    pub dx: Vec<u64>,
-}
-
-/// Precomputed Morton window decomposition for a single width `W` (1 or 2 carry-free chunks).
-#[derive(Clone, Debug)]
-pub struct MortonWidthPlan {
-    pub width: usize,
-    pub cols: usize,
-    pub chunks: Vec<MortonChunk>,
-}
-
-impl MortonWidthPlan {
-    /// Decompose `[s0, s0 + cols)` into at most 2 carry-free hypercube chunks for `width`.
-    #[must_use]
-    pub fn build(s0: &Nat, cols: usize, width: usize) -> Self {
-        if cols == 0 || width == 0 {
-            return Self {
-                width,
-                cols,
-                chunks: Vec::new(),
-            };
-        }
-        let k_bits = (64 - (cols as u64).saturating_sub(1).leading_zeros()).clamp(1, 30);
-        let block_size = 1u64 << k_bits;
-        let (_, low0) = s0.div_rem_u64(block_size);
-        let prefix0 = s0.sub_u64_checked(low0).unwrap();
-
-        let first_len = ((block_size - low0) as usize).min(cols);
-        let mut chunks = Vec::with_capacity(2);
-        chunks.push(Self::build_chunk(&prefix0, low0, 0, first_len, width));
-        if first_len < cols {
-            let prefix1 = prefix0.add_u64(block_size);
-            chunks.push(Self::build_chunk(
-                &prefix1,
-                0,
-                first_len,
-                cols - first_len,
-                width,
-            ));
-        }
-
-        Self {
-            width,
-            cols,
-            chunks,
-        }
-    }
-
-    fn build_chunk(
-        prefix: &Nat,
-        low_start: u64,
-        col_start: usize,
-        len: usize,
-        width: usize,
-    ) -> MortonChunk {
-        let mut base = morton_deinterleave(prefix, width);
-        let mut dx = vec![0u64; len * width];
-        let mut min_dx = vec![u64::MAX; width];
-        let mut max_dx = vec![0u64; width];
-
-        for local in 0..len {
-            let low = low_start + local as u64;
-            let row = &mut dx[local * width..(local + 1) * width];
-            morton_deinterleave_u64(low, width, row);
-            for v in 0..width {
-                let d = row[v];
-                if d < min_dx[v] {
-                    min_dx[v] = d;
-                }
-                if d > max_dx[v] {
-                    max_dx[v] = d;
-                }
-            }
-        }
-
-        let mut r = vec![0u64; width];
-        for v in 0..width {
-            let lo = min_dx[v];
-            if lo > 0 {
-                base[v] = base[v].add_u64(lo);
-                for local in 0..len {
-                    dx[local * width + v] -= lo;
-                }
-            }
-            r[v] = max_dx[v] - lo;
-        }
-
-        let base_u64 = base.iter().map(Nat::to_u64).collect::<Option<Vec<u64>>>();
-        MortonChunk {
-            col_start,
-            len,
-            width,
-            base,
-            base_u64,
-            r,
-            dx,
-        }
-    }
-}
-
 /// Symbolic affine expression `base + sum_k coeffs[k] * dx_k`.
-#[derive(Clone, Debug)]
-struct SymExpr {
-    base: SignedInt,
-    coeffs: Vec<i64>,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SymExpr {
+    pub(crate) base: SignedInt,
+    pub(crate) coeffs: Vec<i64>,
 }
 
 impl SymExpr {
-    fn zero(width: usize) -> Self {
+    pub(crate) fn zero(width: usize) -> Self {
         Self {
             base: SignedInt::ZERO,
             coeffs: vec![0; width],
         }
+    }
+
+    pub(crate) fn identity_vars(base: &[Nat]) -> Vec<Self> {
+        let width = base.len();
+        (0..width)
+            .map(|v| {
+                let mut coeffs = vec![0i64; width];
+                coeffs[v] = 1;
+                Self {
+                    base: SignedInt::from_nat(&base[v]),
+                    coeffs,
+                }
+            })
+            .collect()
     }
 
     fn add_assign_checked(&mut self, rhs: &Self) -> bool {
@@ -260,7 +76,7 @@ impl SymExpr {
     }
 
     /// Exact interval `[lo, hi]` over the box `0 <= dx_k <= r[k]`.
-    fn interval(&self, r: &[u64]) -> Option<(SignedInt, SignedInt)> {
+    pub(crate) fn interval(&self, r: &[u64]) -> Option<(SignedInt, SignedInt)> {
         let mut neg_sum: i128 = 0;
         let mut pos_sum: i128 = 0;
         for (&c, &rk) in self.coeffs.iter().zip(r.iter()) {
@@ -349,7 +165,7 @@ impl CompiledExpr {
 
 impl BranchPredicate {
     #[inline]
-    fn eval(&self, dx: &[u64]) -> bool {
+    pub(crate) fn eval(&self, dx: &[u64]) -> bool {
         match self {
             Self::IsPos(e) => e.eval_sign(dx) == core::cmp::Ordering::Greater,
             Self::LeZero(e) => e.eval_sign(dx) != core::cmp::Ordering::Greater,
@@ -361,7 +177,9 @@ impl BranchPredicate {
 #[derive(Clone, Debug)]
 pub struct CompiledAffineBranch {
     width: usize,
-    is_constant_identity: bool,
+    pub(crate) is_constant_identity: bool,
+    pub(crate) y0_always_zero: bool,
+    pub(crate) never_identity: bool,
     can_be_all_zero_out: bool,
     /// Fast `i128` path when every `y_base` and `delta_base` fits safely in `i64` range.
     fast_i128: Option<FastAffineI128>,
@@ -385,6 +203,8 @@ impl CompiledAffineBranch {
     fn build(vars: Vec<SymExpr>, chunk: &MortonChunk) -> Option<Self> {
         let width = chunk.width;
         let mut is_constant_identity = true;
+        let mut y0_always_zero = false;
+        let mut never_identity = false;
         let mut can_be_all_zero_out = true;
         let mut y_base = Vec::with_capacity(width);
         let mut delta_base = Vec::with_capacity(width);
@@ -397,11 +217,13 @@ impl CompiledAffineBranch {
         let mut sum_delta_base: i128 = 0;
         let mut sum_delta_coeffs = vec![0i64; width];
 
-        // Check if `r[k]` is small enough that `i64 * u64` cannot overflow `i128`.
         for (v, expr) in vars.into_iter().enumerate() {
-            let (lo, _) = expr.interval(&chunk.r)?;
+            let (lo, hi) = expr.interval(&chunk.r)?;
             if lo.is_positive() {
                 can_be_all_zero_out = false;
+            }
+            if v == 0 && lo.is_zero() && hi.is_zero() {
+                y0_always_zero = true;
             }
             let bv = SignedInt::from_nat(&chunk.base[v]);
             let db = expr.base.sub_ref(&bv);
@@ -429,9 +251,11 @@ impl CompiledAffineBranch {
 
             let mut sd = Vec::new();
             let mut sa = Vec::new();
+            let mut d_coeffs = vec![0i64; width];
             for k in 0..width {
                 let ak = expr.coeffs[k];
                 let dk = if k == v { ak.checked_sub(1)? } else { ak };
+                d_coeffs[k] = dk;
                 if dk != 0 {
                     is_constant_identity = false;
                     sd.push((k, dk));
@@ -445,6 +269,17 @@ impl CompiledAffineBranch {
                 }
                 if ak != 0 {
                     sa.push((k, ak));
+                }
+            }
+            if !never_identity {
+                let d_expr = SymExpr {
+                    base: db.clone(),
+                    coeffs: d_coeffs,
+                };
+                if let Some((dlo, dhi)) = d_expr.interval(&chunk.r) {
+                    if dlo.is_positive() || dhi.is_negative() {
+                        never_identity = true;
+                    }
                 }
             }
             sparse_d.push(sd);
@@ -483,12 +318,42 @@ impl CompiledAffineBranch {
         Some(Self {
             width,
             is_constant_identity,
+            y0_always_zero,
+            never_identity,
             can_be_all_zero_out,
             fast_i128,
             y_base,
             delta_base,
             sparse_d,
             sparse_a,
+        })
+    }
+
+    #[inline]
+    pub(crate) fn is_identity_at(&self, dx: &[u64]) -> bool {
+        if self.is_constant_identity {
+            return true;
+        }
+        if self.never_identity {
+            return false;
+        }
+        if let Some(fast) = &self.fast_i128 {
+            return (0..self.width).all(|v| {
+                let mut dv = fast.delta_base[v];
+                for &(k, c) in &self.sparse_d[v] {
+                    dv += (c as i128) * (dx[k] as i128);
+                }
+                dv == 0
+            });
+        }
+        (0..self.width).all(|v| {
+            let mut dot: i128 = 0;
+            for &(k, c) in &self.sparse_d[v] {
+                dot += (c as i128) * (dx[k] as i128);
+            }
+            self.delta_base[v]
+                .add_ref(&SignedInt::from_i128(dot))
+                .is_zero()
         })
     }
 
@@ -618,7 +483,7 @@ pub enum AffineChunkPlan {
     },
 }
 
-enum SymExecResult {
+pub(crate) enum SymExecResult {
     Single(Vec<SymExpr>),
     Split {
         pred: BranchPredicate,
@@ -650,7 +515,7 @@ fn apply_delta_min(
             .all(|&d| vars[d as usize].add_assign_checked(&amt))
 }
 
-fn sym_exec_ops(
+pub(crate) fn sym_exec_ops(
     ops: &[CompactOp],
     mut vars: Vec<SymExpr>,
     r: &[u64],
@@ -789,15 +654,7 @@ pub fn try_compile_morton_affine(
     if width == 0 || width > MAX_AFFINE_WIDTH {
         return None;
     }
-    let mut vars = Vec::with_capacity(width);
-    for v in 0..width {
-        let mut coeffs = vec![0i64; width];
-        coeffs[v] = 1;
-        vars.push(SymExpr {
-            base: SignedInt::from_nat(&chunk.base[v]),
-            coeffs,
-        });
-    }
+    let vars = SymExpr::identity_vars(&chunk.base);
     match sym_exec_ops(ops, vars, &chunk.r, true)? {
         SymExecResult::Single(out_vars) => {
             let branch = CompiledAffineBranch::build(out_vars, chunk)?;
