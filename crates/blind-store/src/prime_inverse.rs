@@ -21,16 +21,24 @@ use blind_ir::{ops_commute, prime_normalize_l0, CompactOp};
 use smallvec::SmallVec;
 
 use crate::prime_atlas::{
-    parse_limits_kind, prime_atlas_probes, step_ops_exact_u64, FlatDecoder, PrimeAtlas,
+    parse_limits_kind, prime_atlas_probes, step_ops_exact_u64_into, FlatDecoder, PrimeAtlas,
 };
-use crate::prime_inverse_mitm::{try_composition_2_mitm, try_composition_3_mitm};
+use crate::prime_inverse_d3::try_composition_3_mitm;
+use crate::prime_inverse_mitm::try_composition_2_mitm;
 
 const MAX_ENUM_SUBSET_VARS: usize = 8;
 pub(crate) const MAX_PERM_WIDTH: usize = 5;
 const MAX_MAZURKIEWICZ_BRANCHES: usize = 64;
 pub(crate) const MAX_EMBEDDINGS_PER_WIDTH: usize = 2048;
 
-/// Result returned by [`inverse_search_primes`].
+/// Input/output observation pair where `None` output coordinates act as wildcards (unobserved).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartialIoPair {
+    pub input: Vec<u64>,
+    pub output: Vec<Option<u64>>,
+}
+
+/// Result returned by [`inverse_search_primes`] and [`inverse_search_primes_partial`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InversePrimeResult {
     pub found: bool,
@@ -77,16 +85,79 @@ pub(crate) struct DecodedPrime {
     pub(crate) ops: Vec<CompactOp>,
 }
 
-pub(crate) struct SearchCtx<'a> {
+pub(crate) trait OutputSlice: PartialEq {
+    fn len(&self) -> usize;
+    fn is_exact() -> bool;
+    fn known_val(&self, idx: usize) -> Option<u64>;
+
+    #[inline]
+    fn matches_val(&self, idx: usize, val: u64) -> bool {
+        self.known_val(idx).is_none_or(|b| b == val)
+    }
+    #[inline]
+    fn differs_from(&self, idx: usize, inp: u64) -> bool {
+        self.known_val(idx).is_some_and(|b| b != inp)
+    }
+    #[inline]
+    fn all_match(&self, got: &[u64]) -> bool {
+        got.iter().enumerate().all(|(i, &g)| self.matches_val(i, g))
+    }
+    #[inline]
+    fn all_known(&self) -> bool {
+        Self::is_exact() || (0..self.len()).all(|i| self.known_val(i).is_some())
+    }
+    #[inline]
+    fn any_nonzero(&self) -> bool {
+        (0..self.len()).any(|i| self.known_val(i).is_some_and(|x| x != 0))
+    }
+    #[inline]
+    fn nonzero_mask(&self) -> u64 {
+        (0..self.len().min(64)).fold(0u64, |m, i| {
+            m | (u64::from(self.known_val(i).is_some_and(|x| x > 0)) << i)
+        })
+    }
+}
+
+impl OutputSlice for Vec<u64> {
+    #[inline]
+    fn len(&self) -> usize {
+        Vec::len(self)
+    }
+    #[inline]
+    fn is_exact() -> bool {
+        true
+    }
+    #[inline]
+    fn known_val(&self, idx: usize) -> Option<u64> {
+        Some(self[idx])
+    }
+}
+
+impl OutputSlice for Vec<Option<u64>> {
+    #[inline]
+    fn len(&self) -> usize {
+        Vec::len(self)
+    }
+    #[inline]
+    fn is_exact() -> bool {
+        false
+    }
+    #[inline]
+    fn known_val(&self, idx: usize) -> Option<u64> {
+        self[idx]
+    }
+}
+
+pub(crate) struct SearchCtx<'a, O = Vec<u64>> {
     pool: Pool,
     pub(crate) limits: Limits,
-    pub(crate) pairs: &'a [(Vec<u64>, Vec<u64>)],
+    pub(crate) pairs: &'a [(Vec<u64>, O)],
     pub(crate) width: usize,
     pub(crate) candidates_checked: usize,
 }
 
-impl<'a> SearchCtx<'a> {
-    fn new(limits: Limits, pairs: &'a [(Vec<u64>, Vec<u64>)], width: usize) -> Self {
+impl<'a, O: OutputSlice> SearchCtx<'a, O> {
+    fn new(limits: Limits, pairs: &'a [(Vec<u64>, O)], width: usize) -> Self {
         Self {
             pool: Pool::default(),
             limits,
@@ -96,7 +167,8 @@ impl<'a> SearchCtx<'a> {
         }
     }
 
-    /// Mandatory 100% literal execution verification through `blind-core` on ALL I/O pairs.
+    /// Mandatory 100% literal execution verification through `blind-core` on ALL I/O pairs
+    /// across every specified output coordinate.
     pub(crate) fn verify_pid_literal(&mut self, pid: &Nat) -> bool {
         let Ok(ir) = self.pool.analyze(pid, &self.limits, None) else {
             return false;
@@ -107,7 +179,13 @@ impl<'a> SearchCtx<'a> {
         }
         let one = Nat::ONE;
         for (inp, exp) in self.pairs {
-            if w > inp.len() || inp.len() != exp.len() || inp[w..] != exp[w..] {
+            if w > inp.len()
+                || inp.len() != exp.len()
+                || inp[w..]
+                    .iter()
+                    .enumerate()
+                    .any(|(off, &x)| !exp.matches_val(w + off, x))
+            {
                 return false;
             }
             let init_nat: Vec<Nat> = inp[..w].iter().copied().map(Nat::from_u64).collect();
@@ -115,11 +193,10 @@ impl<'a> SearchCtx<'a> {
                 return false;
             };
             if res.values.len() != w
-                || res
-                    .values
-                    .iter()
-                    .zip(exp[..w].iter())
-                    .any(|(got, &want)| got.to_u64() != Some(want))
+                || res.values.iter().enumerate().any(|(i, got)| {
+                    exp.known_val(i)
+                        .is_some_and(|want| got.to_u64() != Some(want))
+                })
             {
                 return false;
             }
@@ -328,29 +405,32 @@ pub(crate) fn encode_ops_exact_order(ops: &[CompactOp], limits: &Limits) -> Opti
     st.best
 }
 
-fn ops_match_all_pairs(ops: &[CompactOp], pairs: &[(Vec<u64>, Vec<u64>)]) -> bool {
+fn ops_match_all_pairs<O: OutputSlice>(ops: &[CompactOp], pairs: &[(Vec<u64>, O)]) -> bool {
+    let mut got: SmallVec<[u64; 8]> = SmallVec::new();
     pairs
         .iter()
-        .all(|(inp, exp)| step_ops_exact_u64(ops, inp).as_deref() == Some(exp.as_slice()))
+        .all(|(inp, exp)| step_ops_exact_u64_into(ops, inp, &mut got) && exp.all_match(&got))
 }
 
-fn ops_match_subset_pairs(
+fn ops_match_subset_pairs<O: OutputSlice>(
     ops: &[CompactOp],
     subset: &[u32],
-    pairs: &[(Vec<u64>, Vec<u64>)],
+    pairs: &[(Vec<u64>, O)],
 ) -> bool {
-    let mut sub_in = vec![0u64; subset.len()];
+    let mut sub_in: SmallVec<[u64; 8]> = SmallVec::with_capacity(subset.len());
+    let mut got: SmallVec<[u64; 8]> = SmallVec::new();
     for (inp, exp) in pairs {
-        for (i, &v) in subset.iter().enumerate() {
-            sub_in[i] = inp[v as usize];
+        sub_in.clear();
+        for &v in subset {
+            sub_in.push(inp[v as usize]);
         }
-        let Some(got) = step_ops_exact_u64(ops, &sub_in) else {
+        if !step_ops_exact_u64_into(ops, &sub_in, &mut got) {
             return false;
-        };
+        }
         if subset
             .iter()
             .enumerate()
-            .any(|(i, &v)| got[i] != exp[v as usize])
+            .any(|(i, &v)| !exp.matches_val(v as usize, got[i]))
         {
             return false;
         }
@@ -358,7 +438,7 @@ fn ops_match_subset_pairs(
     true
 }
 
-fn generate_permutations(items: &[u32], out: &mut Vec<Vec<u32>>) {
+pub(crate) fn generate_permutations(items: &[u32], out: &mut Vec<Vec<u32>>) {
     let mut cur = items.to_vec();
     fn rec(k: usize, cur: &mut [u32], out: &mut Vec<Vec<u32>>) {
         if k == cur.len() {
@@ -372,58 +452,6 @@ fn generate_permutations(items: &[u32], out: &mut Vec<Vec<u32>>) {
         }
     }
     rec(0, &mut cur, out);
-}
-
-pub(crate) fn generate_injective_embeddings(
-    vars: &[u32],
-    k: usize,
-    limit: usize,
-) -> Vec<(Vec<u32>, bool)> {
-    let mut out = Vec::new();
-    if k == 0 || k > vars.len() {
-        return out;
-    }
-    let mut comb = Vec::with_capacity(k);
-    fn combs(
-        vars: &[u32],
-        start: usize,
-        k: usize,
-        comb: &mut Vec<u32>,
-        out: &mut Vec<(Vec<u32>, bool)>,
-        limit: usize,
-    ) {
-        if out.len() >= limit {
-            return;
-        }
-        if comb.len() == k {
-            out.push((comb.clone(), true));
-            return;
-        }
-        for i in start..vars.len() {
-            if vars.len() - i < k - comb.len() {
-                break;
-            }
-            comb.push(vars[i]);
-            combs(vars, i + 1, k, comb, out, limit);
-            comb.pop();
-        }
-    }
-    combs(vars, 0, k, &mut comb, &mut out, limit);
-
-    if (2..=MAX_PERM_WIDTH).contains(&k) && out.len() < limit {
-        let bases: Vec<Vec<u32>> = out.iter().map(|(c, _)| c.clone()).collect();
-        for c in bases {
-            let mut perms = Vec::new();
-            generate_permutations(&c, &mut perms);
-            for p in perms.into_iter().skip(1) {
-                if out.len() >= limit {
-                    return out;
-                }
-                out.push((p, false));
-            }
-        }
-    }
-    out
 }
 
 fn try_fast_probe_lookup(
@@ -456,10 +484,10 @@ fn try_fast_probe_lookup(
     None
 }
 
-fn try_single_prime_on_vars(
+fn try_single_prime_on_vars<O: OutputSlice>(
     primes: &[DecodedPrime],
     target_vars: &[u32],
-    ctx: &mut SearchCtx<'_>,
+    ctx: &mut SearchCtx<'_, O>,
 ) -> Option<InversePrimeResult> {
     let k = target_vars.len();
     if k == 0 || k > MAX_PERM_WIDTH {
@@ -498,7 +526,7 @@ fn uf_find(parent: &mut [usize], mut x: usize) -> usize {
     x
 }
 
-fn detect_perturbation_groups(pairs: &[(Vec<u64>, Vec<u64>)], width: usize) -> Vec<usize> {
+fn detect_perturbation_groups<O: OutputSlice>(pairs: &[(Vec<u64>, O)], width: usize) -> Vec<usize> {
     let mut parent: Vec<usize> = (0..width).collect();
     for a in 0..pairs.len() {
         for b in (a + 1)..pairs.len() {
@@ -516,10 +544,14 @@ fn detect_perturbation_groups(pairs: &[(Vec<u64>, Vec<u64>)], width: usize) -> V
             if !multi {
                 if let Some(i) = diff_var {
                     for j in 0..width {
-                        if pairs[a].1[j] != pairs[b].1[j] {
-                            let (ra, rb) = (uf_find(&mut parent, i), uf_find(&mut parent, j));
-                            if ra != rb {
-                                parent[rb] = ra;
+                        if let (Some(va), Some(vb)) =
+                            (pairs[a].1.known_val(j), pairs[b].1.known_val(j))
+                        {
+                            if va != vb {
+                                let (ra, rb) = (uf_find(&mut parent, i), uf_find(&mut parent, j));
+                                if ra != rb {
+                                    parent[rb] = ra;
+                                }
                             }
                         }
                     }
@@ -540,10 +572,10 @@ struct MatchedComponent {
     ops: Vec<CompactOp>,
 }
 
-fn match_component_subset(
+fn match_component_subset<O: OutputSlice>(
     primes: &[DecodedPrime],
     subset: &[u32],
-    ctx: &mut SearchCtx<'_>,
+    ctx: &mut SearchCtx<'_, O>,
 ) -> Option<(u128, Vec<CompactOp>)> {
     let k = subset.len();
     if k == 0 || k > MAX_PERM_WIDTH {
@@ -562,10 +594,11 @@ fn match_component_subset(
     None
 }
 
-fn try_tensor_product(
+fn try_tensor_product<O: OutputSlice>(
     primes: &[DecodedPrime],
     active_vars: &[u32],
-    ctx: &mut SearchCtx<'_>,
+    required_mask: u32,
+    ctx: &mut SearchCtx<'_, O>,
 ) -> Option<InversePrimeResult> {
     let n = active_vars.len();
     if !(2..=MAX_ENUM_SUBSET_VARS).contains(&n) {
@@ -608,54 +641,79 @@ fn try_tensor_product(
         }
     }
 
-    let mut chosen: Vec<&MatchedComponent> = Vec::new();
-    let mut best: Option<(usize, Nat, Vec<u128>)> = None;
-
-    fn dfs<'a>(
-        covered: u32,
+    struct TensorDfs<'a, 'b, 'c, O> {
         full_mask: u32,
+        required_mask: u32,
         comps: &'a [Vec<MatchedComponent>],
-        chosen: &mut Vec<&'a MatchedComponent>,
-        ctx: &mut SearchCtx<'_>,
-        best: &mut Option<(usize, Nat, Vec<u128>)>,
-    ) {
-        if covered == full_mask {
-            if chosen.len() < 2 || best.as_ref().is_some_and(|(bk, _, _)| chosen.len() > *bk) {
-                return;
-            }
-            let mut ordered = chosen.clone();
-            ordered.sort_by_key(|c| c.min_var);
-            let mut all_ops = Vec::new();
-            let mut factors = Vec::with_capacity(ordered.len());
-            for c in &ordered {
-                all_ops.extend_from_slice(&c.ops);
-                factors.push(c.factor_pid);
-            }
-            if let Some(pid_nat) = encode_ops_exact_order(&all_ops, &ctx.limits) {
-                let better = best.as_ref().is_none_or(|(bk, bp, _)| {
-                    ordered.len() < *bk || (ordered.len() == *bk && pid_nat < *bp)
-                });
-                if better && ctx.verify_pid_literal(&pid_nat) {
-                    *best = Some((ordered.len(), pid_nat, factors));
+        chosen: Vec<&'a MatchedComponent>,
+        ctx: &'b mut SearchCtx<'c, O>,
+        best: Option<(usize, Nat, Vec<u128>)>,
+    }
+
+    impl<O: OutputSlice> TensorDfs<'_, '_, '_, O> {
+        fn run(&mut self, covered: u32, skipped: u32) {
+            if (covered & self.required_mask) == self.required_mask && self.chosen.len() >= 2 {
+                if self
+                    .best
+                    .as_ref()
+                    .is_none_or(|(bk, _, _)| self.chosen.len() <= *bk)
+                {
+                    let mut ordered = self.chosen.clone();
+                    ordered.sort_by_key(|c| c.min_var);
+                    let mut all_ops = Vec::new();
+                    let mut factors = Vec::with_capacity(ordered.len());
+                    for c in &ordered {
+                        all_ops.extend_from_slice(&c.ops);
+                        factors.push(c.factor_pid);
+                    }
+                    if let Some(pid_nat) = encode_ops_exact_order(&all_ops, &self.ctx.limits) {
+                        let better = self.best.as_ref().is_none_or(|(bk, bp, _)| {
+                            ordered.len() < *bk || (ordered.len() == *bk && pid_nat < *bp)
+                        });
+                        if better && self.ctx.verify_pid_literal(&pid_nat) {
+                            self.best = Some((ordered.len(), pid_nat, factors));
+                        }
+                    }
+                }
+                if covered == self.full_mask {
+                    return;
                 }
             }
-            return;
-        }
-        if best.as_ref().is_some_and(|(bk, _, _)| chosen.len() >= *bk) {
-            return;
-        }
-        let first = (!covered & full_mask).trailing_zeros() as usize;
-        for comp in &comps[first] {
-            if (covered & comp.mask) == 0 {
-                chosen.push(comp);
-                dfs(covered | comp.mask, full_mask, comps, chosen, ctx, best);
-                chosen.pop();
+            if self
+                .best
+                .as_ref()
+                .is_some_and(|(bk, _, _)| self.chosen.len() >= *bk)
+            {
+                return;
+            }
+            let rem = !(covered | skipped) & self.full_mask;
+            if rem == 0 {
+                return;
+            }
+            let first = rem.trailing_zeros() as usize;
+            for comp in &self.comps[first] {
+                if ((covered | skipped) & comp.mask) == 0 {
+                    self.chosen.push(comp);
+                    self.run(covered | comp.mask, skipped);
+                    self.chosen.pop();
+                }
+            }
+            if ((self.required_mask >> first) & 1) == 0 {
+                self.run(covered, skipped | (1u32 << first));
             }
         }
     }
 
-    dfs(0, full_mask, &comp_by_first, &mut chosen, ctx, &mut best);
-    best.map(|(_, pid_nat, factors)| {
+    let mut dfs = TensorDfs {
+        full_mask,
+        required_mask,
+        comps: &comp_by_first,
+        chosen: Vec::new(),
+        ctx,
+        best: None,
+    };
+    dfs.run(0, 0);
+    dfs.best.map(|(_, pid_nat, factors)| {
         InversePrimeResult::success(
             Some(pid_nat.to_decimal_string()),
             "TensorProduct",
@@ -666,23 +724,86 @@ fn try_tensor_product(
     })
 }
 
+fn run_search_stages<O: OutputSlice>(
+    primes: &[DecodedPrime],
+    changed_vars: &[u32],
+    active_or_hidden: &[u32],
+    max_compose_depth: usize,
+    ctx: &mut SearchCtx<'_, O>,
+) -> InversePrimeResult {
+    let all_vars: Vec<u32> = (0..ctx.width).map(|v| v as u32).collect();
+    let mut var_sets: SmallVec<[&[u32]; 3]> = SmallVec::new();
+    var_sets.push(changed_vars);
+    if active_or_hidden.len() > changed_vars.len() {
+        var_sets.push(active_or_hidden);
+    }
+    if all_vars.len() > active_or_hidden.len() {
+        var_sets.push(&all_vars);
+    }
+
+    for &vars in &var_sets {
+        if let Some(res) = try_single_prime_on_vars(primes, vars, ctx) {
+            return res;
+        }
+    }
+    if changed_vars.len() >= 2 && changed_vars.len() <= MAX_ENUM_SUBSET_VARS {
+        let full_mask = (1u32 << changed_vars.len()) - 1;
+        if let Some(res) = try_tensor_product(primes, changed_vars, full_mask, ctx) {
+            return res;
+        }
+    }
+    if active_or_hidden.len() > changed_vars.len()
+        && active_or_hidden.len() >= 2
+        && active_or_hidden.len() <= MAX_ENUM_SUBSET_VARS
+    {
+        let mut req_mask = 0u32;
+        for (i, &v) in active_or_hidden.iter().enumerate() {
+            if changed_vars.contains(&v) {
+                req_mask |= 1u32 << i;
+            }
+        }
+        if let Some(res) = try_tensor_product(primes, active_or_hidden, req_mask, ctx) {
+            return res;
+        }
+    }
+    if max_compose_depth >= 2 {
+        for &vars in &var_sets {
+            if let Some(res) = try_composition_2_mitm(primes, vars, ctx) {
+                return res;
+            }
+        }
+    }
+    if max_compose_depth >= 3 {
+        for &vars in &var_sets {
+            if let Some(res) = try_composition_3_mitm(primes, vars, ctx) {
+                return res;
+            }
+        }
+    }
+    InversePrimeResult::not_found(ctx.candidates_checked)
+}
+
+fn validated_width<O: OutputSlice>(pairs: &[(Vec<u64>, O)]) -> Option<usize> {
+    let width = pairs.first()?.0.len();
+    if width == 0
+        || pairs
+            .iter()
+            .any(|(inp, out)| inp.len() != width || out.len() != width)
+    {
+        return None;
+    }
+    Some(width)
+}
+
 fn inverse_search_primes_with_cache(
     atlas: &PrimeAtlas,
     pairs: &[(Vec<u64>, Vec<u64>)],
     max_compose_depth: usize,
     decoded_cache: &mut Option<Vec<DecodedPrime>>,
 ) -> InversePrimeResult {
-    if pairs.is_empty() {
+    let Some(width) = validated_width(pairs) else {
         return InversePrimeResult::not_found(0);
-    }
-    let width = pairs[0].0.len();
-    if width == 0
-        || pairs
-            .iter()
-            .any(|(inp, out)| inp.len() != width || out.len() != width)
-    {
-        return InversePrimeResult::not_found(0);
-    }
+    };
     if pairs.iter().all(|(inp, out)| inp == out) {
         return InversePrimeResult::success(None, "Identity", Vec::new(), pairs.len(), 0);
     }
@@ -702,41 +823,13 @@ fn inverse_search_primes_with_cache(
         .filter(|&v| pairs.iter().any(|(inp, out)| inp[v] != out[v]))
         .map(|v| v as u32)
         .collect();
-    let all_vars: Vec<u32> = (0..width).map(|v| v as u32).collect();
-
-    if let Some(res) = try_single_prime_on_vars(primes, &active_vars, &mut ctx) {
-        return res;
-    }
-    if active_vars.len() < width {
-        if let Some(res) = try_single_prime_on_vars(primes, &all_vars, &mut ctx) {
-            return res;
-        }
-    }
-    if let Some(res) = try_tensor_product(primes, &active_vars, &mut ctx) {
-        return res;
-    }
-    if max_compose_depth >= 2 {
-        if let Some(res) = try_composition_2_mitm(primes, &active_vars, &mut ctx) {
-            return res;
-        }
-        if active_vars.len() < width {
-            if let Some(res) = try_composition_2_mitm(primes, &all_vars, &mut ctx) {
-                return res;
-            }
-        }
-    }
-    if max_compose_depth >= 3 {
-        if let Some(res) = try_composition_3_mitm(primes, &active_vars, &mut ctx) {
-            return res;
-        }
-        if active_vars.len() < width {
-            if let Some(res) = try_composition_3_mitm(primes, &all_vars, &mut ctx) {
-                return res;
-            }
-        }
-    }
-
-    InversePrimeResult::not_found(ctx.candidates_checked)
+    run_search_stages(
+        primes,
+        &active_vars,
+        &active_vars,
+        max_compose_depth,
+        &mut ctx,
+    )
 }
 
 /// Compositional Inverse Program Synthesis over [`PrimeAtlas`].
@@ -772,6 +865,95 @@ pub fn inverse_search_primes_batch(
         .iter()
         .map(|pairs| {
             inverse_search_primes_with_cache(atlas, pairs, max_compose_depth, &mut decoded_cache)
+        })
+        .collect()
+}
+
+fn inverse_search_primes_partial_with_cache(
+    atlas: &PrimeAtlas,
+    pairs: &[(Vec<u64>, Vec<Option<u64>>)],
+    max_compose_depth: usize,
+    decoded_cache: &mut Option<Vec<DecodedPrime>>,
+) -> InversePrimeResult {
+    let Some(width) = validated_width(pairs) else {
+        return InversePrimeResult::not_found(0);
+    };
+    // Fast path: when every output coordinate is `Some(v)`, delegate directly to exact search.
+    if pairs.iter().all(|(_, out)| out.iter().all(Option::is_some)) {
+        let exact_pairs: Vec<(Vec<u64>, Vec<u64>)> = pairs
+            .iter()
+            .map(|(inp, out)| (inp.clone(), out.iter().map(|v| v.unwrap()).collect()))
+            .collect();
+        return inverse_search_primes_with_cache(
+            atlas,
+            &exact_pairs,
+            max_compose_depth,
+            decoded_cache,
+        );
+    }
+    if pairs.iter().all(|(inp, out)| out.all_match(inp)) {
+        return InversePrimeResult::success(None, "Identity", Vec::new(), pairs.len(), 0);
+    }
+
+    let (_, limits) = parse_limits_kind(atlas.limits_kind());
+    let mut ctx = SearchCtx::new(limits, pairs, width);
+    let primes = decoded_cache.get_or_insert_with(|| decode_atlas_primes(atlas, &limits));
+    if primes.is_empty() {
+        return InversePrimeResult::not_found(ctx.candidates_checked);
+    }
+
+    let changed_vars: Vec<u32> = (0..width)
+        .filter(|&v| pairs.iter().any(|(inp, out)| out.differs_from(v, inp[v])))
+        .map(|v| v as u32)
+        .collect();
+    let active_or_hidden: Vec<u32> = (0..width)
+        .filter(|&v| pairs.iter().any(|(inp, out)| out[v] != Some(inp[v])))
+        .map(|v| v as u32)
+        .collect();
+    run_search_stages(
+        primes,
+        &changed_vars,
+        &active_or_hidden,
+        max_compose_depth,
+        &mut ctx,
+    )
+}
+
+/// Partial-observation / wildcard compositional inverse synthesis over [`PrimeAtlas`].
+///
+/// Output coordinates set to `None` act as wildcards (e.g. hidden scratch registers). When every
+/// output coordinate is `Some(v)`, delegates directly to the exact full-vector fast path.
+/// Every returned PID is literally verified through `blind-core` across ALL pairs on every
+/// specified `Some(v)` output coordinate.
+#[must_use]
+pub fn inverse_search_primes_partial(
+    atlas: &PrimeAtlas,
+    pairs: &[(Vec<u64>, Vec<Option<u64>>)],
+    max_compose_depth: usize,
+) -> InversePrimeResult {
+    let mut decoded_cache = None;
+    inverse_search_primes_partial_with_cache(atlas, pairs, max_compose_depth, &mut decoded_cache)
+}
+
+/// Run an ordered batch of independent partial-observation inverse queries against one shared
+/// [`PrimeAtlas`], reusing lazily decoded prime operations across queries.
+#[must_use]
+#[allow(clippy::type_complexity)]
+pub fn inverse_search_primes_partial_batch(
+    atlas: &PrimeAtlas,
+    queries: &[Vec<(Vec<u64>, Vec<Option<u64>>)>],
+    max_compose_depth: usize,
+) -> Vec<InversePrimeResult> {
+    let mut decoded_cache = None;
+    queries
+        .iter()
+        .map(|pairs| {
+            inverse_search_primes_partial_with_cache(
+                atlas,
+                pairs,
+                max_compose_depth,
+                &mut decoded_cache,
+            )
         })
         .collect()
 }

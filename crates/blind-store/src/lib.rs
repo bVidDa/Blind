@@ -7,6 +7,7 @@ pub mod orbit_bridge;
 pub mod power_hier;
 pub mod prime_atlas;
 pub mod prime_inverse;
+pub(crate) mod prime_inverse_d3;
 pub(crate) mod prime_inverse_mitm;
 pub mod schema;
 pub mod select;
@@ -50,7 +51,8 @@ pub use crate::prime_atlas::{
     PrimeAtlasStats, PRIME_ATLAS_MAGIC, PRIME_ATLAS_VERSION,
 };
 pub use crate::prime_inverse::{
-    inverse_search_primes, inverse_search_primes_batch, InversePrimeResult,
+    inverse_search_primes, inverse_search_primes_batch, inverse_search_primes_partial,
+    inverse_search_primes_partial_batch, InversePrimeResult, PartialIoPair,
 };
 pub use crate::schema::{SyncMode, SCHEMA_VERSION};
 pub use crate::select::LoadStats;
