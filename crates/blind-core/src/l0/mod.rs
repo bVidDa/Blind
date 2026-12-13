@@ -1,4 +1,5 @@
 pub mod algebraic_ring;
+pub mod blind_query;
 pub mod bounds;
 pub mod cfinite_positivity;
 mod cone_algebra;
@@ -53,6 +54,11 @@ pub mod skolem_signed;
 pub mod tropical_octagon;
 pub mod universal_l0;
 
+pub use blind_query::{
+    atlas_total_never_density, probe_age_tube_l0, query_programs_l0,
+    query_programs_l0_with_threads, BlindQueryHit, BlindQueryReport, BlindQuerySpec,
+    DEFAULT_QUERY_LIMIT, MAX_QUERY_LIMIT,
+};
 pub use bounds::{
     classify_bounds, find_small_potential, first_zero_saturated, try_eval_produced_reservoir,
     try_prove_never_after_horizon, BoundCertificate, BoundKind, FiniteSupplyProfile,
