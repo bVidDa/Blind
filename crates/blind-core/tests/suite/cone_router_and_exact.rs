@@ -635,3 +635,28 @@ fn proposal4_cone_prune_soundness_fuzz_real_pids_zero_heavy() {
     assert!(tested >= 1_500);
     assert!(pruned_pass1 > 0);
 }
+
+#[test]
+fn wave61_cone_densities_timing_bench() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    use blind_core::l0::compute_cone_densities;
+
+    let ops7 = vec![
+        op(&[0, 1], &[], &[7]),
+        op(&[1, 2], &[], &[7]),
+        op(&[2, 3], &[], &[7]),
+        op(&[3, 4], &[], &[7]),
+        op(&[4, 5], &[], &[7]),
+        op(&[5, 6], &[], &[7]),
+    ];
+    let iters = 20usize;
+    let t0 = Instant::now();
+    for _ in 0..iters {
+        let rep = compute_cone_densities(black_box(&ops7), 8, Some(0)).unwrap();
+        black_box(rep);
+    }
+    let avg_us = t0.elapsed().as_micros() as u64 / iters as u64;
+    eprintln!("wave61 bench: cone_densities_d7={avg_us}us");
+}

@@ -1,9 +1,7 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use blind_bigint::Nat;
-use blind_cone::mixed::{
-    check_mixed_feasible_default, classify_mixed_sign_default, MixedFeas, MixedSign,
-};
+use blind_cone::mixed::{MixedCone, MixedSign};
 use blind_ir::CompactOp;
 use smallvec::SmallVec;
 
@@ -179,7 +177,16 @@ pub(super) enum Feas {
     Unknown,
 }
 
-/// Homogeneous polyhedral cone over `N^k` (`x_i >= 0`), represented with exact `i128` constraints.
+#[derive(Clone, Debug)]
+struct CachedMixedCone {
+    zero_mask: u8,
+    pos_mask: u8,
+    ineqs: SmallVec<[(LinExpr, bool); 10]>,
+    cone: MixedCone,
+}
+
+/// Homogeneous polyhedral cone over `N^k` (`x_i >= 0`), represented with exact `i128` constraints
+/// and a lazy coherent incremental `MixedCone` cache (zero stateless DD rebuilds).
 #[derive(Clone, Debug)]
 pub(super) struct Cone {
     pub k: usize,
@@ -187,27 +194,33 @@ pub(super) struct Cone {
     pub pos_mask: u8,
     pub has_eq: bool,
     pub ineqs: SmallVec<[(LinExpr, bool); 10]>,
+    mixed_cache: RefCell<Option<CachedMixedCone>>,
 }
 
 impl Cone {
-    pub fn all(k: usize) -> Self {
-        Self {
-            k,
-            zero_mask: 0,
-            pos_mask: 0,
-            has_eq: false,
-            ineqs: SmallVec::new(),
-        }
-    }
-
-    pub fn from_masks(k: usize, zero_mask: u8, pos_mask: u8) -> Self {
+    pub fn from_parts(
+        k: usize,
+        zero_mask: u8,
+        pos_mask: u8,
+        has_eq: bool,
+        ineqs: SmallVec<[(LinExpr, bool); 10]>,
+    ) -> Self {
         Self {
             k,
             zero_mask,
-            pos_mask: pos_mask & !zero_mask,
-            has_eq: false,
-            ineqs: SmallVec::new(),
+            pos_mask,
+            has_eq,
+            ineqs,
+            mixed_cache: RefCell::new(None),
         }
+    }
+
+    pub fn all(k: usize) -> Self {
+        Self::from_parts(k, 0, 0, false, SmallVec::new())
+    }
+
+    pub fn from_masks(k: usize, zero_mask: u8, pos_mask: u8) -> Self {
+        Self::from_parts(k, zero_mask, pos_mask & !zero_mask, false, SmallVec::new())
     }
 
     pub fn from_masks_and_eqs(
@@ -378,45 +391,123 @@ impl Cone {
         }
     }
 
+    #[inline]
+    fn expr_to_i128(&self, e: &LinExpr) -> [i128; MAX_CORE_VARS] {
+        let mut buf = [0i128; MAX_CORE_VARS];
+        for i in 0..self.k {
+            buf[i] = i128::from(e.c[i]);
+        }
+        buf
+    }
+
+    /// Synchronize and borrow the coherent incremental `MixedCone` (building or incrementally
+    /// advancing only new tail inequalities — never rebuilding from scratch on unchanged/appended cones).
+    fn with_mixed_cone<R>(&self, f: impl FnOnce(&MixedCone) -> R) -> R {
+        let mut slot = self.mixed_cache.borrow_mut();
+        let needs_rebuild = match slot.as_mut() {
+            Some(c)
+                if c.zero_mask == self.zero_mask
+                    && (c.pos_mask & !self.pos_mask) == 0
+                    && self.ineqs.len() >= c.ineqs.len()
+                    && self.ineqs[..c.ineqs.len()] == c.ineqs[..] =>
+            {
+                let added_pos = self.pos_mask & !c.pos_mask;
+                for i in 0..self.k {
+                    if (added_pos >> i) & 1 != 0 {
+                        let mut u = [0i128; MAX_CORE_VARS];
+                        u[i] = 1;
+                        c.cone.cut_in_place(&u[..self.k], true);
+                    }
+                }
+                c.pos_mask = self.pos_mask;
+                for &(u, st) in &self.ineqs[c.ineqs.len()..] {
+                    let r = self.expr_to_i128(&u);
+                    c.cone.cut_in_place(&r[..self.k], st);
+                    c.ineqs.push((u, st));
+                }
+                false
+            }
+            _ => true,
+        };
+        if needs_rebuild {
+            let mut mc = MixedCone::nonneg_orthant(
+                self.k,
+                u64::from(self.zero_mask),
+                u64::from(self.pos_mask),
+            );
+            for &(u, st) in &self.ineqs {
+                let r = self.expr_to_i128(&u);
+                if !mc.cut_in_place(&r[..self.k], st) {
+                    break;
+                }
+            }
+            *slot = Some(CachedMixedCone {
+                zero_mask: self.zero_mask,
+                pos_mask: self.pos_mask,
+                ineqs: self.ineqs.clone(),
+                cone: mc,
+            });
+        }
+        f(&slot.as_ref().unwrap().cone)
+    }
+
+    /// Exact closed/mixed-face inclusion check `M(self) ⊆ target` via `MixedCone` mapped rays
+    /// (`O(|R| * k)` in `i128`, zero `canonical_extreme_rays`).
+    pub fn linear_image_enters_cone(&self, core_map: &[LinExpr], target: &Cone) -> Option<bool> {
+        let k = target.k;
+        if self.k != k || core_map.len() < k {
+            return None;
+        }
+        let mat_rows: SmallVec<[[i128; MAX_CORE_VARS]; MAX_CORE_VARS]> = core_map
+            .iter()
+            .take(k)
+            .map(|e| self.expr_to_i128(e))
+            .collect();
+        let mat_refs: SmallVec<[&[i128]; MAX_CORE_VARS]> =
+            mat_rows.iter().map(|r| &r[..k]).collect();
+        let h_rows: SmallVec<[[i128; MAX_CORE_VARS]; MAX_INEQS]> = target
+            .ineqs
+            .iter()
+            .map(|&(e, _)| self.expr_to_i128(&e))
+            .collect();
+        let h_refs: SmallVec<[(&[i128], bool); MAX_INEQS]> = h_rows
+            .iter()
+            .zip(&target.ineqs)
+            .map(|(r, &(_, st))| (&r[..k], st))
+            .collect();
+        self.with_mixed_cone(|mc| {
+            mc.linear_image_satisfies_hrep_closed(
+                &mat_refs,
+                u64::from(target.zero_mask),
+                u64::from(target.pos_mask),
+                &h_refs,
+            )
+        })
+    }
+
     pub fn classify_sign(&self, raw_e: &LinExpr) -> Sign {
         let fast = self.classify_sign_fast(raw_e);
-        if matches!(fast, Sign::Zero | Sign::Pos | Sign::Neg) || self.ineqs.len() < 2 {
-            return fast;
-        }
-        if !consume_work(1) {
+        if matches!(fast, Sign::Zero | Sign::Pos | Sign::Neg)
+            || self.ineqs.len() < 2
+            || !consume_work(1)
+        {
             return fast;
         }
         let e = raw_e.mask_zeros(self.zero_mask, self.k).normalize(self.k);
-        let mut expr_i128 = [0i128; MAX_CORE_VARS];
-        for i in 0..self.k {
-            expr_i128[i] = i128::from(e.c[i]);
-        }
-        let mut rows_i128: SmallVec<[([i128; MAX_CORE_VARS], bool); 24]> =
-            SmallVec::with_capacity(self.ineqs.len());
-        for &(u, st) in &self.ineqs {
-            let mut r = [0i128; MAX_CORE_VARS];
-            for i in 0..self.k {
-                r[i] = i128::from(u.c[i]);
+        let expr_i128 = self.expr_to_i128(&e);
+        match self.with_mixed_cone(|mc| {
+            if mc.is_feasible() {
+                mc.classify_sign(&expr_i128[..self.k])
+            } else {
+                MixedSign::Zero
             }
-            rows_i128.push((r, st));
-        }
-        let refs: SmallVec<[(&[i128], bool); 24]> = rows_i128
-            .iter()
-            .map(|(r, st)| (&r[..self.k], *st))
-            .collect();
-        match classify_mixed_sign_default(
-            self.k,
-            u64::from(self.zero_mask),
-            u64::from(self.pos_mask),
-            &refs,
-            &expr_i128[..self.k],
-        ) {
-            Some(MixedSign::Zero) | None => Sign::Zero,
-            Some(MixedSign::Pos) => Sign::Pos,
-            Some(MixedSign::NonNeg) => Sign::NonNeg,
-            Some(MixedSign::Neg) => Sign::Neg,
-            Some(MixedSign::NonPos) => Sign::NonPos,
-            Some(MixedSign::Unknown) => Sign::Unknown,
+        }) {
+            MixedSign::Zero => Sign::Zero,
+            MixedSign::Pos => Sign::Pos,
+            MixedSign::NonNeg => Sign::NonNeg,
+            MixedSign::Neg => Sign::Neg,
+            MixedSign::NonPos => Sign::NonPos,
+            MixedSign::Unknown => Sign::Unknown,
         }
     }
 
@@ -430,27 +521,10 @@ impl Cone {
         if !consume_work(1) {
             return Feas::Unknown;
         }
-        let mut rows_i128: SmallVec<[([i128; MAX_CORE_VARS], bool); 24]> =
-            SmallVec::with_capacity(self.ineqs.len());
-        for &(u, st) in &self.ineqs {
-            let mut r = [0i128; MAX_CORE_VARS];
-            for i in 0..self.k {
-                r[i] = i128::from(u.c[i]);
-            }
-            rows_i128.push((r, st));
-        }
-        let refs: SmallVec<[(&[i128], bool); 24]> = rows_i128
-            .iter()
-            .map(|(r, st)| (&r[..self.k], *st))
-            .collect();
-        match check_mixed_feasible_default(
-            self.k,
-            u64::from(self.zero_mask),
-            u64::from(self.pos_mask),
-            &refs,
-        ) {
-            MixedFeas::Sat => Feas::Sat,
-            MixedFeas::Unsat => Feas::Unsat,
+        if self.with_mixed_cone(MixedCone::is_feasible) {
+            Feas::Sat
+        } else {
+            Feas::Unsat
         }
     }
 
@@ -866,73 +940,5 @@ pub(super) fn build_full_nat_matrix(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn expr(k: usize, coeffs: &[i64]) -> LinExpr {
-        let mut c = [0i64; MAX_CORE_VARS];
-        for (i, &v) in coeffs.iter().enumerate().take(k) {
-            c[i] = v;
-        }
-        LinExpr { c }
-    }
-
-    #[test]
-    fn blind_cone_handles_over_12_ineqs_and_large_i64_coeffs() {
-        // Previously MAX_INEQS=12 and MAX_FM_ROWS=32 (i64) either dropped inequalities
-        // or overflowed to Feas::Unknown. With `blind-cone` exact mixed solver, 16+ inequalities
-        // and ~10^12 coefficients are decided with zero Unknowns.
-        let k = 4;
-        let mut cone = Cone::from_masks(k, 0, 0b1111); // all 4 vars > 0
-        let big: i64 = 1_000_000_000_000;
-        let ineqs: Vec<(Vec<i64>, bool)> = vec![
-            (vec![big, -big + 1, 0, 0], true),
-            (vec![0, big, -big + 1, 0], true),
-            (vec![0, 0, big, -big + 1], true),
-            (vec![2, -1, 0, 0], false),
-            (vec![0, 2, -1, 0], false),
-            (vec![0, 0, 2, -1], false),
-            (vec![3, -1, -1, 0], false),
-            (vec![0, 3, -1, -1], false),
-            (vec![4, -1, -1, -1], false),
-            (vec![5, -2, -1, -1], false),
-            (vec![6, -1, -2, -1], false),
-            (vec![7, -1, -1, -2], false),
-            (vec![10, -1, -1, -1], true),
-            (vec![1, 1, -1, 0], true),
-            (vec![1, 0, 1, -1], true),
-            (vec![1, -1, 1, -1], false),
-        ];
-        for (coeffs, strict) in &ineqs {
-            cone.ineqs.push((expr(k, coeffs), *strict));
-        }
-        assert!(cone.ineqs.len() > 12, "expected >12 stored inequalities");
-        assert_eq!(cone.is_feasible(), Feas::Sat);
-        // x0 > (1 - 1e-12) x1, x1 > (1 - 1e-12) x2, x2 > (1 - 1e-12) x3, plus 2*x0 >= x1 etc.
-        // x0 + x1 + x2 + x3 is strictly positive; -x0 - x1 is strictly negative.
-        assert_eq!(cone.classify_sign(&expr(k, &[1, 1, 1, 1])), Sign::Pos);
-        assert_eq!(cone.classify_sign(&expr(k, &[-1, -1, 0, 0])), Sign::Neg);
-
-        // Adding a contradicting inequality (x0 <= 0 when x0 > 0) makes it exact Unsat.
-        let mut unsat = cone.clone();
-        unsat.ineqs.push((expr(k, &[-1, 0, 0, 0]), false));
-        assert_eq!(unsat.is_feasible(), Feas::Unsat);
-    }
-
-    #[test]
-    fn blind_cone_exact_zero_face_vs_strict_sign() {
-        // Test mixed strict/non-strict boundary: x0 > 0, x1 > 0, x0 >= x1.
-        // x0 - x1 must be NonNeg (NOT Pos, because x0 = x1 > 0 is feasible!).
-        let k = 2;
-        let mut cone = Cone::from_masks(k, 0, 0b11);
-        cone.ineqs.push((expr(k, &[1, -1]), false));
-        assert_eq!(cone.is_feasible(), Feas::Sat);
-        assert_eq!(cone.classify_sign(&expr(k, &[1, -1])), Sign::NonNeg);
-        assert_eq!(cone.classify_sign(&expr(k, &[-1, 1])), Sign::NonPos);
-        assert_eq!(cone.classify_sign(&expr(k, &[2, -1])), Sign::Pos);
-
-        // Tighten to x0 > x1 -> now x0 - x1 is strictly Pos.
-        cone.ineqs.push((expr(k, &[1, -1]), true));
-        assert_eq!(cone.classify_sign(&expr(k, &[1, -1])), Sign::Pos);
-    }
-}
+#[path = "cone_algebra_tests.rs"]
+mod tests;
