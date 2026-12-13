@@ -1,6 +1,6 @@
 /*
- * Blind Studio v4.3 — Grand Table Atlas Frontend (ES2020, strict, 100% offline, XSS-safe DOM).
- * Endpoints: POST /api/table-window, POST /api/table-cell, POST /api/past_tree, POST /api/past_age, POST /api/phase_atlas, POST /api/prove
+ * Blind Studio v5 — Grand Table Atlas Frontend (ES2020, strict, 100% offline, XSS-safe DOM).
+ * Endpoints: POST /api/table-window, POST /api/table-cell, POST /api/past_tree, POST /api/past_age, POST /api/phase_atlas, POST /api/prove, POST /api/macro-pyramid, POST /api/query-programs
  */
 (() => {
   "use strict";
@@ -242,7 +242,83 @@
     const hoverBar = el("div", "table-hover-bar"), hoverCoord = el("span", "", "Hover over any cell to inspect coordinates");
     hoverBar.append(hoverCoord, el("span", "table-hover-hint", "Wheel: zoom \u00b7 Drag: pan \u00b7 Click: inspect"));
     const legendBar = el("div", "table-legend");
-    stageCard.append(stageHead, stageErr, canvasWrap, hoverBar, legendBar);
+
+    // === Macro-Zoom (1x -> 10^6x) & Blind Query Bar ===
+    const mqBar = el("div", "control-card");
+    const mqRow = el("div", "form-row");
+    const mqSpanSel = mkSelect("tableMacroSpan", [
+      ["1000", "10\u00b3 (1k)"], ["10000", "10\u2074 (10k)"],
+      ["100000", "10\u2075 (100k)"], ["1000000", "10\u2076 (1M)"],
+    ], "10000", () => {});
+    const mqTilesInp = el("input"); mqTilesInp.type = "number"; mqTilesInp.min = "4"; mqTilesInp.max = "64"; mqTilesInp.value = "16";
+    const mqFilterSel = mkSelect("tableQueryFilter", [
+      ["prime_zt", "Primes + Zero-Test"], ["age_tube", "Primes + Age Tube"],
+      ["phase_mixed", "Primes + Mixed Phase"], ["never_all", "Primes + Never-All"],
+    ], "prime_zt", () => {});
+    const mqOut = el("div", "output-area");
+
+    async function runMacroZoom() {
+      readOriginInputs();
+      const span = Number(mqSpanSel.value) || 10000;
+      const tiles = Math.min(64, Math.max(4, Number(mqTilesInp.value) || 16));
+      mqOut.replaceChildren(el("div", "preset-label", `Scanning Macro-Zoom pyramid (${span.toLocaleString()} PIDs across ${tiles} tiles)...`));
+      try {
+        const d = await postJson("/api/macro-pyramid", { p0: st.p0.toString(), total_span: span, num_tiles: tiles, include_phase_sample: false });
+        const box = el("div", "result-card");
+        const bg = el("div", "badge-group");
+        bg.append(badge(`Macro-Zoom ${d.total_scanned} PIDs`, "strict"), badge(`${d.total_primes} primes`, "prime"), badge(fmtUs(d.elapsed_us), "muted"));
+        const strip = el("div", "chip-row");
+        (d.tiles || []).forEach((t) => {
+          const jmp = t.exemplar_prime_pid != null ? String(t.exemplar_prime_pid) : String(t.start_pid);
+          const lbl = `T${t.tile_index}: ${(t.prime_permille / 10).toFixed(1)}%P ${(t.zero_test_permille / 10).toFixed(0)}%ZT`;
+          const b = mkBtn(lbl, "chip", () => { st.p0 = parseBigPos(jmp, 1n); st.activePreset = null; syncInputs(); fetchWindow(); });
+          b.title = `[${t.start_pid}..${t.end_pid}) primes=${t.prime_count} exemplar=${jmp}`;
+          strip.appendChild(b);
+        });
+        box.append(bg, strip);
+        mqOut.replaceChildren(box);
+      } catch (err) { mqOut.replaceChildren(el("div", "err-banner", `Macro-Zoom Error: ${err && err.message ? err.message : String(err)}`)); }
+    }
+
+    async function runBlindQuery() {
+      readOriginInputs();
+      const span = Math.min(100000, Number(mqSpanSel.value) || 10000);
+      const kind = mqFilterSel.value;
+      mqOut.replaceChildren(el("div", "preset-label", `Running Blind Query (${kind}) over ${span.toLocaleString()} PIDs...`));
+      try {
+        const d = await postJson("/api/query-programs", {
+          start: st.p0.toString(), count: span, prime_only: true, limit: 24,
+          zero_test_only: kind === "prime_zt",
+          require_age_tube: kind === "age_tube",
+          require_phase_mixed: kind === "phase_mixed",
+          require_never_all: kind === "never_all",
+        });
+        const box = el("div", "result-card");
+        const bg = el("div", "badge-group");
+        bg.append(badge(`Blind Query: ${d.matched_total} hits`, "strict"), badge(`scanned ${d.scanned}`, "prime"), badge(fmtUs(d.elapsed_us), "muted"));
+        const chips = el("div", "chip-row");
+        (d.hits || []).forEach((h) => {
+          const extra = h.age_tube_sample_age ? ` age=${shortBig(h.age_tube_sample_age)}` : (h.phase_never_num ? ` N=${h.phase_never_num}/${h.phase_never_den}` : "");
+          const b = mkBtn(`PID ${h.pid} (w${h.width}, ${h.ops_count}op${extra})`, "chip", () => {
+            st.p0 = parseBigPos(String(h.pid), 1n); st.activePreset = null; syncInputs(); fetchWindow();
+          });
+          chips.appendChild(b);
+        });
+        if (!(d.hits || []).length) chips.appendChild(el("span", "preset-label", "No matching PIDs in this span."));
+        box.append(bg, chips);
+        mqOut.replaceChildren(box);
+      } catch (err) { mqOut.replaceChildren(el("div", "err-banner", `Blind Query Error: ${err && err.message ? err.message : String(err)}`)); }
+    }
+
+    mqRow.append(
+      mkField("Macro Span", mqSpanSel, "field field-sm"),
+      mkField("Tiles", mqTilesInp, "field field-sm"),
+      mkBtn("Macro-Zoom", "btn-sm", runMacroZoom),
+      mkField("Blind Query", mqFilterSel),
+      mkBtn("Query PIDs", "btn-sm", runBlindQuery)
+    );
+    mqBar.append(mqRow, mqOut);
+    stageCard.append(stageHead, stageErr, canvasWrap, hoverBar, legendBar, mqBar);
 
     // === Right 1-Click Cell Inspector Drawer ===
     const inspectorCol = el("aside", "table-inspector"), inspHead = el("div", "table-section-title"), inspBody = el("div", "output-area");

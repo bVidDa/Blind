@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Blind Studio v4.3 — Local Exact Math, Formal Proofs &amp; Grand Table Atlas</title>
+  <title>Blind Studio v5 — Local Exact Math, Formal Proofs, Grand Table Atlas &amp; Lab</title>
   <link rel="stylesheet" href="/ui_studio.css">
   <link rel="stylesheet" href="/ui_table.css">
 </head>
 <body>
   <header class="topbar">
     <div class="brand-wrap">
-      <div class="brand">BLIND <span class="brand-accent">STUDIO v4.3</span></div>
+      <div class="brand">BLIND <span class="brand-accent">STUDIO v5</span></div>
       <span id="serverModePill" class="badge badge-muted">Local Loopback · 100% Offline</span>
     </div>
     <nav class="tabs" role="tablist" aria-label="Blind Studio Modules">
@@ -19,6 +19,7 @@
       <button class="tab" type="button" role="tab" aria-selected="false" data-tab="studio">3. Circuit &amp; Polytope Studio</button>
       <button class="tab" type="button" role="tab" aria-selected="false" data-tab="discover">4. Universal Discover</button>
       <button class="tab" type="button" role="tab" aria-selected="false" data-tab="table">5. Grand Table Atlas</button>
+      <button class="tab" type="button" role="tab" aria-selected="false" data-tab="lab">6. Lab &amp; Specimens</button>
     </nav>
     <div class="header-actions">
       <button id="themeToggle" class="btn-ghost" type="button" aria-label="Toggle color theme">Light Theme</button>
@@ -272,9 +273,13 @@
 
     <!-- TAB 5: GRAND TABLE ATLAS -->
     <section id="tab-table" class="panel panel-table" role="tabpanel" data-endpoint="/api/table-window"></section>
+
+    <!-- TAB 6: LAB & SPECIMENS -->
+    <section id="tab-lab" class="panel" role="tabpanel"></section>
   </main>
 
   <script src="/ui_studio.js" defer></script>
   <script src="/ui_table.js" defer></script>
+  <script src="/ui_lab.js" defer></script>
 </body>
 </html>
