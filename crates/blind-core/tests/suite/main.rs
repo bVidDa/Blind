@@ -64,6 +64,7 @@ mod wave68_prime_frontier;
 mod wave69_l1_reduce;
 mod wave70_hier_basin;
 mod wave71_phase_atlas;
+mod wave74_universal_cts;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
