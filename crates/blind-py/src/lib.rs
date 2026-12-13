@@ -13,6 +13,7 @@ use pyo3::types::{PyAny, PyBool, PyBytes, PyDict, PyTuple};
 use smallvec::SmallVec;
 use std::sync::OnceLock;
 
+mod cone;
 mod inspect_py;
 mod its;
 mod pool;
@@ -610,6 +611,11 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.getattr("Pool")?.setattr("_eval_u64_fn", m.py().None())?;
     m.add_class::<pool::AnalyzedProgram>()?;
     m.add_class::<succinct_py::SuccinctStore>()?;
+    m.add_class::<cone::PathCone>()?;
+    m.add_function(wrap_pyfunction!(cone::resolve_delta_sign, m)?)?;
+    m.add_function(wrap_pyfunction!(cone::resolve_delta_sign_batch, m)?)?;
+    m.add_function(wrap_pyfunction!(cone::query_sign_possibilities, m)?)?;
+    m.add_function(wrap_pyfunction!(cone::path_is_feasible, m)?)?;
     m.add_function(wrap_pyfunction!(decode, m)?)?;
     m.add_function(wrap_pyfunction!(encode, m)?)?;
     m.add_function(wrap_pyfunction!(translate, m)?)?;

@@ -17,6 +17,7 @@ pyo3 = { version = "0.23", features = ["abi3-py310", "num-bigint"] }
 num-bigint = "0.4"
 blind-bigint = { path = "../blind-bigint" }
 blind-codec = { path = "../blind-codec" }
+blind-cone = { path = "../blind-cone" }
 blind-ir = { path = "../blind-ir" }
 blind-core = { path = "../blind-core" }
 blind-ehrhart = { path = "../blind-ehrhart" }

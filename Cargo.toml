@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/blind-bigint",
     "crates/blind-codec",
+    "crates/blind-cone",
     "crates/blind-ir",
     "crates/blind-its",
     "crates/blind-circuit",

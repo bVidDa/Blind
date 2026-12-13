@@ -78,6 +78,7 @@ if _core_mod is not None:
     DecodeError = _core_mod.DecodeError
     EvalResult = _core_mod.EvalResult
     Limits = _core_mod.Limits
+    PathCone = _core_mod.PathCone
     Pool = _core_mod.Pool
     StopResult = _core_mod.StopResult
     SuccinctStore = _core_mod.SuccinctStore
@@ -100,8 +101,21 @@ if _core_mod is not None:
     leaf_matrix_info = _core_mod.leaf_matrix_info
     leaf_matrix = _core_mod.leaf_matrix_info
     lower_petri_net = _core_mod.lower_petri_net
+    path_is_feasible = _core_mod.path_is_feasible
     prime_decompose = _core_mod.prime_decompose
     prove_never = _core_mod.prove_never
+    query_sign_possibilities = _core_mod.query_sign_possibilities
+    resolve_delta_sign = _core_mod.resolve_delta_sign
+    resolve_delta_sign_batch = _core_mod.resolve_delta_sign_batch
+    __all__.extend(
+        [
+            "PathCone",
+            "path_is_feasible",
+            "query_sign_possibilities",
+            "resolve_delta_sign",
+            "resolve_delta_sign_batch",
+        ]
+    )
     simd_census_l0 = _core_mod.simd_census_l0
     synthesize_gf2_xor = _core_mod.synthesize_gf2_xor
     synthesize_leaf_matrix = _core_mod.synthesize_leaf_matrix
