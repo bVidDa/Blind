@@ -287,6 +287,11 @@ pub(super) fn emit_lean4_stuttering(region: &RegionIr, red: &L1Reduction) -> Opt
             );
         }
         let hpc = c_opt.map_or_else(String::new, |c| format!("have hpc := iterBody_pres_v{c} s.v{t} s"));
+        let succ_close = if c_opt.is_some() {
+            "congr 2; simp only [iterBody, withTC, s1]; congr 1 <;> omega"
+        } else {
+            "congr 2"
+        };
         let _ = writeln!(
             out,
             "theorem iterBody_withTC (n : Nat) (s : State) (tv cv : Nat) :\n\
@@ -307,7 +312,7 @@ pub(super) fn emit_lean4_stuttering(region: &RegionIr, red: &L1Reduction) -> Opt
              \x20   let s1 := withTC (stepBody s) n ({c_inc})\n\
              \x20   have hih := ih s1 rfl\n\
              \x20   rw [iterBody_withTC, withTC_withTC] at hih; rw [hih]\n\
-             \x20   congr 2; simp only [iterBody, withTC, s1]; congr 1 <;> omega\n\n\
+             \x20   {succ_close}\n\n\
              theorem l1_reduce_stuttering_equiv (s : State) :\n\
              \x20 stepL1 s = project (iterL0 (callIters s + 1) (lift s)) := by\n\
              \x20 unfold callIters; rw [iterL0_sim s.v{t} s rfl, project_lift]; unfold stepL1 evalCall\n\
