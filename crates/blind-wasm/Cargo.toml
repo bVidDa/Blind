@@ -1,0 +1,18 @@
+[package]
+name = "blind-wasm"
+version = "2.4.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+blind-bigint = { path = "../blind-bigint" }
+blind-codec = { path = "../blind-codec" }
+blind-ir = { path = "../blind-ir" }
+blind-core = { path = "../blind-core" }
+blind-table = { path = "../blind-table" }
+blind-store = { path = "../blind-store", default-features = false }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

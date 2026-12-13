@@ -423,41 +423,46 @@ impl PrimeAtlas {
             return Self::indexed(canonical_kind, 0, Vec::new(), true);
         }
 
-        let n_threads = if count >= 4_096 {
-            std::thread::available_parallelism()
-                .map(usize::from)
-                .unwrap_or(1)
-                .clamp(1, 16)
-        } else {
-            1
+        #[cfg(not(target_arch = "wasm32"))]
+        let entries = {
+            let n_threads = if count >= 4_096 {
+                std::thread::available_parallelism()
+                    .map(usize::from)
+                    .unwrap_or(1)
+                    .clamp(1, 16)
+            } else {
+                1
+            };
+            if n_threads <= 1 {
+                scan_chunk(p0, count, is_l0, limits, include_taxonomy)
+            } else {
+                let chunk_size = count.div_ceil(n_threads as u64);
+                let mut merged = Vec::new();
+                std::thread::scope(|scope| {
+                    let mut handles = Vec::with_capacity(n_threads);
+                    for ti in 0..n_threads {
+                        let off = (ti as u64).saturating_mul(chunk_size);
+                        if off >= count {
+                            break;
+                        }
+                        let Some(c_start) = p0.checked_add(u128::from(off)) else {
+                            break;
+                        };
+                        let c_len = (count - off).min(chunk_size);
+                        handles.push(scope.spawn(move || {
+                            scan_chunk(c_start, c_len, is_l0, limits, include_taxonomy)
+                        }));
+                    }
+                    for h in handles {
+                        merged.extend(h.join().expect("PrimeAtlas worker panicked"));
+                    }
+                });
+                merged
+            }
         };
 
-        let entries = if n_threads <= 1 {
-            scan_chunk(p0, count, is_l0, limits, include_taxonomy)
-        } else {
-            let chunk_size = count.div_ceil(n_threads as u64);
-            let mut merged = Vec::new();
-            std::thread::scope(|scope| {
-                let mut handles = Vec::with_capacity(n_threads);
-                for ti in 0..n_threads {
-                    let off = (ti as u64).saturating_mul(chunk_size);
-                    if off >= count {
-                        break;
-                    }
-                    let Some(c_start) = p0.checked_add(u128::from(off)) else {
-                        break;
-                    };
-                    let c_len = (count - off).min(chunk_size);
-                    handles.push(scope.spawn(move || {
-                        scan_chunk(c_start, c_len, is_l0, limits, include_taxonomy)
-                    }));
-                }
-                for h in handles {
-                    merged.extend(h.join().expect("PrimeAtlas worker panicked"));
-                }
-            });
-            merged
-        };
+        #[cfg(target_arch = "wasm32")]
+        let entries = scan_chunk(p0, count, is_l0, limits, include_taxonomy);
 
         // Workers are joined in ascending range order.
         Self::indexed(canonical_kind, count, entries, true)

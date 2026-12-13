@@ -4,11 +4,15 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["sqlite"]
+sqlite = ["dep:rusqlite"]
+
 [dependencies]
 blind-bigint = { path = "../blind-bigint" }
 blind-codec = { path = "../blind-codec" }
 blind-ir = { path = "../blind-ir" }
 blind-core = { path = "../blind-core" }
-rusqlite = { workspace = true, features = ["serialize"] }
+rusqlite = { workspace = true, features = ["serialize"], optional = true }
 rustc-hash.workspace = true
 smallvec.workspace = true

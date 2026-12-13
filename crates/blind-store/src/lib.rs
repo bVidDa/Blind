@@ -1,51 +1,77 @@
+#[cfg(feature = "sqlite")]
 pub mod behavioral_index;
+#[cfg(feature = "sqlite")]
 pub mod codec_bin;
+#[cfg(feature = "sqlite")]
 pub mod entries;
+#[cfg(feature = "sqlite")]
 pub mod fast_io;
 pub mod hier_inverse;
+#[cfg(feature = "sqlite")]
 pub mod mmap_index;
 pub mod orbit_bridge;
+#[cfg(feature = "sqlite")]
 pub mod persist_v230;
+#[cfg(feature = "sqlite")]
 pub mod power_hier;
 pub mod prime_atlas;
 pub mod prime_inverse;
 pub(crate) mod prime_inverse_d3;
 pub(crate) mod prime_inverse_mitm;
 pub(crate) mod prime_inverse_tensor;
+#[cfg(feature = "sqlite")]
 pub mod schema;
+#[cfg(feature = "sqlite")]
 pub mod select;
 pub mod seq_search;
+#[cfg(feature = "sqlite")]
 pub mod succinct_store;
+#[cfg(feature = "sqlite")]
 pub mod window;
 
+#[cfg(feature = "sqlite")]
 use blind_core::d0::MatrixHash;
+#[cfg(feature = "sqlite")]
 use blind_core::Pool;
+#[cfg(feature = "sqlite")]
 use blind_ir::IrHash;
 use core::fmt;
+#[cfg(feature = "sqlite")]
 use rusqlite::{params, Connection};
+#[cfg(feature = "sqlite")]
 use std::cell::{Cell, RefCell};
+#[cfg(feature = "sqlite")]
 use std::path::{Path, PathBuf};
+#[cfg(feature = "sqlite")]
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(feature = "sqlite")]
 use crate::codec_bin::{decode_matrix, decode_region};
+#[cfg(feature = "sqlite")]
 use crate::entries::EntryTracker;
+#[cfg(feature = "sqlite")]
 use crate::fast_io::{
     configure_wal_close_policy, init_connection_fast, load_into_pool_fast, open_readonly_fast,
     query_payload_bytes_fast, query_stats_fast, save_pool_fast, PayloadTracker,
 };
+#[cfg(feature = "sqlite")]
 pub(crate) use crate::schema::encode_limits;
 
+#[cfg(feature = "sqlite")]
 pub use crate::behavioral_index::{
     behavioral_hash_ir, behavioral_hash_program, behavioral_hash_with_pool,
     build_succinct_store_from_range, canonical_probes, engine_class_to_tag, engine_tag_name,
     parse_hash16_hex, SuccinctBuildStats, SuccinctIndexMode, FNV1A_128_OFFSET, FNV1A_128_PRIME,
     PROBE5_PRIMES,
 };
+#[cfg(feature = "sqlite")]
 pub use crate::entries::{DeltaSaveStats, SLOT_FIRST_ZERO, SLOT_LEAF_OR_GUARD, SLOT_SUPPORT_ORBIT};
 pub use crate::hier_inverse::{inverse_search_hier, HierInverseResult};
+#[cfg(feature = "sqlite")]
 pub use crate::mmap_index::{
     encode_pid_key, MmapEntryRef, MmapIndex, MmapRecord, StratifiedMmapIndex,
 };
+#[cfg(feature = "sqlite")]
 pub use crate::persist_v230::{
     decode_past_forest, decode_phase_atlas, decode_quotient_record, encode_past_forest,
     encode_phase_atlas, encode_prime_atlas_key, encode_quotient_record,
@@ -53,6 +79,7 @@ pub use crate::persist_v230::{
     PhaseDensityRecord, PhaseRegionRecord, QuotientRecord, SENTINEL_GLOBAL_HASH, SLOT_PAST_FOREST,
     SLOT_PHASE_ATLAS, SLOT_PRIME_ATLAS, SLOT_QUOTIENT_FORWARD, SLOT_QUOTIENT_REVERSE,
 };
+#[cfg(feature = "sqlite")]
 pub use crate::power_hier::{
     SLOT_HIER_DAG, SLOT_HIER_ORBIT, SLOT_HIER_PAYMENT, SLOT_HIER_STOP, SLOT_POWER_BASIS,
     SLOT_POWER_DOUBLING, SLOT_POWER_PLAN, SLOT_POWER_PRODUCT,
@@ -65,29 +92,36 @@ pub use crate::prime_inverse::{
     inverse_search_primes, inverse_search_primes_batch, inverse_search_primes_partial,
     inverse_search_primes_partial_batch, InversePrimeResult, PartialIoPair,
 };
+#[cfg(feature = "sqlite")]
 pub use crate::schema::{SyncMode, SCHEMA_VERSION};
+#[cfg(feature = "sqlite")]
 pub use crate::select::LoadStats;
 pub use crate::seq_search::{
     hash16_hex, ClusterMatch, DyadicWeight, IoPrediction, IoSearchResult, NextPrediction,
     OrbitSearchResult, QuotientCluster, QuotientMode, SequenceAtlas,
 };
+#[cfg(feature = "sqlite")]
 pub use crate::succinct_store::{
     CompactMphf, EliasFanoVec, SuccinctCluster, SuccinctQuotientBuilder, SuccinctQuotientStore,
 };
+#[cfg(feature = "sqlite")]
 pub use crate::window::{DiskWindow, DiskWindowStats};
 
 #[derive(Debug)]
 pub enum StoreError {
+    #[cfg(feature = "sqlite")]
     Sqlite(rusqlite::Error),
     Decode(String),
 }
 
+#[cfg(feature = "sqlite")]
 impl From<rusqlite::Error> for StoreError {
     fn from(e: rusqlite::Error) -> Self {
         Self::Sqlite(e)
     }
 }
 
+#[cfg(feature = "sqlite")]
 impl From<rusqlite::types::FromSqlError> for StoreError {
     fn from(e: rusqlite::types::FromSqlError) -> Self {
         Self::Decode(e.to_string())
@@ -97,6 +131,7 @@ impl From<rusqlite::types::FromSqlError> for StoreError {
 impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            #[cfg(feature = "sqlite")]
             Self::Sqlite(e) => write!(f, "SQLite error: {e}"),
             Self::Decode(m) => write!(f, "store decode error: {m}"),
         }
@@ -105,6 +140,7 @@ impl fmt::Display for StoreError {
 
 impl std::error::Error for StoreError {}
 
+#[cfg(feature = "sqlite")]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DiskStats {
     pub ir_rows: usize,
@@ -114,12 +150,14 @@ pub struct DiskStats {
     pub total_payload_bytes: usize,
 }
 
+#[cfg(feature = "sqlite")]
 pub(crate) fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
 }
 
+#[cfg(feature = "sqlite")]
 pub(crate) fn read_hash16(bytes: &[u8], label: &str) -> Result<[u8; 16], StoreError> {
     if bytes.len() != 16 {
         return Err(StoreError::Decode(format!("invalid {label} length")));
@@ -130,6 +168,7 @@ pub(crate) fn read_hash16(bytes: &[u8], label: &str) -> Result<[u8; 16], StoreEr
 }
 
 /// Versioned SQLite WAL disk store for canonical mathematical mnemotechnics.
+#[cfg(feature = "sqlite")]
 pub struct DiskStore {
     pub(crate) conn: Connection,
     pub(crate) path: Option<PathBuf>,
@@ -141,6 +180,7 @@ pub struct DiskStore {
     last_delta: DeltaSaveStats,
 }
 
+#[cfg(feature = "sqlite")]
 impl DiskStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
         Self::open_with_sync(path, SyncMode::Normal)
@@ -510,7 +550,7 @@ impl DiskStore {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "sqlite"))]
 mod tests {
     use super::*;
     use blind_bigint::Nat;

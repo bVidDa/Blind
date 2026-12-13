@@ -10,6 +10,7 @@ pub mod literal;
 pub mod pool;
 pub mod proof_cert;
 pub mod smt2_export;
+pub mod tipl_parse;
 pub mod types;
 
 pub use census::{classify_region_engine, run_census, CensusClassStats, CensusReport, EngineClass};
@@ -22,6 +23,10 @@ pub use proof_cert::{
     verify_proof_certificate, ProofAxiom, ProofCertificate, ProofError,
 };
 pub use smt2_export::export_smt2_theorem;
+pub use tipl_parse::{
+    compile_tipl_source, format_tipl_nodes, parse_tipl_source, TiplCompileReport,
+    TiplL1ReductionSummary,
+};
 pub use types::{EvalError, EvalResult, PoolConfig, PoolStats, StopResult};
 
 #[cfg(test)]
