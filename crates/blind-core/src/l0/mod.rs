@@ -27,6 +27,8 @@ pub mod periodic_orbit;
 pub mod periodic_stride;
 pub mod petri_lowering;
 pub mod phase;
+pub mod phase_atlas;
+pub mod phase_atlas_export;
 pub mod plan;
 pub mod poly_roots;
 pub mod positive_fir;
@@ -131,6 +133,11 @@ pub use periodic_stride::{
 };
 pub use petri_lowering::{lower_petri_net_to_tipl, LoweredPetri, PetriTransition};
 pub use phase::eval_l0_collaborative;
+pub use phase_atlas::{
+    build_phase_atlas, try_certify_never_from_atlas, PhaseAtlas, PhaseCertKind, PhaseKind,
+    PhaseLookupResult, PhaseRegion,
+};
+pub use phase_atlas_export::{emit_lean4_phase_atlas_region, emit_smt2_phase_atlas_region};
 pub use plan::{DeltaPlan, DormantPlan, L0Plan, L0PlanExt, L0PlanKind, PostPass1};
 pub use positive_fir::{try_shortcut_reservoir_step, PositiveFirClock};
 pub use positive_regime::{
