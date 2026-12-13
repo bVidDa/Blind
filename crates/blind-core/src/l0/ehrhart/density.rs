@@ -20,7 +20,7 @@ fn leaf_kind_label(kind: &ConeLeafKind) -> &'static str {
 }
 
 #[inline]
-fn all_pos_mask(k: usize) -> u8 {
+pub(super) fn all_pos_mask(k: usize) -> u8 {
     if k >= 8 {
         u8::MAX
     } else {
@@ -28,7 +28,7 @@ fn all_pos_mask(k: usize) -> u8 {
     }
 }
 
-fn cone_halfspaces(cone: &Cone) -> Vec<LinearHalfspace> {
+pub(super) fn cone_halfspaces(cone: &Cone) -> Vec<LinearHalfspace> {
     cone.ineqs
         .iter()
         .map(|(e, _)| LinearHalfspace {
@@ -38,7 +38,7 @@ fn cone_halfspaces(cone: &Cone) -> Vec<LinearHalfspace> {
         .collect()
 }
 
-fn cone_open_interior(cone: &Cone) -> Cone {
+pub(super) fn cone_open_interior(cone: &Cone) -> Cone {
     let mut c = cone.clone();
     c.pos_mask = all_pos_mask(c.k) & !c.zero_mask;
     for (_, strict) in &mut c.ineqs {
@@ -47,18 +47,18 @@ fn cone_open_interior(cone: &Cone) -> Cone {
     c
 }
 
-struct ConeCtx<'a> {
-    ops: &'a [CompactOp],
-    width: usize,
-    core_vars: &'a [usize],
-    core_idx: Vec<Option<usize>>,
-    sink_idx: Vec<Option<usize>>,
-    sink_len: usize,
-    never_src_mask: u8,
+pub(super) struct ConeCtx<'a> {
+    pub(super) ops: &'a [CompactOp],
+    pub(super) width: usize,
+    pub(super) core_vars: &'a [usize],
+    pub(super) core_idx: Vec<Option<usize>>,
+    pub(super) sink_idx: Vec<Option<usize>>,
+    pub(super) sink_len: usize,
+    pub(super) never_src_mask: u8,
 }
 
 impl<'a> ConeCtx<'a> {
-    fn new(
+    pub(super) fn new(
         ops: &'a [CompactOp],
         width: usize,
         core_vars: &'a [usize],
@@ -195,7 +195,7 @@ impl<'a> ConeCtx<'a> {
 
     /// Sound cone-level certification that `x[sv] > 0` for all `t >= 0` across 100% asymptotic
     /// density of `cone`'s open interior (NEVER promotes a point-specific modular witness).
-    fn is_parametrically_never(
+    pub(super) fn is_parametrically_never(
         &self,
         cone: &Cone,
         hist: &[SmallVec<[LinExpr; MAX_CORE_VARS]>],
@@ -409,7 +409,7 @@ fn compute_cyclic_fallback_densities(
     })
 }
 
-fn ineq_holds_wide(
+pub(super) fn ineq_holds_wide(
     coeffs: &[i64],
     rhs_pos: bool,
     core_t: &[WideExpr],
@@ -449,6 +449,82 @@ fn ineq_holds_wide(
     }
 }
 
+pub(super) fn wide_leaf_parametrically_never(
+    ops: &[CompactOp],
+    width: usize,
+    core_vars: &[usize],
+    sink_len: usize,
+    core_idx: &[Option<usize>],
+    sink_idx: &[Option<usize>],
+    id_core: &[WideExpr],
+    zero_sinks: &[WideExpr],
+    cone: &WideCone,
+    sv: usize,
+    sv_c: usize,
+    farkas_cache: &mut Vec<Vec<i64>>,
+) -> bool {
+    if farkas_cache.iter().any(|y| {
+        ineq_holds_wide(y, true, id_core, zero_sinks, core_idx, sink_idx, cone)
+    }) {
+        return true;
+    }
+    let Some(w) = cone.interior_witness_nat(width, core_vars) else {
+        return false;
+    };
+    match try_prove_never_cvass_mod(ops, width, &w, sv) {
+        Some(NeverCertificate::NoReachableConsumer) => true,
+        Some(NeverCertificate::FarkasDual(y))
+            if ineq_holds_wide(&y, true, id_core, zero_sinks, core_idx, sink_idx, cone) =>
+        {
+            farkas_cache.push(y);
+            true
+        }
+        _ => {
+            try_prove_never_octagon(ops, width, &w, sv).is_some_and(|c| {
+                step_wide_unbranched(
+                    ops,
+                    core_idx,
+                    sink_idx,
+                    sink_len,
+                    cone,
+                    c.transient_steps as usize,
+                    sv_c,
+                )
+                .is_some_and(|(ct, st)| {
+                    let mut coeffs = vec![0i64; width];
+                    c.invariants.iter().all(|b| {
+                        if b.lhs_var >= width || b.rhs_var >= width {
+                            return false;
+                        }
+                        coeffs.fill(0);
+                        coeffs[b.lhs_var] += if b.lhs_neg { 1 } else { -1 };
+                        coeffs[b.rhs_var] += if b.rhs_neg { 1 } else { -1 };
+                        ineq_holds_wide(&coeffs, b.rhs_const < 0, &ct, &st, core_idx, sink_idx, cone)
+                    })
+                })
+            }) || try_prove_never_pass_linear(ops, width, &w, sv).is_some_and(|c| {
+                step_wide_unbranched(ops, core_idx, sink_idx, sink_len, cone, c.prefix_steps, sv_c)
+                    .is_some_and(|(ct, st)| {
+                        c.inequalities.iter().all(|iq| {
+                            iq.coeffs.len() == width
+                                && parse_signed_dec(&iq.rhs).is_some_and(|r| {
+                                    ineq_holds_wide(
+                                        &iq.coeffs,
+                                        r.is_positive(),
+                                        &ct,
+                                        &st,
+                                        core_idx,
+                                        sink_idx,
+                                        cone,
+                                    )
+                                })
+                        })
+                    })
+            })
+        }
+    }
+}
+
 /// Exact 1-pass open-cone density partition for `1 <= core_vars <= 12` (unlocks `d = 9..12`).
 fn compute_wide_cone_densities(
     ops: &[CompactOp],
@@ -479,24 +555,6 @@ fn compute_wide_cone_densities(
         (Vec::with_capacity(stepped.len()), Rat::zero(), Rat::zero());
     let mut farkas_cache: Vec<Vec<i64>> = Vec::new();
     for out in &stepped {
-        let sv_c_opt = stop_var.and_then(|sv| core_idx[sv]);
-        let cached = sv_c_opt.is_some_and(|c| {
-            !out.core[c].is_zero(k)
-                && farkas_cache.iter().any(|y| {
-                    ineq_holds_wide(
-                        y,
-                        true,
-                        &id_core,
-                        &zero_sinks,
-                        &core_idx,
-                        &sink_idx,
-                        &out.cone,
-                    )
-                })
-        });
-        let need_wit = sv_c_opt.is_some_and(|c| !out.core[c].is_zero(k) && !cached);
-        // Compute exact volume without Kuhn/order rational barycenter overhead; obtain
-        // free primitive `Nat` interior witness `x* = sum r_i` directly from `blind-cone`.
         let (vol, _) = polytope_volume_and_witness_decomp(k, &out.cone.halfspaces(), false)?;
         if vol.is_zero() {
             continue;
@@ -504,100 +562,27 @@ fn compute_wide_cone_densities(
         total = total.add(&vol);
         leaf_densities.push(("OrderCone".to_string(), ExactRatio::from_rat(&vol)));
         let Some(sv) = stop_var else { continue };
-        let Some(sv_c) = sv_c_opt else {
+        let Some(sv_c) = core_idx[sv] else {
             never_total = never_total.add(&vol);
             continue;
         };
         if out.core[sv_c].is_zero(k) {
             continue;
         }
-        if cached {
-            never_total = never_total.add(&vol);
-            continue;
-        }
-        let Some(w) = need_wit
-            .then(|| out.cone.interior_witness_nat(width, &core_vars))
-            .flatten()
-        else {
-            continue;
-        };
-        let proved = match try_prove_never_cvass_mod(ops, width, &w, sv) {
-            Some(NeverCertificate::NoReachableConsumer) => true,
-            Some(NeverCertificate::FarkasDual(y))
-                if ineq_holds_wide(
-                    &y,
-                    true,
-                    &id_core,
-                    &zero_sinks,
-                    &core_idx,
-                    &sink_idx,
-                    &out.cone,
-                ) =>
-            {
-                farkas_cache.push(y);
-                true
-            }
-            _ => {
-                try_prove_never_octagon(ops, width, &w, sv).is_some_and(|c| {
-                    step_wide_unbranched(
-                        ops,
-                        &core_idx,
-                        &sink_idx,
-                        sink_vars.len(),
-                        &out.cone,
-                        c.transient_steps as usize,
-                        sv_c,
-                    )
-                    .is_some_and(|(ct, st)| {
-                        let mut coeffs = vec![0i64; width];
-                        c.invariants.iter().all(|b| {
-                            if b.lhs_var >= width || b.rhs_var >= width {
-                                return false;
-                            }
-                            coeffs.fill(0);
-                            coeffs[b.lhs_var] += if b.lhs_neg { 1 } else { -1 };
-                            coeffs[b.rhs_var] += if b.rhs_neg { 1 } else { -1 };
-                            ineq_holds_wide(
-                                &coeffs,
-                                b.rhs_const < 0,
-                                &ct,
-                                &st,
-                                &core_idx,
-                                &sink_idx,
-                                &out.cone,
-                            )
-                        })
-                    })
-                }) || try_prove_never_pass_linear(ops, width, &w, sv).is_some_and(|c| {
-                    step_wide_unbranched(
-                        ops,
-                        &core_idx,
-                        &sink_idx,
-                        sink_vars.len(),
-                        &out.cone,
-                        c.prefix_steps,
-                        sv_c,
-                    )
-                    .is_some_and(|(ct, st)| {
-                        c.inequalities.iter().all(|iq| {
-                            iq.coeffs.len() == width
-                                && parse_signed_dec(&iq.rhs).is_some_and(|r| {
-                                    ineq_holds_wide(
-                                        &iq.coeffs,
-                                        r.is_positive(),
-                                        &ct,
-                                        &st,
-                                        &core_idx,
-                                        &sink_idx,
-                                        &out.cone,
-                                    )
-                                })
-                        })
-                    })
-                })
-            }
-        };
-        if proved {
+        if wide_leaf_parametrically_never(
+            ops,
+            width,
+            &core_vars,
+            sink_vars.len(),
+            &core_idx,
+            &sink_idx,
+            &id_core,
+            &zero_sinks,
+            &out.cone,
+            sv,
+            sv_c,
+            &mut farkas_cache,
+        ) {
             never_total = never_total.add(&vol);
         }
     }
@@ -667,5 +652,147 @@ pub fn compute_cone_densities(
         leaf_densities,
         total_density: ExactRatio::from_rat(&total),
         never_stop_density: stop_var.map(|_| ExactRatio::from_rat(&never_total)),
+    })
+}
+
+pub(super) fn extract_cyclic_phase_leaves(
+    ops: &[CompactOp],
+    width: usize,
+    sv: usize,
+) -> Option<ConePhasePartition> {
+    if ops.is_empty()
+        || width == 0
+        || width > MAX_PAST_VARS
+        || ops.iter().filter(|op| op.is_delta()).count() > MAX_CYCLIC_DELTAS
+    {
+        return None;
+    }
+    let (core_vars, sink_vars, never_src_mask) = split_core_and_sinks(ops, width);
+    let k = core_vars.len();
+    if k == 0 || k > MAX_CORE_VARS {
+        return None;
+    }
+    let ctx = ConeCtx::new(ops, width, &core_vars, &sink_vars, never_src_mask);
+    let init_core: SmallVec<[LinExpr; MAX_CORE_VARS]> = (0..k).map(LinExpr::unit).collect();
+    let mut stepped = Vec::new();
+    step_symbolic_ops(
+        ops,
+        0,
+        0,
+        &ctx.core_idx,
+        &ctx.sink_idx,
+        Cone::from_masks(k, 0, all_pos_mask(k)),
+        init_core.clone(),
+        vec![LinExpr::ZERO; ctx.sink_len],
+        &mut stepped,
+        MAX_CYCLIC_LEAVES * 2,
+    )?;
+    let (mut leaves, mut total) = (Vec::new(), Rat::zero());
+    for out in stepped {
+        if out.cone.zero_mask != 0 || out.cone.has_eq {
+            continue;
+        }
+        let hs = cone_halfspaces(&out.cone);
+        let (vol, _) = polytope_volume_and_witness_decomp(k, &hs, false)?;
+        if vol.is_zero() {
+            continue;
+        }
+        if leaves.len() >= MAX_CYCLIC_LEAVES {
+            return None;
+        }
+        total = total.add(&vol);
+        let wit = cone_interior_witness_nat(k, &hs, width, &core_vars);
+        let hist = [init_core.clone(), out.core.clone()];
+        let parametric_never = ctx.is_parametrically_never(&out.cone, &hist, wit.as_deref(), sv);
+        let past_cone = core_cone_to_past_cone(&out.cone, width, &core_vars, true)?;
+        leaves.push(ConePhaseLeaf {
+            past_cone,
+            core_cone: Some(cone_open_interior(&out.cone)),
+            density: vol,
+            kind: ConePhaseLeafKind::CyclicCone {
+                core_after_1: out.core,
+                sinks_after_1: out.sinks,
+                parametric_never,
+            },
+        });
+    }
+    (total == Rat::one()).then(|| ConePhasePartition {
+        core_vars: core_vars.to_vec(),
+        sink_vars,
+        never_src_mask: u16::from(never_src_mask),
+        leaves,
+        total_density: total,
+    })
+}
+
+pub(super) fn extract_wide_phase_leaves(
+    ops: &[CompactOp],
+    width: usize,
+    sv: usize,
+) -> Option<ConePhasePartition> {
+    if ops.is_empty() || width == 0 || width > MAX_PAST_VARS || sv >= width {
+        return None;
+    }
+    let (core_vars, sink_vars, never_src_mask) = split_core_and_sinks_wide(ops, width);
+    let k = core_vars.len();
+    if k == 0 || k > MAX_DECOMP_DIM {
+        return None;
+    }
+    let stepped = build_wide_cone_partition(ops, width, &core_vars, &sink_vars)?;
+    let (mut core_idx, mut sink_idx) = (vec![None; width], vec![None; width]);
+    for (ci, &gv) in core_vars.iter().enumerate() {
+        core_idx[gv] = Some(ci);
+    }
+    for (si, &svar) in sink_vars.iter().enumerate() {
+        sink_idx[svar] = Some(si);
+    }
+    let (id_core, zero_sinks) = (
+        (0..k).map(WideExpr::unit).collect::<Vec<_>>(),
+        vec![WideExpr::ZERO; sink_vars.len()],
+    );
+    let (mut leaves, mut total, mut farkas_cache) =
+        (Vec::with_capacity(stepped.len()), Rat::zero(), Vec::new());
+    for out in &stepped {
+        let (vol, _) = polytope_volume_and_witness_decomp(k, &out.cone.halfspaces(), false)?;
+        if vol.is_zero() {
+            continue;
+        }
+        total = total.add(&vol);
+        let sv_zero_after_1 = core_idx[sv].is_some_and(|c| out.core[c].is_zero(k));
+        let parametric_never = match core_idx[sv] {
+            None => true,
+            Some(_) if sv_zero_after_1 => false,
+            Some(sv_c) => wide_leaf_parametrically_never(
+                ops,
+                width,
+                &core_vars,
+                sink_vars.len(),
+                &core_idx,
+                &sink_idx,
+                &id_core,
+                &zero_sinks,
+                &out.cone,
+                sv,
+                sv_c,
+                &mut farkas_cache,
+            ),
+        };
+        let past_cone = wide_cone_to_past_cone(&out.cone, width, &core_vars)?;
+        leaves.push(ConePhaseLeaf {
+            past_cone,
+            core_cone: None,
+            density: vol,
+            kind: ConePhaseLeafKind::WideOrderCone {
+                sv_zero_after_1,
+                parametric_never,
+            },
+        });
+    }
+    (total == Rat::one()).then_some(ConePhasePartition {
+        core_vars,
+        sink_vars,
+        never_src_mask,
+        leaves,
+        total_density: total,
     })
 }
