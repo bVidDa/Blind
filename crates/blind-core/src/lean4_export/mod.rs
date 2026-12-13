@@ -19,6 +19,7 @@ use crate::literal::{exec_op_nat, step_ops_nat};
 use crate::proof_cert::{ProofAxiom, ProofCertificate};
 
 pub mod axioms_ext;
+mod cone_router;
 mod cones;
 pub mod hier;
 mod hier_its;

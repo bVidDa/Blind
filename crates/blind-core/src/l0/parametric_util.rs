@@ -213,13 +213,13 @@ pub(super) fn cone_from_spec(
         c[..k].copy_from_slice(coeffs);
         ineqs.push((LinExpr { c }, *strict));
     }
-    Some(Cone {
+    Some(Cone::from_parts(
         k,
         zero_mask,
         pos_mask,
-        has_eq: ineqs.len() >= 2,
+        ineqs.len() >= 2,
         ineqs,
-    })
+    ))
 }
 
 pub(super) fn cone_to_ineqs_vec(cone: &Cone) -> Vec<(Vec<i64>, bool)> {
@@ -618,13 +618,13 @@ pub(super) fn candidate_saturated_cones(child_cone: &Cone, st: &[LinExpr], k: us
     for pm_use in [0u8, pm] {
         out.push(Cone::from_masks(k, zm, pm_use));
         if !eq_ineqs.is_empty() {
-            out.push(Cone {
+            out.push(Cone::from_parts(
                 k,
-                zero_mask: zm,
-                pos_mask: pm_use & !zm,
-                has_eq: true,
-                ineqs: eq_ineqs.clone(),
-            });
+                zm,
+                pm_use & !zm,
+                true,
+                eq_ineqs.clone(),
+            ));
         }
         if !ge_ineqs.is_empty() {
             let mut c = eq_ineqs.clone();
@@ -633,13 +633,13 @@ pub(super) fn candidate_saturated_cones(child_cone: &Cone, st: &[LinExpr], k: us
                     c.push(g);
                 }
             }
-            out.push(Cone {
+            out.push(Cone::from_parts(
                 k,
-                zero_mask: zm,
-                pos_mask: pm_use & !zm,
-                has_eq: !eq_ineqs.is_empty(),
-                ineqs: c,
-            });
+                zm,
+                pm_use & !zm,
+                !eq_ineqs.is_empty(),
+                c,
+            ));
         }
         if !sum_ineqs.is_empty() {
             let mut c = sum_ineqs.clone();
@@ -648,13 +648,7 @@ pub(super) fn candidate_saturated_cones(child_cone: &Cone, st: &[LinExpr], k: us
                     c.push(g);
                 }
             }
-            out.push(Cone {
-                k,
-                zero_mask: zm,
-                pos_mask: pm_use & !zm,
-                has_eq: false,
-                ineqs: c,
-            });
+            out.push(Cone::from_parts(k, zm, pm_use & !zm, false, c));
         }
         if pm_use == pm {
             break;

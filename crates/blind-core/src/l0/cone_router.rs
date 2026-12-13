@@ -11,8 +11,6 @@
 //!    every reachable branch of every cone maps back into `{C_0, ..., C_{K-1}}` with `x[sv] > 0`.
 
 use blind_bigint::Nat;
-use blind_cone::router::{canonical_extreme_rays, rays_satisfy_hrep};
-use blind_cone::{Branch, PathCone};
 use blind_ir::CompactOp;
 use serde::Serialize;
 use smallvec::SmallVec;
@@ -456,95 +454,12 @@ fn try_discover_cone_cycle(
     None
 }
 
-/// Convert a strictly positive `Cone` (`zero_mask == 0`, `pos_mask == all`) to a `PathCone`
-/// when possible, to compute exact `linear_image_rays`.
-fn cone_to_path_cone(cone: &Cone) -> Option<PathCone> {
-    let k = cone.k;
-    if k == 0 || cone.zero_mask != 0 {
-        return None;
-    }
-    let all_mask = ((1u16 << k) - 1) as u8;
-    if cone.pos_mask != all_mask {
-        return None;
-    }
-    let mut pc = PathCone::positive_orthant(k);
-    let mut buf = [0i128; MAX_CORE_VARS];
-    for &(e, strict) in &cone.ineqs {
-        if !strict {
-            // Non-strict inequalities on relint behave identically unless paired as equality.
-            // Check if negated pair exists -> EQ, otherwise treat as GT on relint.
-            let is_eq = e
-                .neg(k)
-                .is_some_and(|ne| cone.ineqs.iter().any(|&(u, st)| !st && u == ne));
-            for i in 0..k {
-                buf[i] = i128::from(e.c[i]);
-            }
-            pc.intersect_in_place(&buf[..k], if is_eq { Branch::Eq } else { Branch::Gt });
-        } else {
-            for i in 0..k {
-                buf[i] = i128::from(e.c[i]);
-            }
-            pc.intersect_in_place(&buf[..k], Branch::Gt);
-        }
-        if pc.is_empty() {
-            return None;
-        }
-    }
-    Some(pc)
-}
-
-/// Check exact inclusion `M(leaf.cone) ⊆ target` using `PathCone::linear_image_rays`
-/// when available (fast V-rep check!), falling back to `state_enters_cone`.
+/// Check exact inclusion `M(leaf.cone) ⊆ target` directly via `MixedCone::linear_image_satisfies_hrep_closed`
+/// (sound on ALL closed/open/zero faces, zero `canonical_extreme_rays`, zero redundant double-check),
+/// falling back to `state_enters_cone` only if `MixedCone` is in Simplex fallback mode.
 fn leaf_enters_cone_fast(leaf: &PassOut, target: &Cone) -> bool {
-    let k = target.k;
-    if target.zero_mask == 0 {
-        if let Some(pc) = cone_to_path_cone(&leaf.cone) {
-            let mut mat_rows: SmallVec<[[i128; MAX_CORE_VARS]; MAX_CORE_VARS]> =
-                SmallVec::with_capacity(k);
-            for expr in &leaf.core {
-                let mut row = [0i128; MAX_CORE_VARS];
-                for j in 0..k {
-                    row[j] = i128::from(expr.c[j]);
-                }
-                mat_rows.push(row);
-            }
-            let mat_refs: SmallVec<[&[i128]; MAX_CORE_VARS]> =
-                mat_rows.iter().map(|r| &r[..k]).collect();
-            if let Some(img_rays) = pc.linear_image_rays(&mat_refs) {
-                let canon = canonical_extreme_rays(img_rays);
-                let mut h_rows: SmallVec<
-                    [[i128; MAX_CORE_VARS]; MAX_ROUTER_INEQS + MAX_CORE_VARS],
-                > = SmallVec::new();
-                let mut h_strict: SmallVec<[bool; MAX_ROUTER_INEQS + MAX_CORE_VARS]> =
-                    SmallVec::new();
-                for i in 0..k {
-                    let mut u = [0i128; MAX_CORE_VARS];
-                    u[i] = 1;
-                    h_rows.push(u);
-                    h_strict.push((target.pos_mask >> i) & 1 != 0);
-                }
-                for &(e, st) in &target.ineqs {
-                    let mut row = [0i128; MAX_CORE_VARS];
-                    for j in 0..k {
-                        row[j] = i128::from(e.c[j]);
-                    }
-                    h_rows.push(row);
-                    h_strict.push(st);
-                }
-                let h_refs: SmallVec<[(&[i128], bool); MAX_ROUTER_INEQS + MAX_CORE_VARS]> = h_rows
-                    .iter()
-                    .zip(h_strict.iter())
-                    .map(|(r, &st)| (&r[..k], st))
-                    .collect();
-                if rays_satisfy_hrep(&canon, &h_refs) {
-                    // Double-check every target inequality on closed cone via state_enters_cone
-                    // so non-strict boundary faces match Lean 4 `omega` exactly.
-                    if state_enters_cone(&leaf.cone, &leaf.core, target) {
-                        return true;
-                    }
-                }
-            }
-        }
+    if let Some(res) = leaf.cone.linear_image_enters_cone(&leaf.core, target) {
+        return res;
     }
     state_enters_cone(&leaf.cone, &leaf.core, target)
 }

@@ -14,9 +14,7 @@
 //!    invariant combining `x_i == 0` AND pairwise linear inequalities `x_a >= x_b` preserved across
 //!    every pass `t >= 2`, pruning instructions that can never fire after Pass 1.
 
-use blind_cone::mixed::{
-    check_mixed_feasible_default, classify_mixed_sign_default, MixedFeas, MixedSign,
-};
+use blind_cone::mixed::{MixedCone, MixedSign};
 use serde::Serialize;
 use smallvec::SmallVec;
 
@@ -160,13 +158,15 @@ fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
 }
 
 /// Homogeneous mixed cone on `R^k_{>= 0}` supporting zero faces (`zero_mask`),
-/// strict variables (`pos_mask`), and mixed inequalities `(e, strict)`.
+/// strict variables (`pos_mask`), and mixed inequalities `(e, strict)` backed by
+/// an incremental `MixedCone` (zero stateless DD rebuilds).
 #[derive(Clone, Debug)]
 struct PruneCone {
     k: usize,
     zero_mask: u16,
     pos_mask: u16,
     ineqs: SmallVec<[(PruneExpr, bool); MAX_PRUNE_INEQS]>,
+    mixed: Option<MixedCone>,
 }
 
 impl PruneCone {
@@ -176,7 +176,40 @@ impl PruneCone {
             zero_mask: 0,
             pos_mask: 0,
             ineqs: SmallVec::new(),
+            mixed: None,
         }
+    }
+
+    #[inline]
+    fn expr_i128(&self, e: &PruneExpr) -> [i128; MAX_PRUNE_VARS] {
+        let mut r = [0i128; MAX_PRUNE_VARS];
+        for (slot, &c) in r.iter_mut().zip(e.c.iter()).take(self.k) {
+            *slot = i128::from(c);
+        }
+        r
+    }
+
+    fn rebuild_mixed(&mut self) -> bool {
+        if (self.zero_mask & self.pos_mask) != 0 {
+            self.mixed = None;
+            return false;
+        }
+        if self.ineqs.is_empty() {
+            self.mixed = None;
+            return true;
+        }
+        let mut mc =
+            MixedCone::nonneg_orthant(self.k, u64::from(self.zero_mask), u64::from(self.pos_mask));
+        for &(u, st) in &self.ineqs {
+            let r = self.expr_i128(&u);
+            if !mc.cut_in_place(&r[..self.k], st) {
+                self.mixed = Some(mc);
+                return false;
+            }
+        }
+        let ok = mc.is_feasible();
+        self.mixed = Some(mc);
+        ok
     }
 
     fn is_feasible(&self) -> bool {
@@ -186,23 +219,18 @@ impl PruneCone {
         if self.ineqs.is_empty() {
             return true;
         }
-        let mut rows: SmallVec<[([i128; MAX_PRUNE_VARS], bool); MAX_PRUNE_INEQS]> =
-            SmallVec::with_capacity(self.ineqs.len());
-        for &(u, st) in &self.ineqs {
-            let mut r = [0i128; MAX_PRUNE_VARS];
-            for (slot, &c) in r.iter_mut().zip(u.c.iter()).take(self.k) {
-                *slot = i128::from(c);
-            }
-            rows.push((r, st));
+        if let Some(ref mc) = self.mixed {
+            return mc.is_feasible();
         }
-        let refs: SmallVec<[(&[i128], bool); MAX_PRUNE_INEQS]> =
-            rows.iter().map(|(r, st)| (&r[..self.k], *st)).collect();
-        check_mixed_feasible_default(
-            self.k,
-            u64::from(self.zero_mask),
-            u64::from(self.pos_mask),
-            &refs,
-        ) == MixedFeas::Sat
+        let mut mc =
+            MixedCone::nonneg_orthant(self.k, u64::from(self.zero_mask), u64::from(self.pos_mask));
+        for &(u, st) in &self.ineqs {
+            let r = self.expr_i128(&u);
+            if !mc.cut_in_place(&r[..self.k], st) {
+                return false;
+            }
+        }
+        mc.is_feasible()
     }
 
     fn classify_sign(&self, raw: &PruneExpr) -> MixedSign {
@@ -210,7 +238,6 @@ impl PruneCone {
         if e.is_zero(self.k) {
             return MixedSign::Zero;
         }
-        // O(k) fast path on signs when no negative (or no positive) terms exist.
         let mut all_ge = true;
         let mut all_le = true;
         let mut has_pos_var = false;
@@ -248,29 +275,23 @@ impl PruneCone {
             return MixedSign::Unknown;
         }
 
-        let mut expr_i128 = [0i128; MAX_PRUNE_VARS];
-        for (slot, &c) in expr_i128.iter_mut().zip(e.c.iter()).take(self.k) {
-            *slot = i128::from(c);
+        let expr_i128 = self.expr_i128(&e);
+        if let Some(ref mc) = self.mixed {
+            return if mc.is_feasible() {
+                mc.classify_sign(&expr_i128[..self.k])
+            } else {
+                MixedSign::Zero
+            };
         }
-        let mut rows: SmallVec<[([i128; MAX_PRUNE_VARS], bool); MAX_PRUNE_INEQS]> =
-            SmallVec::with_capacity(self.ineqs.len());
+        let mut mc =
+            MixedCone::nonneg_orthant(self.k, u64::from(self.zero_mask), u64::from(self.pos_mask));
         for &(u, st) in &self.ineqs {
-            let mut r = [0i128; MAX_PRUNE_VARS];
-            for (slot, &c) in r.iter_mut().zip(u.c.iter()).take(self.k) {
-                *slot = i128::from(c);
+            let r = self.expr_i128(&u);
+            if !mc.cut_in_place(&r[..self.k], st) {
+                return MixedSign::Zero;
             }
-            rows.push((r, st));
         }
-        let refs: SmallVec<[(&[i128], bool); MAX_PRUNE_INEQS]> =
-            rows.iter().map(|(r, st)| (&r[..self.k], *st)).collect();
-        classify_mixed_sign_default(
-            self.k,
-            u64::from(self.zero_mask),
-            u64::from(self.pos_mask),
-            &refs,
-            &expr_i128[..self.k],
-        )
-        .unwrap_or(MixedSign::Zero)
+        mc.classify_sign(&expr_i128[..self.k])
     }
 
     /// Add `raw >= 0` (`strict=false`) or `raw > 0` (`strict=true`).
@@ -288,12 +309,10 @@ impl PruneCone {
                 return Ok(None);
             }
             (MixedSign::NonPos, false) => {
-                // `e <= 0` and we require `e >= 0` -> `e == 0`.
                 return self.with_eq_zero(e);
             }
             (MixedSign::NonNeg, true) | (MixedSign::Unknown, _) => {}
         }
-        // Single-variable tightening `c * x_i > 0` or `c * x_i >= 0`.
         let mut nz_count = 0usize;
         let mut nz_idx = 0usize;
         let mut nz_val = 0i64;
@@ -312,10 +331,17 @@ impl PruneCone {
                         return Ok(None);
                     }
                     next.pos_mask |= 1 << nz_idx;
+                    if let Some(ref mut mc) = next.mixed {
+                        let mut u = [0i128; MAX_PRUNE_VARS];
+                        u[nz_idx] = 1;
+                        if !mc.cut_in_place(&u[..self.k], true) {
+                            return Ok(None);
+                        }
+                        return Ok(Some(next));
+                    }
                 }
                 return Ok(next.is_feasible().then_some(next));
             } else {
-                // `-x_i >= 0` => `x_i == 0`; `-x_i > 0` => infeasible.
                 if strict {
                     return Ok(None);
                 }
@@ -331,7 +357,12 @@ impl PruneCone {
         } else {
             next.ineqs.push((e, strict));
         }
-        Ok(next.is_feasible().then_some(next))
+        let r = self.expr_i128(&e);
+        if let Some(ref mut mc) = next.mixed {
+            let ok = mc.cut_in_place(&r[..self.k], strict);
+            return Ok(ok.then_some(next));
+        }
+        Ok(next.rebuild_mixed().then_some(next))
     }
 
     /// Add `raw == 0`. Returns `Ok(None)` if infeasible, `Err(())` if cap hit.
@@ -366,7 +397,7 @@ impl PruneCone {
                 }
                 next.ineqs = cleaned;
             }
-            return Ok(next.is_feasible().then_some(next));
+            return Ok(next.rebuild_mixed().then_some(next));
         }
         if self.ineqs.len() + 2 > MAX_PRUNE_INEQS {
             return Err(());
@@ -377,7 +408,15 @@ impl PruneCone {
         let mut next = self.clone();
         next.ineqs.push((e, false));
         next.ineqs.push((ne, false));
-        Ok(next.is_feasible().then_some(next))
+        if let Some(ref mc) = next.mixed {
+            let r = next.expr_i128(&e);
+            if let Some(mc2) = mc.with_eq_zero(&r[..self.k]) {
+                next.mixed = Some(mc2);
+                return Ok(Some(next));
+            }
+            return Ok(None);
+        }
+        Ok(next.rebuild_mixed().then_some(next))
     }
 }
 
@@ -746,7 +785,7 @@ pub fn prune_cone_dead_ops_post_pass1(ops: &[CompactOp], width: usize) -> Option
             e.c[b] = -1;
             c_inv.ineqs.push((e, false));
         }
-        if !c_inv.is_feasible() {
+        if !c_inv.rebuild_mixed() {
             return None;
         }
         let mut ctx = PassCtx {
