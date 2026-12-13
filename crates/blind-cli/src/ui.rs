@@ -1,3 +1,7 @@
+use crate::ui_lab::{
+    api_compile_tipl, api_genealogy, api_inverse_hier, api_macro_pyramid, api_query_programs,
+    api_specimens, LAB_JS,
+};
 use crate::ui_studio::{
     api_circuit, api_ehrhart, api_health, api_its, api_past_age, api_phase_atlas, api_prime_sieve,
     api_prove, STUDIO_CSS, STUDIO_HTML, STUDIO_JS,
@@ -74,7 +78,14 @@ fn dispatch(s: &TcpStream, db: Option<&Path>, pool: &mut Pool) -> R<Resp> {
         ("GET", "/ui_studio.js") => (200, "OK", ct_js, STUDIO_JS.into()),
         ("GET", "/ui_table.css") => (200, "OK", ct_css, TABLE_CSS.into()),
         ("GET", "/ui_table.js") => (200, "OK", ct_tjs, TABLE_JS.into()),
+        ("GET", "/ui_lab.js") => (200, "OK", ct_tjs, LAB_JS.into()),
         ("GET", "/api/health") => (200, "OK", JCT, api_health()),
+        ("GET", "/api/specimens") => (200, "OK", JCT, api_specimens()?),
+        ("POST", "/api/macro-pyramid") => (200, "OK", JCT, api_macro_pyramid(&b)?),
+        ("POST", "/api/query-programs") => (200, "OK", JCT, api_query_programs(&b)?),
+        ("POST", "/api/genealogy") => (200, "OK", JCT, api_genealogy(&b)?),
+        ("POST", "/api/inverse-hier") => (200, "OK", JCT, api_inverse_hier(&b)?),
+        ("POST", "/api/compile-tipl") => (200, "OK", JCT, api_compile_tipl(&b)?),
         ("POST", "/api/prime-sieve") => (200, "OK", JCT, api_prime_sieve(&b)?),
         ("POST", "/api/prove") => (200, "OK", JCT, api_prove(pool, &b)?),
         ("POST", "/api/its") => (200, "OK", JCT, api_its(&b)?),

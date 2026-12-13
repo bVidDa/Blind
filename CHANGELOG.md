@@ -3,6 +3,25 @@
 All notable changes to **Blind** are documented in this file.
 Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
+## [2.4.0] - 2026-12-13
+
+Waves 73–76: **Macro-Scale Grand Table Pyramid (`1x -> 10^6x`), `Blind Query` Structured Program Search & Unified Causal Genealogy Tracer**, **Constructive `785`-Bit Guardless `UniversalCTS L0` Record with Standalone Zero-Axiom Lean 4.36.0 Soundness Proof & 32-Bit 9M-PID Expedition**, **Readable TIPL -> Canonical PID Compiler & Zero-Dependency `blind-wasm` Offline WebAssembly Engine**, **Blind Studio v5 (6-Tab Lab & Specimens + Macro-Zoom / Blind Query)**, **44 MCP Tools**, & **Unified Live Lean 4.36.0 Corpus (`>= 155/155` Theorems)**.
+
+- **Wave 73 — Macro-Scale Grand Table Pyramid, `Blind Query` & Unified Genealogy Tracer (`crates/blind-table/src/{macro_zoom.rs, genealogy.rs}`, `crates/blind-core/src/l0/blind_query.rs`):**
+  - Added pure-integer, `wasm32`-clean `render_macro_pyramid` aggregating prime-sieve topology, zero-test monotonicity density, and optional `PhaseAtlas` / age-tube probes across arbitrary-span `L0` PID pyramids (`1..=512` tiles, deterministic multi-threaded native execution).
+  - Added `query_programs_l0` (`Blind Query`) multi-stage funnel combining zero-heap stack decode, prime-sieve irreducibility, width/ops/delta/guard/monotonicity filters, `PhaseAtlas` density predicates, and exact backward age-tube probes.
+  - Added `trace_genealogy` unifying exact backward age acceleration (`10^18+` affine spine leaps), concrete ancestor DAGs, global `PhaseAtlas` densities, formal non-termination certification, and forward orbit traces.
+- **Wave 74 — `785`-Bit Guardless `UniversalCTS L0` Record & 32-Bit 9M-PID Expedition (`crates/blind-core/src/l0/{universal_cts.rs, universal_cts_lean4.rs}`, `scripts/expedition_32b_v240.py`):**
+  - Compiled a 25-state, 6-register Universal Cyclic Tag System (Cook 2004) via fused `JzDecInc` zero-shadow compilation into ONE single fixed guardless `L0` program (`52` ops, `38` vars, `0` guards, **`785` bits**), complete with base-3 program encoding, Cook 2-Tag compiler, literal `step_ops_nat` + `Pool` execution (`eval_universal_cts_l0`), and standalone zero-`axiom` Lean 4.36.0 soundness proof (`export_lean4_universal_cts_soundness`, `23` core/gadget theorems + `52` inactive-op lemmas).
+- **Wave 75 — Readable TIPL Compiler & Zero-Dependency `blind-wasm` (`crates/blind-core/src/tipl_parse.rs`, `crates/blind-wasm`, `crates/blind-store`):**
+  - Added pure-Rust `wasm32`-clean `compile_tipl_source` supporting arrow, `x`-prefixed, Python-tuple, and nested `CALL` syntax with verified decode roundtrip and optional live `L1 -> L0` symbolic reduction.
+  - Added `crates/blind-wasm` (`cdylib` + `[profile.wasm-release]`) exporting a 5-symbol linear-memory JSON dispatch ABI with zero `wasm-bindgen` / zero JS build tooling and `wasm32`-gated `blind-store`.
+- **Wave 76 — 44 MCP Tools, Blind Studio v5, Unified Live Lean 4.36.0 Corpus (`>= 155/155`) & Native v2.4.0 Benchmarks (`crates/blind-cli`, `scripts/lean4_v240_corpus.py`, `benchmarks/native_v240_suite.py`):**
+  - Expanded stdio MCP v2 server from **39 -> 44 tools (+ 5 resources)** (`mcp_v240.rs`: `blind_macro_pyramid`, `blind_query_programs`, `blind_trace_genealogy`, `blind_universal_cts`, `blind_compile_tipl`).
+  - Upgraded **Blind Studio v5** (`ui_lab.rs`, `ui_lab.js`, `ui_studio.html`, `ui_table.js`) with 6th tab **`6. Lab & Specimens`** (1-Click Specimen Gallery via `GET /api/specimens`, Interactive `L0`/`L1` Inverse Synthesis via `POST /api/inverse-hier`, Readable TIPL -> PID Compiler via `POST /api/compile-tipl`, Canvas 2D Visual Genealogy & PhaseAtlas DAG via `POST /api/genealogy`) and compact **Macro-Zoom (`1x -> 10^6x`) + `Blind Query`** controls in Grand Table Atlas (100% offline pure DOM, zero `innerHTML`, zero external URLs).
+  - Added unified live Lean 4.36.0 kernel corpus runner `scripts/lean4_v240_corpus.py` (`>= 155/155` theorems spanning v2.2.0 `110` + W69 `13+` + W70 `3+` + W71 `11+` + W74 `UniversalCTS L0` `785b` module & core theorems) and native benchmark suite `benchmarks/native_v240_suite.py`.
+  - **Version Bump:** Bumped workspace crates (`Cargo.toml`) and `pyproject.toml` to **`2.4.0`**.
+
 ## [2.3.0] - 2026-12-13
 
 Waves 69–72: **Exact Symbolic `L1 -> L0` Reduction & Hierarchical `CALL`-Lift Inverse Synthesis**, **Exact Backward Age $10^{18}$ Accelerator (`TableMode::Age`), Depth `2..4` Nested `CALL` Past Inversion & Hierarchical Axiom 18**, **Global Zero-Float `PhaseAtlas` with Parametric Lean 4.36.0 / `QF_LIA` Proofs**, **Modular `< 750L` Sanitation & `DiskStore v5` Persistence Slots `110..114`**, **Blind Studio v4.3**, & **39 MCP Tools**.

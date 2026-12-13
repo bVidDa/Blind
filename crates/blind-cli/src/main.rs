@@ -9,11 +9,13 @@ mod mcp_v200;
 mod mcp_v210;
 mod mcp_v220;
 mod mcp_v230;
+mod mcp_v240;
 mod prove_cmd;
 mod repl;
 mod search_cmd;
 mod store_cmd;
 mod ui;
+mod ui_lab;
 mod ui_studio;
 mod ui_table;
 
