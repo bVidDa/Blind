@@ -1,4 +1,4 @@
-/* Blind Studio v4 — Grand Table Atlas Stylesheet (100% offline, theme-aware) */
+/* Blind Studio v4.1 — Grand Table Atlas Stylesheet (100% offline, theme-aware) */
 
 .workspace:has(#tab-table.active) { max-width: 1620px; }
 .panel-table { gap: 14px; }
@@ -21,6 +21,8 @@
 .telem-card.accent .telem-v { color: var(--accent); }
 .telem-card.strict .telem-v { color: var(--strict); }
 .telem-card.prime .telem-v { color: var(--prime); }
+.telem-card.goe .telem-v { color: var(--strict); }
+.telem-card.ray .telem-v { color: var(--barvinok); }
 
 .table-layout {
   display: grid; grid-template-columns: 292px minmax(420px, 1fr) 356px;
@@ -52,8 +54,11 @@
   display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px;
   background: var(--bg-code); padding: 3px; border-radius: 8px; border: 1px solid var(--border);
 }
+.table-seg-mode {
+  grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .table-seg-btn {
-  padding: 6px 8px; font-size: 12px; border-radius: 6px; border: 1px solid transparent;
+  padding: 6px 8px; font-size: 11.5px; border-radius: 6px; border: 1px solid transparent;
   background: transparent; color: var(--muted); font-weight: 600; text-align: center;
 }
 .table-seg-btn:hover { color: var(--fg); border-color: transparent; }
@@ -108,6 +113,30 @@
 .table-kv-dense { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
 .table-kv-dense .kv-item { padding: 7px 9px; }
 .table-kv-dense .kv-v { font-size: 12px; }
+
+.past-card { border-left: 3px solid var(--prime); gap: 8px; }
+.past-card-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px;
+}
+.past-deg-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.past-deg-count { font-family: var(--mono); font-size: 11.5px; color: var(--muted); font-weight: 600; }
+.past-meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; }
+.past-meta-item {
+  background: var(--bg-surface); border: 1px solid var(--border); border-radius: 6px;
+  padding: 5px 8px; display: grid; gap: 2px;
+}
+.past-meta-k { font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.past-meta-v { font-family: var(--mono); font-size: 11.5px; font-weight: 600; color: var(--fg); }
+.pred-list { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+.pred-chip {
+  font-family: var(--mono); font-size: 11px; padding: 3px 8px; border-radius: 6px;
+  background: var(--bg-surface); border: 1px solid var(--border); color: var(--fg);
+}
+.pred-chip:hover, .pred-chip.active {
+  border-color: var(--accent); color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-surface));
+}
+.past-empty { font-size: 11.5px; color: var(--muted); }
 
 .table-prove-bar {
   display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px;
