@@ -600,6 +600,7 @@ use density::{
 
 /// Structural origin & symbolic metadata of an extracted homogeneous cone leaf.
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)]
 pub(super) enum ConePhaseLeafKind {
     PlanLeaf {
         kind: ConeLeafKind,
@@ -646,40 +647,69 @@ pub(super) fn core_cone_to_past_cone(
     core_vars: &[usize],
     open_interior: bool,
 ) -> Option<PastCone> {
-    if width == 0 || width > MAX_PAST_VARS || core_vars.len() != cone.k || cone.ineqs.len() > MAX_PAST_INEQS {
+    if width == 0
+        || width > MAX_PAST_VARS
+        || core_vars.len() != cone.k
+        || cone.ineqs.len() > MAX_PAST_INEQS
+    {
         return None;
     }
     let (mut zm, mut pm) = (0u16, 0u16);
     for (ci, &gv) in core_vars.iter().enumerate() {
-        if gv >= width { return None; }
-        if (cone.zero_mask >> ci) & 1 != 0 { zm |= 1u16 << gv; }
-        else if open_interior || ((cone.pos_mask >> ci) & 1 != 0) { pm |= 1u16 << gv; }
+        if gv >= width {
+            return None;
+        }
+        if (cone.zero_mask >> ci) & 1 != 0 {
+            zm |= 1u16 << gv;
+        } else if open_interior || ((cone.pos_mask >> ci) & 1 != 0) {
+            pm |= 1u16 << gv;
+        }
     }
     let mut ineqs: SmallVec<[(PastExpr, bool); MAX_PAST_INEQS]> = SmallVec::new();
     for &(e, strict) in &cone.ineqs {
         let mut c = [0i64; MAX_PAST_VARS];
-        for (ci, &gv) in core_vars.iter().enumerate() { c[gv] = e.c[ci]; }
+        for (ci, &gv) in core_vars.iter().enumerate() {
+            c[gv] = e.c[ci];
+        }
         ineqs.push((PastExpr { c }, open_interior || strict));
     }
-    Some(PastCone { k: width, zero_mask: zm, pos_mask: pm, ineqs })
+    Some(PastCone {
+        k: width,
+        zero_mask: zm,
+        pos_mask: pm,
+        ineqs,
+    })
 }
 
 fn wide_cone_to_past_cone(cone: &WideCone, width: usize, core_vars: &[usize]) -> Option<PastCone> {
-    if width == 0 || width > MAX_PAST_VARS || core_vars.len() != cone.k || cone.ineqs.len() > MAX_PAST_INEQS {
+    if width == 0
+        || width > MAX_PAST_VARS
+        || core_vars.len() != cone.k
+        || cone.ineqs.len() > MAX_PAST_INEQS
+    {
         return None;
     }
     let mut pm = 0u16;
     for &gv in core_vars {
-        if gv >= width { return None; }
+        if gv >= width {
+            return None;
+        }
         pm |= 1u16 << gv;
     }
     let mut ineqs: SmallVec<[(PastExpr, bool); MAX_PAST_INEQS]> = SmallVec::new();
     for e in &cone.ineqs {
         let mut c = [0i64; MAX_PAST_VARS];
-        for (ci, &gv) in core_vars.iter().enumerate() { c[gv] = e.c[ci]; }
+        for (ci, &gv) in core_vars.iter().enumerate() {
+            c[gv] = e.c[ci];
+        }
         ineqs.push((PastExpr { c }, true));
     }
-    Some(PastCone { k: width, zero_mask: 0, pos_mask: pm, ineqs })
+    Some(PastCone {
+        k: width,
+        zero_mask: 0,
+        pos_mask: pm,
+        ineqs,
+    })
 }
 
 fn refine_transient_phase_leaves(
@@ -693,22 +723,38 @@ fn refine_transient_phase_leaves(
     let mut start = leaf.cone.clone();
     start.pos_mask |= all_pos_mask(k) & !start.zero_mask;
     let init_core: SmallVec<[LinExpr; MAX_CORE_VARS]> = (0..k).map(LinExpr::unit).collect();
-    let mut frontier = vec![(start, vec![init_core], vec![vec![LinExpr::ZERO; ctx.sink_len]])];
+    let mut frontier = vec![(
+        start,
+        vec![init_core],
+        vec![vec![LinExpr::ZERO; ctx.sink_len]],
+    )];
     for _ in 0..steps {
         let mut next = Vec::new();
         for (cone, hist, shist) in frontier {
             let mut stepped = Vec::new();
             step_symbolic_ops(
-                ctx.ops, 0, 0, &ctx.core_idx, &ctx.sink_idx, cone,
-                hist.last().unwrap().clone(), shist.last().unwrap().clone(), &mut stepped, 16,
+                ctx.ops,
+                0,
+                0,
+                &ctx.core_idx,
+                &ctx.sink_idx,
+                cone,
+                hist.last().unwrap().clone(),
+                shist.last().unwrap().clone(),
+                &mut stepped,
+                16,
             )?;
             for out in stepped {
-                if out.cone.zero_mask != 0 || out.cone.has_eq { continue; }
+                if out.cone.zero_mask != 0 || out.cone.has_eq {
+                    continue;
+                }
                 let (mut h2, mut sh2) = (hist.clone(), shist.clone());
                 h2.push(out.core);
                 sh2.push(out.sinks);
                 next.push((out.cone, h2, sh2));
-                if next.len() > 24 { return None; }
+                if next.len() > 24 {
+                    return None;
+                }
             }
         }
         frontier = next;
@@ -717,7 +763,9 @@ fn refine_transient_phase_leaves(
     for (sub_cone, hist, sink_hist) in frontier {
         let hs = cone_halfspaces(&sub_cone);
         let (vol, _) = polytope_volume_and_witness_decomp(k, &hs, false)?;
-        if vol.is_zero() { continue; }
+        if vol.is_zero() {
+            continue;
+        }
         sub_total = sub_total.add(&vol);
         let wit = cone_interior_witness_nat(k, &hs, ctx.width, ctx.core_vars);
         let parametric_never = ctx.is_parametrically_never(&sub_cone, &hist, wit.as_deref(), sv);
@@ -726,7 +774,11 @@ fn refine_transient_phase_leaves(
             past_cone,
             core_cone: Some(cone_open_interior(&sub_cone)),
             density: vol,
-            kind: ConePhaseLeafKind::TransientSubCone { hist, sink_hist, parametric_never },
+            kind: ConePhaseLeafKind::TransientSubCone {
+                hist,
+                sink_hist,
+                parametric_never,
+            },
         });
     }
     (&sub_total == parent_vol).then_some(out_leaves)
@@ -739,13 +791,17 @@ pub(super) fn extract_cone_phase_leaves(
     width: usize,
     stop_var: usize,
 ) -> Option<ConePhasePartition> {
-    if width == 0 || width > MAX_PAST_VARS || stop_var >= width { return None; }
+    if width == 0 || width > MAX_PAST_VARS || stop_var >= width {
+        return None;
+    }
     let Some(plan) = compile_cone_branch_plan(ops, width) else {
         return extract_cyclic_phase_leaves(ops, width, stop_var)
             .or_else(|| extract_wide_phase_leaves(ops, width, stop_var));
     };
     let d = plan.core_vars.len();
-    if d == 0 || d > MAX_DECOMP_DIM { return None; }
+    if d == 0 || d > MAX_DECOMP_DIM {
+        return None;
+    }
     let (_, _, never_src_mask) = split_core_and_sinks(ops, width);
     let ctx = ConeCtx::new(ops, width, &plan.core_vars, &plan.sink_vars, never_src_mask);
     let (mut full_leaves, mut face_leaves, mut total) = (Vec::new(), Vec::new(), Rat::zero());
@@ -757,25 +813,37 @@ pub(super) fn extract_cone_phase_leaves(
             polytope_volume_and_witness_decomp(d, &hs, false)?.0
         };
         if vol.is_zero() {
-            if let Some(past_cone) = core_cone_to_past_cone(&leaf.cone, width, &plan.core_vars, false) {
+            if let Some(past_cone) =
+                core_cone_to_past_cone(&leaf.cone, width, &plan.core_vars, false)
+            {
                 face_leaves.push(ConePhaseLeaf {
-                    past_cone, core_cone: Some(leaf.cone.clone()), density: Rat::zero(),
-                    kind: ConePhaseLeafKind::PlanLeaf { kind: leaf.kind.clone() },
+                    past_cone,
+                    core_cone: Some(leaf.cone.clone()),
+                    density: Rat::zero(),
+                    kind: ConePhaseLeafKind::PlanLeaf {
+                        kind: leaf.kind.clone(),
+                    },
                 });
             }
             continue;
         }
         total = total.add(&vol);
         if let ConeLeafKind::TransientMatrix(ref tp) = leaf.kind {
-            if let Some(subs) = refine_transient_phase_leaves(&ctx, leaf, &vol, (tp.transient + 1).min(3), stop_var) {
+            if let Some(subs) =
+                refine_transient_phase_leaves(&ctx, leaf, &vol, (tp.transient + 1).min(3), stop_var)
+            {
                 full_leaves.extend(subs);
                 continue;
             }
         }
         let past_cone = core_cone_to_past_cone(&leaf.cone, width, &plan.core_vars, false)?;
         full_leaves.push(ConePhaseLeaf {
-            past_cone, core_cone: Some(leaf.cone.clone()), density: vol,
-            kind: ConePhaseLeafKind::PlanLeaf { kind: leaf.kind.clone() },
+            past_cone,
+            core_cone: Some(leaf.cone.clone()),
+            density: vol,
+            kind: ConePhaseLeafKind::PlanLeaf {
+                kind: leaf.kind.clone(),
+            },
         });
     }
     full_leaves.extend(face_leaves);

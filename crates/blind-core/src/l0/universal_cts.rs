@@ -26,9 +26,18 @@ pub enum FusedL0Instr {
     /// Increment `reg` and jump to `next`: `((qi,), (), (r, nxt))` [1 op].
     Inc { reg: usize, next: usize },
     /// Zero-test decrement `reg`: `((r, qi), (), (tnz,))`; `((qi,), (), (z,))` [2 ops].
-    JzDec { reg: usize, next_nz: usize, next_z: usize },
+    JzDec {
+        reg: usize,
+        next_nz: usize,
+        next_z: usize,
+    },
     /// Fused decrement `reg` + increment `inc_reg` on nz: `((r, qi), (), (inc, tnz))`; `((qi,), (), (z,))` [2 ops].
-    JzDecInc { reg: usize, inc_reg: usize, next_nz: usize, next_z: usize },
+    JzDecInc {
+        reg: usize,
+        inc_reg: usize,
+        next_nz: usize,
+        next_z: usize,
+    },
     /// Fused decrement `reg` + `inc_reg` on nz, `z_inc_reg` on z [2 ops].
     JzDecIncZInc {
         reg: usize,
@@ -47,11 +56,15 @@ impl FusedL0Instr {
     pub fn has_self_loop(self, state_idx: usize) -> bool {
         match self {
             Self::Inc { next, .. } => next == state_idx,
-            Self::JzDec { next_nz, next_z, .. }
-            | Self::JzDecInc { next_nz, next_z, .. }
-            | Self::JzDecIncZInc { next_nz, next_z, .. } => {
-                next_nz == state_idx || next_z == state_idx
+            Self::JzDec {
+                next_nz, next_z, ..
             }
+            | Self::JzDecInc {
+                next_nz, next_z, ..
+            }
+            | Self::JzDecIncZInc {
+                next_nz, next_z, ..
+            } => next_nz == state_idx || next_z == state_idx,
             Self::Halt => false,
         }
     }
@@ -252,15 +265,26 @@ pub fn compile_fused_l0(
                 mark_reg(idx, reg)?;
                 mark_jmp(idx, next)?;
             }
-            FusedL0Instr::JzDec { reg, next_nz, next_z } => {
+            FusedL0Instr::JzDec {
+                reg,
+                next_nz,
+                next_z,
+            } => {
                 has_non_halt = true;
                 mark_reg(idx, reg)?;
                 mark_jmp(idx, next_nz)?;
                 mark_jmp(idx, next_z)?;
             }
-            FusedL0Instr::JzDecInc { reg, inc_reg, next_nz, next_z } => {
+            FusedL0Instr::JzDecInc {
+                reg,
+                inc_reg,
+                next_nz,
+                next_z,
+            } => {
                 if reg == inc_reg {
-                    return Err(format!("state {idx}: reg and inc_reg must be distinct ({reg})"));
+                    return Err(format!(
+                        "state {idx}: reg and inc_reg must be distinct ({reg})"
+                    ));
                 }
                 has_non_halt = true;
                 mark_reg(idx, reg)?;
@@ -268,9 +292,17 @@ pub fn compile_fused_l0(
                 mark_jmp(idx, next_nz)?;
                 mark_jmp(idx, next_z)?;
             }
-            FusedL0Instr::JzDecIncZInc { reg, inc_reg, next_nz, z_inc_reg, next_z } => {
+            FusedL0Instr::JzDecIncZInc {
+                reg,
+                inc_reg,
+                next_nz,
+                z_inc_reg,
+                next_z,
+            } => {
                 if reg == inc_reg {
-                    return Err(format!("state {idx}: reg and inc_reg must be distinct ({reg})"));
+                    return Err(format!(
+                        "state {idx}: reg and inc_reg must be distinct ({reg})"
+                    ));
                 }
                 has_non_halt = true;
                 mark_reg(idx, reg)?;
@@ -339,17 +371,44 @@ pub fn compile_fused_l0(
             FusedL0Instr::Inc { reg, next } => {
                 push_guardless_row(&mut rows, &[qi], &[reg_raw(reg), target_from_i(next)])?;
             }
-            FusedL0Instr::JzDec { reg, next_nz, next_z } => {
+            FusedL0Instr::JzDec {
+                reg,
+                next_nz,
+                next_z,
+            } => {
                 push_guardless_row(&mut rows, &[reg_raw(reg), qi], &[target_from_i(next_nz)])?;
                 push_guardless_row(&mut rows, &[qi], &[target_from_i(next_z)])?;
             }
-            FusedL0Instr::JzDecInc { reg, inc_reg, next_nz, next_z } => {
-                push_guardless_row(&mut rows, &[reg_raw(reg), qi], &[reg_raw(inc_reg), target_from_i(next_nz)])?;
+            FusedL0Instr::JzDecInc {
+                reg,
+                inc_reg,
+                next_nz,
+                next_z,
+            } => {
+                push_guardless_row(
+                    &mut rows,
+                    &[reg_raw(reg), qi],
+                    &[reg_raw(inc_reg), target_from_i(next_nz)],
+                )?;
                 push_guardless_row(&mut rows, &[qi], &[target_from_i(next_z)])?;
             }
-            FusedL0Instr::JzDecIncZInc { reg, inc_reg, next_nz, z_inc_reg, next_z } => {
-                push_guardless_row(&mut rows, &[reg_raw(reg), qi], &[reg_raw(inc_reg), target_from_i(next_nz)])?;
-                push_guardless_row(&mut rows, &[qi], &[reg_raw(z_inc_reg), target_from_i(next_z)])?;
+            FusedL0Instr::JzDecIncZInc {
+                reg,
+                inc_reg,
+                next_nz,
+                z_inc_reg,
+                next_z,
+            } => {
+                push_guardless_row(
+                    &mut rows,
+                    &[reg_raw(reg), qi],
+                    &[reg_raw(inc_reg), target_from_i(next_nz)],
+                )?;
+                push_guardless_row(
+                    &mut rows,
+                    &[qi],
+                    &[reg_raw(z_inc_reg), target_from_i(next_z)],
+                )?;
             }
             FusedL0Instr::Halt => {}
         }
@@ -363,16 +422,32 @@ pub fn compile_fused_l0(
     let (pid, order) = encode(&nodes, &lim).map_err(|e| format!("L0 encode error: {e}"))?;
     let canon_nodes = decode(&pid, &lim, None).map_err(|e| format!("L0 decode error: {e}"))?;
     let ir = lower_tree(&canon_nodes).map_err(|e| format!("L0 lower error: {e}"))?;
-    let ops = ir.flat_ops().ok_or_else(|| "compiled fused L0 must be flat".to_string())?.to_vec();
+    let ops = ir
+        .flat_ops()
+        .ok_or_else(|| "compiled fused L0 must be flat".to_string())?
+        .to_vec();
 
-    let raw_to_canon: HashMap<u32, usize> =
-        order.iter().enumerate().map(|(ci, &raw)| (raw, ci)).collect();
+    let raw_to_canon: HashMap<u32, usize> = order
+        .iter()
+        .enumerate()
+        .map(|(ci, &raw)| (raw, ci))
+        .collect();
     let map_raw = |raw: u32, kind: &str, id: usize| {
-        raw_to_canon.get(&raw).copied().ok_or_else(|| format!("missing {kind} {id}"))
+        raw_to_canon
+            .get(&raw)
+            .copied()
+            .ok_or_else(|| format!("missing {kind} {id}"))
     };
-    let reg_vars: Vec<usize> = (0..num_regs).map(|r| map_raw(reg_raw(r), "reg", r)).collect::<Result<_, _>>()?;
-    let state_vars: Vec<usize> = (0..n_states).map(|s| map_raw(state_raw(s), "state", s)).collect::<Result<_, _>>()?;
-    let shadow_vars: Vec<Option<usize>> = shadow_raw.iter().map(|opt| opt.map(|raw| raw_to_canon[&raw])).collect();
+    let reg_vars: Vec<usize> = (0..num_regs)
+        .map(|r| map_raw(reg_raw(r), "reg", r))
+        .collect::<Result<_, _>>()?;
+    let state_vars: Vec<usize> = (0..n_states)
+        .map(|s| map_raw(state_raw(s), "state", s))
+        .collect::<Result<_, _>>()?;
+    let shadow_vars: Vec<Option<usize>> = shadow_raw
+        .iter()
+        .map(|opt| opt.map(|raw| raw_to_canon[&raw]))
+        .collect();
     let halt_var = state_vars[halt_state];
     let guard_count: usize = ops.iter().map(|op| op.nguard as usize).sum();
     if guard_count != 0 {
@@ -405,7 +480,11 @@ pub fn universal_cts_program() -> (usize, Vec<FusedL0Instr>) {
     const HALT: usize = CTS_HALT_STATE;
 
     let inc = |reg, next| FusedL0Instr::Inc { reg, next };
-    let jzd = |reg, next_nz, next_z| FusedL0Instr::JzDec { reg, next_nz, next_z };
+    let jzd = |reg, next_nz, next_z| FusedL0Instr::JzDec {
+        reg,
+        next_nz,
+        next_z,
+    };
     let jzdi = |reg, inc_reg, next_nz, next_z| FusedL0Instr::JzDecInc {
         reg,
         inc_reg,
@@ -607,7 +686,9 @@ pub fn eval_two_tag_reference(
         .flat_map(|(a, p)| p.iter().map(move |s| (a, s)))
         .find(|&(_, &s)| s >= k)
     {
-        return Err(format!("2-Tag production {a} has out-of-range symbol {sym}"));
+        return Err(format!(
+            "2-Tag production {a} has out-of-range symbol {sym}"
+        ));
     }
     if let Some(&sym) = init_word.iter().find(|&&s| s >= k) {
         return Err(format!("2-Tag init word has out-of-range symbol {sym}"));
@@ -616,7 +697,11 @@ pub fn eval_two_tag_reference(
     let mut steps = 0usize;
     while steps < max_steps {
         if word.len() < 2 {
-            return Ok(TwoTagEvalResult { final_word: word, steps, halted: true });
+            return Ok(TwoTagEvalResult {
+                final_word: word,
+                steps,
+                halted: true,
+            });
         }
         let head = word[0];
         word.drain(0..2);
@@ -624,7 +709,11 @@ pub fn eval_two_tag_reference(
         steps += 1;
     }
     let halted = word.len() < 2;
-    Ok(TwoTagEvalResult { final_word: word, steps, halted })
+    Ok(TwoTagEvalResult {
+        final_word: word,
+        steps,
+        halted,
+    })
 }
 
 /// Cook's (2004) binary one-hot translation from a parity-preserving 2-Tag System to a Cyclic Tag System.
@@ -669,8 +758,8 @@ pub fn compile_two_tag_to_cts(
     }
 
     let has_nonempty_prod = sys.productions.iter().any(|p| !p.is_empty());
-    let parity_safe =
-        init_word.len() % 2 == 0 && sys.productions.iter().all(|p| p.len() % 2 == 0);
+    let parity_safe = init_word.len().is_multiple_of(2)
+        && sys.productions.iter().all(|p| p.len().is_multiple_of(2));
     // Any symbol that can appear after step 1 is either in `init_word[2..]` or emitted by a production.
     // If every such symbol has an empty production, any length-1 word reached after step >= 1
     // immediately drains to `""` in Cook's CTS and halts faithfully.
@@ -736,10 +825,8 @@ impl UniversalCtsMachine {
             if state[q_start] == Nat::ONE && state[reg_t_var].is_zero() {
                 cts_steps_completed += 1;
                 at_cts_boundary = true;
-            } else if self.compiled.is_halted(&state) {
-                at_cts_boundary = true;
             } else {
-                at_cts_boundary = false;
+                at_cts_boundary = self.compiled.is_halted(&state);
             }
         }
 
@@ -749,8 +836,7 @@ impl UniversalCtsMachine {
         let final_regs = self.compiled.extract_regs(&state);
         let reference = eval_cts_reference(productions, init_data, cts_steps_completed)?;
         let final_data = if halted {
-            (final_regs[CTS_REG_D].is_zero() && final_regs[CTS_REG_M].is_zero())
-                .then(String::new)
+            (final_regs[CTS_REG_D].is_zero() && final_regs[CTS_REG_M].is_zero()).then(String::new)
         } else if at_cts_boundary {
             decode_cts_data(&final_regs[CTS_REG_D], &final_regs[CTS_REG_M]).ok()
         } else {
@@ -773,10 +859,9 @@ impl UniversalCtsMachine {
         let regs_match = if halted {
             final_regs[CTS_REG_D].is_zero() && final_regs[CTS_REG_M].is_zero()
         } else {
-            encode_cts_data(&reference.final_data)
-                .is_ok_and(|(exp_d, exp_m)| {
-                    final_regs[CTS_REG_D] == exp_d && final_regs[CTS_REG_M] == exp_m
-                })
+            encode_cts_data(&reference.final_data).is_ok_and(|(exp_d, exp_m)| {
+                final_regs[CTS_REG_D] == exp_d && final_regs[CTS_REG_M] == exp_m
+            })
         };
         let exact_match = pool_agreed
             && at_cts_boundary

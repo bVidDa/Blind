@@ -135,7 +135,10 @@ fn wave73_blind_query_phase_mixed_never_all_serde_and_edges() {
     let rm1 = query_programs_l0_with_threads(&spec_mixed, Some(1));
     let rm4 = query_programs_l0_with_threads(&spec_mixed, Some(4));
     assert_reports_bit_identical(&rm1, &rm4);
-    assert!(rm4.matched_total > 0, "expected mixed-phase primes in 1..=10_000");
+    assert!(
+        rm4.matched_total > 0,
+        "expected mixed-phase primes in 1..=10_000"
+    );
     for h in &rm4.hits {
         let den: u128 = h.phase_never_den.as_ref().unwrap().parse().unwrap();
         assert!(den > 0, "PID {} invalid phase_never_den", h.pid);
@@ -146,7 +149,10 @@ fn wave73_blind_query_phase_mixed_never_all_serde_and_edges() {
         require_phase_mixed: true,
         ..BlindQuerySpec::default()
     });
-    assert_eq!(q7622.matched_total, 1, "PID 7622 Halts+Open atlas must match require_phase_mixed");
+    assert_eq!(
+        q7622.matched_total, 1,
+        "PID 7622 Halts+Open atlas must match require_phase_mixed"
+    );
 
     // 2. Never-all primes (`never_num == never_den && never_den > 0`).
     let spec_never = BlindQuerySpec {
@@ -161,7 +167,10 @@ fn wave73_blind_query_phase_mixed_never_all_serde_and_edges() {
     let rn1 = query_programs_l0_with_threads(&spec_never, Some(1));
     let rn4 = query_programs_l0_with_threads(&spec_never, Some(4));
     assert_reports_bit_identical(&rn1, &rn4);
-    assert!(rn4.matched_total > 0, "expected never-all primes in 1..=10_000");
+    assert!(
+        rn4.matched_total > 0,
+        "expected never-all primes in 1..=10_000"
+    );
     for h in &rn4.hits {
         let num = h.phase_never_num.as_ref().unwrap();
         let den = h.phase_never_den.as_ref().unwrap();

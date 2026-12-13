@@ -153,15 +153,19 @@ struct ForwardTrace {
     cycle_period: Option<usize>,
 }
 
+struct ForwardGraph<'a> {
+    nodes: &'a mut Vec<GenealogyNode>,
+    edges: &'a mut Vec<GenealogyEdge>,
+    seen_edges: &'a mut HashSet<(usize, usize)>,
+}
+
 fn trace_forward_orbit(
     ir: &RegionIr,
     state_nat: &[Nat],
     stop_var: usize,
     future_steps: usize,
     pool: &mut Pool,
-    nodes: &mut Vec<GenealogyNode>,
-    edges: &mut Vec<GenealogyEdge>,
-    seen_edges: &mut HashSet<(usize, usize)>,
+    graph: &mut ForwardGraph<'_>,
 ) -> Result<ForwardTrace, String> {
     if ir.width > 0 && state_nat[stop_var].is_zero() {
         return Ok(ForwardTrace {
@@ -195,7 +199,13 @@ fn trace_forward_orbit(
         };
 
         if next == cur {
-            push_edge_unique(edges, seen_edges, prev_id, prev_id, "fixed".to_string());
+            push_edge_unique(
+                graph.edges,
+                graph.seen_edges,
+                prev_id,
+                prev_id,
+                "fixed".to_string(),
+            );
             return Ok(ForwardTrace {
                 halted_at: None,
                 fixed_at: Some(step - 1),
@@ -205,8 +215,8 @@ fn trace_forward_orbit(
         if let Some(&(hit_id, hit_step)) = seen.get(&next) {
             let period = step - hit_step;
             push_edge_unique(
-                edges,
-                seen_edges,
+                graph.edges,
+                graph.seen_edges,
                 prev_id,
                 hit_id,
                 format!("cycle({period})"),
@@ -218,14 +228,20 @@ fn trace_forward_orbit(
             });
         }
 
-        let new_id = nodes.len();
-        nodes.push(GenealogyNode {
+        let new_id = graph.nodes.len();
+        graph.nodes.push(GenealogyNode {
             id: new_id,
             state: fmt_state(&next),
             role: "future".to_string(),
             offset: step.to_string(),
         });
-        push_edge_unique(edges, seen_edges, prev_id, new_id, "P".to_string());
+        push_edge_unique(
+            graph.edges,
+            graph.seen_edges,
+            prev_id,
+            new_id,
+            "P".to_string(),
+        );
         seen.insert(next.clone(), (new_id, step));
 
         if ir.width > 0 && next[stop_var].is_zero() {
@@ -298,10 +314,9 @@ pub fn trace_genealogy(q: &GenealogyQuery) -> Result<GenealogyReport, String> {
                 ));
                 let (n_num, n_den) = atlas_total_never_density(&atlas);
                 never_density = Some((n_num.to_decimal_string(), n_den.to_decimal_string()));
-                if lookup.phase.is_never_halt() {
-                    proven_never = true;
-                } else if !state_nat[q.stop_var].is_zero()
-                    && try_certify_never_from_atlas(ops, &atlas, &state_nat).is_some()
+                if lookup.phase.is_never_halt()
+                    || (!state_nat[q.stop_var].is_zero()
+                        && try_certify_never_from_atlas(ops, &atlas, &state_nat).is_some())
                 {
                     proven_never = true;
                 }
@@ -404,10 +419,10 @@ pub fn trace_genealogy(q: &GenealogyQuery) -> Result<GenealogyReport, String> {
                     role: "primordial".to_string(),
                     offset: age_offset,
                 });
-                let jump_label = age_res
-                    .age
-                    .as_ref()
-                    .map_or_else(|| "P^*".to_string(), |a| format!("P^{}", a.to_decimal_string()));
+                let jump_label = age_res.age.as_ref().map_or_else(
+                    || "P^*".to_string(),
+                    |a| format!("P^{}", a.to_decimal_string()),
+                );
                 push_edge_unique(&mut edges, &mut seen_edges, prim_id, 0, jump_label);
             }
         }
@@ -415,27 +430,29 @@ pub fn trace_genealogy(q: &GenealogyQuery) -> Result<GenealogyReport, String> {
 
     // 4. Literal forward orbit (`future_steps`) detecting halts, fixed points, and cycles.
     let mut pool = Pool::default();
+    let mut graph = ForwardGraph {
+        nodes: &mut nodes,
+        edges: &mut edges,
+        seen_edges: &mut seen_edges,
+    };
     let fwd = trace_forward_orbit(
         &ir,
         &state_nat,
         q.stop_var,
         future_steps,
         &mut pool,
-        &mut nodes,
-        &mut edges,
-        &mut seen_edges,
+        &mut graph,
     )?;
 
     // 5. Reconcile `proven_never` and `fate`.
-    if width > 0 && state_nat[q.stop_var].is_zero() {
+    if (width > 0 && state_nat[q.stop_var].is_zero()) || fwd.halted_at.is_some() {
         proven_never = false;
-    } else if fwd.halted_at.is_some() {
-        proven_never = false;
-    } else if fwd.fixed_at.is_some() || fwd.cycle_period.is_some() {
-        proven_never = true;
-    } else if !proven_never
-        && width > 0
-        && prove_never_region_certificate(&ir, &state_nat, q.stop_var, Some(&pid_nat)).is_some()
+    } else if fwd.fixed_at.is_some()
+        || fwd.cycle_period.is_some()
+        || (!proven_never
+            && width > 0
+            && prove_never_region_certificate(&ir, &state_nat, q.stop_var, Some(&pid_nat))
+                .is_some())
     {
         proven_never = true;
     }
@@ -496,6 +513,5 @@ pub fn trace_genealogy_json(query_json: &str) -> Result<String, String> {
     let query: GenealogyQuery = serde_json::from_str(query_json)
         .map_err(|e| format!("invalid genealogy query JSON: {e}"))?;
     let report = trace_genealogy(&query)?;
-    serde_json::to_string(&report)
-        .map_err(|e| format!("failed to serialize genealogy report: {e}"))
+    serde_json::to_string(&report).map_err(|e| format!("failed to serialize genealogy report: {e}"))
 }

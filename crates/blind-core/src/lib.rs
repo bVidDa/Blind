@@ -1,5 +1,4 @@
 pub mod census;
-pub use blind_circuit as circuit;
 pub mod d0;
 pub mod hierarchy;
 pub mod inspect;

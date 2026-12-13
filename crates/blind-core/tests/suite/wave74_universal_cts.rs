@@ -102,7 +102,7 @@ fn fused_compiler_accelerated_simulation_and_conservation() {
             next_nz: 2,
             next_z: 3,
         }, // 2 (self-loop!)
-        Halt, // 3
+        Halt,                    // 3
     ];
     let compiled = compile_fused_l0(3, &prog).expect("compile fused machine");
     assert_eq!(compiled.guard_count, 0);
@@ -156,9 +156,7 @@ fn universal_cts_executes_eight_plus_programs_including_cook_two_tag() {
     ];
 
     for (label, prods, init_data) in direct_cases {
-        let res = univ
-            .eval_cts(&prods, init_data, 50_000, 1000)
-            .expect(label);
+        let res = univ.eval_cts(&prods, init_data, 50_000, 1000).expect(label);
         assert!(res.reference.halted, "[{label}] CTS ref did not halt");
         assert!(res.halted, "[{label}] UniversalCTS L0 did not halt");
         assert!(res.pool_agreed, "[{label}] Pool::evaluate disagreed");
@@ -171,7 +169,10 @@ fn universal_cts_executes_eight_plus_programs_including_cook_two_tag() {
 
         let expected_p = encode_cts_program(&prods).unwrap();
         let expected_c = encode_cts_cursor(&prods, res.reference.prod_idx).unwrap();
-        assert_eq!(res.final_regs[CTS_REG_P], expected_p, "[{label}] P clobbered");
+        assert_eq!(
+            res.final_regs[CTS_REG_P], expected_p,
+            "[{label}] P clobbered"
+        );
         assert_eq!(
             res.final_regs[CTS_REG_C], expected_c,
             "[{label}] final cursor C mismatch (prod_idx={})",
@@ -197,7 +198,10 @@ fn universal_cts_executes_eight_plus_programs_including_cook_two_tag() {
     let cts1_res = eval_universal_cts_l0(&cts1_refs, &cts1_init, 500_000).expect("eval 2-Tag #1");
     assert!(cts1_res.reference.halted);
     assert_eq!(cts1_res.reference.steps, 16);
-    assert!(cts1_res.halted, "Cook 2-Tag #1 did not halt in UniversalCTS L0");
+    assert!(
+        cts1_res.halted,
+        "Cook 2-Tag #1 did not halt in UniversalCTS L0"
+    );
     assert!(cts1_res.pool_agreed);
     assert_eq!(
         cts1_res.final_regs[CTS_REG_C],
@@ -254,7 +258,10 @@ fn universal_cts_executes_eight_plus_programs_including_cook_two_tag() {
         .expect("eval 2-Tag #2");
     assert!(cts2_res.reference.halted);
     assert_eq!(cts2_res.reference.steps, 15);
-    assert!(cts2_res.halted, "Cook 2-Tag #2 did not halt in UniversalCTS L0");
+    assert!(
+        cts2_res.halted,
+        "Cook 2-Tag #2 did not halt in UniversalCTS L0"
+    );
     assert!(cts2_res.pool_agreed);
     assert_eq!(
         cts2_res.final_regs[CTS_REG_C],
@@ -270,7 +277,10 @@ fn universal_cts_executes_eight_plus_programs_including_cook_two_tag() {
     let extra = pool
         .evaluate(&ir, &state, &Nat::from_u64(50), None)
         .expect("post-halt fixed point");
-    assert_eq!(extra.values, state, "halted state must be an exact fixed point");
+    assert_eq!(
+        extra.values, state,
+        "halted state must be an exact fixed point"
+    );
 }
 
 fn assert_clean_cts_lean4(src: &str, label: &str) {

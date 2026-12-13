@@ -3,8 +3,8 @@ pub mod res_fast;
 #[path = "resources_solve.rs"]
 mod resources_solve;
 
-pub(crate) use resources_solve::{eval_doubling_jump, m_mat_dot, row_mul_mat_acc};
 use resources_solve::try_eval_reservoir_semigroup;
+pub(crate) use resources_solve::{eval_doubling_jump, m_mat_dot, row_mul_mat_acc};
 
 use blind_bigint::{BitBudget, Nat};
 use blind_ir::{classify_l0_topology, CompactOp, L0Topology};

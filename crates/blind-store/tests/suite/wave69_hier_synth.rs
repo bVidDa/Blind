@@ -11,7 +11,9 @@ use smallvec::{smallvec, SmallVec};
 
 fn eval_pid_with_order(pool: &mut Pool, pid_str: &str, order: &[u32], input: &[u64]) -> Vec<u64> {
     let pid = Nat::from_decimal_str(pid_str).expect("valid decimal PID");
-    let ir = pool.analyze(&pid, &Limits::default(), None).expect("analyze");
+    let ir = pool
+        .analyze(&pid, &Limits::default(), None)
+        .expect("analyze");
     assert_eq!(ir.width, order.len());
     let init_nat: Vec<Nat> = order
         .iter()
@@ -29,7 +31,9 @@ fn eval_pid_with_order(pool: &mut Pool, pid_str: &str, order: &[u32], input: &[u
 
 fn eval_canonical_pid(pool: &mut Pool, pid_u64: u64, input: &[u64]) -> Vec<u64> {
     let pid = Nat::from_u64(pid_u64);
-    let ir = pool.analyze(&pid, &Limits::default(), None).expect("analyze");
+    let ir = pool
+        .analyze(&pid, &Limits::default(), None)
+        .expect("analyze");
     let init_nat: Vec<Nat> = input.iter().copied().map(Nat::from_u64).collect();
     let res = pool
         .evaluate(&ir, &init_nat, &Nat::ONE, None)
@@ -73,9 +77,15 @@ fn wave69_prime_body_lift_mul_sub_divmod_and_wildcards() {
             vec![5, 4, 2, 0],
         ],
         w => vec![
-            (0..w).map(|i| if i == 0 { 2 } else { (i + 2) as u64 }).collect(),
-            (0..w).map(|i| if i == 0 { 3 } else { (i + 3) as u64 }).collect(),
-            (0..w).map(|i| if i == 0 { 4 } else { (i + 1) as u64 }).collect(),
+            (0..w)
+                .map(|i| if i == 0 { 2 } else { (i + 2) as u64 })
+                .collect(),
+            (0..w)
+                .map(|i| if i == 0 { 3 } else { (i + 3) as u64 })
+                .collect(),
+            (0..w)
+                .map(|i| if i == 0 { 4 } else { (i + 1) as u64 })
+                .collect(),
         ],
     };
     let mul_pairs: Vec<PartialIoPair> = mul_inputs
@@ -112,7 +122,10 @@ fn wave69_prime_body_lift_mul_sub_divmod_and_wildcards() {
         &held_mul,
     );
     for i in 0..ir_mul.width.min(3) {
-        assert_eq!(got_held[i], exp_held[i], "PID 260675 generalization coord {i}");
+        assert_eq!(
+            got_held[i], exp_held[i],
+            "PID 260675 generalization coord {i}"
+        );
     }
 
     // 2. Clamped subtraction a - k * b (PID 126013) from ONLY k >= 2 pairs (NO k = 1!).
@@ -128,9 +141,15 @@ fn wave69_prime_body_lift_mul_sub_divmod_and_wildcards() {
             vec![2, 5, 4, 0],
         ],
         w => vec![
-            (0..w).map(|i| if i == 0 { 2 } else { (10 - i) as u64 }).collect(),
-            (0..w).map(|i| if i == 0 { 3 } else { (12 - i) as u64 }).collect(),
-            (0..w).map(|i| if i == 0 { 4 } else { (8 + i) as u64 }).collect(),
+            (0..w)
+                .map(|i| if i == 0 { 2 } else { (10 - i) as u64 })
+                .collect(),
+            (0..w)
+                .map(|i| if i == 0 { 3 } else { (12 - i) as u64 })
+                .collect(),
+            (0..w)
+                .map(|i| if i == 0 { 4 } else { (8 + i) as u64 })
+                .collect(),
         ],
     };
     let sub_pairs: Vec<PartialIoPair> = sub_inputs
@@ -158,7 +177,7 @@ fn wave69_prime_body_lift_mul_sub_divmod_and_wildcards() {
     };
     let (div_pid, div_order) = encode(&[div_node], &Limits::default()).expect("encode div");
     let div_pid_s = div_pid.to_decimal_string();
-    let div_inputs = vec![
+    let div_inputs = [
         vec![10, 9, 0, 3, 0],  // 9 / 3 = 3 ticks -> timer=7, rem=0, q=3
         vec![10, 10, 0, 3, 0], // ceil(10/3) = 4 ticks -> timer=6, rem=0, q=4
         vec![10, 0, 0, 3, 0],  // guard == 0 -> noop!
@@ -222,7 +241,7 @@ fn wave69_k1_mitm_lift_composite_depth2_body() {
     let true_pid_s = true_pid.to_decimal_string();
 
     // Include k = 1 pairs (for K1MitmLift) AND k = 2, 3 pairs (to verify full CALL lift!).
-    let inputs = vec![
+    let inputs = [
         vec![1, 2, 3, 5],
         vec![1, 7, 2, 4],
         vec![1, 1, 6, 3],

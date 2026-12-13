@@ -221,7 +221,7 @@
     const specList = el("div", "output-area");
     const specRefresh = mkBtn("Reload Specimens", "btn-sm", () => loadSpecimens());
     const specBar = el("div", "control-card");
-    specBar.append(el("div", "preset-label", "Curated Blind v2.4.0 landmarks loaded live from GET /api/specimens"), specRefresh);
+    specBar.append(el("div", "preset-label", "Curated Blind landmarks loaded live from GET /api/specimens"), specRefresh);
     panels.specimens.append(specBar, specList);
 
     // === 2. Inverse Synthesis (L0 + L1 CALL-Lift) ===
@@ -410,7 +410,7 @@
     // === Specimen Loader ===
     let specLoaded = false;
     async function loadSpecimens() {
-      showBusy(specList, "Loading Blind v2.4.0 specimen gallery...");
+      showBusy(specList, "Loading Blind specimen gallery...");
       try {
         const d = await getJson("/api/specimens");
         const grid = el("div", "factor-grid");

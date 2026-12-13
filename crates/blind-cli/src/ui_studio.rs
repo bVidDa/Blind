@@ -1,25 +1,27 @@
-//! Wave 56 Blind Studio v3 Rust HTTP endpoints (`ui_studio.rs`).
+//! Blind Studio v3/v4.3 Rust HTTP endpoints (`ui_studio.rs`) delegating to `blind-dispatch`.
 //!
-//! Serves static Studio v3 assets (`ui_studio.html`, `ui_studio.css`, `ui_studio.js`),
-//! `GET /api/health`, and the 5 v1.9.0 JSON APIs (`POST /api/prime-sieve`, `/api/prove`,
-//! `/api/its`, `/api/circuit`, `/api/ehrhart`) while leaving legacy `ui.rs` endpoints untouched.
+//! Serves static Studio assets (`ui_studio.html`, `ui_studio.css`, `ui_studio.js`),
+//! `GET /api/health`, and `POST /api/prime-sieve`, `/api/prove`, `/api/its`,
+//! `/api/circuit`, `/api/ehrhart`, `/api/past_age`, `/api/phase_atlas`.
 
 use blind_bigint::Nat;
 use blind_codec::Limits;
-use blind_core::circuit::{
-    export_gf2_wide_circuit_lean4, synthesize_gf2_xor_v2, verify_gf2_circuit_wide, Gf2SynthOptions,
-};
-use blind_core::its::{verify_its_report, ItsCert, ItsSpec};
+use blind_core::its::{verify_its_report, ItsSpec};
 use blind_core::proof_cert::{
     export_lean4_region_theorem, export_smt2_region_theorem, prove_never_region_certificate,
     verify_proof_region_certificate, ProofCertificate,
 };
 use blind_core::Pool;
+use blind_dispatch::circuit::{synthesize_gf2_xor_v2_json, Gf2V2Profile};
+use blind_dispatch::ehrhart::{ehrhart_hrep_report, EhrhartProfile};
+use blind_dispatch::parse::parse_pos_pid_field;
+use blind_dispatch::past::{past_age_report, PastAgeProfile};
+use blind_dispatch::phase_atlas::{phase_atlas_report, PhaseAtlasProfile};
+use blind_dispatch::prime::prime_decompose_report;
+use blind_dispatch::verify::{its_cert_engine, verify_multiloc_its_value};
 use serde_json::{json, Value};
 
-use crate::mcp_v180::handle_ehrhart_hrep;
-use crate::mcp_v190::{parse_pos_pid_field, prime_decompose_report, verify_multiloc_its_report};
-use crate::mcp_v230::{past_age_report, phase_atlas_report};
+use crate::ui_common::{parse_body_obj, with_ok_true};
 
 pub(crate) const STUDIO_HTML: &str = include_str!("ui_studio.html");
 pub(crate) const STUDIO_CSS: &str = include_str!("ui_studio.css");
@@ -35,33 +37,9 @@ pub(crate) fn api_health() -> String {
     .to_string()
 }
 
-fn parse_body_obj(body: &[u8]) -> Result<Value, String> {
-    let val: Value =
-        serde_json::from_slice(body).map_err(|e| format!("invalid JSON request body: {e}"))?;
-    if !val.is_object() {
-        return Err("request body must be a JSON object".to_string());
-    }
-    Ok(val)
-}
-
-fn with_ok_true(mut val: Value) -> Result<String, String> {
-    if let Value::Object(ref mut map) = val {
-        map.insert("ok".to_string(), Value::Bool(true));
-        Ok(val.to_string())
-    } else {
-        Err("internal error: expected JSON object response".to_string())
-    }
-}
-
 pub(crate) fn api_prime_sieve(body: &[u8]) -> Result<String, String> {
     let req = parse_body_obj(body)?;
-    let pid = parse_pos_pid_field(&req, "pid")?;
-    let include_asymptotic = req
-        .get("include_asymptotic")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let rep = prime_decompose_report(&pid, include_asymptotic)?;
-    with_ok_true(rep)
+    with_ok_true(prime_decompose_report(&req)?)
 }
 
 fn axiom_name(cert: &ProofCertificate) -> String {
@@ -152,16 +130,8 @@ pub(crate) fn api_prove(pool: &mut Pool, body: &[u8]) -> Result<String, String> 
         .to_string());
     };
     verify_proof_region_certificate(&ir, &init, &cert).map_err(|e| e.to_string())?;
-    let smt2 = if want_smt2 {
-        Some(export_smt2_region_theorem(&ir, &init, &cert))
-    } else {
-        None
-    };
-    let lean4 = if want_lean4 {
-        Some(export_lean4_region_theorem(&ir, &init, &cert))
-    } else {
-        None
-    };
+    let smt2 = want_smt2.then(|| export_smt2_region_theorem(&ir, &init, &cert));
+    let lean4 = want_lean4.then(|| export_lean4_region_theorem(&ir, &init, &cert));
     let ax = axiom_name(&cert);
     Ok(json!({
         "ok": true,
@@ -175,16 +145,6 @@ pub(crate) fn api_prove(pool: &mut Pool, body: &[u8]) -> Result<String, String> 
         "lean4": lean4,
     })
     .to_string())
-}
-
-fn its_cert_engine(cert: &ItsCert) -> &'static str {
-    match cert {
-        ItsCert::Octagon { .. } => "octagon",
-        ItsCert::FarkasPolyhedron { .. } => "farkas_polyhedron",
-        ItsCert::ModularInvariant { .. } => "modular_invariant",
-        ItsCert::RankingTermination { .. } => "ranking_termination",
-        ItsCert::FiniteStepTermination { .. } => "finite_step_termination",
-    }
 }
 
 fn is_multiloc_json(v: &Value) -> bool {
@@ -220,7 +180,7 @@ pub(crate) fn api_its(body: &[u8]) -> Result<String, String> {
     };
 
     if is_multiloc_json(&spec_val) {
-        let mut rep = verify_multiloc_its_report(spec_val, want_smt2, want_lean4)?;
+        let mut rep = verify_multiloc_its_value(spec_val, want_smt2, want_lean4)?;
         if let Value::Object(ref mut map) = rep {
             let status = map
                 .get("status")
@@ -260,107 +220,20 @@ pub(crate) fn api_its(body: &[u8]) -> Result<String, String> {
 
 pub(crate) fn api_circuit(body: &[u8]) -> Result<String, String> {
     let req = parse_body_obj(body)?;
-    let mat_arr = req
-        .get("matrix")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "missing required 2D array field 'matrix'".to_string())?;
-    let mut matrix: Vec<Vec<u8>> = Vec::with_capacity(mat_arr.len());
-    let mut cols: Option<usize> = None;
-    for (r, row_val) in mat_arr.iter().enumerate() {
-        let row = row_val
-            .as_array()
-            .ok_or_else(|| format!("matrix[{r}] must be an array"))?;
-        match cols {
-            None => {
-                if row.len() > 128 {
-                    return Err(format!(
-                        "gf2_xor supports at most 128 columns (got {})",
-                        row.len()
-                    ));
-                }
-                cols = Some(row.len());
-            }
-            Some(c) if row.len() != c => {
-                return Err(format!(
-                    "matrix row {r} has len {}, expected {c}",
-                    row.len()
-                ));
-            }
-            _ => {}
-        }
-        let mut out_row = Vec::with_capacity(row.len());
-        for (c, el) in row.iter().enumerate() {
-            let bit = el
-                .as_i64()
-                .ok_or_else(|| format!("matrix[{r}][{c}] must be 0 or 1"))?;
-            if bit != 0 && bit != 1 {
-                return Err(format!("matrix[{r}][{c}] = {bit} is not in GF(2)"));
-            }
-            out_row.push(bit as u8);
-        }
-        matrix.push(out_row);
-    }
-
-    let max_depth = match req.get("max_depth") {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(
-            v.as_u64()
-                .ok_or_else(|| "max_depth must be a nonnegative integer".to_string())?
-                as usize,
-        ),
-    };
-    let num_trials = match req.get("num_trials") {
-        None | Some(Value::Null) => None,
-        Some(v) => {
-            let t = v
-                .as_u64()
-                .filter(|&x| x >= 1)
-                .ok_or_else(|| "num_trials must be >= 1".to_string())?;
-            Some(t.min(64) as usize)
-        }
-    };
-    let emit_lean4 = req.get("lean4").and_then(Value::as_bool).unwrap_or(false);
-
-    let mut opts = Gf2SynthOptions {
-        max_depth,
-        ..Gf2SynthOptions::default()
-    };
-    if let Some(t) = num_trials {
-        opts.num_trials = t;
-    }
-    let circuit = synthesize_gf2_xor_v2(&matrix, opts);
-    verify_gf2_circuit_wide(&matrix, &circuit)
-        .map_err(|e| format!("GF(2) verification failed: {e}"))?;
-    let lean4 = emit_lean4.then(|| export_gf2_wide_circuit_lean4(&matrix, &circuit));
-    Ok(json!({
-        "ok": true,
-        "rows": circuit.rows,
-        "cols": circuit.cols,
-        "op_count": circuit.xor_count,
-        "depth": circuit.max_depth(),
-        "proved_optimal": circuit.proved_optimal,
-        "verified": true,
-        "ops": circuit.ops,
-        "outputs": circuit.output_map,
-        "lean4": lean4,
-    })
-    .to_string())
+    synthesize_gf2_xor_v2_json(&req, Gf2V2Profile::studio())
 }
 
 pub(crate) fn api_ehrhart(body: &[u8]) -> Result<String, String> {
     let req = parse_body_obj(body)?;
-    let rep = handle_ehrhart_hrep(&req)?;
-    with_ok_true(rep)
+    with_ok_true(ehrhart_hrep_report(&req, EhrhartProfile::mcp())?)
 }
 
 pub(crate) fn api_past_age(body: &[u8]) -> Result<String, String> {
     let req = parse_body_obj(body)?;
-    let rep = past_age_report(&req)?;
-    with_ok_true(rep)
+    with_ok_true(past_age_report(&req, PastAgeProfile::detailed())?)
 }
 
 pub(crate) fn api_phase_atlas(body: &[u8]) -> Result<String, String> {
     let req = parse_body_obj(body)?;
-    let rep = phase_atlas_report(&req)?;
-    with_ok_true(rep)
+    with_ok_true(phase_atlas_report(&req, PhaseAtlasProfile::DetailedText)?)
 }

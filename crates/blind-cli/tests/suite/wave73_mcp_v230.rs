@@ -86,7 +86,13 @@ fn assert_clean_lean4(src: &str, expected_substr: &str) {
     );
     for (lineno, raw) in src.lines().enumerate() {
         let code = raw.split("--").next().unwrap_or("");
-        for bad in ["axiom ", "sorry", "admit", "import Mathlib", "native_decide"] {
+        for bad in [
+            "axiom ",
+            "sorry",
+            "admit",
+            "import Mathlib",
+            "native_decide",
+        ] {
             assert!(
                 !code.contains(bad),
                 "forbidden Lean 4 token `{bad}` on line {}:\n{src}",
@@ -218,7 +224,10 @@ fn http_post_json(port: u16, path: &str, body: &Value) -> Value {
     let mut raw = String::new();
     stream.read_to_string(&mut raw).expect("read http");
     let (head, body_s) = raw.split_once("\r\n\r\n").expect("http split");
-    assert!(head.contains("200 OK"), "non-200 response for {path}: {raw}");
+    assert!(
+        head.contains("200 OK"),
+        "non-200 response for {path}: {raw}"
+    );
     serde_json::from_str(body_s).expect("valid json body")
 }
 
@@ -227,11 +236,24 @@ fn studio_v43_http_endpoints_and_hygiene() {
     // 1. Static hygiene audit on Studio v4.3 assets: zero innerHTML, zero external http/https URLs
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     for fname in ["ui_studio.html", "ui_studio.js", "ui_table.js"] {
-        let src = std::fs::read_to_string(manifest_dir.join("src").join(fname)).expect("read asset");
-        assert!(!src.contains("innerHTML"), "{fname} must not contain innerHTML");
-        assert!(!src.contains("outerHTML"), "{fname} must not contain outerHTML");
-        assert!(!src.contains("http://"), "{fname} must not contain external http:// URLs");
-        assert!(!src.contains("https://"), "{fname} must not contain external https:// URLs");
+        let src =
+            std::fs::read_to_string(manifest_dir.join("src").join(fname)).expect("read asset");
+        assert!(
+            !src.contains("innerHTML"),
+            "{fname} must not contain innerHTML"
+        );
+        assert!(
+            !src.contains("outerHTML"),
+            "{fname} must not contain outerHTML"
+        );
+        assert!(
+            !src.contains("http://"),
+            "{fname} must not contain external http:// URLs"
+        );
+        assert!(
+            !src.contains("https://"),
+            "{fname} must not contain external https:// URLs"
+        );
     }
 
     // 2. Live loopback HTTP smoke test on `blind ui --port <ephemeral>`
@@ -248,7 +270,10 @@ fn studio_v43_http_endpoints_and_hygiene() {
     let mut out = BufReader::new(child.stdout.take().expect("stdout"));
     let mut ready = String::new();
     out.read_line(&mut ready).expect("read LISTENING line");
-    assert!(ready.contains("LISTENING"), "unexpected ui startup: {ready}");
+    assert!(
+        ready.contains("LISTENING"),
+        "unexpected ui startup: {ready}"
+    );
 
     let age = http_post_json(
         port,

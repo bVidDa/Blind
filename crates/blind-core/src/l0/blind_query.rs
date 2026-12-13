@@ -172,7 +172,7 @@ pub fn atlas_is_phase_mixed(atlas: &PhaseAtlas) -> bool {
 /// exact-finite backward age tube (`age >= 5` or `accelerated_steps > 0`).
 #[must_use]
 pub fn probe_age_tube_l0(ops: &[CompactOp], width: usize) -> Option<Nat> {
-    if ops.is_empty() || width < 2 || width > AGE_TUBE_MAX_WIDTH {
+    if ops.is_empty() || !(2..=AGE_TUBE_MAX_WIDTH).contains(&width) {
         return None;
     }
     let min_age = Nat::from_u64(AGE_TUBE_MIN_AGE);
@@ -419,7 +419,12 @@ fn scan_chunk(
     }
 }
 
-fn scan_sequential(start: u64, count: u64, spec: &BlindQuerySpec, max_hits: usize) -> Vec<ChunkOut> {
+fn scan_sequential(
+    start: u64,
+    count: u64,
+    spec: &BlindQuerySpec,
+    max_hits: usize,
+) -> Vec<ChunkOut> {
     let mut stack_buf = [EMPTY_COMPACT_OP; MAX_STACK_OPS];
     vec![scan_chunk(start, count, spec, max_hits, &mut stack_buf)]
 }

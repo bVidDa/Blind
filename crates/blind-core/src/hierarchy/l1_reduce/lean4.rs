@@ -29,14 +29,7 @@ pub(super) fn mk_tup(fields: &[String]) -> String {
     format!("⟨{}⟩", fields.join(", "))
 }
 
-pub(super) fn emit_op(
-    out: &mut String,
-    name: &str,
-    ty: &str,
-    pfx: &str,
-    w: usize,
-    op: &CompactOp,
-) {
+pub(super) fn emit_op(out: &mut String, name: &str, ty: &str, pfx: &str, w: usize, op: &CompactOp) {
     let mut mults = vec![0usize; w];
     for &t in op.target_slice() {
         mults[t as usize] += 1;
@@ -108,6 +101,7 @@ pub(super) fn emit_op(
     let _ = writeln!(out);
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_call_def(
     out: &mut String,
     sfx: &str,
@@ -119,7 +113,10 @@ pub(super) fn emit_call_def(
     b_pfx: &str,
 ) {
     let body_e = (0..n_body).fold("s".to_string(), |acc, i| format!("{b_pfx}{i} ({acc})"));
-    let _ = writeln!(out, "def stepBody{sfx} (s : State) : State :=\n  {body_e}\n");
+    let _ = writeln!(
+        out,
+        "def stepBody{sfx} (s : State) : State :=\n  {body_e}\n"
+    );
     let exit_fields = |dn: &str| {
         let fs: Vec<String> = (0..w)
             .map(|v| {
@@ -234,8 +231,8 @@ fn emit_mz_lemmas(out: &mut String, ops: &[CompactOp], w: usize, op_pfx: &str, l
                     );
                 }
             }
-            for v in 0..w {
-                if z[v] && !op.target_slice().contains(&(v as u32)) {
+            for (v, &is_zero) in z.iter().enumerate().take(w) {
+                if is_zero && !op.target_slice().contains(&(v as u32)) {
                     let _ = writeln!(
                         out,
                         "theorem {lem_pfx}{i}_p{v} (s : State) (h : s.v{v} = 0) : ({op_pfx}{i} s).v{v} = 0 := by\n\
@@ -248,6 +245,7 @@ fn emit_mz_lemmas(out: &mut String, ops: &[CompactOp], w: usize, op_pfx: &str, l
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_mz_step(
     out: &mut String,
     i: usize,
@@ -270,8 +268,8 @@ fn emit_mz_step(
             out,
             "  have hd_{i} : {next} = {expr} := {lem_pfx}{i}_dead ({expr}) hz_{u}"
         );
-        for v in 0..w {
-            if z[v] {
+        for (v, &is_zero) in z.iter().enumerate().take(w) {
+            if is_zero {
                 let _ = writeln!(
                     out,
                     "  have hz_{v} : ({next}).v{v} = 0 := by rw [hd_{i}]; exact hz_{v}"
@@ -279,8 +277,8 @@ fn emit_mz_step(
             }
         }
     } else {
-        for v in 0..w {
-            if z[v] && !op.target_slice().contains(&(v as u32)) {
+        for (v, &is_zero) in z.iter().enumerate().take(w) {
+            if is_zero && !op.target_slice().contains(&(v as u32)) {
                 let _ = writeln!(
                     out,
                     "  have hz_{v} : ({next}).v{v} = 0 := {lem_pfx}{i}_p{v} ({expr}) hz_{v}"
@@ -304,7 +302,10 @@ fn emit_mz_step(
 fn emit_lean4_dead_call(region: &RegionIr, red: &L1Reduction) -> Option<String> {
     let w = region.width;
     let mut out = String::with_capacity(4096);
-    let _ = writeln!(out, "-- Blind v2.3.0 Wave 69: DeadCallElim (zero-axiom Lean 4.36.0)\n");
+    let _ = writeln!(
+        out,
+        "-- Blind v2.3.0 Wave 69: DeadCallElim (zero-axiom Lean 4.36.0)\n"
+    );
     emit_struct(&mut out, "State", "v", w);
     emit_struct(&mut out, "FlatState", "f", w);
     emit_lift_proj_zero(&mut out, w, &red.orig_to_flat)?;
@@ -321,7 +322,14 @@ fn emit_lean4_dead_call(region: &RegionIr, red: &L1Reduction) -> Option<String> 
                 for &op in ops {
                     emit_op(&mut out, &format!("evalL1Op{fi}"), "State", "v", w, &op);
                     let fop = *red.flat_ops.get(fi)?;
-                    emit_op(&mut out, &format!("evalL0Op{fi}"), "FlatState", "f", w, &fop);
+                    emit_op(
+                        &mut out,
+                        &format!("evalL0Op{fi}"),
+                        "FlatState",
+                        "f",
+                        w,
+                        &fop,
+                    );
                     propagate_must_zero(&[op], &mut z);
                     raw_ops.push(op);
                     seq.push(Item::Flat(fi));
@@ -408,7 +416,9 @@ fn emit_lean4_dead_call(region: &RegionIr, red: &L1Reduction) -> Option<String> 
         }
         match *it {
             Item::Flat(i) => {
-                emit_mz_step(&mut out, i, raw_ops[i], w, "evalL1Op", "mz", &mut z_now, &mut expr);
+                emit_mz_step(
+                    &mut out, i, raw_ops[i], w, "evalL1Op", "mz", &mut z_now, &mut expr,
+                );
             }
             Item::Call(c, dv) => {
                 let _ = writeln!(out, "  rw [call{c}_dead ({expr}) hz_{dv}]");
@@ -433,7 +443,10 @@ fn emit_lean4_idempotent(region: &RegionIr, red: &L1Reduction) -> Option<String>
     }
 
     let mut out = String::with_capacity(6144);
-    let _ = writeln!(out, "-- Blind v2.3.0 Wave 69: IdempotentPreGuard (zero-axiom Lean 4.36.0)\n");
+    let _ = writeln!(
+        out,
+        "-- Blind v2.3.0 Wave 69: IdempotentPreGuard (zero-axiom Lean 4.36.0)\n"
+    );
     emit_struct(&mut out, "State", "v", w);
     emit_struct(&mut out, "FlatState", "f", w);
     emit_lift_proj_zero(&mut out, w, &red.orig_to_flat)?;
@@ -449,15 +462,20 @@ fn emit_lean4_idempotent(region: &RegionIr, red: &L1Reduction) -> Option<String>
         emit_op(&mut out, &format!("evalPost{i}"), "State", "v", w, op);
     }
     let l1_pre = (0..n_pre).fold("s".to_string(), |a, i| format!("evalPre{i} ({a})"));
-    let l1_full =
-        (0..n_post).fold(format!("evalCall ({l1_pre})"), |a, i| format!("evalPost{i} ({a})"));
+    let l1_full = (0..n_post).fold(format!("evalCall ({l1_pre})"), |a, i| {
+        format!("evalPost{i} ({a})")
+    });
     let _ = writeln!(out, "def stepL1 (s : State) : State :=\n  {l1_full}\n");
 
     for (i, op) in red.flat_ops.iter().enumerate() {
         emit_op(&mut out, &format!("evalL0Op{i}"), "FlatState", "f", w, op);
     }
-    let l0_full = (0..red.flat_ops.len()).fold("f".to_string(), |a, i| format!("evalL0Op{i} ({a})"));
-    let _ = writeln!(out, "def stepL0 (f : FlatState) : FlatState :=\n  {l0_full}\n");
+    let l0_full =
+        (0..red.flat_ops.len()).fold("f".to_string(), |a, i| format!("evalL0Op{i} ({a})"));
+    let _ = writeln!(
+        out,
+        "def stepL0 (f : FlatState) : FlatState :=\n  {l0_full}\n"
+    );
 
     let mut pres = vec![t];
     pres.extend(g_opt);
@@ -474,7 +492,7 @@ fn emit_lean4_idempotent(region: &RegionIr, red: &L1Reduction) -> Option<String>
                     }
                 }
             }
-            for i in 0..n_body {
+            for (i, body_op) in sp.body_ops.iter().enumerate().take(n_body) {
                 for &rv in &reads {
                     let _ = writeln!(
                         out,
@@ -482,10 +500,10 @@ fn emit_lean4_idempotent(region: &RegionIr, red: &L1Reduction) -> Option<String>
                          \x20 cases s; simp only [evalBodyOp{i}] <;> {CLOSE_BRANCHES}\n"
                     );
                 }
-                let cond = sp.body_ops[i]
+                let cond = body_op
                     .src_slice()
                     .iter()
-                    .chain(sp.body_ops[i].guard_slice())
+                    .chain(body_op.guard_slice())
                     .map(|&v| format!("s.v{v} = 0"))
                     .collect::<Vec<_>>()
                     .join(" ∨ ");
@@ -520,7 +538,10 @@ fn emit_lean4_idempotent(region: &RegionIr, red: &L1Reduction) -> Option<String>
             let mut expr = "s".to_string();
             for i in 0..n_body {
                 let next = format!("evalBodyOp{i} ({expr})");
-                let _ = writeln!(out, "  have hc_{i} : cleared{i} ({next}) := bodyOp{i}_clears ({expr})");
+                let _ = writeln!(
+                    out,
+                    "  have hc_{i} : cleared{i} ({next}) := bodyOp{i}_clears ({expr})"
+                );
                 for p in 0..i {
                     let _ = writeln!(
                         out,
@@ -529,7 +550,10 @@ fn emit_lean4_idempotent(region: &RegionIr, red: &L1Reduction) -> Option<String>
                 }
                 expr = next;
             }
-            let _ = writeln!(out, "  change stepBody ({expr}) = {expr}\n  unfold stepBody");
+            let _ = writeln!(
+                out,
+                "  change stepBody ({expr}) = {expr}\n  unfold stepBody"
+            );
             for i in 0..n_body {
                 let _ = writeln!(out, "  rw [bodyOp{i}_noop ({expr}) hc_{i}]");
             }
@@ -559,9 +583,21 @@ fn emit_lean4_idempotent(region: &RegionIr, red: &L1Reduction) -> Option<String>
             );
             let (mut z_now, mut expr) = (vec![false; w], "s".to_string());
             for (i, &op) in sp.body_ops.iter().enumerate() {
-                emit_mz_step(&mut out, i, op, w, "evalBodyOp", "bmz", &mut z_now, &mut expr);
+                emit_mz_step(
+                    &mut out,
+                    i,
+                    op,
+                    w,
+                    "evalBodyOp",
+                    "bmz",
+                    &mut z_now,
+                    &mut expr,
+                );
             }
-            let _ = writeln!(out, "  change stepBody ({expr}) = {expr}\n  unfold stepBody");
+            let _ = writeln!(
+                out,
+                "  change stepBody ({expr}) = {expr}\n  unfold stepBody"
+            );
             for (i, &wit) in wits.iter().enumerate() {
                 let _ = writeln!(out, "  rw [bodyOp{i}_noop_mz ({expr}) hz_{wit}]");
             }
@@ -650,13 +686,18 @@ fn emit_lean4_idempotent(region: &RegionIr, red: &L1Reduction) -> Option<String>
         );
     }
 
-    let gb_l0 = (0..n_body).fold("lift s".to_string(), |a, i| format!("evalL0Op{} ({a})", n_pre + i));
+    let gb_l0 = (0..n_body).fold("lift s".to_string(), |a, i| {
+        format!("evalL0Op{} ({a})", n_pre + i)
+    });
     let _ = writeln!(
         out,
         "theorem call_equiv (s : State) : evalL0Op{hdr_i} ({gb_l0}) = lift (evalCall s) := by"
     );
     if let Some(g) = g_opt {
-        let _ = writeln!(out, "  by_cases htg : s.v{t} > 0 ∧ s.v{g} > 0\n  · obtain ⟨ht, hg⟩ := htg");
+        let _ = writeln!(
+            out,
+            "  by_cases htg : s.v{t} > 0 ∧ s.v{g} > 0\n  · obtain ⟨ht, hg⟩ := htg"
+        );
     } else {
         let _ = writeln!(out, "  by_cases ht : s.v{t} > 0\n  ·");
     }
@@ -669,13 +710,21 @@ fn emit_lean4_idempotent(region: &RegionIr, red: &L1Reduction) -> Option<String>
     for i in 0..n_body {
         let _ = writeln!(out, "    rw [gbody{i}_act ({expr}) {args}]");
         let next = format!("evalBodyOp{i} ({expr})");
-        let _ = writeln!(out, "    have ht_c : ({next}).v{t} > 0 := by rw [bodyOp{i}_pres_v{t}]; exact ht_c");
+        let _ = writeln!(
+            out,
+            "    have ht_c : ({next}).v{t} > 0 := by rw [bodyOp{i}_pres_v{t}]; exact ht_c"
+        );
         if let Some(g) = g_opt {
-            let _ = writeln!(out, "    have hg_c : ({next}).v{g} > 0 := by rw [bodyOp{i}_pres_v{g}]; exact hg_c");
+            let _ = writeln!(
+                out,
+                "    have hg_c : ({next}).v{g} > 0 := by rw [bodyOp{i}_pres_v{g}]; exact hg_c"
+            );
         }
         expr = next;
     }
-    let hpc = c_opt.map_or_else(String::new, |c| format!("have hpc := stepBody_pres_v{c} s\n    "));
+    let hpc = c_opt.map_or_else(String::new, |c| {
+        format!("have hpc := stepBody_pres_v{c} s\n    ")
+    });
     let _ = writeln!(
         out,
         "    rw [hdr_act ({expr}) {args}]\n\

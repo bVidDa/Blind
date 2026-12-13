@@ -332,6 +332,7 @@ pub(crate) fn push_unique(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn make_cycle_ray(
     y: &[Nat],
     y_local: &[Nat],

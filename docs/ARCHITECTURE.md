@@ -1,56 +1,132 @@
 # Architecture (`ARCHITECTURE.md`)
 
-Blind (`v1.0.0`) separates **Syntax & Encoding** from **Canonical IR**, **Exact Execution & Algebraic Acceleration**, and **Tiered Mnemotechnics (RAM + Disk)**.
+Blind (`v2.4.1`, consolidating toward `v2.5.0`) separates **Syntax & Encoding** from **Canonical IR**, **Exact Execution, Inversion & Proof Synthesis**, **Tiered Mnemotechnics (RAM + Disk)**, **Shared JSON Dispatch**, and **Independent Satellite Research Crates**.
 
-## 1. Crate & Module Layout
+> **v2.5.0 Consolidation Status:** Phases 0 (workspace fmt/clippy/`wasm32` hygiene), 1 (unified `blind-dispatch` facade + domain-named store persistence `persist_atlas.rs`), and 2a (standalone `blind-bb` and decoupled `blind-circuit` satellites, all 3 UIs preserved) are complete. **Phase 3** (`ProofAxiom`, `lean4_export`, and `l0/phase.rs` unification) is the final remaining milestone before tagging `v2.5.0`.
+
+---
+
+## 1. 16-Crate Workspace Layout (Core TIPL vs. Satellites)
 
 ```text
-blind-py  ──┐
-blind-cli ──┼──▶ blind-store ──▶ blind-core ──▶ blind-ir ──▶ blind-codec ──▶ blind-bigint
-blind-ffi ──┘         ▲               ▲             ▲
-                      └───────────────┴─────────────┘
+  Entry & Binding Layer
+  ┌──────────────┐   ┌──────────────┐   ┌──────────────┐   ┌──────────────┐
+  │  blind-cli   │   │  blind-ffi   │   │  blind-wasm  │   │   blind-py   │
+  │ (CLI/MCP/UI) │   │ (C ABI cdylib│   │ (5-sym WASM) │   │ (PyO3 abi3)  │
+  └──────┬───────┘   └──────┬───────┘   └──────┬───────┘   └──────┬───────┘
+         │                  │                  │                  │
+         └──────────────────┴────────┬─────────┘                  │
+                                     ▼                            │
+                         ┌───────────────────────┐                │
+                         │    blind-dispatch     │ (wasm32-clean  │
+                         │  unified JSON facade  │  shared layer) │
+                         └──┬─────────────────┬──┘                │
+                            │                 │ (optional feature │
+                            │                 │    `extended`)    │
+                            ▼                 ▼                   │
+  Core TIPL Stack           │        Satellite Research Crates    │
+  ┌─────────────────────┐   │        ┌────────────────────────┐   │
+  │ blind-store (v5 WAL,│◄──┤        │ blind-its  (NondetIts/ │◄──┤
+  │ BLNDSUCC,PrimeAtlas)│   │        │             MultiLoc)  │   │
+  └─────────┬───────────┘   │        ├────────────────────────┤   │
+            │               │        │ blind-bb   (bbchallenge│◄──┤
+  ┌─────────┴───────────┐   │        │             + BlindBB) │   │
+  │ blind-table (Grand  │◄──┤        ├────────────────────────┤   │
+  │ Table, Macro, Geneal│   │        │ blind-circuit (GF(2)v3 │◄──┤
+  └─────────┬───────────┘   │        │             + MCM/SHL) │   │
+            │               │        ├────────────────────────┤   │
+  ┌─────────┴───────────┐   │        │ blind-ehrhart (H-rep   │◄──┘
+  │ blind-core (D0, L0, │◄──┘        │  Barvinok / Normaliz)  │
+  │ PhaseAtlas, Hier,   │            └───────────┬────────────┘
+  │ UniversalCTS, Pool) │                        │ (blind-its/ehrhart
+  └───────┬──────┬──────┘                        │  use blind-bigint)
+          │      └───────────────┐               │
+          ▼                      ▼               │
+  ┌──────────────┐       ┌──────────────┐        │
+  │   blind-ir   │──────▶│  blind-cone  │        │
+  │ (IR/Past/Pr) │       │ (PathCone/DD)│        │
+  └──────┬───────┘       └──────────────┘        │
+         ▼                                       │
+  ┌──────────────┐       ┌──────────────┐        │
+  │ blind-codec  │──────▶│ blind-bigint │◄───────┘
+  │ (pid-tree-v1)│       │ (SmallNat/BB)│
+  └──────────────┘       └──────────────┘
 ```
 
-No source file exceeds 1,000 LOC; no cyclic dependencies exist; `blind-core` compiles cleanly on `wasm32-unknown-unknown`.
+No cyclic crate dependencies exist. All Core TIPL mathematical crates and all 4 Satellite crates are zero-float and compile cleanly for `wasm32-unknown-unknown`.
 
-- **`blind-bigint`** (`nat.rs`, `signed.rs`, `limits.rs`): `Nat` (`Small(u64)` inline SVO + `Box<BigUint>` overflow), exact `SignedInt` Newton evaluation, and preventive `BitBudget`.
-- **`blind-codec`** (`codec.rs`, `alphabet.rs`): immutable `pid-tree-v1` bijection (`decode`, `encode`, `translate`).
-- **`blind-ir`** (`ir.rs`, `hash.rs`, `lower.rs`, `decompose.rs`, `coexistence.rs`): canonical `RegionIr`, 128-bit `IrHash`, Union-Find `decompose_region` with `write_only` sinks, `prune_dead_at_cut` intra-pass and `post_pass1_mz_inv` / `prune_post_pass1` cross-pass dead-op elimination, `strip_readonly_guards` / `is_parametric_guard_covered`, `resolve_unguarded_linear_pass`, `find_synchronized_pair`, rank-4 non-coexistence fixed point & prefix peeling (`cook_coexistence`, `recognize_coexistence`, `prune_coexistence_prefix`), and `classify_l0_topology` with exact finite-DAG + monotone reservoir + finite-prefix closure (`has_finite_prefix_to_covered`).
-- **`blind-core`**:
-  - `d0/` (`matrix.rs`, `power.rs`, `scc.rs`, `support.rs`, `guard_flow.rs`, `crt.rs`, `leaf_matrix.rs`, `leaf_synth.rs`, `synthesis.rs`, `synth_search.rs`): dense `NatMatrix` engines, `UnipotentPlan` binomial powering, `CayleyHamiltonPlan` (up to $n \le 16$), `PreparedMatrix` + `TransientPeelPlan` + `MatrixPowerCache`, `try_apply_scc_power` (Tarjan SCC nilpotency, WCC subblocking, sparse `CsrMatrix` binary power), lazy `SupportGraph`, `GuardFlowPlan` with active-op face deduplication (`active_matrices`) and `evaluate_until_conjunctions`, `ComponentOrbitPlan` CRT dormancy solver + `RelayStack` / `solve_relay_cycles` multi-stage pulse relay compression, canonical ROBDD `LeafMatrix` + `guardDirectly` / `routeProgram` synthesis (`leaf_synth.rs`), DP/signed-delta `MatrixSynthesis` (`synthesis.rs`), and canonical branch-and-bound PID search (`synth_search.rs`).
-  - `l0/` (`phase.rs`, `resources.rs`, `res_fast.rs`, `bounds.rs`, `positive_fir.rs`, `returns.rs`, `returns_loops.rs`, `dynamic.rs`, `pair.rs`, `pair_phases.rs`): collaborative phase orchestrator (`eval_l0_collaborative`) with cross-pass `prune_post_pass1`, `resolve_unguarded_linear_pass`, and `strip_readonly_guards`; integer-CSP bounds (`TotalFlow`, `CoreBounded`, `Rate`, `Ladder`), `P`-saturation, and core-quotient cycle evaluation (`bounds.rs`); `PositiveFirClock`, geometric/nilpotent, and `FunctionalCrossing` reservoir debit shortcuts (`positive_fir.rs`); `Nonrenewable`/`FiniteSupply`/`ResourceLoop` `(M, B)` semigroup solvers plus `GuardFlowPlan` phase-block doubling & `CycleRate` shortcuts for `ResourceLoopMixed` (`res_fast.rs`); `Comparable` / single-lag `Monomial` / `Euclid` finite-returns loops (`returns.rs`, `returns_loops.rs`); unified `NewtonPoly` + `GeoExpr` dynamic induction; iterative synchronized pair contraction (`pair.rs`) and generalized gap-signed pair-phase compression (`pair_phases.rs`).
-  - `hierarchy/` (`mod.rs`, `summary.rs`, `quotient.rs`, `inductive.rs`, `feedback.rs`, `l2_compose.rs`, `lift.rs`, `lower.rs`, `clocks.rs`, `siblings.rs`, `stop.rs`): `eval_region_with_pool`, `try_eval_autonomous_calls`, alpha-normalized `QuotientKey` / `QuotientSummary` + `HierEntry` reuse (`quotient.rs`), degree `1..=4` `NewtonPoly` L2+ symbolic replay & `period = 2..=8` multi-phase `STOP` (`l2_compose.rs`), `HierarchyClass` + L1 `(M, B)` semigroup lifting (`lift.rs`), interacting non-identical ordered siblings (`siblings.rs`), coupled feedback projection, $O(1)$ `SignedInt::div_floor` linear clock jumps (`clocks.rs`), date-only `STOP` slicing (`stop.rs`), and adaptive-backoff Brent core probing with `write_only` linear scaling.
-  - `pool/` (`mod.rs`, `evict.rs`, `persist.rs`), `census.rs`, `literal.rs`, `types.rs`: $O(\log N)$ `EvictHeap`-governed `Pool` (`decomp_cache`, `pid_index`, `leaf_matrices`, `GuardKey::Leaf(LeafMatrixHash)` sharing, `MatrixPowerCache`, `child_summaries`, `hier_cache`, `reverse_matrix_pids`/`reverse_leaf_pids`) with dirty-tracked `persist.rs` hydration/flush hooks, parallel orthogonal `run_census_with_options` / `classify_region_engine` (with `BoundedMacroL0` and coexistence coverage), and exact literal fallback.
-- **`blind-store`** (`lib.rs`, `schema.rs`, `entries.rs`, `power_hier.rs`, `select.rs`, `codec_bin.rs`, `window.rs`): versioned SQLite WAL `DiskStore` (`SCHEMA_VERSION = 5` with `pid_index`, `reverse_pids`, `d0_entries` slots `1..=4, 5, 6, 80`, `hier_entries` slots `100..=103`, transitive-closure `load_selected`, delta-only `save_pool_delta_stats`, `SyncMode::Full`/`Normal`, `prune_lru`, `checkpoint_truncate`, and `64`-PID `DiskWindow` auto-truncation), verified up to 100,000 PIDs in `tests/scale_100k.rs`.
-- **`blind-py`** (`lib.rs`, `pool.rs`, `synth.rs`): PyO3 `abi3-py310` native extension (`blind_tipl._core`, built by `maturin`) with GIL-free (`py.allow_threads`) execution, direct `num-bigint` conversion, `WeakKeyDictionary` compatibility, and 2D `uint64` `memoryview`/NumPy buffer-protocol batching.
-- **`blind-ffi`** (`lib.rs`, `fast.rs`, `synth.rs`): panic-safe C ABI `cdylib` (`blind_pool_attach_disk_ex`, `blind_pool_load_selected_disk`, `blind_pool_save_disk_ex`, `blind_pool_evaluate_bin`, `blind_pool_evaluate_batch_u64`, matrix/ROBDD synthesis, and `blind_census_json_ext`), powering the automatic `BLIND_FORCE_CTYPES=1` fallback (`blind_tipl._bridge`).
-- **`blind-cli`** (`main.rs`, `repl.rs`, `ui.rs`, `ui.html`): single binary (`decode`, `translate`, `eval`, lazy `DiskWindow` `repl` with `--batch`/`--preload-first`/`--sync`, parallel `census`, `synth-matrix`, `leaf-matrix`, and loopback `127.0.0.1` `ui` over `std::net::TcpListener`).
+---
 
-## 2. Key Architectural Decisions
+## 2. Core TIPL Crates (12)
 
-1. **Decoupling `(PID, Limits)` from `RegionIr` (`IrHash`), ROBDD `LeafMatrixHash` & Alpha `QuotientKey`:**
-   - `blind-codec` decodes any `(PID, Limits)` into a normalized tree and produces an `IrHash` (128-bit content hash), so distinct sublanguages (e.g. L0 `343` and canonical `507`) share all IR, matrix, support, and disk cache entries.
-   - Guarded D0 programs (`<= 8` guard variables) compile to canonical ROBDD `LeafMatrix` (`LeafMatrixHash`) and share `GuardFlowPlan`s via `GuardKey::Leaf(LeafMatrixHash)`.
-   - Child `CALL` bodies lower to normalized local coordinates `0..W_child` (`IrHash`) and canonical `QuotientKey` alpha-quotients (`hierarchy/quotient.rs`), sharing `PureD0`, `GuardedD0`, `PureD0Tree`, `AffineDelta`, `CachedLowerPlan`, and `CachedProjCycle` descriptors across isomorphic subtrees.
-2. **Exact D0 & ROBDD Inverse Synthesis (`d0/synthesis.rs`, `d0/synth_search.rs`, `d0/leaf_matrix.rs`, `d0/leaf_synth.rs`):**
-   - `synthesize_matrix` synthesizes any square `NatMatrix` in $O(\log M)$ instructions via DP fanout-vs-doubling (`Builder::scaled`) and register coalescing; `synthesize_signed_matrix` synthesizes 1-step $\max(0, A x)$ under `Limits::l0()`; `canonical_search_{matrix,signed,leaf}` + `shortest_matrix_word` perform branch-and-bound PID search with Fibonacci mass/peak lower bounds and radix-$B$ `guardMaskBank` verification.
-   - `compile_leaf_matrix`, `format_leaf_matrix`, `parse_leaf_matrix`, `guardDirectly`, `routeProgram`, and `synthesize_leaf_matrix` define a closed canonical ROBDD language `lm(width=N) { ... }` with zero-constant-1 inverse synthesis.
-3. **Collaborative L0 Phase Engines, Rank-4 Coexistence, Bounds & Frontier Solvers (`blind-ir`, `blind-core/src/l0/`):**
-   - **Static & Prefix Pruning (`blind-ir`):** `prune_dead_at_cut`, `prune_post_pass1`, `strip_readonly_guards`, `resolve_unguarded_linear_pass`, finite-DAG/reservoir closure, and rank-4 non-coexistence fixed point + prefix peeling (`coexistence.rs`).
-   - **Bounds, `P`-Saturation, `PositiveFIR` & Finite Returns:** Compact integer CSP `TotalFlow`/`CoreBounded`/`Rate`/`Ladder` certificates, `P`-saturation, and core-quotient cycle evaluation (`bounds.rs`); `PositiveFirClock`, geometric/nilpotent, and `FunctionalCrossing` shortcuts (`positive_fir.rs`); `Comparable`/`Monomial`/`Euclid` finite-returns loops (`returns.rs`, `returns_loops.rs`).
-   - **Pair Contraction, Generalized Pair Phases & `res_fast`:** Iterative $u - v$ pair contraction (`pair.rs`), gap-signed pair-phase compression with debit operators (`pair_phases.rs`), and `GuardFlowPlan`-projected `(M_cyc, debit_cyc)` + `CycleRate` shortcuts for `ResourceLoopMixed` (`res_fast.rs`).
-   - **D0 Powering & CRT `RelayStack`:** `PreparedMatrix`, `TransientPeelPlan`, `UnipotentPlan`, `CayleyHamiltonPlan` ($2 \le n \le 16$), `MatrixPowerCache`, Tarjan SCC + sparse `CsrMatrix` powering (`scc.rs`), `ComponentOrbitPlan`, and `RelayStack`.
-4. **Compositional L2+ Hierarchy, Ordered Siblings & Date-Only `STOP` (`hierarchy/`):**
-   - Combines alpha-quotient `ChildSummary`/`HierEntry` reuse (`quotient.rs`), degree `1..=4` `NewtonPoly` L2+ replay + `period = 2..=8` multi-phase `STOP` (`l2_compose.rs`), L1 `(M, B)` semigroup lifting (`lift.rs`), interacting non-identical ordered siblings (`siblings.rs`), $O(1)$ `SignedInt::div_floor` linear clocks (`clocks.rs`), backward `date_slice` isolation (`stop.rs`), and adaptive-backoff Brent core probing.
-5. **Zero-Copy Python `_core`, Hardened `.xd` RPN & Loopback `blind ui`:**
-   - `blind-py` (`_core`) removes `ctypes`/`libffi` and BigInt marshaling overhead via PyO3 `abi3-py310` (`maturin`), while `blind-ffi` + `_bridge.py` preserve full C ABI and `BLIND_FORCE_CTYPES=1` fallback parity.
-   - `python/blind_tipl/compiler/` evaluates `.xd` scripts via PID-backed RPN (`_ANALYZED_CACHE`) with `_SOURCE_CHARS_PER_STATEMENT`, `remaining_chars`, `remaining_statements`, `read_program`, and `_preflight_lowering` anti-DoS bounds.
-   - `blind ui` embeds single-file `ui.html` over loopback `127.0.0.1` `std::net::TcpListener` with zero external HTTP crates or services.
-6. **Tiered Mnemotechnics (`Pool` $O(\log N)$ LRU + SQLite WAL v5 + `DiskWindow`):**
-   - `Pool` governs RAM tables under `max_ram_bytes` via $O(\log N)$ `EvictHeap` and dirty-tracks mathematical facts (`persist.rs`).
-   - `blind-store` (`SCHEMA_VERSION = 5`) persists `ir_programs`, `matrices`, `supports`, `summaries`, `d0_links`, `pid_index`, `reverse_pids`, `d0_entries` (`1..=6, 80`), and `hier_entries` (`100..=103`), supports selective closure hydration (`load_selected`), explicit `SyncMode::Full`, and `64`-PID `DiskWindow` WAL auto-truncation (`>= 4 MiB`).
+1. **`blind-bigint`** (`nat.rs`, `signed.rs`, `limits.rs`): Exact `Nat` (`Small(u64)` inline SVO + `Box<BigUint>` overflow), exact `SignedInt`, and preventive `BitBudget`.
+2. **`blind-codec`** (`codec.rs`, `alphabet.rs`): Immutable `pid-tree-v1` bijection (`decode`, `encode`, `translate`) with `u128` fast paths.
+3. **`blind-cone`** (`lib.rs`, `dd.rs`, `path_cone.rs`, `simplex.rs`): Zero-float homogeneous hyperplane sign resolution and zero-allocation stack-first `PathCone` (`I128History` + flat SoA `DdConeI128` + exact Phase-I Bland Simplex fallback).
+4. **`blind-ir`** (`ir.rs`, `hash.rs`, `lower.rs`, `decompose.rs`, `coexistence.rs`, `cone_prune.rs`, `prime_sieve.rs`, `hier_hoist.rs`, `past/`):
+   - Compact `RegionIr` (`104 B`) & `PortSignature` (`40 B` inline bitmasks for `width <= 64`), 128-bit `IrHash`, Union-Find component partitioning, rank-4 non-coexistence peeling, homogeneous-cone dead-op pruning, 3-level Prime PID Sieve, and cross-level `hier_hoist`.
+   - **`past/`** (`mod.rs`, `fast_u64.rs`, `hier_past.rs`, `hier_past_call.rs`, `age.rs`, `age_bounds.rs`): Exact backward pre-image engine ($P^{-1}$) for flat `L0` and nested `CALL` depth `1..=4`, `41x–52x` zero-churn GoE counting, and $10^{18}+$ exact backward age acceleration (`ExactFinite`, `InfiniteCycle`, `InfiniteRay`, `Unknown`).
+5. **`blind-core`**:
+   - **`d0/`**: `NatMatrix`, `UnipotentPlan`, `CayleyHamiltonPlan` ($n \le 16$), `SparsePeriod` binary powers, Tarjan SCC + `CsrMatrix`, `SupportGraph`, `GuardFlowPlan` / `PersistentGuardFlow`, `ComponentOrbitPlan` CRT + `RelayStack`, `EdgeDd` v3 (`rel <= 256`) + ROBDD `LeafMatrix`, exact matrix/DAG synthesis (`synthesis.rs`, `synth_dag.rs`, `synth_search.rs`), semigroup growth trichotomy (`semigroup_growth.rs`), behavioral bisimulation (`bisim.rs`), and signed `INT8 QDQ` verifier + `BlindQdq` Lean 4 exporter (`qdq_int8.rs`, `qdq_lean4.rs`).
+   - **`l0/`**: Collaborative phase orchestrator (`phase.rs`, `plan.rs`), `bounds.rs`, `positive_fir.rs`, `resources.rs`, `res_fast.rs`, `returns.rs`, `dynamic.rs`, `pair.rs`, `pair_phases.rs`, `grading.rs`, `cone_unroll.rs`, `scc_dag.rs`, `algebraic_ring.rs`, `rational_spectrum.rs`, `cfinite_positivity.rs`, `skolem_signed.rs`, `tropical_octagon.rs`, `cvass_never.rs`, `euclidean_never.rs`, `geometric_accel.rs`, `periodic_orbit.rs`, `positive_regime.rs`, `periodic_stride.rs`, `modular_epoch.rs`, `pass_polyhedron.rs`, `past_basin.rs`, `hier_past_basin.rs`, `phase_atlas*.rs`, `ehrhart*.rs`, `seq_synth*.rs` (deg `<= 10` + Hankel `F_p` + quasi/P-recursive/Stern `CALL`), `simd_census.rs`, `prime_frontier.rs`, `blind_query.rs`, `universal_l0.rs`, and `universal_cts*.rs` (`785`-bit guardless Universal CTS + Lean 4 soundness).
+   - **`hierarchy/`**: Alpha-normalized `QuotientKey` / `ChildSummary`, `l2_compose.rs`, `lift.rs`, `siblings.rs`, `clocks.rs`, `stop.rs`, `macro_lower.rs`, `partial_auto.rs`, `path_expr.rs`, `call_split.rs`, `hoist_eval.rs`, `l1_reduce*.rs` (exact symbolic `L1 -> L0` reduction + Lean 4 proofs), and `compositional_prove.rs` / `hier_prove.rs`.
+   - **`proof_cert/` & `lean4_export/` & `smt2_export.rs`**: Unified `ProofCertificate` micro-verifier (Axioms 1–18 + `SinkProjected` + hierarchical + `PhaseAtlas` + `UniversalCTS`), zero-`axiom` Lean 4.36.0 & pure-`LIA` SMT-LIB2 emitters.
+   - **`pool/`**, **`tipl_parse.rs`**, **`inspect.rs`**, **`census.rs`**, **`literal.rs`**: $O(\log N)$ `EvictHeap` RAM-governed `Pool` (`budget.rs`, `shrink_to_fit`, `persist.rs`, `stop_fast.rs`), readable TIPL compiler (`compile_tipl_source`), and simulation-free `Pool::inspect`.
+6. **`blind-table`** (`window.rs`, `inspect.rs`, `fate*.rs`, `age_render.rs`, `macro_zoom.rs`, `genealogy.rs`, `suffix_dag.rs`): Standalone 2D Grand Table renderer (`Fate`, `Past`, `Age` in Gödel p-adic & Morton Z-order up to $10^{300}+$), `render_macro_pyramid` (`1x -> 10^6x`), and `trace_genealogy`.
+7. **`blind-store`**:
+   - **`sqlite` (default):** Versioned SQLite WAL `DiskStore` (`SCHEMA_VERSION = 5`), `persist_atlas.rs` + `persist_atlas_phase.rs` (`hier_entries` slots `110..=114`: `PastForestRecord`, `PhaseAtlasRecord`, forward/reverse `QuotientRecord`, `PrimeAtlas`), `fast_io.rs`, `mmap_index.rs`, `succinct_store.rs` (`BLNDSUCC` mmap), `window.rs` (`64`-PID `DiskWindow`), `behavioral_index.rs`.
+   - **`--no-default-features` (`wasm32`-clean):** `PrimeAtlas` (`BLNDPRAT` v2), `prime_inverse*.rs` (depth-3 MITM + partial `None` wildcards + batch synthesis), `hier_inverse.rs` (`CALL`-lift synthesis), `seq_search.rs` (`SequenceAtlas` + `query_orbit_batch`), and `orbit_bridge.rs`.
+8. **`blind-dispatch`**: Single `wasm32`-clean JSON dispatch and schema facade shared by `blind-wasm`, `blind-ffi`, and `blind-cli` (eliminating duplicate request parsing and serialization across entrypoints). Core TIPL routes require zero satellites; `--features extended` adds satellite routes (`blind-bb`, `blind-circuit`, `blind-ehrhart`).
+9. **`blind-wasm`**: Zero-dependency `cdylib` (`[profile.wasm-release]`) exporting the 5-symbol linear-memory ABI (`blind_wasm_alloc`, `blind_wasm_dealloc`, `blind_wasm_version_ptr`, `blind_wasm_version_len`, `blind_wasm_dispatch`) over `blind-dispatch`, powering [`web/blind-wasm-demo/`](../web/blind-wasm-demo/).
+10. **`blind-ffi`**: Panic-safe C ABI `cdylib` powering `blind_tipl._bridge` (`BLIND_FORCE_CTYPES=1` fallback with 100% PyO3 parity) and delegating JSON routes to `blind-dispatch`.
+11. **`blind-py`**: PyO3 `abi3-py310` native extension (`blind_tipl._core`, built by `maturin`) with GIL-free heavy eval, zero-copy `memoryview`/NumPy batching, and direct `num-bigint` conversion.
+12. **`blind-cli`**: Single `blind` binary exposing 14 subcommands (`decode`, `translate`, `eval`, `repl`, `census`, `synth-matrix`, `leaf-matrix`, `ui`, `inspect`, `search-seq`, `mcp`, `prove`, `sweep-succinct`, `store`), stdio JSON-RPC 2.0 **MCP v2** (`44 tools + 5 resources`), and loopback-only **Blind Studio v5** (`ui.rs`, `ui_studio.*`, `ui_table.*`, `ui_lab.*`).
 
-## 3. Architecture Decision Records & Benchmarks
+---
 
-- **Wave 13–16 (`v0.7.0` → `v1.0.0`) Decisions:** [`docs/adr/0010-pyo3-store-v5-l2-hierarchy-and-v1-release.md`](adr/0010-pyo3-store-v5-l2-hierarchy-and-v1-release.md) (see [`docs/adr/`](adr/) for ADRs 0001–0010).
-- **Master Plan & Benchmarks:** [`docs/ROADMAP_WAVES_13_16.md`](ROADMAP_WAVES_13_16.md) and [`docs/BENCHMARKS.md`](BENCHMARKS.md).
+## 3. Satellite Research Crates (4)
+
+| Crate | Purpose | Independence & Proofs |
+| :--- | :--- | :--- |
+| **`blind-its`** | `NondetIts` & `MultiLocIts` relational/modular CFG safety and termination verifier | `wasm32`-clean; emits pure-`LIA` SMT2 + zero-axiom `BlindIts` Lean 4 proofs |
+| **`blind-bb`** | Standalone `bbchallenge` Turing machine decider (`PeriodicCycler`, `TranslatedCycler`, `CTL`) | Extracted from `blind-its`; `wasm32`-clean; emits zero-axiom `BlindBB` Lean 4 proofs |
+| **`blind-circuit`** | Non-destructive `GF(2)` XOR v3 (`cols <= 128`, `92`-XOR AES MixColumns) & MCM/SHL synthesizers + external certifier | Decoupled from `blind-core`; `wasm32`-clean; emits `BlindCircuit` Lean 4 `BitVec` proofs |
+| **`blind-ehrhart`** | Exact zero-float Barvinok H-rep Ehrhart polynomials/quasi-polynomials & Normaliz `.in` parser | `wasm32`-clean; deterministic parallel cone decomposition (`std::thread::scope` on native) |
+
+---
+
+## 4. `wasm32-unknown-unknown` Coverage Matrix
+
+CI (`.github/workflows/ci.yml`) and `scripts/fast_check.ps1 -Mode Full` continuously enforce `wasm32-unknown-unknown` compilation across **all pure crates** (12 of 16 workspace crates directly or transitively):
+- **Direct check:** `blind-cone`, `blind-table`, `blind-core`, `blind-its`, `blind-circuit`, `blind-bb`, `blind-ehrhart`, `blind-dispatch` (default & `--features extended`), `blind-wasm`, and `blind-store --no-default-features`.
+- **Transitive pure foundations:** `blind-bigint`, `blind-codec`, `blind-ir`.
+- **Native-only host crates (4):** `blind-store` (`sqlite` default feature), `blind-ffi` (C ABI `cdylib`), `blind-py` (PyO3 extension), and `blind-cli` (CLI/HTTP/stdio binary).
+
+---
+
+## 5. Architecture Decision Records (`0001`–`0021`)
+
+| ADR | Summary |
+| :--- | :--- |
+| [0001](adr/0001-rust-core-and-c-abi.md) | Rust core architecture & panic-safe C ABI |
+| [0002](adr/0002-small-nat-svo-and-ir.md) | `SmallNat` inline SVO & canonical `RegionIr` |
+| [0003](adr/0003-tiered-mnemotechnics-ram-disk.md) | Tiered RAM LRU + SQLite WAL disk mnemotechnics |
+| [0004](adr/0004-compositional-multilevel.md) | Compositional multi-level `CALL` hierarchy |
+| [0005](adr/0005-collaborative-phase-engines.md) | Collaborative L0 phase handoff & sparse D0 |
+| [0006](adr/0006-pair-contraction-crt-and-persistent-wal.md) | Pair contraction, CRT dormancy & WAL v2 `pid_index` |
+| [0007](adr/0007-leaf-matrix-robdd-synthesis-and-xd-interpreter.md) | Canonical `LeafMatrix` ROBDD synthesis & `.xd` RPN |
+| [0008](adr/0008-mnemotechnics-v2-and-projected-hierarchy.md) | WAL v4 incremental `d0_entries` & projected hierarchy |
+| [0009](adr/0009-l0-bounds-returns-and-matrix-synthesis.md) | L0 CSP bounds, finite returns & matrix synthesis |
+| [0010](adr/0010-pyo3-store-v5-l2-hierarchy-and-v1-release.md) | PyO3 `_core`, SQLite WAL v5, L2 hierarchy & `v1.0.0` |
+| [0011](adr/0011-l0-plan-cache-symbolic-add-and-frontier-engines.md) | `L0PlanCache`, symbolic ADD & frontier engines (`v1.1.0`) |
+| [0012](adr/0012-engine-composition-structural-inspect-never-and-sequence-search.md) | Engine composition, `Pool::inspect`, `Never` & `SequenceAtlas` (`v1.2.0`) |
+| [0013](adr/0013-v121-semigroup-growth-edge-dd-cvass-tarjan-and-cfinite.md) | Semigroup growth, `EdgeDd`, `CVASS`, rational spectrum & C-finite (`v1.2.1`) |
+| [0014](adr/0014-v130-tropical-bisim-proof-certs-ehrhart-succinct-and-simd.md) | Tropical octagons, bisimulation, Lean 4 certs, Ehrhart, `BLNDSUCC` & SIMD (`v1.3.0`) |
+| [0015](adr/0015-compact-sqlite-snapshots.md) | Single-transaction compact SQLite v5 snapshots & durability |
+| [0016](adr/0016-pool-pressure.md) | Pool handle reuse, O(1) alias eviction & bounded hydration |
+| [0017](adr/0017-l0-residuals.md) | Budgeted L0 residual plan reuse after dormant jumps |
+| [0018](adr/0018-sequence-batches.md) | Batch sequence synthesis (`synthesize_sequences`) with scoped template cache |
+| [0019](adr/0019-compact-ports-orbit-batches-and-periods.md) | Compact `PortSignature`/`RegionIr`, `query_orbit_batch` & `SparsePeriod` D0 powers |
+| [0020](adr/0020-prime-atlas-batches.md) | Compact intrusive `PrimeAtlas` & shared-atlas MITM batch synthesis |
+| [0021](adr/0021-past-bounds.md) | Exact `Past` search-limit soundness & non-saturation invariants |
+
+For measured performance gates and benchmarks, see [`docs/BENCHMARKS.md`](BENCHMARKS.md).

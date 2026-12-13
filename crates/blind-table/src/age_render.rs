@@ -35,9 +35,7 @@ pub fn encode_age_cell(res: &AgeResult) -> (u8, u8) {
                 .age
                 .as_ref()
                 .map_or(0u64, |a| a.bit_len().saturating_sub(1));
-            let mag = 16u64
-                .saturating_add(16u64.saturating_mul(ilog2))
-                .min(255) as u8;
+            let mag = 16u64.saturating_add(16u64.saturating_mul(ilog2)).min(255) as u8;
             (1, mag)
         }
         AgeKind::InfiniteCycle => (2, 200),

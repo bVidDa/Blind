@@ -24,7 +24,10 @@ pub(super) fn emit_lean4_stuttering(region: &RegionIr, red: &L1Reduction) -> Opt
     );
 
     let mut out = String::with_capacity(8192);
-    let _ = writeln!(out, "-- Blind v2.3.0 Wave 69: StutteringFlatten (zero-axiom Lean 4.36.0)\n");
+    let _ = writeln!(
+        out,
+        "-- Blind v2.3.0 Wave 69: StutteringFlatten (zero-axiom Lean 4.36.0)\n"
+    );
     emit_struct(&mut out, "State", "v", w);
     emit_struct(&mut out, "FlatState", "f", fw);
 
@@ -46,7 +49,11 @@ pub(super) fn emit_lean4_stuttering(region: &RegionIr, red: &L1Reduction) -> Opt
             }
         })
         .collect();
-    let proj_fs: Vec<String> = red.orig_to_flat.iter().map(|&fv| format!("f.f{fv}")).collect();
+    let proj_fs: Vec<String> = red
+        .orig_to_flat
+        .iter()
+        .map(|&fv| format!("f.f{fv}"))
+        .collect();
     let wtc_fs: Vec<String> = (0..w)
         .map(|v| {
             if v == t {
@@ -214,10 +221,9 @@ pub(super) fn emit_lean4_stuttering(region: &RegionIr, red: &L1Reduction) -> Opt
                  \x20   · rfl\n"
             );
         }
-        let rw_hpc = c_opt.map_or_else(
-            String::new,
-            |c| format!("; rw [iterBody_pres_v{c} s.v{t} 0 s]"),
-        );
+        let rw_hpc = c_opt.map_or_else(String::new, |c| {
+            format!("; rw [iterBody_pres_v{c} s.v{t} 0 s]")
+        });
         let _ = writeln!(
             out,
             "theorem iterBody_shift (n d : Nat) (s : State) :\n\
@@ -286,7 +292,9 @@ pub(super) fn emit_lean4_stuttering(region: &RegionIr, red: &L1Reduction) -> Opt
                  \x20 | succ n ih => simp only [iterBody]; rw [ih, stepBody_pres_v{pv}]\n"
             );
         }
-        let hpc = c_opt.map_or_else(String::new, |c| format!("have hpc := iterBody_pres_v{c} s.v{t} s"));
+        let hpc = c_opt.map_or_else(String::new, |c| {
+            format!("have hpc := iterBody_pres_v{c} s.v{t} s")
+        });
         let succ_close = if c_opt.is_some() {
             "congr 2; simp only [iterBody, withTC, s1]; congr 1 <;> omega"
         } else {

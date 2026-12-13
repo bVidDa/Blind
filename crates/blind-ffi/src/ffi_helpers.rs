@@ -95,6 +95,33 @@ pub(crate) fn err_json(msg: impl core::fmt::Display) -> *mut c_char {
     to_c_string(val.to_string())
 }
 
+fn ok_report_json(report: serde_json::Value) -> *mut c_char {
+    to_c_string(serde_json::json!({ "ok": true, "report": report }).to_string())
+}
+
+pub(crate) fn dispatch_report(
+    fn_name: &str,
+    handler: impl FnOnce() -> Result<serde_json::Value, String>,
+) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| match handler() {
+        Ok(report) => ok_report_json(report),
+        Err(e) => err_json(e),
+    }))
+    .unwrap_or_else(|_| err_json(format!("internal panic in {fn_name}")))
+}
+
+pub(crate) unsafe fn dispatch_cstr_report(
+    query_json: *const c_char,
+    fn_name: &str,
+    handler: impl FnOnce(&serde_json::Value) -> Result<serde_json::Value, String>,
+) -> *mut c_char {
+    dispatch_report(fn_name, || {
+        let raw = read_cstr(query_json)?;
+        let req = blind_dispatch::parse::parse_req_object(raw)?;
+        handler(&req)
+    })
+}
+
 pub(crate) fn parse_limits(ptr: *const c_char) -> Result<Limits, String> {
     if ptr.is_null() {
         return Ok(Limits::default());

@@ -1,9 +1,7 @@
 use blind_bigint::{BitBudget, Nat};
 use blind_ir::CompactOp;
 
-use super::{
-    eval_l0_component, mk_res, offset_tail, res_fast, stopped_res, unfinished_res,
-};
+use super::{eval_l0_component, mk_res, offset_tail, res_fast, stopped_res, unfinished_res};
 use crate::d0::{MaskKey, NatMatrix, SupportGraph, SupportMatrix};
 use crate::l0::positive_fir::{try_shortcut_reservoir_step, ReservoirShortcutOutcome};
 use crate::literal::{check_state_budget, step_ops_nat};

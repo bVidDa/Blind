@@ -2,10 +2,10 @@ use crate::hash::Hasher128;
 use crate::ir::CompactOp;
 
 use super::{
-    all_op_vars, backward_dead_targets_u64, drop_targets_matching, forward_pass1_u64_buf,
-    hash_op, hash_strict_form, map_and_sort_op, op_key, op_masks64, prime_normalize_l0,
-    tentative_op_key, AsymptoticConjugacy, ConstGuardBranch, PrimeFactor, PrimeFactorization,
-    PrimeSieveClass, StrictNormalForm, EMPTY_COMPACT_OP, MAX_ROTATION_OPS,
+    all_op_vars, backward_dead_targets_u64, drop_targets_matching, forward_pass1_u64_buf, hash_op,
+    hash_strict_form, map_and_sort_op, op_key, op_masks64, prime_normalize_l0, tentative_op_key,
+    AsymptoticConjugacy, ConstGuardBranch, PrimeFactor, PrimeFactorization, PrimeSieveClass,
+    StrictNormalForm, EMPTY_COMPACT_OP, MAX_ROTATION_OPS,
 };
 
 fn remap_origins(mut nf: StrictNormalForm, parent_orig: &[u32]) -> StrictNormalForm {

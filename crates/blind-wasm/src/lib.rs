@@ -1,16 +1,15 @@
-//! Zero-dependency `cdylib` WebAssembly linear-memory ABI for Blind v2.4.0.
+//! Zero-dependency `cdylib` WebAssembly linear-memory ABI for Blind.
 //!
 //! Exports 5 raw C ABI symbols (`blind_wasm_alloc`, `blind_wasm_dealloc`,
 //! `blind_wasm_version_ptr`, `blind_wasm_version_len`, `blind_wasm_dispatch`)
 //! with zero `wasm-bindgen` and zero JS build tooling.
 
-pub mod dispatch;
-mod dispatch_ext;
-
 use std::alloc::{alloc, dealloc, Layout};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-pub use dispatch::{dispatch_json, WASM_VERSION};
+pub use blind_dispatch::{
+    dispatch_wasm_json as dispatch_json, SUPPORTED_WASM_ACTIONS, WASM_VERSION,
+};
 
 /// Allocate `len` bytes with alignment 1 inside linear memory.
 #[no_mangle]
@@ -114,8 +113,9 @@ mod tests {
             core::ptr::write_bytes(ptr, 0xAB, 64);
             blind_wasm_dealloc(ptr, 64);
         }
-        let ver_bytes =
-            unsafe { core::slice::from_raw_parts(blind_wasm_version_ptr(), blind_wasm_version_len()) };
+        let ver_bytes = unsafe {
+            core::slice::from_raw_parts(blind_wasm_version_ptr(), blind_wasm_version_len())
+        };
         assert_eq!(core::str::from_utf8(ver_bytes).unwrap(), WASM_VERSION);
     }
 
@@ -127,8 +127,7 @@ mod tests {
 
         let err: Value = serde_json::from_str(&dispatch_json("{bad")).unwrap();
         assert_eq!(err["ok"], false);
-        let unknown: Value =
-            serde_json::from_str(&dispatch_json(r#"{"action":"nope"}"#)).unwrap();
+        let unknown: Value = serde_json::from_str(&dispatch_json(r#"{"action":"nope"}"#)).unwrap();
         assert_eq!(unknown["ok"], false);
     }
 
@@ -195,7 +194,6 @@ mod tests {
 
     #[test]
     fn dispatch_inverse_hier_multiplication_without_k1() {
-        // Multiplication a * b with NO k = 1 pair and wildcard scratch coordinate!
         let res = call(json!({
             "action": "inverse_hier",
             "p0": 1,
@@ -275,9 +273,18 @@ mod tests {
             .iter()
             .map(|h| h["pid"].as_str().unwrap().parse::<u64>().unwrap())
             .collect();
-        assert!(hit_pids.contains(&6399), "expected PID 6399 in {hit_pids:?}");
-        assert!(hit_pids.contains(&7303), "expected PID 7303 in {hit_pids:?}");
-        assert!(hit_pids.contains(&7627), "expected PID 7627 in {hit_pids:?}");
+        assert!(
+            hit_pids.contains(&6399),
+            "expected PID 6399 in {hit_pids:?}"
+        );
+        assert!(
+            hit_pids.contains(&7303),
+            "expected PID 7303 in {hit_pids:?}"
+        );
+        assert!(
+            hit_pids.contains(&7627),
+            "expected PID 7627 in {hit_pids:?}"
+        );
     }
 
     #[test]
@@ -321,5 +328,60 @@ mod tests {
         assert_eq!(cts["eval"]["exact_match"], true);
         assert_eq!(cts["eval"]["final_d"], "0");
         assert_eq!(cts["eval"]["final_m"], "0");
+    }
+
+    #[test]
+    fn wasm_64bit_pids_serialized_as_strings_and_bad_arity_rejected() {
+        let start = (1u64 << 53) + 1;
+        let q_raw = dispatch_json(
+            &json!({
+                "action": "query_programs",
+                "start": start.to_string(),
+                "count": 1000,
+                "prime_only": true,
+                "zero_test_only": true,
+                "limit": 4
+            })
+            .to_string(),
+        );
+        let q_val: Value = serde_json::from_str(&q_raw).unwrap();
+        assert_eq!(q_val["ok"], Value::Bool(true));
+        assert_eq!(q_val["report"]["start"], Value::String(start.to_string()));
+        for hit in q_val["report"]["hits"].as_array().unwrap() {
+            assert!(
+                hit["pid"].is_string(),
+                "WASM hit.pid must be a decimal string"
+            );
+        }
+
+        let p_raw = dispatch_json(
+            &json!({
+                "action": "macro_pyramid",
+                "p0": u64::MAX.to_string(),
+                "total_span": 1,
+                "num_tiles": 1
+            })
+            .to_string(),
+        );
+        let p_val: Value = serde_json::from_str(&p_raw).unwrap();
+        assert_eq!(p_val["ok"], Value::Bool(true));
+        let tile = &p_val["report"]["tiles"][0];
+        assert_eq!(tile["start_pid"], Value::String(u64::MAX.to_string()));
+        assert_eq!(
+            tile["end_pid"],
+            Value::String((u128::from(u64::MAX) + 1).to_string())
+        );
+
+        // Arity > 2 in ops must be rejected, never silently truncated.
+        let bad_raw = dispatch_json(
+            &json!({
+                "action": "past_age",
+                "program": [[[0, 1, 2], [], [3]]],
+                "state": [0, 0, 0, 0]
+            })
+            .to_string(),
+        );
+        let bad_val: Value = serde_json::from_str(&bad_raw).unwrap();
+        assert_eq!(bad_val["ok"], Value::Bool(false));
     }
 }

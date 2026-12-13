@@ -11,9 +11,7 @@
 //! Zero floating-point arithmetic, `wasm32`-clean.
 
 use blind_bigint::Nat;
-use blind_ir::past::{
-    cone_subsumes, pullback_prog, state_in_basin, PastCone, MAX_PAST_VARS,
-};
+use blind_ir::past::{cone_subsumes, pullback_prog, state_in_basin, PastCone, MAX_PAST_VARS};
 use blind_ir::{CompactOp, RegionIr, RegionItem};
 use serde::Serialize;
 
@@ -40,9 +38,7 @@ pub enum HierBackwardBasinKind {
     },
     /// Path 2: direct depth-1 backward basin `B ⊆ N^width` oblivious to all `CallNode`
     /// `timer`/`counter` variables and backward-closed under every `FlatBlock` and `CallNode` body.
-    DirectCallPreservingBasin {
-        basin_cert: BackwardBasinCert,
-    },
+    DirectCallPreservingBasin { basin_cert: BackwardBasinCert },
 }
 
 /// Independently micro-verifiable Hierarchical Axiom 18 non-termination certificate.
@@ -70,11 +66,7 @@ pub(crate) fn cone_mentions_var(cone: &PastCone, var: usize) -> bool {
 pub(crate) fn extract_depth1_item_ops(
     region: &RegionIr,
 ) -> Option<(Vec<Vec<CompactOp>>, Vec<usize>)> {
-    if !region.has_calls
-        || region.depth != 1
-        || region.width == 0
-        || region.width > MAX_PAST_VARS
-    {
+    if !region.has_calls || region.depth != 1 || region.width == 0 || region.width > MAX_PAST_VARS {
         return None;
     }
     let mut blocks: Vec<Vec<CompactOp>> = Vec::with_capacity(region.items.len());
@@ -242,7 +234,10 @@ pub fn try_prove_never_hier_direct_basin(
         let verify_budget = cones.len().saturating_mul(16).max(256);
         for ops in &blocks {
             let pulled = pullback_prog(ops, &cones, verify_budget)?;
-            if !pulled.iter().all(|p| cones.iter().any(|c| cone_subsumes(c, p))) {
+            if !pulled
+                .iter()
+                .all(|p| cones.iter().any(|c| cone_subsumes(c, p)))
+            {
                 return None;
             }
         }
@@ -326,7 +321,12 @@ pub fn verify_hier_backward_basin_cert(
             };
             flat_cert.stop_var == flat_sv
                 && flat_cert.width == flat.flat_width
-                && verify_backward_basin_cert(&flat.flat_ops, flat.flat_width, &flat_init, flat_cert)
+                && verify_backward_basin_cert(
+                    &flat.flat_ops,
+                    flat.flat_width,
+                    &flat_init,
+                    flat_cert,
+                )
         }
         HierBackwardBasinKind::DirectCallPreservingBasin { basin_cert } => {
             if region.width > MAX_PAST_VARS
@@ -365,7 +365,10 @@ pub fn verify_hier_backward_basin_cert(
                 let Some(pulled) = pullback_prog(ops, &cones, verify_budget) else {
                     return false;
                 };
-                if !pulled.iter().all(|p| cones.iter().any(|c| cone_subsumes(c, p))) {
+                if !pulled
+                    .iter()
+                    .all(|p| cones.iter().any(|c| cone_subsumes(c, p)))
+                {
                     return false;
                 }
             }
@@ -390,13 +393,21 @@ fn wrap_disj(inner: &str, idx: usize, total: usize) -> String {
         return inner.to_string();
     }
     (0..idx).fold(
-        if idx + 1 == total { inner.to_string() } else { format!("Or.inl ({inner})") },
+        if idx + 1 == total {
+            inner.to_string()
+        } else {
+            format!("Or.inl ({inner})")
+        },
         |acc, _| format!("Or.inr ({acc})"),
     )
 }
 
 fn and_omega(n: usize) -> String {
-    if n <= 1 { "omega".into() } else { format!("exact ⟨{}⟩", vec!["by omega"; n].join(", ")) }
+    if n <= 1 {
+        "omega".into()
+    } else {
+        format!("exact ⟨{}⟩", vec!["by omega"; n].join(", "))
+    }
 }
 
 fn emit_disj_cases(s: &mut String, hyp: &str, n: usize, arm: impl Fn(usize, &str) -> String) {
@@ -407,7 +418,11 @@ fn emit_disj_cases(s: &mut String, hyp: &str, n: usize, arm: impl Fn(usize, &str
     for q in 0..n {
         let ind = " ".repeat(2 + 2 * q);
         if q + 1 < n {
-            let _ = writeln!(s, "{ind}cases {hyp} with\n{ind}| inl h{q} => {}\n{ind}| inr {hyp} =>", arm(q, &format!("h{q}")));
+            let _ = writeln!(
+                s,
+                "{ind}cases {hyp} with\n{ind}| inl h{q} => {}\n{ind}| inr {hyp} =>",
+                arm(q, &format!("h{q}"))
+            );
         } else {
             let _ = writeln!(s, "{ind}{}\n", arm(q, hyp));
         }
@@ -421,9 +436,17 @@ fn fmt_int_linexpr(st: &str, terms: &[(usize, i64)]) -> String {
     let mut out = String::new();
     for (idx, &(v, c)) in terms.iter().enumerate() {
         let abs = c.unsigned_abs();
-        let term = if abs == 1 { format!("({st}.x{v} : Int)") } else { format!("({abs} : Int) * ({st}.x{v} : Int)") };
+        let term = if abs == 1 {
+            format!("({st}.x{v} : Int)")
+        } else {
+            format!("({abs} : Int) * ({st}.x{v} : Int)")
+        };
         if idx == 0 {
-            if c < 0 { out.push_str(&format!("-({term})")); } else { out.push_str(&term); }
+            if c < 0 {
+                out.push_str(&format!("-({term})"));
+            } else {
+                out.push_str(&term);
+            }
         } else if c < 0 {
             out.push_str(&format!(" - {term}"));
         } else {
@@ -436,26 +459,47 @@ fn fmt_int_linexpr(st: &str, terms: &[(usize, i64)]) -> String {
 fn format_cone_clauses(st: &str, width: usize, spec: &BackwardBasinConeSpec) -> Vec<String> {
     let mut cl = Vec::new();
     for v in 0..width {
-        if (spec.zero_mask >> v) & 1 != 0 { cl.push(format!("{st}.x{v} = 0")); }
-        if (spec.pos_mask >> v) & 1 != 0 { cl.push(format!("{st}.x{v} > 0")); }
+        if (spec.zero_mask >> v) & 1 != 0 {
+            cl.push(format!("{st}.x{v} = 0"));
+        }
+        if (spec.pos_mask >> v) & 1 != 0 {
+            cl.push(format!("{st}.x{v} > 0"));
+        }
     }
     for (coeffs, strict) in &spec.ineqs {
-        let terms: Vec<(usize, i64)> = coeffs.iter().copied().enumerate().filter(|&(_, c)| c != 0).collect();
-        cl.push(format!("{} {} (0 : Int)", fmt_int_linexpr(st, &terms), if *strict { ">" } else { ">=" }));
+        let terms: Vec<(usize, i64)> = coeffs
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|&(_, c)| c != 0)
+            .collect();
+        cl.push(format!(
+            "{} {} (0 : Int)",
+            fmt_int_linexpr(st, &terms),
+            if *strict { ">" } else { ">=" }
+        ));
     }
-    if cl.is_empty() { cl.push("True".into()); }
+    if cl.is_empty() {
+        cl.push("True".into());
+    }
     cl
 }
 
 fn fmt_state_update(st: &str, updates: &[(usize, String)]) -> String {
-    let body = updates.iter().map(|(v, e)| format!("x{v} := {e}")).collect::<Vec<_>>().join(", ");
+    let body = updates
+        .iter()
+        .map(|(v, e)| format!("x{v} := {e}"))
+        .collect::<Vec<_>>()
+        .join(", ");
     format!("{{ {st} with {body} }}")
 }
 
 fn emit_state_op_def(s: &mut String, width: usize, op_idx: usize, op: &CompactOp) {
     let guards = dedup_guards(op);
     let mut mults = vec![0usize; width];
-    for &t in op.target_slice() { mults[t as usize] += 1; }
+    for &t in op.target_slice() {
+        mults[t as usize] += 1;
+    }
     let _ = writeln!(s, "def stepOp{op_idx} (st : State) : State :=");
     let mut ind = "  ".to_string();
     for &g in &guards {
@@ -468,11 +512,23 @@ fn emit_state_op_def(s: &mut String, width: usize, op_idx: usize, op: &CompactOp
         let ups: Vec<(usize, String)> = (0..width)
             .filter(|&v| v == s0 || mults[v] > 0)
             .map(|v| {
-                let base = if v == s0 { "0".into() } else { format!("st.x{v}") };
+                let base = if v == s0 {
+                    "0".into()
+                } else {
+                    format!("st.x{v}")
+                };
                 (v, fmt_add_mult(&base, &amt, mults[v]))
             })
             .collect();
-        let _ = writeln!(s, "{ind}{}", if ups.is_empty() { "st".into() } else { fmt_state_update("st", &ups) });
+        let _ = writeln!(
+            s,
+            "{ind}{}",
+            if ups.is_empty() {
+                "st".into()
+            } else {
+                fmt_state_update("st", &ups)
+            }
+        );
     } else {
         let (a, b) = (op.sources[0] as usize, op.sources[1] as usize);
         let branch = |lo: usize, hi: usize| {
@@ -480,13 +536,24 @@ fn emit_state_op_def(s: &mut String, width: usize, op_idx: usize, op: &CompactOp
             let ups: Vec<(usize, String)> = (0..width)
                 .filter(|&v| v == lo || v == hi || mults[v] > 0)
                 .map(|v| {
-                    let base = if v == lo { "0".into() } else if v == hi { format!("(st.x{hi} - st.x{lo})") } else { format!("st.x{v}") };
+                    let base = if v == lo {
+                        "0".into()
+                    } else if v == hi {
+                        format!("(st.x{hi} - st.x{lo})")
+                    } else {
+                        format!("st.x{v}")
+                    };
                     (v, fmt_add_mult(&base, &amt, mults[v]))
                 })
                 .collect();
             fmt_state_update("st", &ups)
         };
-        let _ = writeln!(s, "{ind}if st.x{a} ≤ st.x{b} then {}\n{ind}else {}", branch(a, b), branch(b, a));
+        let _ = writeln!(
+            s,
+            "{ind}if st.x{a} ≤ st.x{b} then {}\n{ind}else {}",
+            branch(a, b),
+            branch(b, a)
+        );
     }
     for depth in (0..guards.len()).rev() {
         let _ = writeln!(s, "{}else st", "  ".repeat(depth + 1));
@@ -503,17 +570,29 @@ enum BranchKind {
 
 fn branch_eq_prop(op: &CompactOp, width: usize, prev: &str, next: &str, br: BranchKind) -> String {
     let mut mults = vec![0usize; width];
-    for &t in op.target_slice() { mults[t as usize] += 1; }
+    for &t in op.target_slice() {
+        mults[t as usize] += 1;
+    }
     (0..width)
         .map(|v| {
             let rhs = match br {
                 BranchKind::Unchanged => format!("{prev}.x{v}"),
                 BranchKind::FireOne(s0) => {
-                    let base = if v == s0 { "0".into() } else { format!("{prev}.x{v}") };
+                    let base = if v == s0 {
+                        "0".into()
+                    } else {
+                        format!("{prev}.x{v}")
+                    };
                     fmt_add_mult(&base, &format!("{prev}.x{s0}"), mults[v])
                 }
                 BranchKind::FireDelta(lo, hi) => {
-                    let base = if v == lo { "0".into() } else if v == hi { format!("({prev}.x{hi} - {prev}.x{lo})") } else { format!("{prev}.x{v}") };
+                    let base = if v == lo {
+                        "0".into()
+                    } else if v == hi {
+                        format!("({prev}.x{hi} - {prev}.x{lo})")
+                    } else {
+                        format!("{prev}.x{v}")
+                    };
                     fmt_add_mult(&base, &format!("{prev}.x{lo}"), mults[v])
                 }
             };
@@ -523,25 +602,47 @@ fn branch_eq_prop(op: &CompactOp, width: usize, prev: &str, next: &str, br: Bran
         .join(" ∧ ")
 }
 
-fn classify_leaf(post_cone: &PastCone, pre_cone: &PastCone, vals: &[PastExpr; MAX_PAST_VARS], basin_cones: &[PastCone]) -> Option<Option<usize>> {
+fn classify_leaf(
+    post_cone: &PastCone,
+    pre_cone: &PastCone,
+    vals: &[PastExpr; MAX_PAST_VARS],
+    basin_cones: &[PastCone],
+) -> Option<Option<usize>> {
     let k = post_cone.k;
     let mut acc = pre_cone.clone();
     for (v, &expr) in vals.iter().enumerate().take(k) {
         if (post_cone.zero_mask >> v) & 1 != 0 {
-            match acc.with_eq_zero(expr) { Ok(Some(n)) => acc = n, Ok(None) => return Some(None), Err(_) => return None }
+            match acc.with_eq_zero(expr) {
+                Ok(Some(n)) => acc = n,
+                Ok(None) => return Some(None),
+                Err(_) => return None,
+            }
         }
         if (post_cone.pos_mask >> v) & 1 != 0 {
-            match acc.with_ineq(expr, true) { Ok(Some(n)) => acc = n, Ok(None) => return Some(None), Err(_) => return None }
+            match acc.with_ineq(expr, true) {
+                Ok(Some(n)) => acc = n,
+                Ok(None) => return Some(None),
+                Err(_) => return None,
+            }
         }
     }
     for &(u, strict) in &post_cone.ineqs {
         let mut pulled = PastExpr::ZERO;
         for (v, &expr) in vals.iter().enumerate().take(k) {
-            if u.c[v] != 0 { pulled = pulled.add_scaled(&expr, u.c[v], k)?; }
+            if u.c[v] != 0 {
+                pulled = pulled.add_scaled(&expr, u.c[v], k)?;
+            }
         }
-        match acc.with_ineq(pulled, strict) { Ok(Some(n)) => acc = n, Ok(None) => return Some(None), Err(_) => return None }
+        match acc.with_ineq(pulled, strict) {
+            Ok(Some(n)) => acc = n,
+            Ok(None) => return Some(None),
+            Err(_) => return None,
+        }
     }
-    basin_cones.iter().position(|c| cone_subsumes(c, &acc)).map(Some)
+    basin_cones
+        .iter()
+        .position(|c| cone_subsumes(c, &acc))
+        .map(Some)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -563,16 +664,28 @@ fn emit_block_branch(
         let n_cones = basin_cones.len();
         let _ = writeln!(s, "{ind}simp only [basinCone{q}] at hpost");
         match classify_leaf(&basin_cones[q], pre_cone, &vals, basin_cones) {
-            Some(None) => { let _ = writeln!(s, "{ind}omega"); }
+            Some(None) => {
+                let _ = writeln!(s, "{ind}omega");
+            }
             Some(Some(tgt)) => {
-                let prf = format!("by simp only [basinCone{tgt}]; {}", and_omega(cone_lens[tgt]));
-                let _ = writeln!(s, "{ind}unfold inBasin\n{ind}exact {}", wrap_disj(&prf, tgt, n_cones));
+                let prf = format!(
+                    "by simp only [basinCone{tgt}]; {}",
+                    and_omega(cone_lens[tgt])
+                );
+                let _ = writeln!(
+                    s,
+                    "{ind}unfold inBasin\n{ind}exact {}",
+                    wrap_disj(&prf, tgt, n_cones)
+                );
             }
             None => {
                 let mut arms = vec!["(omega)".to_string()];
                 for (tgt, &len) in cone_lens.iter().enumerate() {
                     let prf = format!("by simp only [basinCone{tgt}]; {}", and_omega(len));
-                    arms.push(format!("(unfold inBasin; exact {})", wrap_disj(&prf, tgt, n_cones)));
+                    arms.push(format!(
+                        "(unfold inBasin; exact {})",
+                        wrap_disj(&prf, tgt, n_cones)
+                    ));
                 }
                 let _ = writeln!(s, "{ind}first | {}", arms.join(" | "));
             }
@@ -582,29 +695,98 @@ fn emit_block_branch(
 
     let (op_id, op) = ops[idx];
     let guards = dedup_guards(&op);
-    let prev = if idx == 0 { "st".into() } else { format!("s{idx}") };
+    let prev = if idx == 0 {
+        "st".into()
+    } else {
+        format!("s{idx}")
+    };
     let next = format!("s{}", idx + 1);
-    if gp == 0 { let _ = writeln!(s, "{ind}unfold stepOp{op_id} at h{idx}"); }
-    let rfl_tac = if width <= 1 { "rfl".into() } else { format!("exact ⟨{}⟩", vec!["rfl"; width].join(", ")) };
-    let finish = |s: &mut String, pad: &str, br: BranchKind, nc: &PastCone, nv: [PastExpr; MAX_PAST_VARS], ni: usize| {
+    if gp == 0 {
+        let _ = writeln!(s, "{ind}unfold stepOp{op_id} at h{idx}");
+    }
+    let rfl_tac = if width <= 1 {
+        "rfl".into()
+    } else {
+        format!("exact ⟨{}⟩", vec!["rfl"; width].join(", "))
+    };
+    let finish = |s: &mut String,
+                  pad: &str,
+                  br: BranchKind,
+                  nc: &PastCone,
+                  nv: [PastExpr; MAX_PAST_VARS],
+                  ni: usize| {
         let eqs = branch_eq_prop(&op, width, &prev, &next, br);
         let _ = writeln!(s, "{pad}have h{idx}_eq : {eqs} := by rw [← h{idx}]; (try dsimp only); {rfl_tac}\n{pad}clear h{idx}");
-        emit_block_branch(s, ops, width, q, basin_cones, cone_lens, idx + 1, 0, nc, nv, ni);
+        emit_block_branch(
+            s,
+            ops,
+            width,
+            q,
+            basin_cones,
+            cone_lens,
+            idx + 1,
+            0,
+            nc,
+            nv,
+            ni,
+        );
     };
 
     if gp < guards.len() {
         let g = guards[gp];
         let _ = writeln!(s, "{ind}split at h{idx}\n{ind}·");
         match pre_cone.with_ineq(vals[g], true) {
-            Ok(None) => { let _ = writeln!(s, "{ind}  omega"); }
-            Ok(Some(c)) => emit_block_branch(s, ops, width, q, basin_cones, cone_lens, idx, gp + 1, &c, vals, ind_n + 2),
-            Err(_) => emit_block_branch(s, ops, width, q, basin_cones, cone_lens, idx, gp + 1, pre_cone, vals, ind_n + 2),
+            Ok(None) => {
+                let _ = writeln!(s, "{ind}  omega");
+            }
+            Ok(Some(c)) => emit_block_branch(
+                s,
+                ops,
+                width,
+                q,
+                basin_cones,
+                cone_lens,
+                idx,
+                gp + 1,
+                &c,
+                vals,
+                ind_n + 2,
+            ),
+            Err(_) => emit_block_branch(
+                s,
+                ops,
+                width,
+                q,
+                basin_cones,
+                cone_lens,
+                idx,
+                gp + 1,
+                pre_cone,
+                vals,
+                ind_n + 2,
+            ),
         }
         let _ = writeln!(s, "{ind}·");
         match pre_cone.with_eq_zero(vals[g]) {
-            Ok(None) => { let _ = writeln!(s, "{ind}  omega"); }
-            Ok(Some(c)) => finish(s, &format!("{ind}  "), BranchKind::Unchanged, &c, vals, ind_n + 2),
-            Err(_) => finish(s, &format!("{ind}  "), BranchKind::Unchanged, pre_cone, vals, ind_n + 2),
+            Ok(None) => {
+                let _ = writeln!(s, "{ind}  omega");
+            }
+            Ok(Some(c)) => finish(
+                s,
+                &format!("{ind}  "),
+                BranchKind::Unchanged,
+                &c,
+                vals,
+                ind_n + 2,
+            ),
+            Err(_) => finish(
+                s,
+                &format!("{ind}  "),
+                BranchKind::Unchanged,
+                pre_cone,
+                vals,
+                ind_n + 2,
+            ),
         }
         return;
     }
@@ -614,7 +796,9 @@ fn emit_block_branch(
         let (mut nv, amt) = (vals, vals[s0]);
         nv[s0] = PastExpr::ZERO;
         for &t in op.target_slice() {
-            if let Some(sum) = nv[t as usize].add(&amt, width) { nv[t as usize] = sum; }
+            if let Some(sum) = nv[t as usize].add(&amt, width) {
+                nv[t as usize] = sum;
+            }
         }
         finish(s, &ind, BranchKind::FireOne(s0), pre_cone, nv, ind_n);
         return;
@@ -625,20 +809,45 @@ fn emit_block_branch(
     let _ = writeln!(s, "{ind}split at h{idx}");
     let arms = [
         (a, b, diff.map(|d| pre_cone.with_ineq(d, false))),
-        (b, a, diff.and_then(|d| d.neg(width)).map(|nd| pre_cone.with_ineq(nd, true))),
+        (
+            b,
+            a,
+            diff.and_then(|d| d.neg(width))
+                .map(|nd| pre_cone.with_ineq(nd, true)),
+        ),
     ];
     for (lo, hi, res) in arms {
         let _ = writeln!(s, "{ind}·");
         let (mut nv, amt) = (vals, vals[lo]);
         nv[lo] = PastExpr::ZERO;
-        if let Some(rem) = nv[hi].sub(&amt, width) { nv[hi] = rem; }
+        if let Some(rem) = nv[hi].sub(&amt, width) {
+            nv[hi] = rem;
+        }
         for &t in op.target_slice() {
-            if let Some(sum) = nv[t as usize].add(&amt, width) { nv[t as usize] = sum; }
+            if let Some(sum) = nv[t as usize].add(&amt, width) {
+                nv[t as usize] = sum;
+            }
         }
         match res {
-            Some(Ok(None)) => { let _ = writeln!(s, "{ind}  omega"); }
-            Some(Ok(Some(c))) => finish(s, &format!("{ind}  "), BranchKind::FireDelta(lo, hi), &c, nv, ind_n + 2),
-            _ => finish(s, &format!("{ind}  "), BranchKind::FireDelta(lo, hi), pre_cone, nv, ind_n + 2),
+            Some(Ok(None)) => {
+                let _ = writeln!(s, "{ind}  omega");
+            }
+            Some(Ok(Some(c))) => finish(
+                s,
+                &format!("{ind}  "),
+                BranchKind::FireDelta(lo, hi),
+                &c,
+                nv,
+                ind_n + 2,
+            ),
+            _ => finish(
+                s,
+                &format!("{ind}  "),
+                BranchKind::FireDelta(lo, hi),
+                pre_cone,
+                nv,
+                ind_n + 2,
+            ),
         }
     }
 }
@@ -655,11 +864,17 @@ fn emit_block_closed_lemmas(
     let n_cones = basin_cones.len();
     let full = PastCone::full_nonneg(width);
     let mut id_vals = [PastExpr::ZERO; MAX_PAST_VARS];
-    for (i, slot) in id_vals.iter_mut().enumerate().take(width) { *slot = PastExpr::unit(i); }
+    for (i, slot) in id_vals.iter_mut().enumerate().take(width) {
+        *slot = PastExpr::unit(i);
+    }
     for q in 0..n_cones {
         let _ = writeln!(s, "theorem {tag}_back_{q} (st : State) (hpost : basinCone{q} ({fn_name} st)) : inBasin st := by");
         if ops.is_empty() {
-            let _ = writeln!(s, "  unfold {fn_name} at hpost\n  unfold inBasin\n  exact {}\n", wrap_disj("hpost", q, n_cones));
+            let _ = writeln!(
+                s,
+                "  unfold {fn_name} at hpost\n  unfold inBasin\n  exact {}\n",
+                wrap_disj("hpost", q, n_cones)
+            );
         } else {
             let _ = writeln!(s, "  revert hpost\n  unfold {fn_name}");
             for (i, &(op_id, _)) in ops.iter().enumerate() {
@@ -667,134 +882,28 @@ fn emit_block_closed_lemmas(
                 let _ = writeln!(s, "  generalize h{i} : stepOp{op_id} {src} = s{}", i + 1);
             }
             let _ = writeln!(s, "  intro hpost");
-            emit_block_branch(s, ops, width, q, basin_cones, cone_lens, 0, 0, &full, id_vals, 2);
+            emit_block_branch(
+                s,
+                ops,
+                width,
+                q,
+                basin_cones,
+                cone_lens,
+                0,
+                0,
+                &full,
+                id_vals,
+                2,
+            );
             let _ = writeln!(s);
         }
     }
     let _ = writeln!(s, "theorem {tag}_closed (st : State) (h : ¬ inBasin st) : ¬ inBasin ({fn_name} st) := by\n  intro hpost\n  apply h\n  simp only [inBasin] at hpost");
-    emit_disj_cases(s, "hpost", n_cones, |q, hv| format!("exact {tag}_back_{q} st {hv}"));
+    emit_disj_cases(s, "hpost", n_cones, |q, hv| {
+        format!("exact {tag}_back_{q} st {hv}")
+    });
 }
 
-pub(crate) fn emit_direct_hier_basin_lean4(
-    width: usize,
-    sv: usize,
-    initial: &[Nat],
-    compiled: &[CompiledItem],
-    basin_cert: &BackwardBasinCert,
-    theorem_name: &str,
-) -> Option<String> {
-    let basin_cones: Vec<PastCone> = basin_cert.cones.iter().map(|spec| spec_to_past_cone(spec, width)).collect::<Option<Vec<_>>>()?;
-    let n_cones = basin_cones.len();
-    let mut s = String::with_capacity(4096);
-    let _ = writeln!(
-        s,
-        "-- Blind v2.3.0 Zero-Axiom Lean 4.36.0 Certificate: Hierarchical Axiom 18 (DirectCallPreservingBasin)\n\
-         -- Pure Lean 4 core (zero axiom, zero sorry, zero admit, zero Mathlib, zero native_decide).\n\
-         namespace BlindHierBasin\n\nset_option linter.unusedVariables false\n\nstructure State where"
-    );
-    for v in 0..width { let _ = writeln!(s, "  x{v} : Nat"); }
-    let init_fields = (0..width).map(|v| format!("x{v} := {}", initial[v].to_decimal_string())).collect::<Vec<_>>().join(", ");
-    let _ = writeln!(s, "\ndef initState : State := {{ {init_fields} }}\n");
-
-    let mut item_fns: Vec<String> = Vec::with_capacity(compiled.len());
-    for (idx, item) in compiled.iter().enumerate() {
-        match item {
-            CompiledItem::Flat(ops) => {
-                for &(op_id, op) in ops { emit_state_op_def(&mut s, width, op_id, &op); }
-                let e = ops.iter().fold("st".to_string(), |acc, &(id, _)| format!("stepOp{id} ({acc})"));
-                let fname = format!("stepFlat{idx}");
-                let _ = writeln!(s, "def {fname} (st : State) : State :=\n  {e}\n");
-                item_fns.push(fname);
-            }
-            CompiledItem::Call(call) => {
-                for &(op_id, op) in &call.body { emit_state_op_def(&mut s, width, op_id, &op); }
-                let (cid, t) = (call.id, call.timer);
-                let be = call.body.iter().fold("st".to_string(), |acc, &(id, _)| format!("stepOp{id} ({acc})"));
-                let _ = writeln!(s, "def stepBody{cid} (st : State) : State :=\n  {be}\n");
-                let upd = |base: &str, dn: &str| {
-                    let mut u = vec![(t, format!("{base}.x{t} - {dn}"))];
-                    if let Some(c) = call.counter { u.push((c, format!("{base}.x{c} + {dn}"))); }
-                    fmt_state_update(base, &u)
-                };
-                if let Some(g) = call.guard {
-                    let _ = writeln!(
-                        s,
-                        "def iterBody{cid} : Nat → Nat → State → State × Nat\n  | 0, done, st => (st, done)\n  | n + 1, done, st => if st.x{g} > 0 then iterBody{cid} n (done + 1) (stepBody{cid} st) else (st, done)\n\ndef stepCall{cid} (st : State) : State :=\n  if st.x{t} > 0 ∧ st.x{g} > 0 then\n    let res := iterBody{cid} st.x{t} 0 st\n    {}\n  else st\n",
-                        upd("res.1", "res.2")
-                    );
-                } else {
-                    let _ = writeln!(
-                        s,
-                        "def iterBody{cid} : Nat → State → State\n  | 0, st => st\n  | n + 1, st => iterBody{cid} n (stepBody{cid} st)\n\ndef stepCall{cid} (st : State) : State :=\n  if st.x{t} > 0 then\n    let res := iterBody{cid} st.x{t} st\n    {}\n  else st\n",
-                        upd("res", &format!("st.x{t}"))
-                    );
-                }
-                item_fns.push(format!("stepCall{cid}"));
-            }
-        }
-    }
-
-    let reg_e = item_fns.iter().fold("st".to_string(), |acc, f| format!("{f} ({acc})"));
-    let _ = writeln!(s, "def stepRegion (st : State) : State :=\n  {reg_e}\n\ndef runRegion : Nat → State → State\n  | 0, st => st\n  | n + 1, st => runRegion n (stepRegion st)\n");
-
-    let mut cone_lens = Vec::with_capacity(n_cones);
-    for (q, spec) in basin_cert.cones.iter().enumerate() {
-        let cl = format_cone_clauses("st", width, spec);
-        cone_lens.push(cl.len());
-        let _ = writeln!(s, "def basinCone{q} (st : State) : Prop :=\n  {}\n", cl.join(" ∧ "));
-    }
-    let disj = (0..n_cones).map(|q| format!("basinCone{q} st")).collect::<Vec<_>>().join(" ∨ ");
-    let _ = writeln!(s, "def inBasin (st : State) : Prop :=\n  {disj}\n");
-    let _ = writeln!(s, "theorem init_not_in_basin : ¬ inBasin initState := by\n  intro h\n  simp only [inBasin] at h");
-    emit_disj_cases(&mut s, "h", n_cones, |q, hv| format!("simp only [basinCone{q}, initState] at {hv}; omega"));
-
-    let cone_names = (0..n_cones).map(|q| format!("basinCone{q}")).collect::<Vec<_>>().join(", ");
-    let mut item_closed: Vec<String> = Vec::with_capacity(compiled.len());
-    for (idx, item) in compiled.iter().enumerate() {
-        match item {
-            CompiledItem::Flat(ops) => {
-                let tag = format!("flat{idx}");
-                emit_block_closed_lemmas(&mut s, &tag, &format!("stepFlat{idx}"), ops, width, &basin_cones, &cone_lens);
-                item_closed.push(format!("{tag}_closed"));
-            }
-            CompiledItem::Call(call) => {
-                let (cid, tag) = (call.id, format!("body{}", call.id));
-                emit_block_closed_lemmas(&mut s, &tag, &format!("stepBody{cid}"), &call.body, width, &basin_cones, &cone_lens);
-                if call.guard.is_some() {
-                    let _ = writeln!(
-                        s,
-                        "theorem iterBody{cid}_closed (n done : Nat) (st : State) (h : ¬ inBasin st) : ¬ inBasin (iterBody{cid} n done st).1 := by\n  induction n generalizing done st with\n  | zero => exact h\n  | succ m ih =>\n    unfold iterBody{cid}; split\n    · exact ih (done + 1) (stepBody{cid} st) ({tag}_closed st h)\n    · exact h\n\ntheorem stepCall{cid}_closed (st : State) (h : ¬ inBasin st) : ¬ inBasin (stepCall{cid} st) := by\n  unfold stepCall{cid}; split\n  · have hb := iterBody{cid}_closed st.x{} 0 st h\n    intro hpost; apply hb; simpa only [inBasin, {cone_names}] using hpost\n  · exact h\n",
-                        call.timer
-                    );
-                } else {
-                    let _ = writeln!(
-                        s,
-                        "theorem iterBody{cid}_closed (n : Nat) (st : State) (h : ¬ inBasin st) : ¬ inBasin (iterBody{cid} n st) := by\n  induction n generalizing st with\n  | zero => exact h\n  | succ m ih => exact ih (stepBody{cid} st) ({tag}_closed st h)\n\ntheorem stepCall{cid}_closed (st : State) (h : ¬ inBasin st) : ¬ inBasin (stepCall{cid} st) := by\n  unfold stepCall{cid}; split\n  · have hb := iterBody{cid}_closed st.x{} st h\n    intro hpost; apply hb; simpa only [inBasin, {cone_names}] using hpost\n  · exact h\n",
-                        call.timer
-                    );
-                }
-                item_closed.push(format!("stepCall{cid}_closed"));
-            }
-        }
-    }
-
-    let _ = writeln!(s, "theorem stepRegion_closed (st : State) (h : ¬ inBasin st) : ¬ inBasin (stepRegion st) := by\n  unfold stepRegion");
-    let (mut expr, mut hname) = ("st".to_string(), "h".to_string());
-    for (idx, (fname, cname)) in item_fns.iter().zip(&item_closed).enumerate() {
-        let next_h = format!("hi{idx}");
-        let _ = writeln!(s, "  have {next_h} := {cname} ({expr}) {hname}");
-        expr = format!("{fname} ({expr})");
-        hname = next_h;
-    }
-    let _ = writeln!(s, "  exact {hname}\n");
-
-    let root = PastCone::with_zero_var(width, sv);
-    let r_idx = basin_cones.iter().position(|c| cone_subsumes(c, &root))?;
-    let root_prf = format!("by simp only [basinCone{r_idx}]; {}", and_omega(cone_lens[r_idx]));
-    let _ = writeln!(
-        s,
-        "theorem not_in_basin_runRegion (t : Nat) (st : State) (h : ¬ inBasin st) : ¬ inBasin (runRegion t st) := by\n  induction t generalizing st with\n  | zero => exact h\n  | succ n ih => exact ih (stepRegion st) (stepRegion_closed st h)\n\ntheorem not_in_basin_implies_pos (st : State) (h : ¬ inBasin st) : st.x{sv} > 0 := by\n  by_cases hz : st.x{sv} = 0\n  · exfalso; apply h; unfold inBasin; exact {}\n  · omega\n\ntheorem {theorem_name} (t : Nat) : (runRegion t initState).x{sv} > 0 :=\n  not_in_basin_implies_pos _ (not_in_basin_runRegion t initState init_not_in_basin)\n\nend BlindHierBasin",
-        wrap_disj(&root_prf, r_idx, n_cones)
-    );
-    Some(s)
-}
+#[path = "hier_past_basin_emit.rs"]
+mod emit;
+pub(crate) use emit::emit_direct_hier_basin_lean4;

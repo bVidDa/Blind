@@ -216,32 +216,38 @@ fn preexisting_v5_db_roundtrips_all_slots_110_through_114_without_breaking_pool_
 
         // Write colliding quotients + neighbor + 0xFF..FF boundary hash.
         assert!(store.save_quotient(&ir_c1, &q_c1).unwrap() > 0);
-        assert!(store
-            .save_quotient_batch(&[
-                (ir_c2, q_c2.clone()),
-                (ir_c3, q_c3.clone()),
-                (ir_nb, q_nb.clone()),
-                (ir_mx, q_mx.clone()),
-            ])
-            .unwrap()
-            > 0);
+        assert!(
+            store
+                .save_quotient_batch(&[
+                    (ir_c2, q_c2.clone()),
+                    (ir_c3, q_c3.clone()),
+                    (ir_nb, q_nb.clone()),
+                    (ir_mx, q_mx.clone()),
+                ])
+                .unwrap()
+                > 0
+        );
 
         // Save two distinct PrimeAtlas snapshots under different Limits keys.
         let t_save = Instant::now();
-        assert!(store
-            .save_prime_atlas(&Limits::l0(), &Nat::ONE, 200, &prime_atlas_l0)
-            .unwrap()
-            > 0);
+        assert!(
+            store
+                .save_prime_atlas(&Limits::l0(), &Nat::ONE, 200, &prime_atlas_l0)
+                .unwrap()
+                > 0
+        );
         let save_ms = t_save.elapsed().as_millis();
         assert!(
             save_ms < 500,
             "save_prime_atlas unexpectedly slow: {save_ms} ms"
         );
 
-        assert!(store
-            .save_prime_atlas(&Limits::d0(), &Nat::ONE, 50, &prime_atlas_d0)
-            .unwrap()
-            > 0);
+        assert!(
+            store
+                .save_prime_atlas(&Limits::d0(), &Nat::ONE, 50, &prime_atlas_d0)
+                .unwrap()
+                > 0
+        );
 
         assert_eq!(store.schema_version().unwrap(), 5);
     }
@@ -296,7 +302,10 @@ fn preexisting_v5_db_roundtrips_all_slots_110_through_114_without_breaking_pool_
             store.lookup_quotient_by_hash(bhash_max).unwrap(),
             vec![q_mx.clone()]
         );
-        assert!(store.lookup_quotient_by_hash([0x42; 16]).unwrap().is_empty());
+        assert!(store
+            .lookup_quotient_by_hash([0x42; 16])
+            .unwrap()
+            .is_empty());
 
         // Slot 114: PrimeAtlas exact entry-for-entry equality + fast load.
         let t_load = Instant::now();

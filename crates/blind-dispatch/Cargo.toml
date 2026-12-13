@@ -1,0 +1,24 @@
+[package]
+name = "blind-dispatch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+extended = ["dep:blind-bb", "dep:blind-circuit", "dep:blind-ehrhart"]
+
+[dependencies]
+blind-bigint = { path = "../blind-bigint" }
+blind-codec = { path = "../blind-codec" }
+blind-cone = { path = "../blind-cone" }
+blind-ir = { path = "../blind-ir" }
+blind-core = { path = "../blind-core" }
+blind-table = { path = "../blind-table" }
+blind-store = { path = "../blind-store", default-features = false }
+blind-bb = { path = "../blind-bb", optional = true }
+blind-circuit = { path = "../blind-circuit", optional = true }
+blind-ehrhart = { path = "../blind-ehrhart", optional = true }
+serde.workspace = true
+serde_json.workspace = true
+smallvec.workspace = true

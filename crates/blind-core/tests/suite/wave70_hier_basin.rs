@@ -188,7 +188,11 @@ fn wave70_path2_direct_call_preserving_basin_and_live_lean4() {
     let lean_src =
         emit_lean4_hier_backward_basin(&ir, &init, &cert, "direct_pre_call_post_never_zero")
             .expect("emit Lean 4 for DirectCallPreservingBasin");
-    audit_zero_axiom_basin(&lean_src, "direct_pre_call_post_never_zero", "direct_multi_cone");
+    audit_zero_axiom_basin(
+        &lean_src,
+        "direct_pre_call_post_never_zero",
+        "direct_multi_cone",
+    );
     assert!(lean_src.contains("def iterBody0"));
     assert!(lean_src.contains("def stepCall0"));
     assert!(lean_src.contains("def stepRegion"));
@@ -207,8 +211,9 @@ fn wave70_path2_direct_call_preserving_basin_and_live_lean4() {
     let cert_db = try_prove_never_hier_direct_basin(&ir_db, &init_db, 1)
         .expect("DirectCallPreservingBasin must prove delta-body CALL");
     assert!(verify_hier_backward_basin_cert(&ir_db, &init_db, &cert_db));
-    let lean_db = emit_lean4_hier_backward_basin(&ir_db, &init_db, &cert_db, "delta_body_call_never")
-        .expect("emit Lean 4 for delta-body CALL");
+    let lean_db =
+        emit_lean4_hier_backward_basin(&ir_db, &init_db, &cert_db, "delta_body_call_never")
+            .expect("emit Lean 4 for delta-body CALL");
     audit_zero_axiom_basin(&lean_db, "delta_body_call_never", "direct_delta_body");
     verify_live_lean4(&lean_db, "direct_delta_body");
 }
@@ -228,13 +233,17 @@ fn wave70_hier_basin_soundness_rejections() {
     // 2. Tampered certificate (claiming valid cert on halting initial state) MUST fail micro-verifier!
     let good_init = nats(&[3, 5, 1]);
     let good_cert = try_prove_never_hier_direct_basin(&ir_db, &good_init, 1).unwrap();
-    assert!(!verify_hier_backward_basin_cert(&ir_db, &halt_init, &good_cert));
+    assert!(!verify_hier_backward_basin_cert(
+        &ir_db, &halt_init, &good_cert
+    ));
     assert!(emit_lean4_hier_backward_basin(&ir_db, &halt_init, &good_cert, "tampered").is_none());
 
     // 3. Tampered certificate referencing timer variable in DirectCallPreservingBasin MUST fail!
     let mut bad_cert: HierBackwardBasinCert = good_cert.clone();
     bad_cert.stop_var = 0; // timer!
-    assert!(!verify_hier_backward_basin_cert(&ir_db, &good_init, &bad_cert));
+    assert!(!verify_hier_backward_basin_cert(
+        &ir_db, &good_init, &bad_cert
+    ));
 
     // 4. Initial state with stop_var == 0 MUST fail!
     assert!(try_prove_never_hier_backward_basin(&ir_db, &nats(&[3, 0, 1]), 1).is_none());

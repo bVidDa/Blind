@@ -211,78 +211,80 @@ else:
         synthesize_signed_matrix,
         translate,
     )
-    from ._succinct import SuccinctStore, behavioral_hash, build_succinct_store
-    from ._v130 import (
-        cone_densities,
-        decide_skolem_lrs,
-        hunt_frontier_batch,
-        lower_petri_net,
-        prove_never,
-        simd_census_l0,
-        synthesize_sequence,
-        verify_its,
+    from ._atlas_disk import (
+        load_phase_atlas_disk,
+        load_prime_atlas_disk,
+        lookup_quotient_disk,
+        save_phase_atlas_disk,
+        save_prime_atlas_disk,
+        save_quotient_disk,
     )
-    from ._v180 import (
-        build_universal_l0,
-        census_depth1_frontier,
-        ehrhart_hrep,
-        fuse_relays,
+    from ._circuit import (
+        certify_gf2_circuit,
+        synthesize_gf2_v3,
         synthesize_gf2_xor,
         synthesize_mcm_shl,
-        verify_qdq_int8,
     )
-    from ._v190 import (
-        flatten_l1_to_l0,
-        hoist_hierarchy_info,
-        hunt_prime_frontier,
-        prime_decompose,
-        verify_multiloc_its,
-    )
-    from ._v200 import (
-        build_prime_atlas,
-        certify_gf2_circuit,
-        decide_bb_tm,
-        inspect_table_cell,
-        inverse_search_primes,
-        inverse_search_primes_batch,
-        render_table_window,
-        synthesize_gf2_v3,
-    )
-    from ._v210 import (
+    from ._cone import (
         PathCone,
-        backward_basin_prove,
-        cone_router_prove,
-        past_ancestor_tree,
-        past_forest_profile,
-        past_predecessors,
         path_is_feasible,
-        prime_decompose_level3,
         prune_cone_dead_ops,
         query_sign_possibilities,
         resolve_delta_sign,
         resolve_delta_sign_batch,
     )
-    from ._v230 import (
+    from ._past import (
+        backward_basin_prove,
         build_phase_atlas,
+        cone_router_prove,
         hier_backward_basin_prove,
-        inverse_search_hier,
-        load_phase_atlas_disk,
-        load_prime_atlas_disk,
-        lookup_quotient_disk,
         past_age,
+        past_ancestor_tree,
+        past_forest_profile,
+        past_predecessors,
         phase_atlas_classify,
-        reduce_l1_to_l0,
-        save_phase_atlas_disk,
-        save_prime_atlas_disk,
-        save_quotient_disk,
     )
-    from ._v240 import (
+    from ._prime import (
+        build_prime_atlas,
+        hunt_prime_frontier,
+        inverse_search_hier,
+        inverse_search_primes,
+        inverse_search_primes_batch,
+        prime_decompose,
+        prime_decompose_level3,
+    )
+    from ._programs import (
         build_universal_cts_l0,
+        build_universal_l0,
+        census_depth1_frontier,
         compile_tipl_source,
         eval_universal_cts_l0,
+        flatten_l1_to_l0,
+        fuse_relays,
+        hoist_hierarchy_info,
+        hunt_frontier_batch,
         query_programs,
+        reduce_l1_to_l0,
+        simd_census_l0,
+        synthesize_sequence,
+    )
+    from ._succinct import SuccinctStore, behavioral_hash, build_succinct_store
+    from ._table import (
+        inspect_table_cell,
         render_macro_pyramid,
+        render_table_window,
         trace_genealogy,
+    )
+    from ._verify import (
+        cone_densities,
+        decide_bb_tm,
+        decide_skolem_lrs,
+        ehrhart_hrep,
+        lower_petri_net,
+        prove_never,
+        verify_its,
+        verify_multiloc_its,
+        verify_qdq_int8,
     )
 
 from . import bb_bridge, bb_decider  # noqa: E402
@@ -306,5 +308,5 @@ def synthesize_sequences(
         raise OverflowError("synthesis limit exceeds the native argument range")
     if _core_mod is not None:
         return _core_mod.synthesize_sequences(sequences, order, ops, budget)
-    from . import _v130
-    return _v130.synthesize_sequences(sequences, order, ops, budget)
+    from . import _programs
+    return _programs.synthesize_sequences(sequences, order, ops, budget)

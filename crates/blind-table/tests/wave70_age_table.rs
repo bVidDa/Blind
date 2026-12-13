@@ -27,12 +27,27 @@ fn encode_age_cell_exact_codes_and_magnitudes() {
         accelerated_steps: Nat::ZERO,
         spine_steps: 0,
     };
-    assert_eq!(encode_age_cell(&mk(AgeKind::GardenOfEden, Some(Nat::ZERO))), (0, 0));
-    assert_eq!(encode_age_cell(&mk(AgeKind::ExactFinite, Some(Nat::from_u64(1)))), (1, 16));
-    assert_eq!(encode_age_cell(&mk(AgeKind::ExactFinite, Some(Nat::from_u64(2)))), (1, 32));
-    assert_eq!(encode_age_cell(&mk(AgeKind::ExactFinite, Some(Nat::from_u64(4)))), (1, 48));
     assert_eq!(
-        encode_age_cell(&mk(AgeKind::ExactFinite, Some(Nat::from_u64(333_333_333_333_333_334)))),
+        encode_age_cell(&mk(AgeKind::GardenOfEden, Some(Nat::ZERO))),
+        (0, 0)
+    );
+    assert_eq!(
+        encode_age_cell(&mk(AgeKind::ExactFinite, Some(Nat::from_u64(1)))),
+        (1, 16)
+    );
+    assert_eq!(
+        encode_age_cell(&mk(AgeKind::ExactFinite, Some(Nat::from_u64(2)))),
+        (1, 32)
+    );
+    assert_eq!(
+        encode_age_cell(&mk(AgeKind::ExactFinite, Some(Nat::from_u64(4)))),
+        (1, 48)
+    );
+    assert_eq!(
+        encode_age_cell(&mk(
+            AgeKind::ExactFinite,
+            Some(Nat::from_u64(333_333_333_333_333_334))
+        )),
         (1, 255)
     );
     assert_eq!(encode_age_cell(&mk(AgeKind::InfiniteCycle, None)), (2, 200));
@@ -56,7 +71,10 @@ fn table_mode_age_godel_and_morton_exact_parity_l0_and_canonical() {
     };
     let res_g = render_table_window(&q_godel).unwrap();
     assert_eq!(res_g.stats.cells, 10 * 32);
-    assert_eq!(res_g.stats.age_counts.iter().sum::<u64>(), res_g.stats.cells);
+    assert_eq!(
+        res_g.stats.age_counts.iter().sum::<u64>(),
+        res_g.stats.cells
+    );
     assert!(
         res_g.stats.age_counts[0] > 0 && res_g.stats.age_counts[2] > 0,
         "expected GoE and InfiniteCycle cells in L0 window, got {:?}",
@@ -74,7 +92,8 @@ fn table_mode_age_godel_and_morton_exact_parity_l0_and_canonical() {
                 .into_iter()
                 .map(Nat::from_u64)
                 .collect();
-            let expected = encode_age_cell(&compute_past_age(ops, ir.width, &y, AGE_RENDER_MAX_STEPS));
+            let expected =
+                encode_age_cell(&compute_past_age(ops, ir.width, &y, AGE_RENDER_MAX_STEPS));
             let idx = r * res_g.cols + c;
             assert_eq!(
                 (res_g.codes[idx], res_g.magnitudes[idx]),
@@ -117,7 +136,11 @@ fn table_mode_age_godel_and_morton_exact_parity_l0_and_canonical() {
             &y,
             AGE_RENDER_MAX_STEPS,
         ));
-        assert_eq!((res_m.codes[c], res_m.magnitudes[c]), expected, "Morton Age mismatch at s={s}");
+        assert_eq!(
+            (res_m.codes[c], res_m.magnitudes[c]),
+            expected,
+            "Morton Age mismatch at s={s}"
+        );
     }
 
     // 3. Canonical CALL window covering depth-2 PIDs 415..=418 in BOTH Gödel and Morton!
@@ -135,7 +158,10 @@ fn table_mode_age_godel_and_morton_exact_parity_l0_and_canonical() {
             fate_max_steps: None,
         };
         let res_c = render_table_window(&q_can).unwrap();
-        assert_eq!(res_c.stats.age_counts.iter().sum::<u64>(), res_c.stats.cells);
+        assert_eq!(
+            res_c.stats.age_counts.iter().sum::<u64>(),
+            res_c.stats.cells
+        );
         for r in 0..res_c.rows {
             let pid = Nat::from_decimal_str(&res_c.pids[r]).unwrap();
             let ir = lower_tree(&decode(&pid, &can_limits, None).unwrap()).unwrap();

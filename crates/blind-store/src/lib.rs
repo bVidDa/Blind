@@ -11,7 +11,7 @@ pub mod hier_inverse;
 pub mod mmap_index;
 pub mod orbit_bridge;
 #[cfg(feature = "sqlite")]
-pub mod persist_v230;
+pub mod persist_atlas;
 #[cfg(feature = "sqlite")]
 pub mod power_hier;
 pub mod prime_atlas;
@@ -72,7 +72,7 @@ pub use crate::mmap_index::{
     encode_pid_key, MmapEntryRef, MmapIndex, MmapRecord, StratifiedMmapIndex,
 };
 #[cfg(feature = "sqlite")]
-pub use crate::persist_v230::{
+pub use crate::persist_atlas::{
     decode_past_forest, decode_phase_atlas, decode_quotient_record, encode_past_forest,
     encode_phase_atlas, encode_prime_atlas_key, encode_quotient_record,
     encode_quotient_reverse_key, ConeIneqRecord, ConeRecord, PastForestRecord, PhaseAtlasRecord,

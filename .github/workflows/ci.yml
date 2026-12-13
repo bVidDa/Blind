@@ -79,7 +79,10 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Check pure-Rust wasm32 compatibility
-        run: cargo check -p blind-core --target wasm32-unknown-unknown
+        run: |
+          cargo check -p blind-cone -p blind-table -p blind-core -p blind-its -p blind-circuit -p blind-bb -p blind-ehrhart -p blind-dispatch -p blind-wasm --target wasm32-unknown-unknown
+          cargo check -p blind-dispatch --features extended --target wasm32-unknown-unknown
+          cargo check -p blind-store --no-default-features --target wasm32-unknown-unknown
 
       - name: Rust unit & integration tests
         run: cargo test --workspace

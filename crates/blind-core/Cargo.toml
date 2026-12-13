@@ -6,7 +6,6 @@ license.workspace = true
 
 [dependencies]
 blind-bigint = { path = "../blind-bigint" }
-blind-circuit = { path = "../blind-circuit" }
 blind-codec = { path = "../blind-codec" }
 blind-cone = { path = "../blind-cone" }
 blind-ir = { path = "../blind-ir" }

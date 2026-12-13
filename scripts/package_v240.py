@@ -290,7 +290,7 @@ def stage_wasm_bundle(
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Blind v2.4.0 offline packaging & WASM bundle verifier.")
+    p = argparse.ArgumentParser(description="Blind offline packaging & WASM bundle verifier.")
     p.add_argument("--skip-build", action="store_true", help="Verify existing .wasm without cargo build.")
     p.add_argument("--out-dir", type=Path, default=Path("dist/blind-wasm"), help="Bundle output directory.")
     p.add_argument("--check-only", action="store_true", help="Validate metadata & tool status only.")

@@ -3,42 +3,42 @@ use blind_codec::Limits;
 use blind_core::pool::programs::ProgramRegistry;
 use blind_core::{Pool, PoolConfig, StopResult};
 use blind_store::DiskStore;
-use core::ffi::c_char;
+use core::ffi::{c_char, c_int};
 use smallvec::SmallVec;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 
+pub mod atlas_disk_ffi;
+pub use atlas_disk_ffi::*;
+pub mod circuit_ffi;
+pub use circuit_ffi::*;
+pub mod cone_ffi;
+pub use cone_ffi::*;
 pub mod fast;
 pub use fast::*;
 mod ffi_helpers;
 pub use ffi_helpers::*;
-pub(crate) use ffi_helpers::{err_json, parse_limits, read_cstr, to_c_string};
+pub(crate) use ffi_helpers::{
+    dispatch_cstr_report, dispatch_report, err_json, parse_limits, read_cstr, to_c_string,
+};
 pub mod inspect_ffi;
 pub use inspect_ffi::*;
 mod orbit;
 pub use orbit::*;
-pub mod its;
-pub use its::*;
+pub mod past_ffi;
+pub use past_ffi::*;
+pub mod prime_ffi;
+pub use prime_ffi::*;
+pub mod program_ffi;
+pub use program_ffi::*;
 pub mod succinct_ffi;
 pub use succinct_ffi::*;
 pub mod synth;
 pub use synth::*;
-pub mod v170;
-pub use v170::*;
-pub mod v180;
-pub use v180::*;
-pub mod v190;
-pub use v190::*;
-pub mod v200;
-pub use v200::*;
-pub mod v210;
-pub use v210::*;
-pub mod v220;
-pub use v220::*;
-pub mod v230;
-pub use v230::*;
-pub mod v240;
-pub use v240::*;
+pub mod table_ffi;
+pub use table_ffi::*;
+pub mod verify_ffi;
+pub use verify_ffi::*;
 
 pub struct BlindPool {
     pub(crate) pool: Pool,
@@ -102,6 +102,52 @@ pub unsafe extern "C" fn blind_pool_free(ptr: *mut BlindPool) {
     if !ptr.is_null() {
         let _ = Box::from_raw(ptr);
     }
+}
+
+/// Reclaim unused hash-table capacity inside an existing `BlindPool`.
+///
+/// Returns `0` on success, `-1` on null pointer or panic.
+///
+/// # Safety
+/// `pool` must be a valid pointer returned by `blind_pool_new` (or null).
+#[no_mangle]
+pub unsafe extern "C" fn blind_pool_shrink_to_fit(pool: *mut BlindPool) -> c_int {
+    catch_unwind(AssertUnwindSafe(|| {
+        if pool.is_null() {
+            return -1;
+        }
+        let bp = &mut *pool;
+        bp.pool.shrink_to_fit();
+        bp.programs.prune_and_shrink(&bp.pool);
+        0
+    }))
+    .unwrap_or(-1)
+}
+
+/// Increment the live-handle refcount for `program_id` in `pool`.
+///
+/// # Safety
+/// `pool` must be a valid pointer returned by `blind_pool_new` (or null).
+#[no_mangle]
+pub unsafe extern "C" fn blind_pool_acquire_program(pool: *mut BlindPool, program_id: u64) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !pool.is_null() {
+            (&mut *pool).programs.acquire(program_id);
+        }
+    }));
+}
+
+/// Decrement the live-handle refcount for `program_id` in `pool`.
+///
+/// # Safety
+/// `pool` must be a valid pointer returned by `blind_pool_new` (or null).
+#[no_mangle]
+pub unsafe extern "C" fn blind_pool_release_program(pool: *mut BlindPool, program_id: u64) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !pool.is_null() {
+            (&mut *pool).programs.release(program_id);
+        }
+    }));
 }
 
 #[repr(C)]

@@ -52,6 +52,8 @@ pub(super) struct AtlasCtx<'a> {
     pub never_src_mask: u8,
 }
 
+type UnbranchedReplay = (Vec<SmallVec<[LinExpr; MAX_CORE_VARS]>>, Vec<Vec<LinExpr>>);
+
 impl<'a> AtlasCtx<'a> {
     pub(super) fn new(
         ops: &'a [CompactOp],
@@ -80,11 +82,7 @@ impl<'a> AtlasCtx<'a> {
         }
     }
 
-    fn replay_unbranched(
-        &self,
-        cone: &Cone,
-        steps: usize,
-    ) -> Option<(Vec<SmallVec<[LinExpr; MAX_CORE_VARS]>>, Vec<Vec<LinExpr>>)> {
+    fn replay_unbranched(&self, cone: &Cone, steps: usize) -> Option<UnbranchedReplay> {
         let k = cone.k;
         let mut core: SmallVec<[LinExpr; MAX_CORE_VARS]> = (0..k).map(LinExpr::unit).collect();
         let mut sinks = vec![LinExpr::ZERO; self.sink_vars.len()];
@@ -264,8 +262,8 @@ impl<'a> AtlasCtx<'a> {
                 return Some(phase);
             };
             let (ch_odd, _) = self.replay_unbranched(eval_cone, transient + stride)?;
-            for s in (transient + 1)..(transient + stride) {
-                if !matches!(eval_cone.classify_sign(&ch_odd[s][sv_c]), Sign::Pos) {
+            for row in ch_odd.iter().take(transient + stride).skip(transient + 1) {
+                if !matches!(eval_cone.classify_sign(&row[sv_c]), Sign::Pos) {
                     return None;
                 }
             }
@@ -290,18 +288,15 @@ impl<'a> AtlasCtx<'a> {
             };
         }
         let self_inv_nonneg = cone.linear_image_enters_cone(core1, cone) == Some(true)
-            && core1
-                .iter()
-                .chain(sinks1.iter())
-                .all(|e| e.mask_zeros(cone.zero_mask, k).c[..k].iter().all(|&c| c >= 0));
+            && core1.iter().chain(sinks1.iter()).all(|e| {
+                e.mask_zeros(cone.zero_mask, k).c[..k]
+                    .iter()
+                    .all(|&c| c >= 0)
+            });
         if self_inv_nonneg {
-            if let Some(mat) = build_full_nat_matrix(
-                self.width,
-                self.core_vars,
-                self.sink_vars,
-                core1,
-                sinks1,
-            ) {
+            if let Some(mat) =
+                build_full_nat_matrix(self.width, self.core_vars, self.sink_vars, core1, sinks1)
+            {
                 if let Some(pk) = self.classify_linear_matrix(cone, 0, 1, &mat) {
                     return pk;
                 }
@@ -337,38 +332,40 @@ impl<'a> AtlasCtx<'a> {
                 }
             }
         }
-        let check_match = |ch: &[SmallVec<[LinExpr; MAX_CORE_VARS]>],
-                           sh: &[Vec<LinExpr>]|
-         -> Option<PhaseKind> {
-            let last = ch.len() - 1;
-            let nxt = &ch[last];
-            if sv_c.is_some_and(|c| !ch.iter().all(|st| matches!(cone.classify_sign(&st[c]), Sign::Pos))) {
-                return None;
-            }
-            for prev in 0..last {
-                let latched = (0..k).fold(0u8, |acc, i| {
-                    if ((self.never_src_mask >> i) & 1 != 0)
-                        && matches!(cone.classify_sign(&ch[prev][i]), Sign::Pos)
-                        && matches!(cone.classify_sign(&nxt[i]), Sign::Pos)
-                    {
-                        acc | (1 << i)
-                    } else {
-                        acc
-                    }
-                });
-                if cone.states_equal_masked(nxt, &ch[prev], latched) {
-                    return Some(self.classify_periodic_growth(
-                        cone,
-                        ch,
-                        sh,
-                        prev,
-                        last - prev,
-                        latched,
-                    ));
+        let check_match =
+            |ch: &[SmallVec<[LinExpr; MAX_CORE_VARS]>], sh: &[Vec<LinExpr>]| -> Option<PhaseKind> {
+                let last = ch.len() - 1;
+                let nxt = &ch[last];
+                if sv_c.is_some_and(|c| {
+                    !ch.iter()
+                        .all(|st| matches!(cone.classify_sign(&st[c]), Sign::Pos))
+                }) {
+                    return None;
                 }
-            }
-            None
-        };
+                for prev in 0..last {
+                    let latched = (0..k).fold(0u8, |acc, i| {
+                        if ((self.never_src_mask >> i) & 1 != 0)
+                            && matches!(cone.classify_sign(&ch[prev][i]), Sign::Pos)
+                            && matches!(cone.classify_sign(&nxt[i]), Sign::Pos)
+                        {
+                            acc | (1 << i)
+                        } else {
+                            acc
+                        }
+                    });
+                    if cone.states_equal_masked(nxt, &ch[prev], latched) {
+                        return Some(self.classify_periodic_growth(
+                            cone,
+                            ch,
+                            sh,
+                            prev,
+                            last - prev,
+                            latched,
+                        ));
+                    }
+                }
+                None
+            };
         if let Some(pk) = check_match(ch, sh) {
             return Some(pk);
         }
@@ -392,7 +389,9 @@ impl<'a> AtlasCtx<'a> {
             let out = stepped.pop().unwrap();
             ch.push(out.core);
             sh.push(out.sinks);
-            if sv_c.is_some_and(|c| matches!(cone.classify_sign(&ch.last().unwrap()[c]), Sign::Zero)) {
+            if sv_c
+                .is_some_and(|c| matches!(cone.classify_sign(&ch.last().unwrap()[c]), Sign::Zero))
+            {
                 return Some(PhaseKind::Halts {
                     exact_bound: Some((ch.len() - 1) as u64),
                 });
@@ -499,8 +498,9 @@ fn classify_nat_matrix_phase(
     }
     let reach_must = forward_reachable_mask(mat, must_pos_0);
     let reach_may = forward_reachable_mask(mat, may_pos_0);
-    let g_must = submatrix_for_mask(mat, reach_must)
-        .map_or(SemigroupGrowth::Zero, |sub| classify_semigroup_growth(&[sub]));
+    let g_must = submatrix_for_mask(mat, reach_must).map_or(SemigroupGrowth::Zero, |sub| {
+        classify_semigroup_growth(&[sub])
+    });
     match g_must {
         SemigroupGrowth::Exponential => Some(PhaseKind::Diverges {
             growth_degree: u8::MAX,
@@ -510,7 +510,9 @@ fn classify_nat_matrix_phase(
         }),
         SemigroupGrowth::Bounded => {
             let sub_may = submatrix_for_mask(mat, reach_may)?;
-            if classify_semigroup_growth(&[sub_may.clone()]) == SemigroupGrowth::Bounded {
+            if classify_semigroup_growth(core::slice::from_ref(&sub_may))
+                == SemigroupGrowth::Bounded
+            {
                 if let Some(p) = bounded_matrix_period(&sub_may) {
                     return Some(PhaseKind::Periodic {
                         period: p * (stride as u64),
@@ -567,9 +569,7 @@ pub(super) fn classify_leaf(
                             .classify_linear_matrix(ec, *transient, *stride, matrix)
                             .map(|p| (p, PhaseCertKind::LinearMatrix)),
                         ConeLeafKind::EuclideanReflect {
-                            transient,
-                            c_local,
-                            ..
+                            transient, c_local, ..
                         } => {
                             let (ch, _) = ctx.replay_unbranched(ec, *transient)?;
                             if let Some(c) = sv_c {

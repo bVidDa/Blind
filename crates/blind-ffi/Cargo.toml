@@ -11,9 +11,9 @@ crate-type = ["cdylib", "rlib"]
 blind-bigint = { path = "../blind-bigint" }
 blind-codec = { path = "../blind-codec" }
 blind-cone = { path = "../blind-cone" }
-blind-ir = { path = "../blind-ir" }
 blind-core = { path = "../blind-core" }
-blind-ehrhart = { path = "../blind-ehrhart" }
+blind-dispatch = { path = "../blind-dispatch", features = ["extended"] }
+blind-ir = { path = "../blind-ir" }
 blind-store = { path = "../blind-store" }
 blind-table = { path = "../blind-table" }
 serde.workspace = true

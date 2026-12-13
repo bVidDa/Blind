@@ -210,6 +210,4 @@ pub use universal_cts::{
     UniversalCtsEvalResult, UniversalCtsMachine, CTS_HALT_STATE, CTS_REG_B, CTS_REG_C, CTS_REG_D,
     CTS_REG_M, CTS_REG_P, CTS_REG_T,
 };
-pub use universal_cts_lean4::{
-    export_lean4_fused_soundness, export_lean4_universal_cts_soundness,
-};
+pub use universal_cts_lean4::{export_lean4_fused_soundness, export_lean4_universal_cts_soundness};

@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 
 import blind_tipl as ba
-from blind_tipl import _bridge, _v130
+from blind_tipl import _bridge, _programs
 
 _NON_TIMING_KEYS = (
     "start",
@@ -29,7 +29,7 @@ class Wave39CompactSimdTests(unittest.TestCase):
     def test_hunt_frontier_batch_thread_determinism_and_ctypes_parity(self) -> None:
         r1 = ba.hunt_frontier_batch(518_000, 2_000, max_steps=500, threads=1)
         r8 = ba.hunt_frontier_batch(518_000, 2_000, max_steps=500, threads=8)
-        rc = _v130.hunt_frontier_batch(518_000, 2_000, max_steps=500, threads=4)
+        rc = _programs.hunt_frontier_batch(518_000, 2_000, max_steps=500, threads=4)
 
         for k in _NON_TIMING_KEYS:
             self.assertEqual(r1[k], r8[k], f"threads=1 vs 8 mismatch on {k}")
@@ -45,7 +45,7 @@ class Wave39CompactSimdTests(unittest.TestCase):
     def test_hunt_frontier_batch_custom_probes_and_validation(self) -> None:
         probes = [[1, 1003, 3], [5, 1, 5, 1, 2, 2]]
         r_a = ba.hunt_frontier_batch(518_850, 50, probe_inputs=probes, max_steps=400, threads=1)
-        r_b = _v130.hunt_frontier_batch(518_850, 50, probe_inputs=probes, max_steps=400, threads=2)
+        r_b = _programs.hunt_frontier_batch(518_850, 50, probe_inputs=probes, max_steps=400, threads=2)
         for k in _NON_TIMING_KEYS:
             self.assertEqual(r_a[k], r_b[k], f"custom probe parity mismatch on {k}")
         # PID 518858 halts at step 254 on [1, 1003, 3]!

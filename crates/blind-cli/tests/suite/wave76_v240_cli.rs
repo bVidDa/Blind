@@ -88,7 +88,13 @@ fn assert_clean_lean4(src: &str, expected_substr: &str) {
     );
     for (lineno, raw) in src.lines().enumerate() {
         let code = raw.split("--").next().unwrap_or("");
-        for bad in ["axiom ", "sorry", "admit", "import Mathlib", "native_decide"] {
+        for bad in [
+            "axiom ",
+            "sorry",
+            "admit",
+            "import Mathlib",
+            "native_decide",
+        ] {
             assert!(
                 !code.contains(bad),
                 "forbidden Lean 4 token `{bad}` on line {}",
@@ -214,7 +220,10 @@ fn http_request(port: u16, method: &str, path: &str, body: Option<&Value>) -> (S
     let mut raw = String::new();
     stream.read_to_string(&mut raw).expect("read http");
     let (head, body_s) = raw.split_once("\r\n\r\n").expect("http split");
-    assert!(head.contains("200 OK"), "non-200 response for {method} {path}: {raw}");
+    assert!(
+        head.contains("200 OK"),
+        "non-200 response for {method} {path}: {raw}"
+    );
     (head.to_string(), body_s.to_string())
 }
 
@@ -235,13 +244,31 @@ fn studio_v5_http_endpoints_and_static_asset_hygiene() {
             "{fname} has {lines} lines, exceeding hard gate <= {max_lines}"
         );
         let lower = src.to_ascii_lowercase();
-        assert!(!src.contains("innerHTML"), "{fname} must not contain innerHTML");
-        assert!(!src.contains("outerHTML"), "{fname} must not contain outerHTML");
-        assert!(!src.contains("document.write"), "{fname} must not contain document.write");
-        assert!(!lower.contains("http://"), "{fname} must not contain http:// URLs");
-        assert!(!lower.contains("https://"), "{fname} must not contain https:// URLs");
+        assert!(
+            !src.contains("innerHTML"),
+            "{fname} must not contain innerHTML"
+        );
+        assert!(
+            !src.contains("outerHTML"),
+            "{fname} must not contain outerHTML"
+        );
+        assert!(
+            !src.contains("document.write"),
+            "{fname} must not contain document.write"
+        );
+        assert!(
+            !lower.contains("http://"),
+            "{fname} must not contain http:// URLs"
+        );
+        assert!(
+            !lower.contains("https://"),
+            "{fname} must not contain https:// URLs"
+        );
         if fname.ends_with(".js") {
-            assert!(src.contains("\"use strict\";"), "{fname} must enable strict mode");
+            assert!(
+                src.contains("\"use strict\";"),
+                "{fname} must enable strict mode"
+            );
         }
     }
 
@@ -259,7 +286,10 @@ fn studio_v5_http_endpoints_and_static_asset_hygiene() {
     let mut out = BufReader::new(child.stdout.take().expect("stdout"));
     let mut ready = String::new();
     out.read_line(&mut ready).expect("read LISTENING line");
-    assert!(ready.contains("LISTENING"), "unexpected ui startup: {ready}");
+    assert!(
+        ready.contains("LISTENING"),
+        "unexpected ui startup: {ready}"
+    );
 
     let (_, html) = http_request(port, "GET", "/", None);
     assert!(html.contains("STUDIO v5"));
@@ -331,7 +361,9 @@ fn studio_v5_http_endpoints_and_static_asset_hygiene() {
         port,
         "POST",
         "/api/compile-tipl",
-        Some(&json!({ "source": "CALL (0) { (1) -> () }", "limits": "canonical", "reduce_l1": true })),
+        Some(
+            &json!({ "source": "CALL (0) { (1) -> () }", "limits": "canonical", "reduce_l1": true }),
+        ),
     );
     let cmp: Value = serde_json::from_str(&cmp_raw).expect("compile json");
     assert_eq!(cmp["ok"], true);

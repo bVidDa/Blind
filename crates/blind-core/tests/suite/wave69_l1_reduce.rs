@@ -3,9 +3,7 @@
 
 use blind_bigint::{BitBudget, Nat};
 use blind_codec::{decode, Limits, Node, Row};
-use blind_core::hierarchy::{
-    emit_lean4_l1_reduce, reduce_l1_to_l0, L1ReduceRegime, L1Reduction,
-};
+use blind_core::hierarchy::{emit_lean4_l1_reduce, reduce_l1_to_l0, L1ReduceRegime, L1Reduction};
 use blind_core::literal::{step_ops_nat, step_region_literal};
 use blind_ir::{lower_tree, RegionIr, RegionItem};
 use smallvec::smallvec;
@@ -114,7 +112,8 @@ fn verify_corner_grid(region: &RegionIr, red: &L1Reduction, grid: &[u64], label:
             n /= grid.len();
         }
         let mut l1_st = init.clone();
-        step_region_literal(region, &mut l1_st, &BitBudget::default()).expect("step_region_literal");
+        step_region_literal(region, &mut l1_st, &BitBudget::default())
+            .expect("step_region_literal");
 
         let mut flat_st = red.map_initial(&init).expect("map_initial");
         if red.is_exact_one_pass() {
@@ -132,7 +131,8 @@ fn verify_corner_grid(region: &RegionIr, red: &L1Reduction, grid: &[u64], label:
             }
             let proj = red.project_state(&flat_st).expect("project_state");
             assert_eq!(
-                proj, l1_st,
+                proj,
+                l1_st,
                 "[{label}] stuttering mismatch after k+1={} ticks on init {init:?}",
                 k + 1
             );
@@ -291,7 +291,11 @@ fn wave69_all_three_regimes_complex_programs_live_lean4() {
     assert_eq!(r_su.extra_vars, 2);
     verify_corner_grid(&stut_un_ir, &r_su, &[0, 1, 2], "stut_unguarded");
     let l_su = emit_lean4_l1_reduce(&stut_un_ir, &r_su).expect("lean stut_unguarded");
-    audit_zero_axiom(&l_su, "theorem l1_reduce_stuttering_equiv", "stut_unguarded");
+    audit_zero_axiom(
+        &l_su,
+        "theorem l1_reduce_stuttering_equiv",
+        "stut_unguarded",
+    );
     verify_live_lean4(&l_su, "stut_unguarded");
 
     // 5. StutteringFlatten (guarded CALL where body MODIFIES guard — e.g., clamped sub a - k*b):

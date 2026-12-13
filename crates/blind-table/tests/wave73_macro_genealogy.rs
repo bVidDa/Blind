@@ -84,8 +84,14 @@ fn wave73_macro_pyramid_exact_sieve_parity_and_phase_samples() {
     let sum_age_tubes: u32 = rep4.tiles.iter().map(|t| t.age_tube_count).sum();
     assert_eq!(sum_scanned, rep4.total_scanned);
     assert_eq!(sum_primes, rep4.total_primes);
-    assert_eq!(sum_phase_sampled, 176, "all 176 primes sampled across 16 tiles");
-    assert!(sum_age_tubes >= 3, "must detect at least PID 6399, 7303, 7627 age tubes");
+    assert_eq!(
+        sum_phase_sampled, 176,
+        "all 176 primes sampled across 16 tiles"
+    );
+    assert!(
+        sum_age_tubes >= 3,
+        "must detect at least PID 6399, 7303, 7627 age tubes"
+    );
 
     let mut cursor = u128::from(q.p0);
     for (idx, tile) in rep4.tiles.iter().enumerate() {
@@ -107,7 +113,10 @@ fn wave73_macro_pyramid_exact_sieve_parity_and_phase_samples() {
             tile.passive_sink_permille,
             ((ps * 1000) / tile.scanned) as u32
         );
-        assert_eq!(tile.const_guard_permille, ((cg * 1000) / tile.scanned) as u32);
+        assert_eq!(
+            tile.const_guard_permille,
+            ((cg * 1000) / tile.scanned) as u32
+        );
         assert!(tile.zero_test_permille <= 1000);
         assert!(tile.phase_halt_permille <= 1000);
         assert!(tile.phase_mixed_permille <= 1000);
@@ -216,8 +225,14 @@ fn wave73_genealogy_pid_6399_1e18_and_small_spine() {
     assert!(r_big.never_density.is_some());
 
     // Graph must contain root, past nodes, primordial node, and future nodes.
-    assert!(r_big.nodes.iter().any(|n| n.role == "root" && n.offset == "0"));
-    assert!(r_big.nodes.iter().any(|n| n.role == "past" && n.offset.starts_with('-')));
+    assert!(r_big
+        .nodes
+        .iter()
+        .any(|n| n.role == "root" && n.offset == "0"));
+    assert!(r_big
+        .nodes
+        .iter()
+        .any(|n| n.role == "past" && n.offset.starts_with('-')));
     assert!(r_big.nodes.iter().any(|n| {
         n.role == "primordial"
             && n.offset == "-333333333333333334"
@@ -354,7 +369,10 @@ fn wave73_genealogy_pid_2_can_pid_19_and_json_roundtrips() {
                 .iter()
                 .map(|s| Nat::from_decimal_str(s).unwrap())
                 .collect();
-            let out = pool.evaluate(&ir19, &from_st, &Nat::ONE, None).unwrap().values;
+            let out = pool
+                .evaluate(&ir19, &from_st, &Nat::ONE, None)
+                .unwrap()
+                .values;
             assert_eq!(out, to_st, "CAN PID 19 edge soundness failure");
         }
     }

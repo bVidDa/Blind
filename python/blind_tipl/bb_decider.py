@@ -5,7 +5,7 @@ Provides:
    `BB(2)`..`BB(6)` and `3x3` (halters, periodic cyclers, translated cyclers,
    CTL-decidable non-halters, and open holdouts honestly labeled `"open"`).
 2. `parse_bb_spec`: pure-Python zero-float parser/validator for corpus metadata.
-3. `decide_bb_tm`: thin wrapper dispatching to the native Rust `blind_its::bb::decide_bb_tm`
+3. `decide_bb_tm`: thin wrapper dispatching to the native Rust `blind_bb::decide_bb_tm`
    binding once wired via PyO3/FFI (raising a clear `NotImplementedError` otherwise).
 """
 
@@ -342,10 +342,10 @@ def decide_bb_tm(
     max_steps: int = 10_000,
     emit_lean4: bool = True,
 ) -> dict[str, Any]:
-    """Decide a `bbchallenge` Turing machine via the native Rust `blind_its::bb::decide_bb_tm`.
+    """Decide a `bbchallenge` Turing machine via the native Rust `blind_bb::decide_bb_tm`.
 
     Validates `tm_str` upfront, then delegates transparently to the active PyO3 (`_core`)
-    or ctypes (`_v200`) binding exported by `blind_tipl`.
+    or ctypes (`_verify`) binding exported by `blind_tipl`.
     """
     if max_steps < 0:
         raise ValueError("max_steps must be non-negative")
@@ -357,7 +357,7 @@ def decide_bb_tm(
     if callable(native_fn):
         return dict(native_fn(tm_str, max_steps, emit_lean4))
 
-    from ._v200 import decide_bb_tm as _ffi_decide
+    from ._verify import decide_bb_tm as _ffi_decide
 
     return dict(_ffi_decide(tm_str, max_steps, emit_lean4))
 

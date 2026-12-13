@@ -578,7 +578,12 @@ mod tests {
         assert!(pool.phase_atlas_cache_stats().1 >= 2);
         // Halting state returns None cleanly.
         assert!(pool
-            .prove_never(&ir, &[Nat::from_u64(3), Nat::from_u64(7), Nat::ONE], 0, None)
+            .prove_never(
+                &ir,
+                &[Nat::from_u64(3), Nat::from_u64(7), Nat::ONE],
+                0,
+                None
+            )
             .is_none());
 
         // Tight budget evicts PhaseAtlas entries cleanly with zero tracked_bytes drift.
@@ -587,7 +592,9 @@ mod tests {
             ..PoolConfig::default()
         });
         for p in 1u64..=80 {
-            let ir_p = tight.analyze(&Nat::from_u64(p), &Limits::l0(), None).unwrap();
+            let ir_p = tight
+                .analyze(&Nat::from_u64(p), &Limits::l0(), None)
+                .unwrap();
             let _ = tight.get_or_build_phase_atlas(&ir_p, 0);
             assert!(tight.stats().tracked_bytes <= 4096 + 1024);
         }

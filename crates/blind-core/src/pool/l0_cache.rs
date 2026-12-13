@@ -524,8 +524,7 @@ impl Pool {
             }
             L0PlanKind::Delta(dp) => {
                 let mut res = self.eval_delta_plan(hash, &plan, dp, initial, steps, sv)?;
-                if let (false, Some(s), StopResult::UpTo(_)) =
-                    (res.terminated, sv, &res.first_zero)
+                if let (false, Some(s), StopResult::UpTo(_)) = (res.terminated, sv, &res.first_zero)
                 {
                     if let Some(atlas) = self.get_phase_atlas(&hash, s) {
                         if atlas.classify_state(&res.values).phase.is_never_halt() {

@@ -1,54 +1,38 @@
-//! Wave 60B Blind Studio v4 HTTP endpoints (`ui_table.rs`).
+//! Blind Studio v4/v4.2 HTTP endpoints (`ui_table.rs`) delegating to `blind-dispatch`.
 //!
-//! Serves static Grand Table Atlas assets (`ui_table.js`, `ui_table.css`) and the 4 v2.0.0
-//! Studio JSON endpoints:
+//! Serves static Grand Table Atlas assets (`ui_table.js`, `ui_table.css`) and Studio endpoints:
 //! - `POST /api/table-window`
 //! - `POST /api/table-cell`
 //! - `POST /api/bb-decide`
 //! - `POST /api/circuit-certify`
+//! - `POST /api/past_tree`
 
-use serde_json::Value;
-
-use crate::mcp_v200::{
-    certify_gf2_circuit_report, decide_bb_tm_report, inspect_table_cell_report,
-    render_table_window_report,
+use blind_dispatch::circuit::certify_gf2_circuit_report;
+use blind_dispatch::past::{past_ancestor_tree_report, PastTreeProfile};
+use blind_dispatch::table::{
+    table_cell_report, table_window_report, TableCellProfile, TableWindowProfile,
 };
-use crate::mcp_v220::past_ancestor_tree_report;
+use blind_dispatch::verify::decide_bb_tm_report;
+
+use crate::ui_common::{parse_body_obj, with_ok_true};
 
 pub(crate) const TABLE_JS: &str = include_str!("ui_table.js");
 pub(crate) const TABLE_CSS: &str = include_str!("ui_table.css");
-
-fn parse_body_obj(body: &[u8]) -> Result<Value, String> {
-    let val: Value =
-        serde_json::from_slice(body).map_err(|e| format!("invalid JSON request body: {e}"))?;
-    if !val.is_object() {
-        return Err("request body must be a JSON object".to_string());
-    }
-    Ok(val)
-}
-
-fn with_ok_true(mut val: Value) -> Result<String, String> {
-    if let Value::Object(ref mut map) = val {
-        map.insert("ok".to_string(), Value::Bool(true));
-        Ok(val.to_string())
-    } else {
-        Err("internal error: expected JSON object response".to_string())
-    }
-}
+const MAX_BB_STEPS: u64 = 5_000_000;
 
 pub(crate) fn api_table_window(body: &[u8]) -> Result<String, String> {
     let req = parse_body_obj(body)?;
-    with_ok_true(render_table_window_report(&req)?)
+    with_ok_true(table_window_report(&req, TableWindowProfile::mcp())?)
 }
 
 pub(crate) fn api_table_cell(body: &[u8]) -> Result<String, String> {
     let req = parse_body_obj(body)?;
-    with_ok_true(inspect_table_cell_report(&req)?)
+    with_ok_true(table_cell_report(&req, TableCellProfile::enriched())?)
 }
 
 pub(crate) fn api_bb_decide(body: &[u8]) -> Result<String, String> {
     let req = parse_body_obj(body)?;
-    with_ok_true(decide_bb_tm_report(&req)?)
+    with_ok_true(decide_bb_tm_report(&req, Some(MAX_BB_STEPS))?)
 }
 
 pub(crate) fn api_circuit_certify(body: &[u8]) -> Result<String, String> {
@@ -58,5 +42,5 @@ pub(crate) fn api_circuit_certify(body: &[u8]) -> Result<String, String> {
 
 pub(crate) fn api_past_tree(body: &[u8]) -> Result<String, String> {
     let req = parse_body_obj(body)?;
-    with_ok_true(past_ancestor_tree_report(&req)?)
+    with_ok_true(past_ancestor_tree_report(&req, PastTreeProfile::mcp())?)
 }

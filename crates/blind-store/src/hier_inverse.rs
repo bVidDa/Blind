@@ -210,8 +210,7 @@ fn collect_header_candidates(
                 continue;
             }
             let fits_counter = pairs.iter().all(|p| {
-                p.output[c]
-                    .is_none_or(|yc| p.input[c].checked_add(p.input[t]) == Some(yc))
+                p.output[c].is_none_or(|yc| p.input[c].checked_add(p.input[t]) == Some(yc))
             });
             let observed_inc = pairs
                 .iter()
@@ -250,9 +249,8 @@ fn collect_header_candidates(
             }
             let valid_guard = pairs.iter().all(|p| {
                 let t_ok = p.output[t].is_none_or(|yt| yt <= p.input[t]);
-                let early_stop_ok = p
-                    .output[t]
-                    .is_none_or(|yt| yt == 0 || p.output[g].is_none_or(|yg| yg == 0));
+                let early_stop_ok =
+                    p.output[t].is_none_or(|yt| yt == 0 || p.output[g].is_none_or(|yg| yg == 0));
                 let zero_guard_noop = p.input[g] > 0
                     || p.input[t] == 0
                     || (0..width).all(|v| p.output[v].is_none_or(|yv| yv == p.input[v]));
@@ -302,9 +300,9 @@ fn check_call_outputs_u64(
     loc: &[u64],
 ) -> bool {
     pair.output[hdr.timer].is_none_or(|yt| yt == k - done)
-        && hdr
-            .counter
-            .is_none_or(|c| pair.output[c].is_none_or(|yc| pair.input[c].checked_add(done) == Some(yc)))
+        && hdr.counter.is_none_or(|c| {
+            pair.output[c].is_none_or(|yc| pair.input[c].checked_add(done) == Some(yc))
+        })
         && perm
             .iter()
             .enumerate()
@@ -318,7 +316,9 @@ fn eval_prime_body_call_pairs(
     pairs: &[PartialIoPair],
 ) -> bool {
     let bw = perm.len();
-    let guard_local = hdr.guard.and_then(|g| perm.iter().position(|&v| v == g as u32));
+    let guard_local = hdr
+        .guard
+        .and_then(|g| perm.iter().position(|&v| v == g as u32));
     for pair in pairs {
         let k = pair.input[hdr.timer];
         let mut buf = [0u64; MAX_PERM_WIDTH];

@@ -43,7 +43,11 @@ impl PhaseAtlasCache {
 
     pub(super) fn peek_oldest_live_ts(&mut self) -> Option<u64> {
         while let Some(&Reverse((ts, h, sv))) = self.lru.peek() {
-            if self.entries.get(&(h, sv)).is_some_and(|e| e.last_used == ts) {
+            if self
+                .entries
+                .get(&(h, sv))
+                .is_some_and(|e| e.last_used == ts)
+            {
                 return Some(ts);
             }
             self.lru.pop();
@@ -53,14 +57,22 @@ impl PhaseAtlasCache {
 
     pub(super) fn evict_oldest(&mut self) -> Option<usize> {
         while let Some(Reverse((ts, h, sv))) = self.lru.pop() {
-            if self.entries.get(&(h, sv)).is_some_and(|e| e.last_used == ts) {
+            if self
+                .entries
+                .get(&(h, sv))
+                .is_some_and(|e| e.last_used == ts)
+            {
                 return self.entries.remove(&(h, sv)).map(|e| e.bytes);
             }
         }
         if !self.entries.is_empty() {
             self.rebuild_lru();
             while let Some(Reverse((ts, h, sv))) = self.lru.pop() {
-                if self.entries.get(&(h, sv)).is_some_and(|e| e.last_used == ts) {
+                if self
+                    .entries
+                    .get(&(h, sv))
+                    .is_some_and(|e| e.last_used == ts)
+                {
                     return self.entries.remove(&(h, sv)).map(|e| e.bytes);
                 }
             }

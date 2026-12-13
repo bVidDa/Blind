@@ -248,7 +248,9 @@ pub fn compile_minsky_to_l0(
         .filter_map(|(i, instr)| matches!(instr, MinskyInstr::Halt).then_some(i))
         .collect();
     if halt_states.is_empty() {
-        return Err("minsky program must contain exactly one reachable Halt state (found 0)".into());
+        return Err(
+            "minsky program must contain exactly one reachable Halt state (found 0)".into(),
+        );
     }
     if halt_states.len() > 1 {
         return Err(format!(

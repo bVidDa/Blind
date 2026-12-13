@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 import blind_tipl as ba
-from blind_tipl import _v130, bb_bridge
+from blind_tipl import _circuit, bb_bridge
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -175,7 +175,7 @@ class TestWave48CircuitBindings(unittest.TestCase):
             self.assertEqual(_simulate_mcm_exact(res, x=1), targets)
             self.assertEqual(_simulate_mcm_exact(res, x=17), [17 * t for t in targets])
             if check_parity:
-                ct = _v130.synthesize_mcm_shl(targets, max_shift=max_shift, max_ops=max_ops)
+                ct = _circuit.synthesize_mcm_shl(targets, max_shift=max_shift, max_ops=max_ops)
                 self.assertEqual(res, ct, f"PyO3 != ctypes for targets={targets}")
 
         # Negative / zero output sign invariants
@@ -183,7 +183,7 @@ class TestWave48CircuitBindings(unittest.TestCase):
         self.assertEqual([o["sign"] for o in neg_zero["output_map"]], [-1, 0, 1, -1])
         self.assertIsNone(neg_zero["output_map"][1]["reg"])
         if check_parity:
-            self.assertEqual(neg_zero, _v130.synthesize_mcm_shl([-713, 0, 1245, -2039]))
+            self.assertEqual(neg_zero, _circuit.synthesize_mcm_shl([-713, 0, 1245, -2039]))
 
         # Invalid arguments raise ValueError / TypeError cleanly
         with self.assertRaises(ValueError):
@@ -206,7 +206,7 @@ class TestWave48CircuitBindings(unittest.TestCase):
         self.assertIs(skinny["verified"], True)
         self.assertEqual(_simulate_gf2_exact(skinny), _matrix_row_masks(SKINNY_4X4))
         if check_parity:
-            self.assertEqual(skinny, _v130.synthesize_gf2_xor(SKINNY_4X4))
+            self.assertEqual(skinny, _circuit.synthesize_gf2_xor(SKINNY_4X4))
 
         # 2. Midori 4x4 (exact optimal = 6)
         midori = ba.synthesize_gf2_xor(MIDORI_4X4)
@@ -215,7 +215,7 @@ class TestWave48CircuitBindings(unittest.TestCase):
         self.assertIs(midori["verified"], True)
         self.assertEqual(_simulate_gf2_exact(midori), _matrix_row_masks(MIDORI_4X4))
         if check_parity:
-            self.assertEqual(midori, _v130.synthesize_gf2_xor(MIDORI_4X4))
+            self.assertEqual(midori, _circuit.synthesize_gf2_xor(MIDORI_4X4))
 
         # 3. Challenge-15 8x8 circulant (<= 16 XORs)
         c15_mat = _challenge15_8x8_circulant()
@@ -226,7 +226,7 @@ class TestWave48CircuitBindings(unittest.TestCase):
         self.assertIs(c15["verified"], True)
         self.assertEqual(_simulate_gf2_exact(c15), _matrix_row_masks(c15_mat))
         if check_parity:
-            self.assertEqual(c15, _v130.synthesize_gf2_xor(c15_mat))
+            self.assertEqual(c15, _circuit.synthesize_gf2_xor(c15_mat))
 
         # 4. Full 32x32 FIPS 197 AES MixColumns (<= 97 XORs vs 152 naive)
         aes_mat = _aes_mixcolumns_32x32()
@@ -239,7 +239,7 @@ class TestWave48CircuitBindings(unittest.TestCase):
         self.assertIs(aes["verified"], True)
         self.assertEqual(_simulate_gf2_exact(aes), _matrix_row_masks(aes_mat))
         if check_parity:
-            self.assertEqual(aes, _v130.synthesize_gf2_xor(aes_mat))
+            self.assertEqual(aes, _circuit.synthesize_gf2_xor(aes_mat))
 
         # 5. Edge cases: zero / unit rows and validation errors
         edge_mat = [[0, 0, 0, 0], [1, 0, 0, 0], [0, 0, 1, 0]]
@@ -249,7 +249,7 @@ class TestWave48CircuitBindings(unittest.TestCase):
         self.assertIsNone(edge["outputs"][0]["reg"])
         self.assertEqual(_simulate_gf2_exact(edge), _matrix_row_masks(edge_mat))
         if check_parity:
-            self.assertEqual(edge, _v130.synthesize_gf2_xor(edge_mat))
+            self.assertEqual(edge, _circuit.synthesize_gf2_xor(edge_mat))
 
         with self.assertRaises(ValueError):
             ba.synthesize_gf2_xor([[2, 0], [0, 1]])

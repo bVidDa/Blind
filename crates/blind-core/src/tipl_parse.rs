@@ -75,7 +75,10 @@ fn tokenize(source: &str) -> Result<Vec<Token>, String> {
             }
             '\n' => {
                 chars.next();
-                tokens.push(Token { kind: TokKind::Newline, line });
+                tokens.push(Token {
+                    kind: TokKind::Newline,
+                    line,
+                });
                 line += 1;
                 continue;
             }
@@ -88,7 +91,9 @@ fn tokenize(source: &str) -> Result<Vec<Token>, String> {
             '/' => {
                 chars.next();
                 if !matches!(chars.peek(), Some(&(_, '/'))) {
-                    return Err(format!("line {line}: unexpected '/' (expected '//' comment)"));
+                    return Err(format!(
+                        "line {line}: unexpected '/' (expected '//' comment)"
+                    ));
                 }
                 while chars.peek().is_some_and(|&(_, c)| c != '\n') {
                     chars.next();
@@ -108,7 +113,10 @@ fn tokenize(source: &str) -> Result<Vec<Token>, String> {
                 chars.next();
                 if matches!(chars.peek(), Some(&(_, '>'))) {
                     chars.next();
-                    tokens.push(Token { kind: TokKind::Arrow, line });
+                    tokens.push(Token {
+                        kind: TokKind::Arrow,
+                        line,
+                    });
                     continue;
                 }
                 return Err(format!("line {line}: unexpected '-' (expected '->')"));
@@ -128,15 +136,24 @@ fn tokenize(source: &str) -> Result<Vec<Token>, String> {
             let val = source[idx..end]
                 .parse::<u32>()
                 .map_err(|_| format!("line {line}: variable index out of u32 range"))?;
-            tokens.push(Token { kind: TokKind::Var(val), line });
+            tokens.push(Token {
+                kind: TokKind::Var(val),
+                line,
+            });
         } else if ch.is_ascii_alphabetic() {
-            while chars.peek().is_some_and(|&(_, a)| a.is_ascii_alphanumeric() || a == '_') {
+            while chars
+                .peek()
+                .is_some_and(|&(_, a)| a.is_ascii_alphanumeric() || a == '_')
+            {
                 chars.next();
             }
             let end = chars.peek().map_or(source.len(), |&(i, _)| i);
             let word = &source[idx..end];
             if word.eq_ignore_ascii_case("CALL") {
-                tokens.push(Token { kind: TokKind::Call, line });
+                tokens.push(Token {
+                    kind: TokKind::Call,
+                    line,
+                });
             } else if matches!(word.as_bytes().first(), Some(b'x' | b'X'))
                 && word.len() >= 2
                 && word[1..].bytes().all(|b| b.is_ascii_digit())
@@ -144,7 +161,10 @@ fn tokenize(source: &str) -> Result<Vec<Token>, String> {
                 let val = word[1..]
                     .parse::<u32>()
                     .map_err(|_| format!("line {line}: variable '{word}' out of u32 range"))?;
-                tokens.push(Token { kind: TokKind::Var(val), line });
+                tokens.push(Token {
+                    kind: TokKind::Var(val),
+                    line,
+                });
             } else {
                 return Err(format!("line {line}: unexpected identifier '{word}'"));
             }
@@ -174,7 +194,9 @@ impl Parser {
     }
 
     fn cur_line(&self) -> usize {
-        self.peek().or_else(|| self.tokens.last()).map_or(1, |t| t.line)
+        self.peek()
+            .or_else(|| self.tokens.last())
+            .map_or(1, |t| t.line)
     }
 
     fn next(&mut self) -> Option<Token> {
@@ -210,7 +232,10 @@ impl Parser {
         let line = self.cur_line();
         match self.next() {
             Some(tok) if &tok.kind == expected => Ok(()),
-            Some(tok) => Err(format!("line {}: expected {desc}, found {:?}", tok.line, tok.kind)),
+            Some(tok) => Err(format!(
+                "line {}: expected {desc}, found {:?}",
+                tok.line, tok.kind
+            )),
             None => Err(format!("line {line}: expected {desc}, found end of input")),
         }
     }
@@ -244,7 +269,10 @@ impl Parser {
         }
         self.expect(&TokKind::RBrace, "'}'")?;
         if body.is_empty() {
-            return Err(format!("line {}: CALL body must be non-empty", self.cur_line()));
+            return Err(format!(
+                "line {}: CALL body must be non-empty",
+                self.cur_line()
+            ));
         }
         Ok(body)
     }
@@ -342,9 +370,21 @@ impl Parser {
         loop {
             let line = self.cur_line();
             match self.next() {
-                Some(Token { kind: TokKind::Var(v), .. }) => vars.push(v),
-                Some(tok) => return Err(format!("line {}: expected variable, found {:?}", tok.line, tok.kind)),
-                None => return Err(format!("line {line}: unexpected end of input inside '(...)'")),
+                Some(Token {
+                    kind: TokKind::Var(v),
+                    ..
+                }) => vars.push(v),
+                Some(tok) => {
+                    return Err(format!(
+                        "line {}: expected variable, found {:?}",
+                        tok.line, tok.kind
+                    ))
+                }
+                None => {
+                    return Err(format!(
+                        "line {line}: unexpected end of input inside '(...)'"
+                    ))
+                }
             }
             self.skip_newlines();
             if matches!(self.peek_kind(), Some(TokKind::Comma)) {
@@ -381,13 +421,20 @@ impl Parser {
             Some(TokKind::Var(_)) => {
                 let mut vars = SmallVec::new();
                 loop {
-                    if let Some(Token { kind: TokKind::Var(v), .. }) = self.next() {
+                    if let Some(Token {
+                        kind: TokKind::Var(v),
+                        ..
+                    }) = self.next()
+                    {
                         vars.push(v);
                     }
                     if matches!(self.peek_kind(), Some(TokKind::Comma)) {
                         self.pos += 1;
                         if !matches!(self.peek_kind(), Some(TokKind::Var(_))) {
-                            return Err(format!("line {}: expected variable after ','", self.cur_line()));
+                            return Err(format!(
+                                "line {}: expected variable after ','",
+                                self.cur_line()
+                            ));
                         }
                     } else {
                         break;
@@ -395,7 +442,9 @@ impl Parser {
                 }
                 Ok(vars)
             }
-            other => Err(format!("line {line}: expected variable list, found {other:?}")),
+            other => Err(format!(
+                "line {line}: expected variable list, found {other:?}"
+            )),
         }
     }
 }
@@ -429,7 +478,11 @@ pub fn parse_tipl_source(source: &str) -> Result<Vec<Node>, String> {
 }
 
 fn fmt_tuple(vars: &[u32]) -> String {
-    let inner = vars.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
+    let inner = vars
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
     format!("({inner})")
 }
 
@@ -519,7 +572,8 @@ pub fn compile_tipl_source(
 ) -> Result<TiplCompileReport, String> {
     let nodes = parse_tipl_source(source)?;
     let (pid, order) = encode(&nodes, limits).map_err(|e| format!("encode failed: {e}"))?;
-    let decoded = decode(&pid, limits, None).map_err(|e| format!("roundtrip decode failed: {e}"))?;
+    let decoded =
+        decode(&pid, limits, None).map_err(|e| format!("roundtrip decode failed: {e}"))?;
     let (re_pid, _) =
         encode(&decoded, limits).map_err(|e| format!("roundtrip re-encode failed: {e}"))?;
     if re_pid != pid {
@@ -600,17 +654,24 @@ mod tests {
 
     #[test]
     fn parses_nested_call_and_roundtrips_canonical_pids() {
-        let c19_a =
-            compile_tipl_source("CALL((0,), (), ()) { (1,) -> () }", &Limits::default(), false)
-                .unwrap();
-        let c19_b = compile_tipl_source("CALL (0) { (1) -> () }", &Limits::default(), false).unwrap();
+        let c19_a = compile_tipl_source(
+            "CALL((0,), (), ()) { (1,) -> () }",
+            &Limits::default(),
+            false,
+        )
+        .unwrap();
+        let c19_b =
+            compile_tipl_source("CALL (0) { (1) -> () }", &Limits::default(), false).unwrap();
         assert_eq!(c19_a.pid, "19");
         assert_eq!(c19_b.pid, "19");
         assert_eq!((c19_a.depth, c19_a.ops_count), (1, 2));
 
-        let c415 =
-            compile_tipl_source("CALL (0) { CALL (1) { (2) -> () } }", &Limits::default(), false)
-                .unwrap();
+        let c415 = compile_tipl_source(
+            "CALL (0) { CALL (1) { (2) -> () } }",
+            &Limits::default(),
+            false,
+        )
+        .unwrap();
         assert_eq!(c415.pid, "415");
         assert_eq!((c415.depth, c415.width), (2, 3));
 

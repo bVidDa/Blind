@@ -114,23 +114,24 @@ fn walk_box_all_goe(
         Some((d_lo, d_hi))
     };
 
-    let apply_targets = |x_lo: &mut [Nat], x_hi: &mut [Option<Nat>], d_lo: &Nat, d_hi: &Option<Nat>| {
-        for &t in op.target_slice() {
-            let ti = t as usize;
-            if idx > 0 && constraints.must_zero_after[idx - 1][ti] {
-                x_lo[ti] = Nat::ZERO;
-                x_hi[ti] = Some(Nat::ZERO);
-            } else {
-                x_lo[ti] = d_hi
-                    .as_ref()
-                    .and_then(|h| x_lo[ti].sub_checked(h))
-                    .unwrap_or(Nat::ZERO);
-                x_hi[ti] = x_hi[ti]
-                    .as_ref()
-                    .map(|h| h.sub_checked(d_lo).unwrap_or(Nat::ZERO));
+    let apply_targets =
+        |x_lo: &mut [Nat], x_hi: &mut [Option<Nat>], d_lo: &Nat, d_hi: &Option<Nat>| {
+            for &t in op.target_slice() {
+                let ti = t as usize;
+                if idx > 0 && constraints.must_zero_after[idx - 1][ti] {
+                    x_lo[ti] = Nat::ZERO;
+                    x_hi[ti] = Some(Nat::ZERO);
+                } else {
+                    x_lo[ti] = d_hi
+                        .as_ref()
+                        .and_then(|h| x_lo[ti].sub_checked(h))
+                        .unwrap_or(Nat::ZERO);
+                    x_hi[ti] = x_hi[ti]
+                        .as_ref()
+                        .map(|h| h.sub_checked(d_lo).unwrap_or(Nat::ZERO));
+                }
             }
-        }
-    };
+        };
 
     if !op.is_delta() {
         let s = op.sources[0] as usize;

@@ -1,6 +1,6 @@
-//! Wave 76 Blind Studio v5 HTTP endpoints (`ui_lab.rs`).
+//! Blind Studio v5 HTTP endpoints (`ui_lab.rs`) delegating to `blind-dispatch`.
 //!
-//! Serves static Lab & Specimens asset (`ui_lab.js`) and the 6 v2.4.0 Studio JSON endpoints:
+//! Serves static Lab & Specimens asset (`ui_lab.js`) and the 6 Studio JSON endpoints:
 //! - `GET  /api/specimens`
 //! - `POST /api/macro-pyramid`
 //! - `POST /api/query-programs`
@@ -12,33 +12,22 @@ use blind_bigint::Nat;
 use blind_codec::{decode, Limits};
 use blind_core::l0::build_universal_cts_l0;
 use blind_core::tipl_parse::format_tipl_nodes;
+use blind_dispatch::hierarchy::compile_tipl_report;
+use blind_dispatch::inverse::{
+    inverse_search_hier_report, inverse_search_primes_report, InverseHierProfile,
+    InversePrimesProfile,
+};
+use blind_dispatch::prime::{build_prime_atlas_report, PrimeAtlasProfile};
+use blind_dispatch::query::{query_programs_report, QueryProgramsProfile};
+use blind_dispatch::table::{
+    genealogy_report, macro_pyramid_report, GenealogyProfile, MacroPyramidProfile,
+};
 use serde_json::{json, Value};
 
-use crate::mcp_v200::handle_prime_atlas_search;
-use crate::mcp_v230::handle_inverse_hier;
-use crate::mcp_v240::{
-    compile_tipl_report, macro_pyramid_report, query_programs_report, trace_genealogy_report,
-};
+use crate::ui_common::{parse_body_obj, with_ok_true};
 
 pub(crate) const LAB_JS: &str = include_str!("ui_lab.js");
-
-fn parse_body_obj(body: &[u8]) -> Result<Value, String> {
-    let val: Value =
-        serde_json::from_slice(body).map_err(|e| format!("invalid JSON request body: {e}"))?;
-    if !val.is_object() {
-        return Err("request body must be a JSON object".to_string());
-    }
-    Ok(val)
-}
-
-fn with_ok_true(mut val: Value) -> Result<String, String> {
-    if let Value::Object(ref mut map) = val {
-        map.insert("ok".to_string(), Value::Bool(true));
-        Ok(val.to_string())
-    } else {
-        Err("internal error: expected JSON object response".to_string())
-    }
-}
+const MAX_TIPL_SOURCE_BYTES: usize = 256 * 1024;
 
 fn pretty_pid(pid_u64: u64, limits: &Limits) -> String {
     decode(&Nat::from_u64(pid_u64), limits, None)
@@ -145,61 +134,19 @@ pub(crate) fn api_specimens() -> Result<String, String> {
     .to_string())
 }
 
-fn stringify_num_field(obj: &mut serde_json::Map<String, Value>, key: &str) {
-    if let Some(v) = obj.get_mut(key) {
-        if let Value::Number(n) = v {
-            *v = Value::String(n.to_string());
-        }
-    }
-}
-
-fn stringify_macro_pyramid_for_js(mut val: Value) -> Value {
-    if let Value::Object(ref mut map) = val {
-        for k in ["p0", "total_span", "total_scanned", "total_primes"] {
-            stringify_num_field(map, k);
-        }
-        if let Some(Value::Array(ref mut tiles)) = map.get_mut("tiles") {
-            for tile in tiles {
-                if let Value::Object(ref mut tmap) = tile {
-                    for k in ["start_pid", "end_pid", "scanned", "prime_count", "exemplar_prime_pid"] {
-                        stringify_num_field(tmap, k);
-                    }
-                }
-            }
-        }
-    }
-    val
-}
-
-fn stringify_query_programs_for_js(mut val: Value) -> Value {
-    if let Value::Object(ref mut map) = val {
-        for k in ["start", "count", "scanned"] {
-            stringify_num_field(map, k);
-        }
-        if let Some(Value::Array(ref mut hits)) = map.get_mut("hits") {
-            for hit in hits {
-                if let Value::Object(ref mut hmap) = hit {
-                    stringify_num_field(hmap, "pid");
-                }
-            }
-        }
-    }
-    val
-}
-
 pub(crate) fn api_macro_pyramid(body: &[u8]) -> Result<String, String> {
     let req = parse_body_obj(body)?;
-    with_ok_true(stringify_macro_pyramid_for_js(macro_pyramid_report(&req)?))
+    with_ok_true(macro_pyramid_report(&req, MacroPyramidProfile::studio())?)
 }
 
 pub(crate) fn api_query_programs(body: &[u8]) -> Result<String, String> {
     let req = parse_body_obj(body)?;
-    with_ok_true(stringify_query_programs_for_js(query_programs_report(&req)?))
+    with_ok_true(query_programs_report(&req, QueryProgramsProfile::studio())?)
 }
 
 pub(crate) fn api_genealogy(body: &[u8]) -> Result<String, String> {
     let req = parse_body_obj(body)?;
-    with_ok_true(trace_genealogy_report(&req)?)
+    with_ok_true(genealogy_report(&req, GenealogyProfile::mcp())?)
 }
 
 pub(crate) fn api_inverse_hier(body: &[u8]) -> Result<String, String> {
@@ -211,8 +158,14 @@ pub(crate) fn api_inverse_hier(body: &[u8]) -> Result<String, String> {
         .trim()
         .to_ascii_lowercase();
     let res = match mode.as_str() {
-        "l0" | "flat" | "prime_atlas" => handle_prime_atlas_search(&req)?,
-        "hier" | "l1" | "call" => handle_inverse_hier(&req)?,
+        "l0" | "flat" | "prime_atlas" => {
+            if req.get("pairs").is_some_and(|v| !v.is_null()) {
+                inverse_search_primes_report(&req, InversePrimesProfile::mcp())?
+            } else {
+                build_prime_atlas_report(&req, PrimeAtlasProfile::mcp())?
+            }
+        }
+        "hier" | "l1" | "call" => inverse_search_hier_report(&req, InverseHierProfile::mcp())?,
         other => {
             return Err(format!(
                 "unknown inverse synthesis mode {other:?}; expected 'hier' or 'l0'"
@@ -224,5 +177,5 @@ pub(crate) fn api_inverse_hier(body: &[u8]) -> Result<String, String> {
 
 pub(crate) fn api_compile_tipl(body: &[u8]) -> Result<String, String> {
     let req = parse_body_obj(body)?;
-    with_ok_true(compile_tipl_report(&req)?)
+    with_ok_true(compile_tipl_report(&req, Some(MAX_TIPL_SOURCE_BYTES))?)
 }

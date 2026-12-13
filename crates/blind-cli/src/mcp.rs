@@ -17,36 +17,28 @@ use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
+use crate::mcp_atlas::{
+    atlas_tools_schema, handle_inverse_hier, handle_inverse_search_batch, handle_macro_pyramid,
+    handle_prime_atlas_search, handle_render_table_window, handle_trace_genealogy,
+};
+use crate::mcp_past::{
+    handle_hier_basin_prove, handle_past_age, handle_past_ancestor_tree, handle_past_forest,
+    handle_phase_atlas, handle_prune_cone, past_tools_schema,
+};
+use crate::mcp_programs::{
+    handle_build_universal_l0, handle_census_depth1, handle_compile_tipl, handle_fuse_relays,
+    handle_hoist_hierarchy, handle_hunt_prime_frontier, handle_prime_decompose,
+    handle_query_programs, handle_reduce_l1, handle_universal_cts, programs_tools_schema,
+};
 use crate::mcp_research::{
     handle_compile_xd, handle_conjecture_check, handle_export_formal, handle_hunt_frontier,
     handle_verify_its, research_tools_schema,
 };
 use crate::mcp_resources::{handle_resources_list, handle_resources_read};
-use crate::mcp_v170::{
-    handle_decide_skolem, handle_synthesize_gf2_xor_raw, handle_synthesize_mcm_shl,
-    handle_verify_qdq_int8, v170_tools_schema,
-};
-use crate::mcp_v180::{
-    handle_build_universal_l0, handle_census_depth1, handle_ehrhart_hrep, handle_fuse_relays,
-    v180_tools_schema,
-};
-use crate::mcp_v190::{
-    handle_hoist_hierarchy, handle_hunt_prime_frontier, handle_prime_decompose,
-    handle_verify_multiloc_its, v190_tools_schema,
-};
-use crate::mcp_v200::{
-    handle_certify_gf2_circuit, handle_decide_bb_tm, handle_prime_atlas_search,
-    handle_render_table_window, v200_tools_schema,
-};
-use crate::mcp_v210::{handle_past_forest, handle_prune_cone, v210_tools_schema};
-use crate::mcp_v220::{handle_inverse_search_batch, handle_past_ancestor_tree, v220_tools_schema};
-use crate::mcp_v230::{
-    handle_hier_basin_prove, handle_inverse_hier, handle_past_age, handle_phase_atlas,
-    handle_reduce_l1, v230_tools_schema,
-};
-use crate::mcp_v240::{
-    handle_compile_tipl, handle_macro_pyramid, handle_query_programs, handle_trace_genealogy,
-    handle_universal_cts, v240_tools_schema,
+use crate::mcp_verify::{
+    handle_certify_gf2_circuit, handle_decide_bb_tm, handle_decide_skolem, handle_ehrhart_hrep,
+    handle_synthesize_gf2_xor_raw, handle_synthesize_mcm_shl, handle_verify_multiloc_its,
+    handle_verify_qdq_int8, verify_tools_schema,
 };
 use crate::search_cmd::{io_result_to_json, orbit_result_to_json, parse_io_pairs, parse_nat_list};
 use crate::store_cmd::lookup_succinct_query;
@@ -332,14 +324,10 @@ fn tools_schema() -> Value {
     ]);
     if let Value::Array(ref mut items) = val {
         items.extend(research_tools_schema());
-        items.extend(v170_tools_schema());
-        items.extend(v180_tools_schema());
-        items.extend(v190_tools_schema());
-        items.extend(v200_tools_schema());
-        items.extend(v210_tools_schema());
-        items.extend(v220_tools_schema());
-        items.extend(v230_tools_schema());
-        items.extend(v240_tools_schema());
+        items.extend(verify_tools_schema());
+        items.extend(programs_tools_schema());
+        items.extend(atlas_tools_schema());
+        items.extend(past_tools_schema());
     }
     val
 }
@@ -352,24 +340,6 @@ fn handle_tool_call(state: &mut McpState, req_id: Value, params: &Value) -> Valu
         .get("arguments")
         .cloned()
         .unwrap_or_else(|| json!({}));
-    if name == "blind_synthesize_gf2_xor" {
-        return match handle_synthesize_gf2_xor_raw(&args) {
-            Ok(text) => rpc_ok(
-                req_id,
-                json!({
-                    "content": [{ "type": "text", "text": text }],
-                    "isError": false
-                }),
-            ),
-            Err(msg) => rpc_ok(
-                req_id,
-                json!({
-                    "content": [{ "type": "text", "text": json!({ "error": msg }).to_string() }],
-                    "isError": true
-                }),
-            ),
-        };
-    }
     let res = match name {
         "blind_evaluate" => handle_evaluate(state, &args),
         "blind_first_zero" => handle_first_zero(state, &args),
@@ -388,6 +358,24 @@ fn handle_tool_call(state: &mut McpState, req_id: Value, params: &Value) -> Valu
         "blind_verify_qdq_int8" => handle_verify_qdq_int8(&args),
         "blind_decide_skolem" => handle_decide_skolem(&args),
         "blind_synthesize_mcm_shl" => handle_synthesize_mcm_shl(&args),
+        "blind_synthesize_gf2_xor" => {
+            return match handle_synthesize_gf2_xor_raw(&args) {
+                Ok(text) => rpc_ok(
+                    req_id,
+                    json!({
+                        "content": [{ "type": "text", "text": text }],
+                        "isError": false
+                    }),
+                ),
+                Err(msg) => rpc_ok(
+                    req_id,
+                    json!({
+                        "content": [{ "type": "text", "text": json!({ "error": msg }).to_string() }],
+                        "isError": true
+                    }),
+                ),
+            };
+        }
         "blind_build_universal_l0" => handle_build_universal_l0(&args),
         "blind_ehrhart_hrep" => handle_ehrhart_hrep(&args),
         "blind_census_depth1" => handle_census_depth1(&args),

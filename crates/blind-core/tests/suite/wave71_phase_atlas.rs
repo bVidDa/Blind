@@ -205,7 +205,10 @@ fn wave71_analytic_phase_atlases_densities_and_zero_alloc_lookup() {
         assert!(matches!(r2.phase, PhaseKind::Halts { .. }));
     }
     let (allocs, alloc_bytes, _) = crate::pause_thread_alloc_stats();
-    assert_eq!(allocs, 0, "classify_state must perform ZERO heap allocations");
+    assert_eq!(
+        allocs, 0,
+        "classify_state must perform ZERO heap allocations"
+    );
     assert_eq!(alloc_bytes, 0, "classify_state must allocate ZERO bytes");
 
     // Accurate memory accounting & `serde::Serialize` check:
@@ -244,7 +247,11 @@ fn wave71_analytic_phase_atlases_densities_and_zero_alloc_lookup() {
     );
 
     // 4. Period-2 swap `((0) || 2); ((1) || 0); ((2) || 1)`:
-    let ops_swap = vec![op(&[0], &[], &[2]), op(&[1], &[], &[0]), op(&[2], &[], &[1])];
+    let ops_swap = vec![
+        op(&[0], &[], &[2]),
+        op(&[1], &[], &[0]),
+        op(&[2], &[], &[1]),
+    ];
     let atlas_swap = build_phase_atlas(&ops_swap, 3, 0).expect("swap atlas");
     assert_eq!(sum_densities(&atlas_swap), Rat::one());
     assert_eq!(atlas_swap.cycle_density, (Nat::ONE, Nat::ONE));
@@ -428,8 +435,8 @@ fn wave71_live_lean4_and_z3_parametric_phase_region_proofs() {
 
     let lean_delta = emit_lean4_phase_atlas_region(&ops_delta, 3, 0, non_halt_region)
         .expect("lean4 delta region");
-    let smt_delta = emit_smt2_phase_atlas_region(&ops_delta, 3, 0, non_halt_region)
-        .expect("smt2 delta region");
+    let smt_delta =
+        emit_smt2_phase_atlas_region(&ops_delta, 3, 0, non_halt_region).expect("smt2 delta region");
     audit_lean4_phase_region(&lean_delta, 0, "delta");
     verify_live_lean4(&lean_delta, "delta");
     verify_live_z3_qflia(&smt_delta, "delta");
@@ -445,8 +452,7 @@ fn wave71_live_lean4_and_z3_parametric_phase_region_proofs() {
         .expect("non-halting 2-layer basin region");
     let lean_bb =
         emit_lean4_phase_atlas_region(&ops_bb, 3, 0, reg_bb).expect("lean4 2-layer basin");
-    let smt_bb =
-        emit_smt2_phase_atlas_region(&ops_bb, 3, 0, reg_bb).expect("smt2 2-layer basin");
+    let smt_bb = emit_smt2_phase_atlas_region(&ops_bb, 3, 0, reg_bb).expect("smt2 2-layer basin");
     audit_lean4_phase_region(&lean_bb, 0, "basin2");
     verify_live_lean4(&lean_bb, "basin2");
     verify_live_z3_qflia(&smt_bb, "basin2");
@@ -459,15 +465,18 @@ fn wave71_live_lean4_and_z3_parametric_phase_region_proofs() {
         op(&[2], &[], &[1]),
     ];
     let atlas_flip = build_phase_atlas(&ops_flip, 3, 0).expect("flip basin atlas");
-    assert!(atlas_flip.backward_basin.is_some(), "flip program must saturate backward basin");
+    assert!(
+        atlas_flip.backward_basin.is_some(),
+        "flip program must saturate backward basin"
+    );
     let mut saw_basin_comp = false;
     for (idx, reg) in atlas_flip.regions.iter().enumerate() {
         if !reg.phase.is_never_halt() || reg.density_num.is_zero() {
             continue;
         }
         if let Some(lean_src) = emit_lean4_phase_atlas_region(&ops_flip, 3, 0, reg) {
-            let smt_src = emit_smt2_phase_atlas_region(&ops_flip, 3, 0, reg)
-                .expect("smt2 flip region");
+            let smt_src =
+                emit_smt2_phase_atlas_region(&ops_flip, 3, 0, reg).expect("smt2 flip region");
             let lbl = format!("flip_r{idx}");
             audit_lean4_phase_region(&lean_src, 0, &lbl);
             verify_live_lean4(&lean_src, &lbl);
@@ -477,7 +486,10 @@ fn wave71_live_lean4_and_z3_parametric_phase_region_proofs() {
             }
         }
     }
-    assert!(saw_basin_comp, "expected BackwardBasinComplement proof on non-convex flip cone");
+    assert!(
+        saw_basin_comp,
+        "expected BackwardBasinComplement proof on non-convex flip cone"
+    );
 
     // Test 4: Real decoded L0 primes (including PID 2, 6399, 7303, 7627, 2402 and primes in 1..=1000):
     let mut live_verified = 0usize;
@@ -486,10 +498,12 @@ fn wave71_live_lean4_and_z3_parametric_phase_region_proofs() {
     let mut candidate_pids = vec![2u64, 2402, 6399, 7303, 7627];
     for pid in 1u64..=1000 {
         let (ops, width) = decode_l0(pid);
-        if width > 0 && width <= 6 && prime_decompose(&ops, width).is_irreducible_prime {
-            if !candidate_pids.contains(&pid) {
-                candidate_pids.push(pid);
-            }
+        if width > 0
+            && width <= 6
+            && prime_decompose(&ops, width).is_irreducible_prime
+            && !candidate_pids.contains(&pid)
+        {
+            candidate_pids.push(pid);
         }
     }
     'outer: for &pid in &candidate_pids {
@@ -550,7 +564,11 @@ fn wave71_full_176_l0_primes_1_to_10000_coverage_and_soundness() {
             primes.push((pid, ops, width));
         }
     }
-    assert_eq!(primes.len(), 176, "expected exact 176 L0 primes in 1..=10_000");
+    assert_eq!(
+        primes.len(),
+        176,
+        "expected exact 176 L0 primes in 1..=10_000"
+    );
 
     let probes: &[[u64; 12]] = &[
         [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
@@ -558,7 +576,8 @@ fn wave71_full_176_l0_primes_1_to_10000_coverage_and_soundness() {
         [3, 3, 2, 5, 4, 1, 2, 3, 1, 4, 2, 1],
     ];
 
-    let (mut total_cases, mut built, mut zero_open, mut states_ok) = (0usize, 0usize, 0usize, 0usize);
+    let (mut total_cases, mut built, mut zero_open, mut states_ok) =
+        (0usize, 0usize, 0usize, 0usize);
     let mut total_regions = 0usize;
     let t0 = std::time::Instant::now();
     for (pid, ops, width) in &primes {
@@ -584,13 +603,21 @@ fn wave71_full_176_l0_primes_1_to_10000_coverage_and_soundness() {
                 match lk.phase {
                     PhaseKind::Halts { exact_bound } => {
                         let actual = lit_halt.unwrap_or_else(|| {
-                            panic!("176-prime CONTRADICTION PID {pid} sv={sv} init={:?}: {lk:?}", &p[..*width])
+                            panic!(
+                                "176-prime CONTRADICTION PID {pid} sv={sv} init={:?}: {lk:?}",
+                                &p[..*width]
+                            )
                         });
                         if let Some(b) = exact_bound {
-                            assert!((actual as u64) <= b, "PID {pid} sv={sv}: actual {actual} > bound {b}");
+                            assert!(
+                                (actual as u64) <= b,
+                                "PID {pid} sv={sv}: actual {actual} > bound {b}"
+                            );
                         }
                     }
-                    PhaseKind::Periodic { .. } | PhaseKind::Diverges { .. } | PhaseKind::NeverHalt => {
+                    PhaseKind::Periodic { .. }
+                    | PhaseKind::Diverges { .. }
+                    | PhaseKind::NeverHalt => {
                         assert!(
                             lit_halt.is_none(),
                             "176-prime CONTRADICTION PID {pid} sv={sv} init={:?}: {lk:?} halted at {lit_halt:?}",
@@ -607,5 +634,8 @@ fn wave71_full_176_l0_primes_1_to_10000_coverage_and_soundness() {
     eprintln!(
         "[Wave 71 176-prime sweep] primes=176 cases={total_cases} built={built}/{total_cases} zero_open={zero_open}/{built} regions={total_regions} states_verified={states_ok} elapsed={elapsed_ms}ms"
     );
-    assert_eq!(built, total_cases, "all 176 L0 primes across all stop_vars must build a PhaseAtlas");
+    assert_eq!(
+        built, total_cases,
+        "all 176 L0 primes across all stop_vars must build a PhaseAtlas"
+    );
 }

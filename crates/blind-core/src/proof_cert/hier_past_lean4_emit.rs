@@ -197,7 +197,10 @@ fn emit_op_trace(s: &mut String, in_st: &AffineState, steps: &[OpStepTrace], ind
     let mut cur = in_st.clone();
     for (idx, (op_idx, gt, dl, out)) in steps.iter().enumerate() {
         let (in_e, out_e) = (fmt_aff(&cur), fmt_aff(out));
-        let _ = writeln!(s, "{ind}have hop{idx} : evalOp{op_idx} {in_e} = {out_e} := by");
+        let _ = writeln!(
+            s,
+            "{ind}have hop{idx} : evalOp{op_idx} {in_e} = {out_e} := by"
+        );
         if gt.is_none() && dl.is_none() {
             let _ = writeln!(
                 s,
@@ -218,7 +221,11 @@ fn emit_op_trace(s: &mut String, in_st: &AffineState, steps: &[OpStepTrace], ind
 
 fn emit_call_lemmas(s: &mut String, call: &CompiledCall, plan: &CallPlan, single: bool) {
     let (sb, ib, ec) = call_names(single, call.id);
-    let op_names: Vec<String> = call.body.iter().map(|&(id, _)| format!("evalOp{id}")).collect();
+    let op_names: Vec<String> = call
+        .body
+        .iter()
+        .map(|&(id, _)| format!("evalOp{id}"))
+        .collect();
     let simp_body = if op_names.is_empty() {
         format!("{ib}, {sb}")
     } else {
@@ -236,7 +243,11 @@ fn emit_call_lemmas(s: &mut String, call: &CompiledCall, plan: &CallPlan, single
         }
         CallPlan::HeaderCycle(period, in_st, out_st) => {
             let st_tv = fmt_list(out_st.0.iter().enumerate().map(|(i, v)| {
-                if i == call.timer { "tv".into() } else { v.to_decimal_string() }
+                if i == call.timer {
+                    "tv".into()
+                } else {
+                    v.to_decimal_string()
+                }
             }));
             let (p, in_e, out_e) = (*period, fmt_aff(in_st), fmt_aff(out_st));
             let tv_e = fmt_affine_coord(&in_st.0[call.timer], &in_st.1[call.timer]);
@@ -259,7 +270,11 @@ fn emit_call_lemmas(s: &mut String, call: &CompiledCall, plan: &CallPlan, single
             let _ = writeln!(s, "private theorem {sb}_collapse (k : Nat) : {sb} {in_e} = {after_e} := by\n  unfold {sb}");
             emit_op_trace(s, in_st, trace, "  ");
             let rem = iters - 1;
-            let fsimp = if rem == 0 { ib.as_str() } else { simp_body.as_str() };
+            let fsimp = if rem == 0 {
+                ib.as_str()
+            } else {
+                simp_body.as_str()
+            };
             let h1 = if call.guard.is_some() {
                 format!("have h1 : {ib} {iters} 0 {in_e} = {ib} {rem} 1 {after_e} := by\n    simp only [{ib}]; split; case isFalse => omega\n    rw [{sb}_collapse k]")
             } else {
@@ -310,7 +325,10 @@ pub(super) fn emit_call_infinite_ray_module(
                 CompiledItem::Call(call) => expr = format!("evalCall{} ({expr})", call.id),
             }
         }
-        let _ = writeln!(s, "def evalRegion (st : List Nat) : List Nat :=\n  {expr}\n");
+        let _ = writeln!(
+            s,
+            "def evalRegion (st : List Nat) : List Nat :=\n  {expr}\n"
+        );
         "evalRegion"
     };
     for (item, plan) in compiled.iter().zip(plans) {
@@ -318,7 +336,10 @@ pub(super) fn emit_call_infinite_ray_module(
             emit_call_lemmas(&mut s, call, cp, single);
         }
     }
-    let _ = writeln!(s, "theorem {theorem_name} (k : Nat) : {top_fn} (witness k) = target := by");
+    let _ = writeln!(
+        s,
+        "theorem {theorem_name} (k : Nat) : {top_fn} (witness k) = target := by"
+    );
     if single {
         let _ = writeln!(s, "  exact evalCall_step_proof k\n");
     } else {
@@ -336,7 +357,10 @@ pub(super) fn emit_call_infinite_ray_module(
         }
         let _ = writeln!(s);
     }
-    let nz_idx = dir.iter().position(|dv| !dv.is_zero()).expect("nonzero ray dir");
+    let nz_idx = dir
+        .iter()
+        .position(|dv| !dv.is_zero())
+        .expect("nonzero ray dir");
     let _ = writeln!(
         s,
         "theorem {theorem_name}_injective (k1 k2 : Nat) (h : witness k1 = witness k2) : k1 = k2 := by\n\
@@ -356,8 +380,7 @@ pub fn emit_lean4_hier_backward_basin(
     cert: &HierBackwardBasinCert,
     theorem_name: &str,
 ) -> Option<String> {
-    if !is_valid_lean_ident(theorem_name)
-        || !verify_hier_backward_basin_cert(region, initial, cert)
+    if !is_valid_lean_ident(theorem_name) || !verify_hier_backward_basin_cert(region, initial, cert)
     {
         return None;
     }

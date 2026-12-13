@@ -24,7 +24,7 @@ import unittest
 from pathlib import Path
 
 import blind_tipl as ba
-from blind_tipl import _v180, bb_bridge
+from blind_tipl import _circuit, _programs, _verify, bb_bridge
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -176,7 +176,7 @@ class TestWave52V180(unittest.TestCase):
         self.assertGreater(uni["ops_count"], 50)
         self.assertNotIn("lean4", uni)
         if self._check_parity():
-            self.assertEqual(uni, _v180.build_universal_l0())
+            self.assertEqual(uni, _programs.build_universal_l0())
 
         add_lean = ba.build_universal_l0(lean4=True, preset="minsky_add")
         self.assertIn("namespace BlindUniversal", add_lean["lean4"])
@@ -184,7 +184,7 @@ class TestWave52V180(unittest.TestCase):
         self.assertNotIn("sorry", add_lean["lean4"])
         self.assertNotIn("axiom ", add_lean["lean4"])
         if self._check_parity():
-            self.assertEqual(add_lean, _v180.build_universal_l0(lean4=True, preset="minsky_add"))
+            self.assertEqual(add_lean, _programs.build_universal_l0(lean4=True, preset="minsky_add"))
 
     def test_fuse_relays_and_parity(self) -> None:
         # Pure relay x1 (starts 0): x0 -> x1; x1 -> x2 => fused to x0 -> x2, MonotoneSubTuring
@@ -199,7 +199,7 @@ class TestWave52V180(unittest.TestCase):
         self.assertEqual(res["monotonicity"], "MonotoneSubTuring")
         self.assertTrue(res["verified_parity"])
         if self._check_parity():
-            self.assertEqual(res, _v180.fuse_relays(ops_mono, init_mono))
+            self.assertEqual(res, _programs.fuse_relays(ops_mono, init_mono))
 
         # ZeroTestCapable with ping-pong constant pair (x1, x2) where x1 + x2 == 1
         ops_zt = [((0, 1), (), (2,)), ((2,), (), (1,))]
@@ -209,7 +209,7 @@ class TestWave52V180(unittest.TestCase):
         self.assertEqual(len(res_zt["ping_pong_pairs"]), 1)
         self.assertEqual(res_zt["ping_pong_pairs"][0]["conserved_sum"], "1")
         if self._check_parity():
-            self.assertEqual(res_zt, _v180.fuse_relays(ops_zt, init_zt))
+            self.assertEqual(res_zt, _programs.fuse_relays(ops_zt, init_zt))
 
     def test_census_depth1_frontier_and_parity(self) -> None:
         # Window covering PID 1,000,000,000,023 (SingleStepCall) & 1,000,000,000,067 (DeadCall)
@@ -218,7 +218,7 @@ class TestWave52V180(unittest.TestCase):
         self.assertGreaterEqual(res["proved_compositional_its"], 2)
         self.assertIsInstance(res["open_cryptids"], list)
         if self._check_parity():
-            self.assertEqual(res, _v180.census_depth1_frontier(1_000_000_000_020, 50))
+            self.assertEqual(res, _programs.census_depth1_frontier(1_000_000_000_020, 50))
 
         # Custom sample_init
         res_custom = ba.census_depth1_frontier(1_000_000_000_020, 10, sample_init=[3, 5, 7, 11])
@@ -226,7 +226,7 @@ class TestWave52V180(unittest.TestCase):
         if self._check_parity():
             self.assertEqual(
                 res_custom,
-                _v180.census_depth1_frontier(1_000_000_000_020, 10, sample_init=[3, 5, 7, 11]),
+                _programs.census_depth1_frontier(1_000_000_000_020, 10, sample_init=[3, 5, 7, 11]),
             )
 
     def test_ehrhart_hrep_birkhoff_b4_magic_m3_normaliz_and_raw(self) -> None:
@@ -243,7 +243,7 @@ class TestWave52V180(unittest.TestCase):
         self.assertGreater(b4["unimodular_cones"], 0)
         self.assertLess(elapsed_ms, 500.0)
         if self._check_parity():
-            self.assertEqual(b4, _v180.ehrhart_hrep(birkhoff_n=4, eval_r=2))
+            self.assertEqual(b4, _verify.ehrhart_hrep(birkhoff_n=4, eval_r=2))
 
         # 2. Magic square M_3 (dim=2, period=3 quasi-polynomial: M_3(3k) = 2k^2+2k+1 => M_3(3)=5)
         m3 = ba.ehrhart_hrep(magic_n=3, eval_r=3)
@@ -252,7 +252,7 @@ class TestWave52V180(unittest.TestCase):
         self.assertTrue(m3["reciprocity_ok"])
         self.assertEqual(m3["eval_value"], "5")
         if self._check_parity():
-            self.assertEqual(m3, _v180.ehrhart_hrep(magic_n=3, eval_r=3))
+            self.assertEqual(m3, _verify.ehrhart_hrep(magic_n=3, eval_r=3))
 
         # 3. Normaliz .in 3D standard simplex: E(r) = C(r+3, 3), vol = 1/6, E(4) = 35
         norm = ba.ehrhart_hrep(normaliz_in=NORMALIZ_UNIT_SIMPLEX_3D, eval_r=4)
@@ -262,7 +262,7 @@ class TestWave52V180(unittest.TestCase):
         self.assertEqual(norm["eval_value"], "35")
         self.assertTrue(norm["reciprocity_ok"])
         if self._check_parity():
-            self.assertEqual(norm, _v180.ehrhart_hrep(normaliz_in=NORMALIZ_UNIT_SIMPLEX_3D, eval_r=4))
+            self.assertEqual(norm, _verify.ehrhart_hrep(normaliz_in=NORMALIZ_UNIT_SIMPLEX_3D, eval_r=4))
 
         # 4. Raw H-rep 2D unit square [0, 1]^2: E(r) = (r + 1)^2, E(10^6) = (10^6 + 1)^2
         sq = ba.ehrhart_hrep(
@@ -278,7 +278,7 @@ class TestWave52V180(unittest.TestCase):
         if self._check_parity():
             self.assertEqual(
                 sq,
-                _v180.ehrhart_hrep(
+                _verify.ehrhart_hrep(
                     a=[[-1, 0], [1, 0], [0, -1], [0, 1]],
                     b=[0, 1, 0, 1],
                     eval_r=1_000_000,
@@ -296,7 +296,7 @@ class TestWave52V180(unittest.TestCase):
         self.assertEqual(_simulate_gf2_wide(rep_wp), _row_masks(wp))
         self.assertIn("namespace BlindCircuit", rep_wp["lean4"])
         if self._check_parity():
-            self.assertEqual(rep_wp, _v180.synthesize_gf2_xor(wp, num_trials=4, lean4=True))
+            self.assertEqual(rep_wp, _circuit.synthesize_gf2_xor(wp, num_trials=4, lean4=True))
 
         # 2. >64-column u128 matrix (cols=72) verifying exact 128-bit mask serialization!
         mat72 = [[0] * 72 for _ in range(4)]
@@ -309,7 +309,7 @@ class TestWave52V180(unittest.TestCase):
         self.assertTrue(rep72["verified"])
         self.assertEqual(_simulate_gf2_wide(rep72), _row_masks(mat72))
         if self._check_parity():
-            self.assertEqual(rep72, _v180.synthesize_gf2_xor(mat72, num_trials=4))
+            self.assertEqual(rep72, _circuit.synthesize_gf2_xor(mat72, num_trials=4))
 
         # 3. Depth-bounded synthesis (`max_depth=3`) + MCM `lean4=True`
         skinny = [[1, 0, 1, 1], [1, 0, 0, 0], [0, 1, 1, 0], [1, 0, 1, 0]]
@@ -317,14 +317,14 @@ class TestWave52V180(unittest.TestCase):
         self.assertLessEqual(rep_d["depth"], 3)
         self.assertIn("theorem circuit_equiv", rep_d["lean4"])
         if self._check_parity():
-            self.assertEqual(rep_d, _v180.synthesize_gf2_xor(skinny, max_depth=3, lean4=True))
+            self.assertEqual(rep_d, _circuit.synthesize_gf2_xor(skinny, max_depth=3, lean4=True))
 
         mcm_l4 = ba.synthesize_mcm_shl([713, 1245, 2039], lean4=True)
         self.assertEqual(mcm_l4["op_count"], 6)
         self.assertIn("namespace BlindCircuit", mcm_l4["lean4"])
         self.assertIn("theorem mcm_equiv", mcm_l4["lean4"])
         if self._check_parity():
-            self.assertEqual(mcm_l4, _v180.synthesize_mcm_shl([713, 1245, 2039], lean4=True))
+            self.assertEqual(mcm_l4, _circuit.synthesize_mcm_shl([713, 1245, 2039], lean4=True))
 
     def test_verify_qdq_int8_lean4_and_parity(self) -> None:
         spec = _qdq_cancel_spec()
@@ -338,7 +338,7 @@ class TestWave52V180(unittest.TestCase):
         self.assertNotIn("sorry", res["lean4"])
         self.assertNotIn("axiom ", res["lean4"])
         if self._check_parity():
-            self.assertEqual(res, _v180.verify_qdq_int8(spec, max_splits=512, smt2=True, lean4=True))
+            self.assertEqual(res, _verify.verify_qdq_int8(spec, max_splits=512, smt2=True, lean4=True))
 
         # Counterexample MUST return lean4=None when lean4=True
         unsafe = dict(spec)
@@ -347,7 +347,7 @@ class TestWave52V180(unittest.TestCase):
         self.assertEqual(res_u["verdict"], "Counterexample")
         self.assertIsNone(res_u["lean4"])
         if self._check_parity():
-            self.assertEqual(res_u, _v180.verify_qdq_int8(unsafe, max_splits=64, lean4=True))
+            self.assertEqual(res_u, _verify.verify_qdq_int8(unsafe, max_splits=64, lean4=True))
 
     def test_bb_bridge_v2_inductive_tape_rules(self) -> None:
         # 1. From concrete bbchallenge translated cycler TM

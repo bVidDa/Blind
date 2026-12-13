@@ -163,13 +163,7 @@ fn emit_gadget_section(s: &mut String) {
     );
 }
 
-fn emit_step_op_zero(
-    s: &mut String,
-    idx: usize,
-    op: &CompactOp,
-    cv: usize,
-    state_mk_pat: &str,
-) {
+fn emit_step_op_zero(s: &mut String, idx: usize, op: &CompactOp, cv: usize, state_mk_pat: &str) {
     let _ = writeln!(
         s,
         "theorem stepOp{idx}_zero (st : State) (h : st.x{cv} = 0) : stepOp{idx} st = st := by"
@@ -272,7 +266,10 @@ pub fn export_lean4_fused_soundness(
         );
     }
 
-    let state_mk_pat = (0..w).map(|v| format!("x{v}")).collect::<Vec<_>>().join(" ");
+    let state_mk_pat = (0..w)
+        .map(|v| format!("x{v}"))
+        .collect::<Vec<_>>()
+        .join(" ");
     for (idx, op) in compiled.ops.iter().enumerate() {
         emit_step_op_zero(&mut s, idx, op, op_ctrl_var[idx], &state_mk_pat);
     }
@@ -280,9 +277,9 @@ pub fn export_lean4_fused_soundness(
     // Factor stepPass into per-state blocks `stepBlock` and suffix recursion `stepFrom`.
     let _ = writeln!(s, "def stepBlock : Nat -> State -> State");
     for (i, ops_i) in state_block_ops.iter().enumerate() {
-        let expr = ops_i
-            .iter()
-            .fold("st".to_string(), |acc, &op_idx| format!("stepOp{op_idx} ({acc})"));
+        let expr = ops_i.iter().fold("st".to_string(), |acc, &op_idx| {
+            format!("stepOp{op_idx} ({acc})")
+        });
         let _ = writeln!(s, "  | {i}, st => {expr}");
     }
     let _ = writeln!(s, "  | _, st => st\n");
@@ -439,10 +436,7 @@ pub fn export_lean4_fused_soundness(
          \x20   match pc, hpc with"
     );
     for st_i in 0..n_states {
-        let _ = writeln!(
-            s,
-            "    | {st_i}, _ => exact ⟨rfl, rfl⟩"
-        );
+        let _ = writeln!(s, "    | {st_i}, _ => exact ⟨rfl, rfl⟩");
     }
     let _ = writeln!(
         s,
@@ -492,10 +486,7 @@ pub fn export_lean4_fused_soundness(
                 if op_is_shadow[op_idx] {
                     let _ = writeln!(s, "    rw [stepOp{op_idx}_zero _ rfl]");
                 } else {
-                    let _ = writeln!(
-                        s,
-                        "    rw [stepOp{op_idx}_zero _ (pcBit_ne hne)]"
-                    );
+                    let _ = writeln!(s, "    rw [stepOp{op_idx}_zero _ (pcBit_ne hne)]");
                 }
             }
         }

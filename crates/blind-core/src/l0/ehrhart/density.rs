@@ -449,6 +449,7 @@ pub(super) fn ineq_holds_wide(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn wide_leaf_parametrically_never(
     ops: &[CompactOp],
     width: usize,
@@ -463,9 +464,10 @@ pub(super) fn wide_leaf_parametrically_never(
     sv_c: usize,
     farkas_cache: &mut Vec<Vec<i64>>,
 ) -> bool {
-    if farkas_cache.iter().any(|y| {
-        ineq_holds_wide(y, true, id_core, zero_sinks, core_idx, sink_idx, cone)
-    }) {
+    if farkas_cache
+        .iter()
+        .any(|y| ineq_holds_wide(y, true, id_core, zero_sinks, core_idx, sink_idx, cone))
+    {
         return true;
     }
     let Some(w) = cone.interior_witness_nat(width, core_vars) else {
@@ -499,27 +501,43 @@ pub(super) fn wide_leaf_parametrically_never(
                         coeffs.fill(0);
                         coeffs[b.lhs_var] += if b.lhs_neg { 1 } else { -1 };
                         coeffs[b.rhs_var] += if b.rhs_neg { 1 } else { -1 };
-                        ineq_holds_wide(&coeffs, b.rhs_const < 0, &ct, &st, core_idx, sink_idx, cone)
+                        ineq_holds_wide(
+                            &coeffs,
+                            b.rhs_const < 0,
+                            &ct,
+                            &st,
+                            core_idx,
+                            sink_idx,
+                            cone,
+                        )
                     })
                 })
             }) || try_prove_never_pass_linear(ops, width, &w, sv).is_some_and(|c| {
-                step_wide_unbranched(ops, core_idx, sink_idx, sink_len, cone, c.prefix_steps, sv_c)
-                    .is_some_and(|(ct, st)| {
-                        c.inequalities.iter().all(|iq| {
-                            iq.coeffs.len() == width
-                                && parse_signed_dec(&iq.rhs).is_some_and(|r| {
-                                    ineq_holds_wide(
-                                        &iq.coeffs,
-                                        r.is_positive(),
-                                        &ct,
-                                        &st,
-                                        core_idx,
-                                        sink_idx,
-                                        cone,
-                                    )
-                                })
-                        })
+                step_wide_unbranched(
+                    ops,
+                    core_idx,
+                    sink_idx,
+                    sink_len,
+                    cone,
+                    c.prefix_steps,
+                    sv_c,
+                )
+                .is_some_and(|(ct, st)| {
+                    c.inequalities.iter().all(|iq| {
+                        iq.coeffs.len() == width
+                            && parse_signed_dec(&iq.rhs).is_some_and(|r| {
+                                ineq_holds_wide(
+                                    &iq.coeffs,
+                                    r.is_positive(),
+                                    &ct,
+                                    &st,
+                                    core_idx,
+                                    sink_idx,
+                                    cone,
+                                )
+                            })
                     })
+                })
             })
         }
     }

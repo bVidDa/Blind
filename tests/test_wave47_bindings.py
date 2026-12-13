@@ -12,7 +12,7 @@ from pathlib import Path
 import z3
 
 import blind_tipl as ba
-from blind_tipl import _bridge, _v130
+from blind_tipl import _bridge, _verify
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -261,9 +261,9 @@ class TestWave47Bindings(unittest.TestCase):
         self.assertIsNone(res_safe_no_smt["smt2"])
 
         if check_parity:
-            self.assertEqual(res_safe, _v130.verify_qdq_int8(safe_spec, max_splits=4096, smt2=True))
+            self.assertEqual(res_safe, _verify.verify_qdq_int8(safe_spec, max_splits=4096, smt2=True))
             self.assertEqual(
-                res_safe_no_smt, _v130.verify_qdq_int8(safe_spec, max_splits=4096, smt2=False)
+                res_safe_no_smt, _verify.verify_qdq_int8(safe_spec, max_splits=4096, smt2=False)
             )
 
         # Case B: Unsafe 8-input 16-ReLU network (`Y_0 - Y_1 <= 20` reachable -> exact INT8 cex)
@@ -283,7 +283,7 @@ class TestWave47Bindings(unittest.TestCase):
 
         if check_parity:
             self.assertEqual(
-                res_unsafe, _v130.verify_qdq_int8(unsafe_spec, max_splits=4096, smt2=True)
+                res_unsafe, _verify.verify_qdq_int8(unsafe_spec, max_splits=4096, smt2=True)
             )
             # JSON string input parity
             self.assertEqual(res_unsafe, ba.verify_qdq_int8(json.dumps(unsafe_spec), max_splits=4096, smt2=True))
@@ -313,7 +313,7 @@ class TestWave47Bindings(unittest.TestCase):
         self.assertEqual(res_unk["verdict"], "Unknown")
         self.assertEqual(res_unk["visited_regions"], 1)
         if check_parity:
-            self.assertEqual(res_unk, _v130.verify_qdq_int8(cancel_spec, max_splits=1, smt2=False))
+            self.assertEqual(res_unk, _verify.verify_qdq_int8(cancel_spec, max_splits=1, smt2=False))
 
     def test_decide_skolem_lrs_purser_gaps_real_dom_modular_late_zero_and_parity(self) -> None:
         check_parity = os.environ.get("BLIND_FORCE_CTYPES") != "1"
@@ -359,7 +359,7 @@ class TestWave47Bindings(unittest.TestCase):
                 self.assertIsInstance(res["smt2"], str)
                 self.assertIn("(set-logic QF_LIA)", res["smt2"])
             if check_parity:
-                ct = _v130.decide_skolem_lrs(coeffs, init, horizon=horizon, smt2=req_smt2)
+                ct = _verify.decide_skolem_lrs(coeffs, init, horizon=horizon, smt2=req_smt2)
                 self.assertEqual(res, ct, f"PyO3 != ctypes for {coeffs}/{init}")
 
         # Verify smt2=False omits smt2 even when engine can emit one
@@ -367,7 +367,7 @@ class TestWave47Bindings(unittest.TestCase):
         self.assertEqual(no_smt["proof_kind"], "ModularNonZero")
         self.assertIsNone(no_smt["smt2"])
         if check_parity:
-            self.assertEqual(no_smt, _v130.decide_skolem_lrs([1, -3, 1], [1, 1, 1], smt2=False))
+            self.assertEqual(no_smt, _verify.decide_skolem_lrs([1, -3, 1], [1, 1, 1], smt2=False))
 
     def test_mcp_verify_qdq_int8_and_decide_skolem(self) -> None:
         exe = _blind_exe()
