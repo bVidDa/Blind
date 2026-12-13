@@ -36,9 +36,9 @@ pub use past::{
     PastConeLimit, PastExpr, PastTreeResult, PreparedPastOps, MAX_PAST_INEQS, MAX_PAST_VARS,
 };
 pub use prime_sieve::{
-    asymptotic_conjugacy_l0, irreducible_prime_hash_l0, ops_commute, prime_factorize_l0,
-    prime_normalize_l0, AsymptoticConjugacy, ConstGuardBranch, PrimeFactor, PrimeFactorization,
-    StrictNormalForm,
+    asymptotic_conjugacy_l0, classify_prime_sieve_l0, irreducible_prime_hash_l0, ops_commute,
+    prime_factorize_l0, prime_normalize_l0, AsymptoticConjugacy, ConstGuardBranch, PrimeFactor,
+    PrimeFactorization, PrimeSieveClass, StrictNormalForm,
 };
 
 #[cfg(test)]
@@ -65,6 +65,83 @@ mod tests {
             primes += usize::from(full.is_irreducible_prime);
         }
         assert!(primes > 0 && primes < 4096);
+    }
+
+    #[test]
+    fn classify_prime_sieve_matches_full_factorization_differential() {
+        let expected_class = |fact: &PrimeFactorization| -> PrimeSieveClass {
+            if fact.strict.ops.is_empty() || fact.strict.is_strictly_reduced() {
+                PrimeSieveClass::StrictReducible
+            } else if fact.factors.len() > 1 {
+                PrimeSieveClass::Composite
+            } else if !fact.passive_sinks.is_empty() {
+                PrimeSieveClass::PassiveSink
+            } else if !fact.const_guards.is_empty() {
+                PrimeSieveClass::ConstGuard
+            } else {
+                debug_assert!(fact.is_irreducible_prime);
+                PrimeSieveClass::IrreduciblePrime
+            }
+        };
+
+        // Empty program.
+        let empty_fact = prime_factorize_l0(&[], 0);
+        assert_eq!(
+            classify_prime_sieve_l0(&[], 0),
+            (
+                PrimeSieveClass::StrictReducible,
+                empty_fact.strict.strict_hash
+            )
+        );
+
+        let limits = Limits::l0();
+        let mut counts = [0usize; 5];
+        let pids = (1u64..=8192).chain((1u64 << 28)..((1u64 << 28) + 2048));
+        for pid in pids {
+            let tree = decode(&Nat::from_u64(pid), &limits, None).unwrap();
+            let ir = lower_tree(&tree).unwrap();
+            let ops = ir.flat_ops().unwrap();
+            let fact = prime_factorize_l0(ops, ir.width);
+            let want = (expected_class(&fact), fact.strict.strict_hash);
+            let got = classify_prime_sieve_l0(ops, ir.width);
+            assert_eq!(
+                got, want,
+                "classify_prime_sieve_l0 mismatch on L0 PID {pid}"
+            );
+            counts[got.0 as usize] += 1;
+        }
+        // Every class must be exercised by the differential corpus.
+        for (idx, &c) in counts.iter().enumerate() {
+            assert!(c > 0, "PrimeSieveClass variant {idx} was never exercised");
+        }
+
+        // Exercise N=16 stack tier (> 8 ops) and wide (> 64 vars) fallback tier.
+        let mut ten_ops: Vec<CompactOp> = (0..10u32)
+            .map(|i| CompactOp::from_slices(&[i], &[], &[(i + 1) % 10]))
+            .collect();
+        let fact10 = prime_factorize_l0(&ten_ops, 10);
+        assert_eq!(
+            classify_prime_sieve_l0(&ten_ops, 10),
+            (expected_class(&fact10), fact10.strict.strict_hash)
+        );
+        ten_ops.push(CompactOp::from_slices(&[10], &[11], &[12]));
+        let fact11 = prime_factorize_l0(&ten_ops, 13);
+        assert_eq!(
+            classify_prime_sieve_l0(&ten_ops, 13),
+            (expected_class(&fact11), fact11.strict.strict_hash)
+        );
+
+        let wide_ops = vec![
+            CompactOp::from_slices(&[70, 71], &[], &[72]),
+            CompactOp::from_slices(&[70, 73], &[71], &[74]),
+            CompactOp::from_slices(&[72], &[], &[]),
+            CompactOp::from_slices(&[65], &[], &[66]),
+        ];
+        let fact_wide = prime_factorize_l0(&wide_ops, 80);
+        assert_eq!(
+            classify_prime_sieve_l0(&wide_ops, 80),
+            (expected_class(&fact_wide), fact_wide.strict.strict_hash)
+        );
     }
 
     #[test]
