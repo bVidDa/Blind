@@ -13,8 +13,10 @@ use crate::classify::{
     FastHashMap,
 };
 use crate::fate::{eval_godel_row_fate, FateKind, RowFateCtx};
+use crate::fate_morton::eval_morton_row_fate;
 use crate::godel::{GodelSieveWindow, OpNoOpFilter};
 use crate::morton::{eval_morton_row_onestep, MortonWidthPlan};
+use crate::past_render::{render_godel_past, render_morton_past};
 use crate::suffix_dag::{eval_godel_suffix_dag_onestep, DecodedRow, SuffixDag};
 
 /// Horizontal coordinate encoding `s <-> (x_0, ..., x_{W-1})`.
@@ -30,6 +32,7 @@ pub enum TableMode {
     OneStep,
     Horizon(u64),
     Fate,
+    Past,
 }
 
 /// Program sublanguage space for `pid-tree-v1` decoding.
@@ -91,6 +94,9 @@ pub struct TableWindowStats {
     pub primes_rendered: u64,
     /// Per-fate counts `[Fixed, Periodic, Halts, ProvedNever, Diverges, Open]`.
     pub fate_counts: [u64; 6],
+    /// Per-past counts `[GardenOfEden, InDeg1, FiniteFunnel, InfiniteRay]`.
+    #[serde(default)]
+    pub past_counts: [u64; 4],
 }
 
 /// Rendered 2D window result ready for visualization or serialization.
@@ -139,6 +145,16 @@ pub struct TableCellDetail {
     pub fate: FateKind,
     pub fate_detail: String,
     pub next_s_preview: String,
+    #[serde(default)]
+    pub in_degree_kind: String,
+    #[serde(default)]
+    pub in_degree_count: Option<u64>,
+    #[serde(default)]
+    pub predecessors_sample: Vec<Vec<String>>,
+    #[serde(default)]
+    pub row_goe_permille: Option<u32>,
+    #[serde(default)]
+    pub backward_basin_depth: Option<u32>,
 }
 
 /// Render a 2D window `[p0, p0 + rows) x [s0, s0 + cols)` of La Gran Tabla.
@@ -194,6 +210,9 @@ pub fn render_table_window(query: &TableWindowQuery) -> Result<TableWindowResult
                     &mut stats,
                 );
             }
+            (TableCoord::Godel, TableMode::Past) => {
+                render_godel_past(&dag, &s0, cols, &mut codes, &mut magnitudes, &mut stats);
+            }
             (TableCoord::Morton, TableMode::OneStep) => {
                 render_morton_onestep(&dag, &s0, cols, &mut codes, &mut magnitudes, &mut stats)?;
             }
@@ -218,6 +237,9 @@ pub fn render_table_window(query: &TableWindowQuery) -> Result<TableWindowResult
                     &mut magnitudes,
                     &mut stats,
                 );
+            }
+            (TableCoord::Morton, TableMode::Past) => {
+                render_morton_past(&dag, &s0, cols, &mut codes, &mut magnitudes, &mut stats);
             }
         }
     }
@@ -493,42 +515,15 @@ fn render_morton_fate(
             .entry(width)
             .or_insert_with(|| MortonWidthPlan::build(s0, cols, width));
         let mut ctx = make_fate_ctx(row);
-
-        for chunk in &plan.chunks {
-            if let Some(base64) = &chunk.base_u64 {
-                if base64
-                    .iter()
-                    .zip(chunk.r.iter())
-                    .all(|(&b, &rk)| b.checked_add(rk).is_some())
-                {
-                    let mut x_buf = vec![0u64; width];
-                    for local in 0..chunk.len {
-                        let dx = &chunk.dx[local * width..(local + 1) * width];
-                        for v in 0..width {
-                            x_buf[v] = base64[v] + dx[v];
-                        }
-                        let out = ctx.classify_u64(&x_buf, max_steps, &mut pool);
-                        let c = out.kind.code();
-                        row_codes[chunk.col_start + local] = c;
-                        row_mags[chunk.col_start + local] = out.magnitude;
-                        stats.fate_counts[c as usize] += 1;
-                    }
-                    continue;
-                }
-            }
-            let mut x_nat = vec![Nat::ZERO; width];
-            for local in 0..chunk.len {
-                let dx = &chunk.dx[local * width..(local + 1) * width];
-                for v in 0..width {
-                    x_nat[v] = chunk.base[v].add_u64(dx[v]);
-                }
-                let out = ctx.classify_nat(&x_nat, max_steps, &mut pool);
-                let c = out.kind.code();
-                row_codes[chunk.col_start + local] = c;
-                row_mags[chunk.col_start + local] = out.magnitude;
-                stats.fate_counts[c as usize] += 1;
-            }
-        }
+        eval_morton_row_fate(
+            &mut ctx,
+            plan,
+            max_steps,
+            &mut pool,
+            row_codes,
+            row_mags,
+            &mut stats.fate_counts,
+        );
     }
 
     stats.noop_permille = compute_permille(stats.fate_counts[0], stats.cells);

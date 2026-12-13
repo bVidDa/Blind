@@ -64,9 +64,78 @@ struct CachedCell {
     mag_other_zero: u8,
 }
 
+/// Exact zero-allocation necessary condition for `prime_factorize_l0(ops, width).is_irreducible_prime`.
+///
+/// Any program failing this check is guaranteed to have either `strict.is_strictly_reduced()`,
+/// a passive sink, a constant guard, or `factors.len() != 1` (zero false negatives).
+#[inline]
+fn can_be_irreducible_prime(ops: &[CompactOp], width: usize) -> bool {
+    if ops.is_empty() || width == 0 {
+        return false;
+    }
+    if width > 64 {
+        return ops.iter().all(|o| o.nsrc > 0);
+    }
+    let mut read_mask = 0u64;
+    let mut write_mask = 0u64;
+    let mut op_masks = [0u64; MAX_STACK_OPS];
+    let track_cc = ops.len() <= MAX_STACK_OPS;
+    for (i, op) in ops.iter().enumerate() {
+        if op.nsrc == 0 {
+            return false;
+        }
+        let mut om = 0u64;
+        for &v in op.src_slice() {
+            let b = 1u64 << v;
+            read_mask |= b;
+            write_mask |= b;
+            om |= b;
+        }
+        for &v in op.guard_slice() {
+            let b = 1u64 << v;
+            read_mask |= b;
+            om |= b;
+        }
+        for &v in op.target_slice() {
+            let b = 1u64 << v;
+            write_mask |= b;
+            om |= b;
+        }
+        if track_cc {
+            op_masks[i] = om;
+        }
+    }
+    if read_mask == 0 || read_mask != write_mask {
+        return false;
+    }
+    if track_cc && ops.len() > 1 {
+        let mut comp = op_masks[0];
+        loop {
+            let mut changed = false;
+            for &om in &op_masks[1..ops.len()] {
+                if (comp & om) != 0 && (comp | om) != comp {
+                    comp |= om;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        if comp != read_mask {
+            return false;
+        }
+    }
+    true
+}
+
 impl SuffixDag {
-    /// Decode `[p0, p0 + row_count)` under `limits`, optionally keeping only irreducible primes,
-    /// and group flat rows sharing identical trailing ops `ops[1..]` and `width`.
+    /// Decode programs starting at `p0` under `limits`, grouping flat rows sharing identical
+    /// trailing ops `ops[1..]` and `width`.
+    ///
+    /// When `prime_only == true`, acts as a real prime seeker: scans forward from `p0` up to
+    /// `max_scan = (row_count * 512).max(4096)` PIDs until collecting `row_count` irreducible
+    /// prime PIDs (or hitting `max_scan`).
     pub fn build(
         p0: &Nat,
         row_count: usize,
@@ -93,15 +162,70 @@ impl SuffixDag {
         let mut flat_row_count = 0u64;
 
         let p0_u64 = p0.to_u64();
+        let max_scan: usize = if row_count == 0 {
+            0
+        } else if prime_only {
+            row_count.saturating_mul(512).max(4096)
+        } else {
+            row_count
+        };
 
-        for offset in 0..row_count {
-            let pid = match p0_u64.and_then(|base| base.checked_add(offset as u64)) {
+        for offset in 0..max_scan {
+            if rows.len() >= row_count {
+                break;
+            }
+            let pid_u64_opt = p0_u64.and_then(|base| base.checked_add(offset as u64));
+
+            // Ultra-fast zero-allocation prime-seeker filter for flat L0 u64 PIDs.
+            if prime_only && is_l0_fast {
+                if let Some(pid_u) = pid_u64_opt {
+                    if let Some((len, w)) = decode_l0_u64_to_compact(pid_u, &mut stack_buf) {
+                        if !can_be_irreducible_prime(&stack_buf[..len], w) {
+                            continue;
+                        }
+                        let fact = prime_factorize_l0(&stack_buf[..len], w);
+                        if !fact.is_irreducible_prime {
+                            continue;
+                        }
+                        let pid = Nat::from_u64(pid_u);
+                        let flat_ops = Some(stack_buf[..len].to_vec());
+                        primes_rendered += 1;
+                        if w > max_width {
+                            max_width = w;
+                        }
+                        let row_idx = rows.len();
+                        let ops_ref = flat_ops.as_deref().unwrap();
+                        flat_row_count += 1;
+                        let suffix_id = Some(register_suffix_group(
+                            ops_ref,
+                            w,
+                            row_idx,
+                            &mut groups,
+                            &mut suffix_map,
+                        ));
+                        let pid_str = pid.to_decimal_string();
+                        rows.push(DecodedRow {
+                            pid,
+                            pid_str,
+                            width: w,
+                            is_prime: true,
+                            prime_factors: fact.factors.len(),
+                            ops: flat_ops,
+                            region: None,
+                            suffix_id,
+                        });
+                        continue;
+                    }
+                }
+            }
+
+            let pid = match pid_u64_opt {
                 Some(v) => Nat::from_u64(v),
                 None => p0.add_u64(offset as u64),
             };
 
             let (flat_ops, region, width) = if is_l0_fast {
-                if let Some(pid_u) = pid.to_u64() {
+                if let Some(pid_u) = pid_u64_opt {
                     if let Some((len, w)) = decode_l0_u64_to_compact(pid_u, &mut stack_buf) {
                         (Some(stack_buf[..len].to_vec()), None, w)
                     } else {
@@ -129,6 +253,8 @@ impl SuffixDag {
             let (is_prime, prime_factors) = if let Some(ops) = &flat_ops {
                 if ops.is_empty() {
                     (false, 0)
+                } else if prime_only && !can_be_irreducible_prime(ops, width) {
+                    continue;
                 } else {
                     let fact = prime_factorize_l0(ops, width);
                     (fact.is_irreducible_prime, fact.factors.len())
@@ -150,36 +276,13 @@ impl SuffixDag {
             let row_idx = rows.len();
             let suffix_id = if let Some(ops) = &flat_ops {
                 flat_row_count += 1;
-                let suffix_slice = if ops.len() > 1 { &ops[1..] } else { &[] };
-                let key = (width, suffix_slice.to_vec());
-                let sid = if let Some(&existing) = suffix_map.get(&key) {
-                    groups[existing].row_indices.push(row_idx);
-                    existing
-                } else {
-                    let sid = groups.len();
-                    let filter = OpNoOpFilter::from_flat_ops(suffix_slice, width);
-                    let mut write_vars = Vec::new();
-                    if filter.enabled {
-                        let mut wm = filter.writes_mask;
-                        while wm != 0 {
-                            write_vars.push(wm.trailing_zeros());
-                            wm &= wm - 1;
-                        }
-                    } else {
-                        write_vars.extend(0..width as u32);
-                    }
-                    groups.push(SuffixGroup {
-                        suffix_id: sid,
-                        width,
-                        suffix_ops: suffix_slice.to_vec(),
-                        row_indices: vec![row_idx],
-                        filter,
-                        write_vars,
-                    });
-                    suffix_map.insert(key, sid);
-                    sid
-                };
-                Some(sid)
+                Some(register_suffix_group(
+                    ops,
+                    width,
+                    row_idx,
+                    &mut groups,
+                    &mut suffix_map,
+                ))
             } else {
                 hierarchical_rows.push(row_idx);
                 None
@@ -212,6 +315,44 @@ impl SuffixDag {
             primes_rendered,
             suffix_sharing_x100,
         })
+    }
+}
+
+fn register_suffix_group(
+    ops: &[CompactOp],
+    width: usize,
+    row_idx: usize,
+    groups: &mut Vec<SuffixGroup>,
+    suffix_map: &mut FastHashMap<(usize, Vec<CompactOp>), usize>,
+) -> usize {
+    let suffix_slice = if ops.len() > 1 { &ops[1..] } else { &[] };
+    let key = (width, suffix_slice.to_vec());
+    if let Some(&existing) = suffix_map.get(&key) {
+        groups[existing].row_indices.push(row_idx);
+        existing
+    } else {
+        let sid = groups.len();
+        let filter = OpNoOpFilter::from_flat_ops(suffix_slice, width);
+        let mut write_vars = Vec::new();
+        if filter.enabled {
+            let mut wm = filter.writes_mask;
+            while wm != 0 {
+                write_vars.push(wm.trailing_zeros());
+                wm &= wm - 1;
+            }
+        } else {
+            write_vars.extend(0..width as u32);
+        }
+        groups.push(SuffixGroup {
+            suffix_id: sid,
+            width,
+            suffix_ops: suffix_slice.to_vec(),
+            row_indices: vec![row_idx],
+            filter,
+            write_vars,
+        });
+        suffix_map.insert(key, sid);
+        sid
     }
 }
 

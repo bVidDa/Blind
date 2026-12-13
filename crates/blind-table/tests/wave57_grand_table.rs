@@ -54,7 +54,7 @@ fn literal_oracle_cell(
                 .unwrap()
                 .values
         }
-        TableMode::Fate => unreachable!(),
+        TableMode::Fate | TableMode::Past => unreachable!(),
     };
     classify_transition_nat(&state_in, &state_out)
 }
@@ -471,7 +471,7 @@ fn horizon_prime_only_hierarchical_and_inspect_cell() {
         fate_max_steps: None,
     };
     let res_p = render_table_window(&q_prime).unwrap();
-    assert!(res_p.rows > 0 && res_p.rows < 100);
+    assert_eq!(res_p.rows, 100);
     assert_eq!(res_p.stats.primes_rendered, res_p.rows as u64);
     for pid_s in &res_p.pids {
         let pid = Nat::from_decimal_str(pid_s).unwrap();
