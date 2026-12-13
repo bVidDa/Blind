@@ -3,6 +3,7 @@ pub mod bounds;
 pub mod cfinite_positivity;
 mod cone_algebra;
 mod cone_eval;
+pub mod cone_router;
 pub mod cone_unroll;
 pub mod cvass_never;
 pub mod dynamic;
@@ -54,6 +55,10 @@ pub use cfinite_positivity::{
     count_real_roots_in, isolate_real_roots, poly_eval_dyadic_sign, CFiniteRecurrence, Dyadic,
     DyadicInterval,
 };
+pub use cone_router::{
+    try_prove_never_cone_router, verify_cone_router_cert, ConeRouterCert, RouterConeNode,
+    RouterTransition,
+};
 pub use cone_unroll::{
     compile_cone_branch_plan, is_cone_closed_l0, try_eval_cone_unroll, ConeBranchPlan,
 };
@@ -68,8 +73,8 @@ pub use ehrhart::{
     LinearHalfspace, Rat,
 };
 pub use ehrhart_decomp::{
-    order_polytope_linear_extensions, polytope_volume_and_witness_decomp, rational_witness_to_nat,
-    MAX_DECOMP_DIM,
+    cone_interior_witness_nat, order_polytope_linear_extensions,
+    polytope_volume_and_witness_decomp, rational_witness_to_nat, MAX_DECOMP_DIM,
 };
 pub use euclidean_never::{
     is_euclidean_component_closed, try_eval_euclidean, try_prove_never_euclidean,

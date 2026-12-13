@@ -617,6 +617,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(cone::resolve_delta_sign_batch, m)?)?;
     m.add_function(wrap_pyfunction!(cone::query_sign_possibilities, m)?)?;
     m.add_function(wrap_pyfunction!(cone::path_is_feasible, m)?)?;
+    m.add_function(wrap_pyfunction!(cone::prune_cone_dead_ops, m)?)?;
     m.add_function(wrap_pyfunction!(decode, m)?)?;
     m.add_function(wrap_pyfunction!(encode, m)?)?;
     m.add_function(wrap_pyfunction!(translate, m)?)?;

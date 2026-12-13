@@ -306,6 +306,23 @@ fn mcp_v2_compile_conjecture_hunt_and_formal_export() {
     );
     assert_eq!(c_xd["pid"], "7900273");
 
+    // Proposal 4: exact homogeneous-cone dead-op / dead-branch pruning in `blind_compile_xd`
+    let c_prune = mcp.call_tool(
+        "blind_compile_xd",
+        json!({ "source": "(1||) (2||) (0||1,2) (3||1) (1,2||4) (2,5||6)", "l0": true, "prune": true }),
+    );
+    assert_eq!(c_prune["op_count"], 6);
+    assert_eq!(c_prune["cone_prune"]["complete"], true);
+    assert_eq!(c_prune["cone_prune"]["dead_op_indices"], json!([5]));
+    assert_eq!(c_prune["cone_prune"]["pruned_op_count"], 5);
+    assert_eq!(
+        c_prune["cone_prune"]["forced_deltas"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
     // 2. blind_conjecture_check: falsification on PID 1223239 + source mode on PID 2 + cap check
     let fals = mcp.call_tool(
         "blind_conjecture_check",

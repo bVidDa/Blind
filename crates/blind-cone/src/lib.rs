@@ -21,18 +21,20 @@ pub mod dd;
 pub mod dim2;
 pub mod dim3;
 pub mod eq_reduce;
+pub mod mixed;
+pub mod router;
 pub mod simplex;
 
-use num_bigint::BigInt;
+pub use num_bigint::BigInt;
 use num_traits::{Signed, Zero};
 use smallvec::SmallVec;
 
-use crate::arith::proportional_sign_i128;
+use crate::arith::{normalize_big_vec, proportional_sign_i128};
 use crate::dd::{DdAbort, DdConeBig, DdConeI128};
 use crate::dim2::{solve_dim2_big, solve_dim2_i128};
 use crate::dim3::{solve_dim3_big, solve_dim3_i128};
 use crate::eq_reduce::{reduce_equalities, try_reduce_single_eq_i128, EqReduction};
-use crate::simplex::{is_feasible_big, query_sign_simplex_big};
+use crate::simplex::{find_interior_point_simplex_big, is_feasible_big, query_sign_simplex_big};
 
 /// Default maximum extreme rays before DD falls back to exact Simplex.
 pub const DEFAULT_MAX_RAYS: usize = 256;
@@ -356,10 +358,8 @@ fn solve_strict_i128(
     delta: &[i128],
     max_rays: usize,
 ) -> SignPossibilities {
-    let sv: SmallVec<[SmallVec<[i128; 8]>; 24]> = strict_gt
-        .iter()
-        .map(|r| SmallVec::from_slice(r))
-        .collect();
+    let sv: SmallVec<[SmallVec<[i128; 8]>; 24]> =
+        strict_gt.iter().map(|r| SmallVec::from_slice(r)).collect();
     solve_strict_i128_sv(dim, &sv, delta, max_rays)
 }
 
@@ -541,7 +541,11 @@ fn solve_projected_component(
         let eq_big: Vec<Vec<BigInt>> = rows
             .iter()
             .filter(|&&ri| path[ri].branch == Branch::Eq)
-            .map(|&ri| vars.iter().map(|&vi| BigInt::from(path[ri].delta[vi])).collect())
+            .map(|&ri| {
+                vars.iter()
+                    .map(|&vi| BigInt::from(path[ri].delta[vi]))
+                    .collect()
+            })
             .collect();
         let gt_big: Vec<Vec<BigInt>> = rows
             .iter()
@@ -826,11 +830,7 @@ pub fn query_sign_possibilities(
         // Layer 1: zero-allocation proportional match in path (O(|path|)).
         for c in path.iter().rev() {
             if let Some(flipped) = proportional_sign_i128(delta, c.delta) {
-                let effective = if flipped {
-                    c.branch.flip()
-                } else {
-                    c.branch
-                };
+                let effective = if flipped { c.branch.flip() } else { c.branch };
                 return match effective {
                     Branch::Lt => SignPossibilities::ONLY_LT,
                     Branch::Eq => SignPossibilities::ONLY_EQ,
@@ -1054,6 +1054,17 @@ impl PathCone {
         }
     }
 
+    /// Exact linear image `M(self)` returning the canonical extreme rays.
+    pub fn linear_image_rays(&self, matrix: &[&[i128]]) -> Option<Vec<Vec<BigInt>>> {
+        crate::router::linear_image_rays(self, matrix)
+    }
+
+    /// Exact inclusion check: whether `relint(self)` satisfies every inequality `(h, strict)`.
+    pub fn satisfies_hrep(&self, ineqs: &[(&[i128], bool)]) -> Option<bool> {
+        let rays = self.rays_big()?;
+        Some(crate::router::rays_satisfy_hrep(&rays, ineqs))
+    }
+
     fn history_to_simplex(dim: usize, history: &[(Vec<BigInt>, Branch)]) -> ConeBackend {
         let mut eqs = Vec::new();
         let mut gts = Vec::new();
@@ -1275,6 +1286,69 @@ impl PathCone {
             ),
         }
     }
+
+    /// Free strictly-interior primitive integer witness `x* = (1/g) * sum_i r_i ∈ Z^dim_{> 0}`
+    /// directly from the extreme rays (or from the Phase-I Bland Simplex tableau if ray-capped).
+    ///
+    /// Returns `None` iff this cone is empty. For every non-empty cone, `x*` satisfies:
+    /// - `x*_j > 0` for all `j in 0..dim`,
+    /// - `h · x* > 0` for every strict `GT` / `LT` guard,
+    /// - `e · x* == 0` for every `EQ` guard.
+    #[must_use]
+    pub fn interior_point_big(&self) -> Option<Vec<BigInt>> {
+        match &self.backend {
+            ConeBackend::Empty { .. } => None,
+            ConeBackend::DdI128 { cone, .. } => {
+                if cone.is_empty() {
+                    return None;
+                }
+                let rays = cone.rays_i128();
+                let dim = cone.dim();
+                if rays.is_empty() || dim == 0 {
+                    return None;
+                }
+                let mut sum = vec![BigInt::zero(); dim];
+                for r in &rays {
+                    for (slot, &v) in sum.iter_mut().zip(r.iter()) {
+                        *slot += v;
+                    }
+                }
+                normalize_big_vec(&mut sum);
+                Some(sum)
+            }
+            ConeBackend::DdBig { cone, .. } => {
+                if cone.is_empty() {
+                    return None;
+                }
+                let rays = cone.rays_big();
+                let dim = rays.first()?.len();
+                let mut sum = vec![BigInt::zero(); dim];
+                for r in &rays {
+                    for (slot, v) in sum.iter_mut().zip(r.iter()) {
+                        *slot += v;
+                    }
+                }
+                normalize_big_vec(&mut sum);
+                Some(sum)
+            }
+            ConeBackend::Simplex { dim, eqs, gts } => {
+                find_interior_point_simplex_big(*dim, eqs, gts)
+            }
+        }
+    }
+}
+
+/// One-shot strictly-interior primitive integer witness `x* ∈ Z^dim_{> 0}` for `path`.
+/// Returns `None` iff the cone `{ x ∈ R^dim_{> 0} : path(x) }` is empty.
+#[must_use]
+pub fn cone_interior_point_big(
+    dim: usize,
+    path: &[PathConstraint<'_>],
+    max_rays: usize,
+) -> Option<Vec<BigInt>> {
+    PathCone::positive_orthant_with_max_rays(dim, max_rays)
+        .intersect_path(path)
+        .interior_point_big()
 }
 
 #[cfg(test)]
@@ -1337,10 +1411,7 @@ mod tests {
     #[test]
     fn dim2_slope_intervals_and_infeasible_boundaries() {
         // x0 - x1 < 0 => x0 < x1; 2x0 - x1 < 0 => 2x0 < x1; test 3x0 - x1
-        check_all_engines(
-            &[3, -1],
-            &[(&[1, -1], Branch::Lt), (&[2, -1], Branch::Lt)],
-        );
+        check_all_engines(&[3, -1], &[(&[1, -1], Branch::Lt), (&[2, -1], Branch::Lt)]);
         // x0 > x1 and x0 < x1 => infeasible!
         let p = [(&[1i128, -1][..], Branch::Gt), (&[1, -1], Branch::Lt)];
         check_all_engines(&[2, -1], &p);
@@ -1377,10 +1448,7 @@ mod tests {
     #[test]
     fn dim3_polygon_and_eq_reduction() {
         // x0 > x1, x1 > x2 => x0 > x2 (forced GT)
-        let p = [
-            (&[1i128, -1, 0][..], Branch::Gt),
-            (&[0, 1, -1], Branch::Gt),
-        ];
+        let p = [(&[1i128, -1, 0][..], Branch::Gt), (&[0, 1, -1], Branch::Gt)];
         check_all_engines(&[1, 0, -1], &p);
         assert_eq!(
             resolve_delta_sign(
@@ -1448,9 +1516,18 @@ mod tests {
             [3, -2, -1, 1],
         ];
         for probe in probes {
-            assert_eq!(c_lt.query_sign(probe), base.intersect(&cut, Branch::Lt).query_sign(probe));
-            assert_eq!(c_eq.query_sign(probe), base.intersect(&cut, Branch::Eq).query_sign(probe));
-            assert_eq!(c_gt.query_sign(probe), base.intersect(&cut, Branch::Gt).query_sign(probe));
+            assert_eq!(
+                c_lt.query_sign(probe),
+                base.intersect(&cut, Branch::Lt).query_sign(probe)
+            );
+            assert_eq!(
+                c_eq.query_sign(probe),
+                base.intersect(&cut, Branch::Eq).query_sign(probe)
+            );
+            assert_eq!(
+                c_gt.query_sign(probe),
+                base.intersect(&cut, Branch::Gt).query_sign(probe)
+            );
         }
 
         // 5D coupled system with 2 EQs and 3 strict cuts
@@ -1542,5 +1619,184 @@ mod tests {
                 check_all_engines(&delta, &refs);
             }
         }
+    }
+
+    #[test]
+    fn mixed_cone_randomized_parity_against_simplex() {
+        use crate::mixed::{
+            check_mixed_feasible, classify_mixed_sign, is_mixed_feasible_simplex_big, MixedFeas,
+            MixedSign,
+        };
+
+        let mut seed: u64 = 0xCAFE_BABE_1234_5678;
+        let mut next_u64 = || -> u64 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+
+        for dim in 2..=5 {
+            for _ in 0..80 {
+                let mut zero_mask = 0u64;
+                let mut pos_mask = 0u64;
+                for i in 0..dim {
+                    match next_u64() % 6 {
+                        0 => zero_mask |= 1 << i,
+                        1 | 2 => pos_mask |= 1 << i,
+                        _ => {}
+                    }
+                }
+                let n_ineqs = (next_u64() as usize % 5) + 1;
+                let mut ineqs_owned: Vec<(Vec<i128>, bool)> = Vec::with_capacity(n_ineqs);
+                for _ in 0..n_ineqs {
+                    let v: Vec<i128> = (0..dim).map(|_| (next_u64() % 7) as i128 - 3).collect();
+                    let strict = (next_u64() % 3) == 0;
+                    ineqs_owned.push((v, strict));
+                }
+                let expr: Vec<i128> = (0..dim).map(|_| (next_u64() % 7) as i128 - 3).collect();
+                let refs: Vec<(&[i128], bool)> = ineqs_owned
+                    .iter()
+                    .map(|(v, st)| (v.as_slice(), *st))
+                    .collect();
+
+                // Build independent Simplex reference directly on full dim.
+                let mut ge_ref: Vec<Vec<BigInt>> = Vec::new();
+                let mut gt_ref: Vec<Vec<BigInt>> = Vec::new();
+                for i in 0..dim {
+                    if (zero_mask >> i) & 1 != 0 {
+                        let mut u = vec![BigInt::zero(); dim];
+                        u[i] = BigInt::from(-1);
+                        ge_ref.push(u); // -x_i >= 0 with x_i >= 0 forces x_i == 0
+                    } else if (pos_mask >> i) & 1 != 0 {
+                        let mut u = vec![BigInt::zero(); dim];
+                        u[i] = BigInt::from(1);
+                        gt_ref.push(u);
+                    }
+                }
+                for (v, st) in &ineqs_owned {
+                    let bv: Vec<BigInt> = v.iter().map(|&x| BigInt::from(x)).collect();
+                    if *st {
+                        gt_ref.push(bv);
+                    } else {
+                        ge_ref.push(bv);
+                    }
+                }
+                let ref_sat = is_mixed_feasible_simplex_big(dim, &ge_ref, &gt_ref);
+                let got_feas = check_mixed_feasible(dim, zero_mask, pos_mask, &refs, 256);
+                assert_eq!(got_feas == MixedFeas::Sat, ref_sat);
+
+                let got_sign = classify_mixed_sign(dim, zero_mask, pos_mask, &refs, &expr, 256);
+                if !ref_sat {
+                    assert_eq!(got_sign, None);
+                } else {
+                    let eb: Vec<BigInt> = expr.iter().map(|&x| BigInt::from(x)).collect();
+                    let neb: Vec<BigInt> = expr.iter().map(|&x| BigInt::from(-x)).collect();
+                    let mut gt_p = gt_ref.clone();
+                    gt_p.push(eb.clone());
+                    let can_pos = is_mixed_feasible_simplex_big(dim, &ge_ref, &gt_p);
+                    let mut gt_n = gt_ref.clone();
+                    gt_n.push(neb.clone());
+                    let can_neg = is_mixed_feasible_simplex_big(dim, &ge_ref, &gt_n);
+                    let mut ge_z = ge_ref.clone();
+                    ge_z.push(eb);
+                    ge_z.push(neb);
+                    let can_zero = is_mixed_feasible_simplex_big(dim, &ge_z, &gt_ref);
+                    let expected = match (can_neg, can_zero, can_pos) {
+                        (true, _, true) => MixedSign::Unknown,
+                        (false, _, false) => MixedSign::Zero,
+                        (false, true, true) => MixedSign::NonNeg,
+                        (false, false, true) => MixedSign::Pos,
+                        (true, true, false) => MixedSign::NonPos,
+                        (true, false, false) => MixedSign::Neg,
+                    };
+                    assert_eq!(
+                        got_sign,
+                        Some(expected),
+                        "mixed sign mismatch: dim={dim} zm={zero_mask} pm={pos_mask} ineqs={ineqs_owned:?} expr={expr:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn router_linear_image_and_hrep_inclusion() {
+        use crate::router::rays_satisfy_hrep;
+        // Positive orthant R^2_{>0} cut by x0 > x1 => rays (1,0), (1,1).
+        let c = PathCone::positive_orthant(2).intersect(&[1, -1], Branch::Gt);
+        // Apply M = [[2, 1], [1, 1]]: images of (1,0) and (1,1) are (2,1) and (3,2).
+        // Both satisfy x0 > x1 and 2*x1 >= x0!
+        let m0 = [2i128, 1];
+        let m1 = [1i128, 1];
+        let img = c.linear_image_rays(&[&m0, &m1]).unwrap();
+        assert_eq!(img.len(), 2);
+        assert!(rays_satisfy_hrep(
+            &img,
+            &[(&[1, -1], true), (&[-1, 2], false)]
+        ));
+        assert!(!rays_satisfy_hrep(&img, &[(&[1, -2], true)]));
+    }
+
+    #[test]
+    fn interior_point_exact_rays_and_simplex_dims_2_to_10() {
+        use crate::arith::dot_big;
+        // 1. Dim 2..10 non-trivial coupled cones via DD rays (`x* = sum r_i`).
+        for dim in 2..=10usize {
+            // x_0 > x_1 > ... > x_{dim-1} > 0 PLUS x_0 + x_{dim-1} > 2 * x_1 (when dim >= 3)
+            let mut rows: Vec<Vec<i128>> = Vec::new();
+            for i in 0..(dim - 1) {
+                let mut r = vec![0i128; dim];
+                r[i] = 1;
+                r[i + 1] = -1;
+                rows.push(r);
+            }
+            if dim >= 3 {
+                let mut r = vec![0i128; dim];
+                r[0] = 1;
+                r[1] = -2;
+                r[dim - 1] = 1;
+                rows.push(r);
+            }
+            let pcs: Vec<PathConstraint<'_>> = rows
+                .iter()
+                .map(|r| PathConstraint::new(r.as_slice(), Branch::Gt))
+                .collect();
+            let wit = cone_interior_point_big(dim, &pcs, DEFAULT_MAX_RAYS)
+                .unwrap_or_else(|| panic!("expected interior witness in dim {dim}"));
+            assert_eq!(wit.len(), dim);
+            assert!(wit.iter().all(Signed::is_positive));
+            for r in &rows {
+                let rb: Vec<BigInt> = r.iter().map(|&v| BigInt::from(v)).collect();
+                assert!(dot_big(&rb, &wit).is_positive());
+            }
+        }
+
+        // 2. Force Simplex backend (`max_rays = 2`) on a 5D cone and verify interior witness!
+        let rows5: Vec<Vec<i128>> = vec![
+            vec![1, -1, 0, 0, 0],
+            vec![0, 1, -1, 0, 0],
+            vec![0, 0, 1, -1, 0],
+            vec![0, 0, 0, 1, -1],
+            vec![1, -2, 0, 0, 1],
+        ];
+        let pcs5: Vec<PathConstraint<'_>> = rows5
+            .iter()
+            .map(|r| PathConstraint::new(r.as_slice(), Branch::Gt))
+            .collect();
+        let wit_sx = cone_interior_point_big(5, &pcs5, 2).expect("simplex interior witness");
+        assert!(wit_sx.iter().all(Signed::is_positive));
+        for r in &rows5 {
+            let rb: Vec<BigInt> = r.iter().map(|&v| BigInt::from(v)).collect();
+            assert!(dot_big(&rb, &wit_sx).is_positive());
+        }
+
+        // 3. Infeasible 3-row cycle -> None.
+        let bad_rows = [vec![1i128, -1, 0], vec![0, 1, -1], vec![-1, 0, 1]];
+        let bad_pcs: Vec<PathConstraint<'_>> = bad_rows
+            .iter()
+            .map(|r| PathConstraint::new(r.as_slice(), Branch::Gt))
+            .collect();
+        assert!(cone_interior_point_big(3, &bad_pcs, DEFAULT_MAX_RAYS).is_none());
     }
 }

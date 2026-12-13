@@ -11,7 +11,12 @@
 use std::collections::VecDeque;
 
 use blind_bigint::{Nat, SignedInt};
+use blind_cone::{
+    cone_interior_point_big, path_is_feasible, resolve_delta_sign, Branch, DeltaSign,
+    PathConstraint, ResolveOptions, DEFAULT_MAX_RAYS,
+};
 use blind_ir::CompactOp;
+use smallvec::SmallVec;
 
 use crate::l0::ehrhart::{
     abs_nat, factorial_nat, gcd_nat, kuhn_volume_and_witness, LinearHalfspace, Rat,
@@ -364,9 +369,30 @@ fn component_volume_and_witness(
     if let Some(res) = try_unimodular_order_polytope(k, halfspaces, need_witness) {
         return Some(res);
     }
-    (k <= MAX_KUHN_COMP_DIM)
-        .then(|| kuhn_volume_and_witness(k, halfspaces, need_witness))
-        .flatten()
+    if k <= MAX_KUHN_COMP_DIM {
+        // O(us) exact feasibility pre-filter for homogeneous cones before d! Kuhn triangulation.
+        if halfspaces.len() >= 2 && halfspaces.iter().all(|h| h.rhs == 0) {
+            let rows: SmallVec<[[i128; MAX_DECOMP_DIM]; 24]> = halfspaces
+                .iter()
+                .map(|h| {
+                    let mut r = [0i128; MAX_DECOMP_DIM];
+                    for (slot, &c) in r.iter_mut().zip(h.coeffs.iter()).take(k) {
+                        *slot = i128::from(c);
+                    }
+                    r
+                })
+                .collect();
+            let pcs: SmallVec<[PathConstraint<'_>; 24]> = rows
+                .iter()
+                .map(|r| PathConstraint::new(&r[..k], Branch::Gt))
+                .collect();
+            if !path_is_feasible(k, &pcs, DEFAULT_MAX_RAYS) {
+                return Some((Rat::zero(), None));
+            }
+        }
+        return kuhn_volume_and_witness(k, halfspaces, need_witness);
+    }
+    None
 }
 
 /// Exact rational volume (and optional strictly-interior rational witness in `(0, 1)^d`) of
@@ -507,6 +533,51 @@ pub fn rational_witness_to_nat(
     Some(full)
 }
 
+/// Free strictly-interior primitive `Nat` witness `x* = (1/g) * sum_i r_i` for a homogeneous
+/// open cone `{ x ∈ (0, inf)^k : forall h in halfspaces, h(x) > 0 }` (`1 <= k <= 12`)
+/// backed directly by `blind-cone` (zero `Rat`, zero LCM, works for irreducible `k = 6..12`).
+#[must_use]
+pub fn cone_interior_witness_nat(
+    k: usize,
+    halfspaces: &[LinearHalfspace],
+    width: usize,
+    core_vars: &[usize],
+) -> Option<Vec<Nat>> {
+    if k == 0 || k > MAX_DECOMP_DIM || core_vars.len() != k {
+        return None;
+    }
+    if halfspaces.iter().any(|h| h.rhs != 0 || h.coeffs.len() != k) {
+        return None;
+    }
+    let rows: SmallVec<[[i128; MAX_DECOMP_DIM]; 32]> = halfspaces
+        .iter()
+        .map(|h| {
+            let mut r = [0i128; MAX_DECOMP_DIM];
+            for (slot, &c) in r.iter_mut().zip(h.coeffs.iter()).take(k) {
+                *slot = i128::from(c);
+            }
+            r
+        })
+        .collect();
+    let pcs: SmallVec<[PathConstraint<'_>; 32]> = rows
+        .iter()
+        .map(|r| PathConstraint::new(&r[..k], Branch::Gt))
+        .collect();
+    let wit_big = cone_interior_point_big(k, &pcs, DEFAULT_MAX_RAYS)?;
+    let mut full = vec![Nat::ONE; width];
+    for (ci, &pv) in core_vars.iter().enumerate() {
+        if pv >= width {
+            return None;
+        }
+        let val = Nat::from_decimal_str(&wit_big[ci].to_str_radix(10)).ok()?;
+        if val.is_zero() {
+            return None;
+        }
+        full[pv] = val;
+    }
+    Some(full)
+}
+
 /// Homogeneous linear form `sum_{i=0..k} c[i] * x_i` over `1 <= k <= 12` core coordinates (`i64`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct WideExpr {
@@ -588,12 +659,15 @@ pub(super) enum WideSign {
 }
 
 /// Strict open homogeneous cone `{ x in (0, inf)^k : forall u in ineqs, u(x) > 0 }` (`k <= 12`)
-/// with O(1) transitive pairwise order cycle pruning (`gt_mask`).
+/// with O(1) transitive pairwise order cycle pruning (`gt_mask`) and exact `blind-cone` fallback
+/// for multi-row non-order cones.
 #[derive(Clone, Debug)]
 pub(super) struct WideCone {
     pub k: usize,
     pub ineqs: Vec<WideExpr>,
     pub gt_mask: [u16; MAX_DECOMP_DIM],
+    /// True iff at least one stored inequality is NOT a pure pairwise order `x_hi > x_lo`.
+    pub has_non_order: bool,
 }
 
 impl WideCone {
@@ -602,6 +676,7 @@ impl WideCone {
             k,
             ineqs: Vec::new(),
             gt_mask: [0u16; MAX_DECOMP_DIM],
+            has_non_order: false,
         }
     }
 
@@ -613,6 +688,11 @@ impl WideCone {
                 rhs: 0,
             })
             .collect()
+    }
+
+    /// Free strictly-interior primitive `Nat` witness `x* = (1/g) * sum_i r_i` via `blind-cone`.
+    pub fn interior_witness_nat(&self, width: usize, core_vars: &[usize]) -> Option<Vec<Nat>> {
+        cone_interior_witness_nat(self.k, &self.halfspaces(), width, core_vars)
     }
 
     fn dominated_by_one(&self, e: &WideExpr, u: &WideExpr) -> bool {
@@ -683,6 +763,34 @@ impl WideCone {
                 return WideSign::Neg;
             }
         }
+        // Exact multi-row fallback via `blind-cone` whenever >= 2 constraints can interact.
+        if self.ineqs.len() >= 2 {
+            let rows: SmallVec<[[i128; MAX_DECOMP_DIM]; MAX_WIDE_INEQS]> = self
+                .ineqs
+                .iter()
+                .map(|u| {
+                    let mut r = [0i128; MAX_DECOMP_DIM];
+                    for (slot, &c) in r.iter_mut().zip(u.c.iter()).take(self.k) {
+                        *slot = i128::from(c);
+                    }
+                    r
+                })
+                .collect();
+            let pcs: SmallVec<[PathConstraint<'_>; MAX_WIDE_INEQS]> = rows
+                .iter()
+                .map(|r| PathConstraint::new(&r[..self.k], Branch::Gt))
+                .collect();
+            let mut d = [0i128; MAX_DECOMP_DIM];
+            for (slot, &c) in d.iter_mut().zip(e.c.iter()).take(self.k) {
+                *slot = i128::from(c);
+            }
+            match resolve_delta_sign(&d[..self.k], &pcs, ResolveOptions::default()) {
+                DeltaSign::Forced(Branch::Gt) => return WideSign::Pos,
+                DeltaSign::Forced(Branch::Lt) => return WideSign::Neg,
+                DeltaSign::Forced(Branch::Eq) | DeltaSign::InfeasiblePath => return WideSign::Zero,
+                DeltaSign::Unforced => {}
+            }
+        }
         WideSign::Unknown
     }
 
@@ -715,6 +823,30 @@ impl WideCone {
                 if u == hi || ((*slot >> hi) & 1) != 0 {
                     *slot |= reach;
                 }
+            }
+        } else {
+            next.has_non_order = true;
+        }
+        // Pure pairwise-order cones are already exactly pruned by `gt_mask` in O(1);
+        // for any multi-row non-order cone, verify exact strict feasibility via `blind-cone`.
+        if next.has_non_order && next.ineqs.len() >= 2 {
+            let rows: SmallVec<[[i128; MAX_DECOMP_DIM]; MAX_WIDE_INEQS]> = next
+                .ineqs
+                .iter()
+                .map(|u| {
+                    let mut r = [0i128; MAX_DECOMP_DIM];
+                    for (slot, &c) in r.iter_mut().zip(u.c.iter()).take(self.k) {
+                        *slot = i128::from(c);
+                    }
+                    r
+                })
+                .collect();
+            let pcs: SmallVec<[PathConstraint<'_>; MAX_WIDE_INEQS]> = rows
+                .iter()
+                .map(|r| PathConstraint::new(&r[..self.k], Branch::Gt))
+                .collect();
+            if !path_is_feasible(self.k, &pcs, DEFAULT_MAX_RAYS) {
+                return Ok(None);
             }
         }
         Ok(Some(next))

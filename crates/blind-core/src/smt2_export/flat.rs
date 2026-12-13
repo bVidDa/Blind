@@ -11,6 +11,7 @@ use core::fmt::Write;
 use super::{
     emit_single_op_funs, fmt_and, fmt_int, fmt_linexpr, fmt_or, fmt_params, fmt_signed, fmt_vars,
 };
+use crate::l0::cone_router::ConeRouterCert;
 use crate::l0::euclidean_never::{EuclideanNeverCert, EuclideanTerminalKind};
 use crate::l0::geometric_accel::{GeometricNeverCert, SaturatedTerminalCert};
 use crate::l0::periodic_orbit::PeriodicOrbitCert;
@@ -64,6 +65,7 @@ pub fn export_smt2_theorem(
         ProofAxiom::PositiveRegimeLock(reg) => {
             build_positive_regime_spec(ops, width, initial, sv, reg)
         }
+        ProofAxiom::ConeRouterLock(cr) => build_cone_router_spec(ops, width, initial, sv, cr),
         ProofAxiom::PassModularInvariant {
             modulus,
             residue,
@@ -494,6 +496,40 @@ fn build_positive_regime_spec(
         prefix_steps: reg.transient_steps as usize,
         stride: (reg.period as usize).max(1),
         inv_body: fmt_and(&cl),
+        extra_defs: Vec::new(),
+    }
+}
+
+fn build_cone_router_spec(
+    ops: &[CompactOp],
+    width: usize,
+    initial: &[Nat],
+    sv: usize,
+    cr: &ConeRouterCert,
+) -> SmtInvariantSpec {
+    let comp = analyze_component(ops, width, sv, &cr.core_vars);
+    let mut top = ro_clauses(initial, &comp.ro_guards);
+    if !cr.core_vars.contains(&sv) {
+        top.push(format!("(> x{sv} 0)"));
+    }
+    let cone_disjs: Vec<String> = cr
+        .cones
+        .iter()
+        .map(|node| {
+            let cl = cone_clauses(&cr.core_vars, node.zero_mask, node.pos_mask, &node.ineqs);
+            fmt_and(&cl)
+        })
+        .collect();
+    top.push(fmt_or(&cone_disjs));
+    SmtInvariantSpec {
+        axiom_label: format!(
+            "ConeRouterLock(transient={}, cones={})",
+            cr.transient_steps,
+            cr.cones.len()
+        ),
+        prefix_steps: cr.transient_steps as usize,
+        stride: 1,
+        inv_body: fmt_and(&top),
         extra_defs: Vec::new(),
     }
 }

@@ -842,6 +842,7 @@ fn axiom_name(axiom: &ProofAxiom) -> String {
         ProofAxiom::GeometricSaturation(_) => "GeometricSaturation".to_string(),
         ProofAxiom::PeriodicOrbit(_) => "PeriodicOrbit".to_string(),
         ProofAxiom::PositiveRegimeLock(_) => "PositiveRegimeLock".to_string(),
+        ProofAxiom::ConeRouterLock(_) => "ConeRouterLock".to_string(),
         ProofAxiom::PassModularInvariant { .. } => "PassModularInvariant".to_string(),
         ProofAxiom::PeriodicAffineStride(_) => "PeriodicAffineStride".to_string(),
         ProofAxiom::PassLinearInvariant(_) => "PassLinearInvariant".to_string(),

@@ -35,7 +35,8 @@ pub(crate) fn research_tools_schema() -> Vec<Value> {
             "inputSchema": { "type": "object", "properties": {
                 "source": { "type": "string" }, "pid": { "type": "string" },
                 "l0": { "type": "boolean" }, "d0": { "type": "boolean" },
-                "depth": { "type": "integer", "minimum": 0 }, "deltas": { "type": "integer", "minimum": 0 }
+                "depth": { "type": "integer", "minimum": 0 }, "deltas": { "type": "integer", "minimum": 0 },
+                "prune": { "type": "boolean" }
             }}
         }),
         json!({
@@ -520,11 +521,48 @@ pub(crate) fn handle_compile_xd(args: &Value) -> Result<Value, String> {
     let (re_pid, _) =
         encode(&parse_tipl_source(&canonical_source)?, &lim).map_err(|e| e.to_string())?;
     let ir = lower_tree(&canonical_nodes).map_err(|e| e.to_string())?;
-    Ok(json!({
+    let mut out = json!({
         "pid": pid.to_decimal_string(), "width": ir.width, "depth": ir.depth,
         "op_count": region_ops_count(&ir), "engine_class": classify_region_engine(&ir).label(),
         "canonical_source": canonical_source, "roundtrip_ok": re_pid == pid,
-    }))
+    });
+    if args.get("prune").and_then(Value::as_bool).unwrap_or(false) {
+        if let Some(flat_ops) = ir.flat_ops() {
+            let rep = blind_ir::prune_cone_dead_ops(flat_ops, ir.width);
+            let pruned_nodes: Vec<Node> = rep
+                .ops
+                .iter()
+                .map(|op| {
+                    Node::Ordinary(Row::new(
+                        op.src_slice().to_vec(),
+                        op.guard_slice().to_vec(),
+                        op.target_slice().to_vec(),
+                    ))
+                })
+                .collect();
+            let pruned_source = format_tipl_nodes(&pruned_nodes);
+            let pruned_pid = if pruned_nodes.is_empty() {
+                None
+            } else {
+                encode(&pruned_nodes, &lim)
+                    .ok()
+                    .map(|(p, _)| p.to_decimal_string())
+            };
+            let post_p1 =
+                blind_ir::prune_cone_dead_ops_post_pass1(flat_ops, ir.width).map(|v| v.len());
+            out["cone_prune"] = json!({
+                "complete": rep.complete,
+                "dead_op_indices": rep.dead_op_indices,
+                "forced_deltas": rep.forced_deltas,
+                "leaves_explored": rep.leaves_explored,
+                "pruned_op_count": rep.ops.len(),
+                "pruned_source": pruned_source,
+                "pruned_pid": pruned_pid,
+                "post_pass1_op_count": post_p1,
+            });
+        }
+    }
+    Ok(out)
 }
 
 // Tool 11: `blind_conjecture_check`
@@ -539,6 +577,7 @@ fn axiom_name(axiom: &ProofAxiom) -> &'static str {
         ProofAxiom::GeometricSaturation(_) => "GeometricSaturation",
         ProofAxiom::PeriodicOrbit(_) => "PeriodicOrbit",
         ProofAxiom::PositiveRegimeLock(_) => "PositiveRegimeLock",
+        ProofAxiom::ConeRouterLock(_) => "ConeRouterLock",
         ProofAxiom::PassModularInvariant { .. } => "PassModularInvariant",
         ProofAxiom::PeriodicAffineStride(_) => "PeriodicAffineStride",
         ProofAxiom::PassLinearInvariant(_) => "PassLinearInvariant",

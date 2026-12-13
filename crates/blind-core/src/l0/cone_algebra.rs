@@ -1,14 +1,16 @@
 use std::cell::Cell;
 
 use blind_bigint::Nat;
+use blind_cone::mixed::{
+    check_mixed_feasible_default, classify_mixed_sign_default, MixedFeas, MixedSign,
+};
 use blind_ir::CompactOp;
 use smallvec::SmallVec;
 
 use crate::d0::matrix::NatMatrix;
 
 pub(super) const MAX_CORE_VARS: usize = 8;
-pub(super) const MAX_FM_ROWS: usize = 32;
-pub(super) const MAX_INEQS: usize = 12;
+pub(super) const MAX_INEQS: usize = 24;
 
 /// Homogeneous linear form `sum_{i=0..k} c[i] * x_i` over initial core coordinates (`i64`, zero floats).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -381,47 +383,41 @@ impl Cone {
         if matches!(fast, Sign::Zero | Sign::Pos | Sign::Neg) || self.ineqs.len() < 2 {
             return fast;
         }
-        let e = raw_e.mask_zeros(self.zero_mask, self.k).normalize(self.k);
-        let Some(ne) = e.neg(self.k) else {
+        if !consume_work(1) {
             return fast;
-        };
-        let mut ge = matches!(fast, Sign::NonNeg);
-        let mut le = matches!(fast, Sign::NonPos);
-        if !ge && self.fm_unsat_with(ne, true) {
-            ge = true;
         }
-        if !le && self.fm_unsat_with(e, true) {
-            le = true;
-        }
-        if ge && le {
-            Sign::Zero
-        } else if ge {
-            if self.fm_unsat_with(ne, false) {
-                Sign::Pos
-            } else {
-                Sign::NonNeg
-            }
-        } else if le {
-            if self.fm_unsat_with(e, false) {
-                Sign::Neg
-            } else {
-                Sign::NonPos
-            }
-        } else {
-            Sign::Unknown
-        }
-    }
-
-    fn fm_unsat_with(&self, extra: LinExpr, strict: bool) -> bool {
-        let mut rows: FmRows = SmallVec::new();
+        let e = raw_e.mask_zeros(self.zero_mask, self.k).normalize(self.k);
+        let mut expr_i128 = [0i128; MAX_CORE_VARS];
         for i in 0..self.k {
-            if (self.zero_mask >> i) & 1 == 0 {
-                rows.push((LinExpr::unit(i), (self.pos_mask >> i) & 1 != 0));
-            }
+            expr_i128[i] = i128::from(e.c[i]);
         }
-        rows.extend(self.ineqs.iter().copied());
-        rows.push((extra.mask_zeros(self.zero_mask, self.k), strict));
-        is_feasible_fm(rows, self.k, self.zero_mask) == Feas::Unsat
+        let mut rows_i128: SmallVec<[([i128; MAX_CORE_VARS], bool); 24]> =
+            SmallVec::with_capacity(self.ineqs.len());
+        for &(u, st) in &self.ineqs {
+            let mut r = [0i128; MAX_CORE_VARS];
+            for i in 0..self.k {
+                r[i] = i128::from(u.c[i]);
+            }
+            rows_i128.push((r, st));
+        }
+        let refs: SmallVec<[(&[i128], bool); 24]> = rows_i128
+            .iter()
+            .map(|(r, st)| (&r[..self.k], *st))
+            .collect();
+        match classify_mixed_sign_default(
+            self.k,
+            u64::from(self.zero_mask),
+            u64::from(self.pos_mask),
+            &refs,
+            &expr_i128[..self.k],
+        ) {
+            Some(MixedSign::Zero) | None => Sign::Zero,
+            Some(MixedSign::Pos) => Sign::Pos,
+            Some(MixedSign::NonNeg) => Sign::NonNeg,
+            Some(MixedSign::Neg) => Sign::Neg,
+            Some(MixedSign::NonPos) => Sign::NonPos,
+            Some(MixedSign::Unknown) => Sign::Unknown,
+        }
     }
 
     pub fn is_feasible(&self) -> Feas {
@@ -431,14 +427,31 @@ impl Cone {
         if self.ineqs.is_empty() {
             return Feas::Sat;
         }
-        let mut rows: FmRows = SmallVec::new();
-        for i in 0..self.k {
-            if (self.zero_mask >> i) & 1 == 0 {
-                rows.push((LinExpr::unit(i), (self.pos_mask >> i) & 1 != 0));
-            }
+        if !consume_work(1) {
+            return Feas::Unknown;
         }
-        rows.extend(self.ineqs.iter().copied());
-        is_feasible_fm(rows, self.k, self.zero_mask)
+        let mut rows_i128: SmallVec<[([i128; MAX_CORE_VARS], bool); 24]> =
+            SmallVec::with_capacity(self.ineqs.len());
+        for &(u, st) in &self.ineqs {
+            let mut r = [0i128; MAX_CORE_VARS];
+            for i in 0..self.k {
+                r[i] = i128::from(u.c[i]);
+            }
+            rows_i128.push((r, st));
+        }
+        let refs: SmallVec<[(&[i128], bool); 24]> = rows_i128
+            .iter()
+            .map(|(r, st)| (&r[..self.k], *st))
+            .collect();
+        match check_mixed_feasible_default(
+            self.k,
+            u64::from(self.zero_mask),
+            u64::from(self.pos_mask),
+            &refs,
+        ) {
+            MixedFeas::Sat => Feas::Sat,
+            MixedFeas::Unsat => Feas::Unsat,
+        }
     }
 
     pub fn with_eq_zero(&self, raw_e: LinExpr) -> Option<Self> {
@@ -566,14 +579,7 @@ impl Cone {
                 if self.ineqs.len() < 2 {
                     return false;
                 }
-                let e = dm.normalize(self.k);
-                let Some(ne) = e.neg(self.k) else {
-                    return false;
-                };
-                if !matches!(fast, Sign::NonPos) && !self.fm_unsat_with(e, true) {
-                    return false;
-                }
-                matches!(fast, Sign::NonNeg) || self.fm_unsat_with(ne, true)
+                matches!(self.classify_sign(&dm), Sign::Zero)
             }
         }
     }
@@ -582,8 +588,6 @@ impl Cone {
         (0..self.k).all(|i| ((ignore_mask >> i) & 1 != 0) || self.exprs_equal(&a[i], &b[i]))
     }
 }
-
-type FmRows = SmallVec<[(LinExpr, bool); 32]>;
 
 thread_local! {
     static FM_BUDGET: Cell<u32> = const { Cell::new(u32::MAX) };
@@ -610,114 +614,6 @@ pub(super) fn consume_work(cost: u32) -> bool {
             true
         }
     })
-}
-
-/// Exact homogeneous `i64` Fourier-Motzkin elimination over `R_{>=0}^k` (equivalent to `N^k`),
-/// using minimum-fill (Markowitz) variable elimination order to avoid intermediate row blowup.
-/// Returns `Feas::Unsat` ONLY when exact overflow-free arithmetic derives `0 > 0`.
-fn is_feasible_fm(mut rows: FmRows, k: usize, zero_mask: u8) -> Feas {
-    if !consume_work(1) {
-        return Feas::Unknown;
-    }
-    let mut active_mask: u8 = ((1u16 << k) - 1) as u8 & !zero_mask;
-    while active_mask != 0 {
-        // Choose remaining variable with smallest `|pos| * |neg|` product (minimum fill-in).
-        let mut best_v = 0usize;
-        let mut best_cost = usize::MAX;
-        for v in 0..k {
-            if (active_mask >> v) & 1 == 0 {
-                continue;
-            }
-            let (mut p, mut n) = (0usize, 0usize);
-            for &(r, _) in &rows {
-                if r.c[v] > 0 {
-                    p += 1;
-                } else if r.c[v] < 0 {
-                    n += 1;
-                }
-            }
-            let cost = p * n;
-            if cost < best_cost {
-                best_cost = cost;
-                best_v = v;
-                if cost == 0 {
-                    break;
-                }
-            }
-        }
-        let v = best_v;
-        active_mask &= !(1 << v);
-        let (mut pos, mut neg, mut next): (FmRows, FmRows, FmRows) =
-            (SmallVec::new(), SmallVec::new(), SmallVec::new());
-        for (r, st) in rows {
-            if r.c[v] > 0 {
-                pos.push((r, st));
-            } else if r.c[v] < 0 {
-                neg.push((r, st));
-            } else if r.is_zero(k) {
-                if st {
-                    return Feas::Unsat;
-                }
-            } else {
-                next.push((r, st));
-            }
-        }
-        let pair_cost = (pos.len() * neg.len()) as u32;
-        if pair_cost > 0 && !consume_work(pair_cost) {
-            return Feas::Unknown;
-        }
-        for &(rp, sp) in &pos {
-            let ap = rp.c[v];
-            for &(rn, sn) in &neg {
-                let Some(an) = rn.c[v].checked_neg() else {
-                    return Feas::Unknown;
-                };
-                let (mp, mn) = if ap == 1 && an == 1 {
-                    (1i64, 1i64)
-                } else {
-                    let g = gcd_u64(ap as u64, an as u64) as i64;
-                    (an / g, ap / g)
-                };
-                let mut c = [0i64; MAX_CORE_VARS];
-                for i in 0..k {
-                    if (active_mask >> i) & 1 == 0 {
-                        continue;
-                    }
-                    let (a_i, b_i) = (rp.c[i], rn.c[i]);
-                    if a_i == 0 && b_i == 0 {
-                        continue;
-                    }
-                    let (Some(t1), Some(t2)) = (a_i.checked_mul(mp), b_i.checked_mul(mn)) else {
-                        return Feas::Unknown;
-                    };
-                    let Some(sum) = t1.checked_add(t2) else {
-                        return Feas::Unknown;
-                    };
-                    c[i] = sum;
-                }
-                let comb = LinExpr { c }.normalize(k);
-                let st = sp || sn;
-                if comb.is_zero(k) {
-                    if st {
-                        return Feas::Unsat;
-                    }
-                    continue;
-                }
-                if !next.iter().any(|&(e, es)| e == comb && (es || !st)) {
-                    if next.len() >= MAX_FM_ROWS {
-                        return Feas::Unknown;
-                    }
-                    next.push((comb, st));
-                }
-            }
-        }
-        rows = next;
-    }
-    if rows.iter().any(|(r, st)| r.is_zero(k) && *st) {
-        Feas::Unsat
-    } else {
-        Feas::Sat
-    }
 }
 
 pub(super) struct PassOut {
@@ -967,4 +863,76 @@ pub(super) fn build_full_nat_matrix(
         }
     }
     Some(NatMatrix::from_dense(width, width, data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn expr(k: usize, coeffs: &[i64]) -> LinExpr {
+        let mut c = [0i64; MAX_CORE_VARS];
+        for (i, &v) in coeffs.iter().enumerate().take(k) {
+            c[i] = v;
+        }
+        LinExpr { c }
+    }
+
+    #[test]
+    fn blind_cone_handles_over_12_ineqs_and_large_i64_coeffs() {
+        // Previously MAX_INEQS=12 and MAX_FM_ROWS=32 (i64) either dropped inequalities
+        // or overflowed to Feas::Unknown. With `blind-cone` exact mixed solver, 16+ inequalities
+        // and ~10^12 coefficients are decided with zero Unknowns.
+        let k = 4;
+        let mut cone = Cone::from_masks(k, 0, 0b1111); // all 4 vars > 0
+        let big: i64 = 1_000_000_000_000;
+        let ineqs: Vec<(Vec<i64>, bool)> = vec![
+            (vec![big, -big + 1, 0, 0], true),
+            (vec![0, big, -big + 1, 0], true),
+            (vec![0, 0, big, -big + 1], true),
+            (vec![2, -1, 0, 0], false),
+            (vec![0, 2, -1, 0], false),
+            (vec![0, 0, 2, -1], false),
+            (vec![3, -1, -1, 0], false),
+            (vec![0, 3, -1, -1], false),
+            (vec![4, -1, -1, -1], false),
+            (vec![5, -2, -1, -1], false),
+            (vec![6, -1, -2, -1], false),
+            (vec![7, -1, -1, -2], false),
+            (vec![10, -1, -1, -1], true),
+            (vec![1, 1, -1, 0], true),
+            (vec![1, 0, 1, -1], true),
+            (vec![1, -1, 1, -1], false),
+        ];
+        for (coeffs, strict) in &ineqs {
+            cone.ineqs.push((expr(k, coeffs), *strict));
+        }
+        assert!(cone.ineqs.len() > 12, "expected >12 stored inequalities");
+        assert_eq!(cone.is_feasible(), Feas::Sat);
+        // x0 > (1 - 1e-12) x1, x1 > (1 - 1e-12) x2, x2 > (1 - 1e-12) x3, plus 2*x0 >= x1 etc.
+        // x0 + x1 + x2 + x3 is strictly positive; -x0 - x1 is strictly negative.
+        assert_eq!(cone.classify_sign(&expr(k, &[1, 1, 1, 1])), Sign::Pos);
+        assert_eq!(cone.classify_sign(&expr(k, &[-1, -1, 0, 0])), Sign::Neg);
+
+        // Adding a contradicting inequality (x0 <= 0 when x0 > 0) makes it exact Unsat.
+        let mut unsat = cone.clone();
+        unsat.ineqs.push((expr(k, &[-1, 0, 0, 0]), false));
+        assert_eq!(unsat.is_feasible(), Feas::Unsat);
+    }
+
+    #[test]
+    fn blind_cone_exact_zero_face_vs_strict_sign() {
+        // Test mixed strict/non-strict boundary: x0 > 0, x1 > 0, x0 >= x1.
+        // x0 - x1 must be NonNeg (NOT Pos, because x0 = x1 > 0 is feasible!).
+        let k = 2;
+        let mut cone = Cone::from_masks(k, 0, 0b11);
+        cone.ineqs.push((expr(k, &[1, -1]), false));
+        assert_eq!(cone.is_feasible(), Feas::Sat);
+        assert_eq!(cone.classify_sign(&expr(k, &[1, -1])), Sign::NonNeg);
+        assert_eq!(cone.classify_sign(&expr(k, &[-1, 1])), Sign::NonPos);
+        assert_eq!(cone.classify_sign(&expr(k, &[2, -1])), Sign::Pos);
+
+        // Tighten to x0 > x1 -> now x0 - x1 is strictly Pos.
+        cone.ineqs.push((expr(k, &[1, -1]), true));
+        assert_eq!(cone.classify_sign(&expr(k, &[1, -1])), Sign::Pos);
+    }
 }

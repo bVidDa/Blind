@@ -13,8 +13,8 @@ use crate::SignPossibilities;
 /// Open slope interval `(lo, hi) ⊆ (0, +∞)` for `t = x0 / x1`.
 #[derive(Clone, Copy, Debug)]
 pub struct SlopeIntervalI128 {
-    pub lo_num: i128, // >= 0
-    pub lo_den: i128, // > 0
+    pub lo_num: i128,             // >= 0
+    pub lo_den: i128,             // > 0
     pub hi: Option<(i128, i128)>, // Some((num > 0, den > 0)) or None (+inf)
 }
 

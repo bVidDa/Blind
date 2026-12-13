@@ -117,6 +117,7 @@ if _core_mod is not None:
     path_is_feasible = _core_mod.path_is_feasible
     prime_decompose = _core_mod.prime_decompose
     prove_never = _core_mod.prove_never
+    prune_cone_dead_ops = _core_mod.prune_cone_dead_ops
     query_sign_possibilities = _core_mod.query_sign_possibilities
     render_table_window = _core_mod.render_table_window
     resolve_delta_sign = _core_mod.resolve_delta_sign
@@ -125,6 +126,7 @@ if _core_mod is not None:
         [
             "PathCone",
             "path_is_feasible",
+            "prune_cone_dead_ops",
             "query_sign_possibilities",
             "resolve_delta_sign",
             "resolve_delta_sign_batch",

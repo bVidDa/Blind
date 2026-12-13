@@ -21,7 +21,7 @@ use crate::l0::cone_algebra::{
 use crate::l0::cone_unroll::{compile_cone_branch_plan, CertifiedLeaf, ConeLeafKind};
 use crate::l0::cvass_never::{try_prove_never_cvass_mod, NeverCertificate};
 use crate::l0::ehrhart_decomp::{
-    build_wide_cone_partition, polytope_volume_and_witness_decomp, rational_witness_to_nat,
+    build_wide_cone_partition, cone_interior_witness_nat, polytope_volume_and_witness_decomp,
     split_core_and_sinks_wide, step_wide_unbranched, WideCone, WideExpr, WideSign, MAX_DECOMP_DIM,
     MAX_KUHN_COMP_DIM,
 };

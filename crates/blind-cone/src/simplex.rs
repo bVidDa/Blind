@@ -4,24 +4,32 @@
 //! and as an independent cross-check oracle in unit tests.
 
 use num_bigint::BigInt;
+use num_integer::Integer;
 use num_traits::Zero;
 
-use crate::arith::BigRat;
+use crate::arith::{normalize_big_vec, BigRat};
 use crate::{Branch, SignPossibilities};
 
-/// Exact feasibility check for the shifted strict homogeneous system:
+/// Exact Phase-I Simplex solver returning a strictly positive primitive integer interior point
+/// `x ∈ Z^dim_{> 0}` satisfying:
 /// - `x_i >= 1` for `i in 0..dim` (encoded via `x_i = 1 + u_i`, `u_i >= 0`)
 /// - `e · x == 0` for each `e in eq_rows`
 /// - `h · x >= 1` for each `h in strict_gt`
-pub fn is_feasible_big(dim: usize, eq_rows: &[Vec<BigInt>], strict_gt: &[Vec<BigInt>]) -> bool {
+///
+/// Returns `None` iff the system is strictly infeasible.
+pub fn find_interior_point_simplex_big(
+    dim: usize,
+    eq_rows: &[Vec<BigInt>],
+    strict_gt: &[Vec<BigInt>],
+) -> Option<Vec<BigInt>> {
     if dim == 0 {
-        return false;
+        return None;
     }
     let m_eq = eq_rows.len();
     let m_gt = strict_gt.len();
     let m = m_eq + m_gt;
     if m == 0 {
-        return true;
+        return Some(vec![BigInt::from(1u8); dim]);
     }
 
     // Columns: [u_0..u_{dim-1} | s_0..s_{m_gt-1} | artificials...]
@@ -81,8 +89,8 @@ pub fn is_feasible_big(dim: usize, eq_rows: &[Vec<BigInt>], strict_gt: &[Vec<Big
         }
     }
     if artificial_rows.is_empty() {
-        // u = 0, s_k = rhs_k >= 0 is already a feasible solution!
-        return true;
+        // u = 0, s_k = rhs_k >= 0 is already a feasible solution => x = (1, ..., 1)!
+        return Some(vec![BigInt::from(1u8); dim]);
     }
 
     let n_art = artificial_rows.len();
@@ -136,7 +144,6 @@ pub fn is_feasible_big(dim: usize, eq_rows: &[Vec<BigInt>], strict_gt: &[Vec<Big
 
     // Phase-I Simplex iterations with Bland's rule (exact, finite, zero cycling).
     while let Some(enter) = (0..total_vars).find(|&j| tab[m][j].is_negative()) {
-
         // Bland leaving row: minimum ratio rhs / a_{r, enter} over a_{r, enter} > 0,
         // breaking ties by smallest basic variable index basis[r].
         let mut leave: Option<(usize, BigRat)> = None;
@@ -188,7 +195,37 @@ pub fn is_feasible_big(dim: usize, eq_rows: &[Vec<BigInt>], strict_gt: &[Vec<Big
 
     // Objective row maintains `z + sum(reduced_cost_j * x_j) = -obj_val`, so at optimum
     // `obj_val = -tab[m][rhs_col]`. System is feasible iff obj_val == 0.
-    tab[m][rhs_col].is_zero()
+    if !tab[m][rhs_col].is_zero() {
+        return None;
+    }
+
+    // Extract exact rational `x_j = 1 + u_j` for each coordinate `0..dim` and clear denominators.
+    let mut x_rat: Vec<BigRat> = vec![BigRat::one(); dim];
+    for r in 0..m {
+        let col = basis[r];
+        if col < dim {
+            x_rat[col] = BigRat::one().add(&tab[r][rhs_col]);
+        }
+    }
+    let mut lcm_den = BigInt::from(1u8);
+    for xr in &x_rat {
+        let g = lcm_den.gcd(&xr.den);
+        lcm_den = (&lcm_den / &g) * &xr.den;
+    }
+    let mut out: Vec<BigInt> = x_rat
+        .iter()
+        .map(|xr| &xr.num * (&lcm_den / &xr.den))
+        .collect();
+    normalize_big_vec(&mut out);
+    Some(out)
+}
+
+/// Exact feasibility check for the shifted strict homogeneous system:
+/// - `x_i >= 1` for `i in 0..dim` (encoded via `x_i = 1 + u_i`, `u_i >= 0`)
+/// - `e · x == 0` for each `e in eq_rows`
+/// - `h · x >= 1` for each `h in strict_gt`
+pub fn is_feasible_big(dim: usize, eq_rows: &[Vec<BigInt>], strict_gt: &[Vec<BigInt>]) -> bool {
+    find_interior_point_simplex_big(dim, eq_rows, strict_gt).is_some()
 }
 
 /// Convenience `i128` wrapper around `is_feasible_big`.
@@ -238,9 +275,7 @@ pub fn query_sign_simplex_big(
 }
 
 /// Convert path constraints `(delta, branch)` directly into `(eq_rows, strict_gt)` for Simplex.
-pub fn split_path_for_simplex(
-    path: &[(&[i128], Branch)],
-) -> (Vec<Vec<BigInt>>, Vec<Vec<BigInt>>) {
+pub fn split_path_for_simplex(path: &[(&[i128], Branch)]) -> (Vec<Vec<BigInt>>, Vec<Vec<BigInt>>) {
     let mut eqs = Vec::new();
     let mut gts = Vec::new();
     for &(d, b) in path {

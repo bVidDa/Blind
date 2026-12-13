@@ -24,6 +24,9 @@ pub use crate::hierarchy::hier_prove::{
     prove_never_region_certificate, verify_proof_region_certificate,
 };
 pub use crate::hierarchy::multiloc_prove::HierMultiLocCert;
+use crate::l0::cone_router::{
+    try_prove_never_cone_router, verify_cone_router_cert, ConeRouterCert,
+};
 use crate::l0::cvass_never::{
     reachable_ops_from_state, try_prove_never_cvass_mod, verify_farkas_cert,
     verify_pass_modular_cert, NeverCertificate,
@@ -73,6 +76,7 @@ pub enum ProofError {
     InvalidPeriodicStrideCertificate,
     InvalidPassLinearCertificate,
     InvalidModularEpochCertificate,
+    InvalidConeRouterCertificate,
     InvalidSinkSliceCertificate,
     InvalidHierarchicalItsCertificate,
     InvalidHierarchicalMultiLocCertificate,
@@ -116,6 +120,7 @@ pub enum ProofAxiom {
     PeriodicAffineStride(PeriodicAffineStrideCert),
     PassLinearInvariant(PassLinearInvariantCert),
     ModularEpochReturn(ModularEpochCert),
+    ConeRouterLock(ConeRouterCert),
     SinkProjected {
         kept_vars: Vec<usize>,
         inner: Box<ProofAxiom>,
@@ -257,6 +262,8 @@ pub fn prove_never_certificate(
         ProofAxiom::PassLinearInvariant(pl)
     } else if let Some(me) = try_prove_never_modular_epoch(ops, width, initial, stop_var) {
         ProofAxiom::ModularEpochReturn(me)
+    } else if let Some(cr) = try_prove_never_cone_router(ops, width, initial, stop_var) {
+        ProofAxiom::ConeRouterLock(cr)
     } else {
         try_prove_never_sink_sliced(ops, width, initial, stop_var)?
     };
@@ -450,6 +457,12 @@ pub fn verify_proof_certificate(
         ProofAxiom::PassLinearInvariant(pl) => verify_pass_linear_cert(ops, width, initial, sv, pl),
         ProofAxiom::ModularEpochReturn(me) => {
             verify_modular_epoch_cert(ops, width, initial, sv, me)
+        }
+        ProofAxiom::ConeRouterLock(cr) => {
+            if cr.stop_var != sv || !verify_cone_router_cert(ops, width, initial, cr) {
+                return Err(ProofError::InvalidConeRouterCertificate);
+            }
+            Ok(())
         }
         ProofAxiom::SinkProjected { kept_vars, inner } => {
             verify_sink_slice_cert(ops, width, initial, sv, kept_vars, inner)

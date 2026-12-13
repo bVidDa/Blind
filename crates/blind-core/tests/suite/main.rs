@@ -1,6 +1,7 @@
 //! Unified integration test suite for $crate (single link binary for fast builds).
 
 mod axiom_leap;
+mod cone_router_and_exact;
 mod d0_wave19;
 mod determinism_parity;
 mod hierarchy_l2_compose;

@@ -1,4 +1,5 @@
 pub mod coexistence;
+pub mod cone_prune;
 pub mod decompose;
 pub mod hash;
 pub mod hier_hoist;
@@ -9,6 +10,10 @@ pub mod prime_sieve;
 pub use coexistence::{
     cook_coexistence, prune_coexistence_prefix, recognize_coexistence, CoexistencePrefix,
     MAX_COEXISTENCE_PASSES,
+};
+pub use cone_prune::{
+    prune_cone_dead_ops, prune_cone_dead_ops_post_pass1, BranchReachability, ConePruneReport,
+    MAX_PRUNE_VARS,
 };
 pub use decompose::{
     classify_l0_topology, decompose_region, find_synchronized_pair, has_finite_prefix_to_covered,

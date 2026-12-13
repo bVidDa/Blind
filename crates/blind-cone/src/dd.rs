@@ -11,9 +11,7 @@ use num_bigint::BigInt;
 use num_traits::Signed;
 use smallvec::SmallVec;
 
-use crate::arith::{
-    checked_combine_pos_i128, checked_dot_i128, combine_pos_big, dot_big,
-};
+use crate::arith::{checked_combine_pos_i128, checked_dot_i128, combine_pos_big, dot_big};
 use crate::{Branch, SignPossibilities};
 
 /// Compact bitset of active (zero-valued) hyperplane indices for a ray.
@@ -350,12 +348,7 @@ impl DdConeI128 {
                 let h_idx = self.num_hyperplanes;
                 let keep_count = pos_idx.len() + zero_idx.len();
                 let new_rays = self.compute_boundary_rays(
-                    &signs,
-                    &pos_idx,
-                    &neg_idx,
-                    h_idx,
-                    max_rays,
-                    keep_count,
+                    &signs, &pos_idx, &neg_idx, h_idx, max_rays, keep_count,
                 )?;
                 let mut next_rays = Vec::with_capacity(keep_count + new_rays.len());
                 for &pi in &pos_idx {
@@ -396,12 +389,7 @@ impl DdConeI128 {
                 let h_idx = self.num_hyperplanes;
                 let keep_count = neg_idx.len() + zero_idx.len();
                 let new_rays = self.compute_boundary_rays(
-                    &signs,
-                    &pos_idx,
-                    &neg_idx,
-                    h_idx,
-                    max_rays,
-                    keep_count,
+                    &signs, &pos_idx, &neg_idx, h_idx, max_rays, keep_count,
                 )?;
                 let mut next_rays = Vec::with_capacity(keep_count + new_rays.len());
                 for &ni in &neg_idx {
@@ -436,12 +424,7 @@ impl DdConeI128 {
                 let h_idx = self.num_hyperplanes;
                 let keep_count = zero_idx.len();
                 let new_rays = self.compute_boundary_rays(
-                    &signs,
-                    &pos_idx,
-                    &neg_idx,
-                    h_idx,
-                    max_rays,
-                    keep_count,
+                    &signs, &pos_idx, &neg_idx, h_idx, max_rays, keep_count,
                 )?;
                 let mut next_rays = Vec::with_capacity(keep_count + new_rays.len());
                 for &zi in &zero_idx {
@@ -529,14 +512,8 @@ impl DdConeI128 {
         // Both pos and neg non-empty: compute boundary rays ONCE and share across all 3 children.
         let h_idx = self.num_hyperplanes;
         let max_keep = pos_idx.len().max(neg_idx.len()) + zero_idx.len();
-        let new_rays = self.compute_boundary_rays(
-            &signs,
-            &pos_idx,
-            &neg_idx,
-            h_idx,
-            max_rays,
-            max_keep,
-        )?;
+        let new_rays =
+            self.compute_boundary_rays(&signs, &pos_idx, &neg_idx, h_idx, max_rays, max_keep)?;
 
         let mut zero_rays: Vec<RayI128> = Vec::with_capacity(zero_idx.len());
         for &zi in &zero_idx {
@@ -799,12 +776,7 @@ impl DdConeBig {
                 let h_idx = self.num_hyperplanes;
                 let keep_count = pos_idx.len() + zero_idx.len();
                 let new_rays = self.compute_boundary_rays(
-                    &signs,
-                    &pos_idx,
-                    &neg_idx,
-                    h_idx,
-                    max_rays,
-                    keep_count,
+                    &signs, &pos_idx, &neg_idx, h_idx, max_rays, keep_count,
                 )?;
                 let mut next_rays = Vec::with_capacity(keep_count + new_rays.len());
                 for &pi in &pos_idx {
@@ -845,12 +817,7 @@ impl DdConeBig {
                 let h_idx = self.num_hyperplanes;
                 let keep_count = neg_idx.len() + zero_idx.len();
                 let new_rays = self.compute_boundary_rays(
-                    &signs,
-                    &pos_idx,
-                    &neg_idx,
-                    h_idx,
-                    max_rays,
-                    keep_count,
+                    &signs, &pos_idx, &neg_idx, h_idx, max_rays, keep_count,
                 )?;
                 let mut next_rays = Vec::with_capacity(keep_count + new_rays.len());
                 for &ni in &neg_idx {
@@ -883,12 +850,7 @@ impl DdConeBig {
                 let h_idx = self.num_hyperplanes;
                 let keep_count = zero_idx.len();
                 let new_rays = self.compute_boundary_rays(
-                    &signs,
-                    &pos_idx,
-                    &neg_idx,
-                    h_idx,
-                    max_rays,
-                    keep_count,
+                    &signs, &pos_idx, &neg_idx, h_idx, max_rays, keep_count,
                 )?;
                 let mut next_rays = Vec::with_capacity(keep_count + new_rays.len());
                 for &zi in &zero_idx {
@@ -971,14 +933,8 @@ impl DdConeBig {
 
         let h_idx = self.num_hyperplanes;
         let max_keep = pos_idx.len().max(neg_idx.len()) + zero_idx.len();
-        let new_rays = self.compute_boundary_rays(
-            &signs,
-            &pos_idx,
-            &neg_idx,
-            h_idx,
-            max_rays,
-            max_keep,
-        )?;
+        let new_rays =
+            self.compute_boundary_rays(&signs, &pos_idx, &neg_idx, h_idx, max_rays, max_keep)?;
 
         let mut zero_rays: Vec<RayBig> = Vec::with_capacity(zero_idx.len());
         for &zi in &zero_idx {

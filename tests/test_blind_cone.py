@@ -64,6 +64,52 @@ class TestBlindCone(unittest.TestCase):
         self.assertEqual(res, [3, 2, 3, 0])
         self.assertGreaterEqual(elapsed_ns, 0)
 
+    def test_path_cone_linear_image(self) -> None:
+        # C = {x0 > x1 > 0}: extreme rays {(1, 0), (1, 1)}.
+        # M = [[1, 1], [0, 1]] maps rays to {(1, 0), (2, 1)}.
+        c = bt.PathCone.positive_orthant(2).intersect((1, -1), 3)
+        img = c.linear_image(((1, 1), (0, 1)))
+        self.assertIsNotNone(img)
+        assert img is not None
+        self.assertEqual(sorted(img), [(1, 0), (2, 1)])
+        # Redundant interior ray pruned: M = [[1, 1], [1, 1]] collapses all rays to (1, 1).
+        col = c.linear_image(((1, 1), (1, 1)))
+        self.assertEqual(col, [(1, 1)])
+
+    def test_interior_witness_and_cone_prune(self) -> None:
+        # 5D coupled cone: x0 > x1 > x2 > x3 > x4 > 0 and x0 + x4 > 2*x1
+        c = bt.PathCone.positive_orthant(5).intersect_path(
+            (
+                ((1, -1, 0, 0, 0), 3),
+                ((0, 1, -1, 0, 0), 3),
+                ((0, 0, 1, -1, 0), 3),
+                ((0, 0, 0, 1, -1), 3),
+                ((1, -2, 0, 0, 1), 3),
+            )
+        )
+        wit = c.interior_witness()
+        self.assertIsNotNone(wit)
+        assert wit is not None
+        self.assertEqual(len(wit), 5)
+        self.assertTrue(all(x > 0 for x in wit))
+        self.assertGreater(wit[0], wit[1])
+        self.assertGreater(wit[0] + wit[4], 2 * wit[1])
+
+        # Exact N^W cone dead-op pruning via Python API
+        ops = [
+            ((1,), (), ()),
+            ((2,), (), ()),
+            ((0,), (), (1, 2)),
+            ((3,), (), (1,)),
+            ((1, 2), (), (4,)),
+            ((2, 5), (), (6,)),
+        ]
+        rep = bt.prune_cone_dead_ops(ops, 7)
+        self.assertTrue(rep["complete"])
+        self.assertEqual(rep["dead_op_indices"], [5])
+        self.assertEqual(len(rep["ops"]), 5)
+        self.assertEqual(rep["forced_deltas"], [(4, (False, True, True))])
+
 
 if __name__ == "__main__":
     unittest.main()

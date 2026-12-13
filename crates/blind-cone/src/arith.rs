@@ -128,7 +128,13 @@ pub fn checked_dot_i128(a: &[i128], b: &[i128]) -> Option<i128> {
 /// Exact checked positive combination `a * r1 + b * r2` (`a > 0, b > 0`), normalized by GCD.
 /// Returns `None` on `i128` overflow.
 #[inline]
-pub fn checked_combine_pos_i128(a: i128, r1: &[i128], b: i128, r2: &[i128], out: &mut [i128]) -> Option<()> {
+pub fn checked_combine_pos_i128(
+    a: i128,
+    r1: &[i128],
+    b: i128,
+    r2: &[i128],
+    out: &mut [i128],
+) -> Option<()> {
     debug_assert!(a > 0 && b > 0);
     // Reduce scalar multipliers first to minimize overflow probability.
     let g = gcd_u128(a as u128, b as u128) as i128;
@@ -195,7 +201,10 @@ pub fn combine_pos_big(a: &BigInt, r1: &[BigInt], b: &BigInt, r2: &[BigInt]) -> 
 #[inline]
 pub fn cmp_pos_frac_i128(p1: i128, q1: i128, p2: i128, q2: i128) -> Ordering {
     debug_assert!(p1 >= 0 && q1 > 0 && p2 >= 0 && q2 > 0);
-    if let (Some(lhs), Some(rhs)) = ((p1 as u128).checked_mul(q2 as u128), (p2 as u128).checked_mul(q1 as u128)) {
+    if let (Some(lhs), Some(rhs)) = (
+        (p1 as u128).checked_mul(q2 as u128),
+        (p2 as u128).checked_mul(q1 as u128),
+    ) {
         lhs.cmp(&rhs)
     } else {
         let lhs = BigInt::from(p1) * BigInt::from(q2);
@@ -286,7 +295,10 @@ impl BigRat {
         if other.is_zero() {
             return self.clone();
         }
-        Self::new(&self.num * &other.den + &other.num * &self.den, &self.den * &other.den)
+        Self::new(
+            &self.num * &other.den + &other.num * &self.den,
+            &self.den * &other.den,
+        )
     }
 
     pub fn sub(&self, other: &Self) -> Self {
@@ -296,7 +308,10 @@ impl BigRat {
         if self.is_zero() {
             return other.neg();
         }
-        Self::new(&self.num * &other.den - &other.num * &self.den, &self.den * &other.den)
+        Self::new(
+            &self.num * &other.den - &other.num * &self.den,
+            &self.den * &other.den,
+        )
     }
 
     pub fn mul(&self, other: &Self) -> Self {

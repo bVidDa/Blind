@@ -9,6 +9,7 @@ use blind_bigint::{Nat, SignedInt};
 use blind_ir::CompactOp;
 use core::fmt::Write;
 
+use crate::l0::cone_router::ConeRouterCert;
 use crate::l0::euclidean_never::{EuclideanNeverCert, EuclideanTerminalKind};
 use crate::l0::geometric_accel::{GeometricNeverCert, SaturatedTerminalCert};
 use crate::l0::periodic_orbit::PeriodicOrbitCert;
@@ -85,6 +86,7 @@ pub fn export_lean4_theorem(
             );
             s.push_str(&body);
         }
+        ProofAxiom::ConeRouterLock(cr) => ctx.emit_cone_router(&mut s, cr),
         ProofAxiom::SinkProjected { kept_vars, inner } => {
             let body = crate::l0::sink_slice::emit_lean4_sink_projected_body(
                 ops,

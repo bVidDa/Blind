@@ -328,20 +328,15 @@ impl<'a> ConeCtx<'a> {
         }
         let (mut entries, mut sub_total, mut sub_never) = (Vec::new(), Rat::zero(), Rat::zero());
         for (sub_cone, hist) in &frontier {
-            let (vol, opt_wit) = polytope_volume_and_witness_decomp(
-                k,
-                &cone_halfspaces(sub_cone),
-                stop_var.is_some(),
-            )?;
+            let hs = cone_halfspaces(sub_cone);
+            let (vol, _) = polytope_volume_and_witness_decomp(k, &hs, false)?;
             if vol.is_zero() {
                 continue;
             }
             sub_total = sub_total.add(&vol);
             entries.push(("TransientSubCone".to_string(), ExactRatio::from_rat(&vol)));
             if let Some(sv) = stop_var {
-                let wit = opt_wit
-                    .as_deref()
-                    .and_then(|wr| rational_witness_to_nat(wr, self.width, self.core_vars));
+                let wit = cone_interior_witness_nat(k, &hs, self.width, self.core_vars);
                 if self.is_parametrically_never(sub_cone, hist, wit.as_deref(), sv) {
                     sub_never = sub_never.add(&vol);
                 }
@@ -388,8 +383,8 @@ fn compute_cyclic_fallback_densities(
         if out.cone.zero_mask != 0 || out.cone.has_eq {
             continue;
         }
-        let (vol, opt_wit) =
-            polytope_volume_and_witness_decomp(k, &cone_halfspaces(&out.cone), stop_var.is_some())?;
+        let hs = cone_halfspaces(&out.cone);
+        let (vol, _) = polytope_volume_and_witness_decomp(k, &hs, false)?;
         if vol.is_zero() {
             continue;
         }
@@ -399,9 +394,7 @@ fn compute_cyclic_fallback_densities(
         total = total.add(&vol);
         leaf_densities.push(("CyclicCone".to_string(), ExactRatio::from_rat(&vol)));
         if let Some(sv) = stop_var {
-            let wit = opt_wit
-                .as_deref()
-                .and_then(|wr| rational_witness_to_nat(wr, width, &core_vars));
+            let wit = cone_interior_witness_nat(k, &hs, width, &core_vars);
             let hist = [init_core.clone(), out.core.clone()];
             if ctx.is_parametrically_never(&out.cone, &hist, wit.as_deref(), sv) {
                 never_total = never_total.add(&vol);
@@ -502,8 +495,9 @@ fn compute_wide_cone_densities(
                 })
         });
         let need_wit = sv_c_opt.is_some_and(|c| !out.core[c].is_zero(k) && !cached);
-        let (vol, opt_wit) =
-            polytope_volume_and_witness_decomp(k, &out.cone.halfspaces(), need_wit)?;
+        // Compute exact volume without Kuhn/order rational barycenter overhead; obtain
+        // free primitive `Nat` interior witness `x* = sum r_i` directly from `blind-cone`.
+        let (vol, _) = polytope_volume_and_witness_decomp(k, &out.cone.halfspaces(), false)?;
         if vol.is_zero() {
             continue;
         }
@@ -521,9 +515,9 @@ fn compute_wide_cone_densities(
             never_total = never_total.add(&vol);
             continue;
         }
-        let Some(w) = opt_wit
-            .as_deref()
-            .and_then(|wr| rational_witness_to_nat(wr, width, &core_vars))
+        let Some(w) = need_wit
+            .then(|| out.cone.interior_witness_nat(width, &core_vars))
+            .flatten()
         else {
             continue;
         };
@@ -639,11 +633,8 @@ pub fn compute_cone_densities(
         if leaf.cone.zero_mask != 0 {
             continue;
         }
-        let (vol, opt_wit) = polytope_volume_and_witness_decomp(
-            d,
-            &cone_halfspaces(&leaf.cone),
-            stop_var.is_some(),
-        )?;
+        let hs = cone_halfspaces(&leaf.cone);
+        let (vol, _) = polytope_volume_and_witness_decomp(d, &hs, false)?;
         if vol.is_zero() {
             continue;
         }
@@ -662,10 +653,7 @@ pub fn compute_cone_densities(
             ExactRatio::from_rat(&vol),
         ));
         if let Some(sv) = stop_var {
-            if let Some(w) = opt_wit
-                .as_deref()
-                .and_then(|wr| rational_witness_to_nat(wr, width, &plan.core_vars))
-            {
+            if let Some(w) = cone_interior_witness_nat(d, &hs, width, &plan.core_vars) {
                 if try_prove_never_cvass_mod(ops, width, &w, sv).is_some()
                     || try_prove_never_octagon(ops, width, &w, sv).is_some()
                 {

@@ -79,7 +79,8 @@ pub fn try_reduce_single_eq_i128(
         return Some(None);
     }
 
-    let mut out_gt: SmallVec<[SmallVec<[i128; 8]>; 24]> = SmallVec::with_capacity(strict_gt.len() + 1);
+    let mut out_gt: SmallVec<[SmallVec<[i128; 8]>; 24]> =
+        SmallVec::with_capacity(strict_gt.len() + 1);
     if piv_has_neg {
         // Reduce b_piv by gcd and add x_p > 0 constraint.
         let mut g = 0u128;
