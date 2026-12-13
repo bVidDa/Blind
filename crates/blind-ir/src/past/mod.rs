@@ -1,0 +1,19 @@
+//! "Forest of the Past" (`P^{-1}`): exact concrete and symbolic backward pre-image engine
+//! and exact backward halting basin saturation for flat TIPL programs.
+//!
+//! Zero floating-point arithmetic, zero `blind-core` dependency, `wasm32`-clean.
+
+pub mod basin;
+pub mod concrete;
+pub mod symbolic;
+
+pub use basin::{compute_backward_basin, state_in_basin, BackwardBasinResult};
+pub use concrete::{
+    box_goe_permille, has_concrete_predecessor, inv_prog_concrete, is_conservative_ops,
+    past_ancestor_tree, step_op_nat, step_ops_nat, step_ops_nat_in_place, InDegreeKind,
+    PastCellInfo, PastTreeResult,
+};
+pub use symbolic::{
+    cone_subsumes, is_symbolic_garden_of_eden, pullback_op, pullback_op_checked, pullback_prog,
+    PastCone, PastConeLimit, PastExpr, MAX_PAST_INEQS, MAX_PAST_VARS,
+};

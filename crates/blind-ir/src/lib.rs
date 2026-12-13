@@ -5,6 +5,7 @@ pub mod hash;
 pub mod hier_hoist;
 pub mod ir;
 pub mod lower;
+pub mod past;
 pub mod prime_sieve;
 
 pub use coexistence::{
@@ -26,6 +27,13 @@ pub use hier_hoist::{
 };
 pub use ir::{CompactOp, PortIds, PortSignature, RegionIr, RegionItem};
 pub use lower::{lower_tree, region_from_flat_ops};
+pub use past::{
+    box_goe_permille, compute_backward_basin, cone_subsumes, has_concrete_predecessor,
+    inv_prog_concrete, is_conservative_ops, is_symbolic_garden_of_eden, past_ancestor_tree,
+    pullback_op, pullback_op_checked, pullback_prog, state_in_basin, step_op_nat, step_ops_nat,
+    step_ops_nat_in_place, BackwardBasinResult, InDegreeKind, PastCellInfo, PastCone,
+    PastConeLimit, PastExpr, PastTreeResult, MAX_PAST_INEQS, MAX_PAST_VARS,
+};
 pub use prime_sieve::{
     asymptotic_conjugacy_l0, ops_commute, prime_factorize_l0, prime_normalize_l0,
     AsymptoticConjugacy, ConstGuardBranch, PrimeFactor, PrimeFactorization, StrictNormalForm,
