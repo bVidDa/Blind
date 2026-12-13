@@ -25,6 +25,7 @@ pub mod hier;
 mod hier_its;
 mod hier_multiloc;
 pub mod parametric;
+mod past;
 mod periodic;
 pub use hier::export_lean4_region_theorem;
 pub use parametric::{
@@ -88,6 +89,7 @@ pub fn export_lean4_theorem(
             s.push_str(&body);
         }
         ProofAxiom::ConeRouterLock(cr) => ctx.emit_cone_router(&mut s, cr),
+        ProofAxiom::BackwardBasinSaturation(bb) => ctx.emit_backward_basin(&mut s, bb),
         ProofAxiom::SinkProjected { kept_vars, inner } => {
             let body = crate::l0::sink_slice::emit_lean4_sink_projected_body(
                 ops,

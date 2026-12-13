@@ -20,6 +20,8 @@ pub mod pair;
 pub mod parametric_util;
 pub mod pass_polyhedron;
 pub mod pass_polyhedron_export;
+pub mod past_basin;
+pub mod past_density;
 pub mod periodic_block;
 pub mod periodic_orbit;
 pub mod periodic_stride;
@@ -30,6 +32,7 @@ pub mod poly_roots;
 pub mod positive_fir;
 pub mod positive_regime;
 pub mod prime_frontier;
+pub mod prime_sieve;
 pub mod rational_spectrum;
 pub mod relay_fusion;
 pub mod resources;
@@ -107,6 +110,11 @@ pub use pass_polyhedron::{
     PassLinearInvariantCert,
 };
 pub use pass_polyhedron_export::{emit_lean4_pass_linear_body, emit_smt2_pass_linear_spec};
+pub use past_basin::{
+    try_prove_never_backward_basin, verify_backward_basin_cert, BackwardBasinCert,
+    BackwardBasinConeSpec, BACKWARD_BASIN_MAX_CONES, BACKWARD_BASIN_MAX_DEPTH,
+};
+pub use past_density::{exact_goe_density, past_forest_profile, PastForestProfile};
 pub use periodic_block::{
     analyze_core_outer_quotient, compile_periodic_block_plan, is_outer_d0_quotient_covered,
     try_eval_periodic_block, try_eval_quotient_components, CoreOuterQuotient, PeriodicBlockPlan,
@@ -130,6 +138,10 @@ pub use positive_regime::{
     PositiveRegimeCert,
 };
 pub use prime_frontier::{decode_l0_u64_to_compact, hunt_prime_frontier, PrimeFrontierReport};
+pub use prime_sieve::{
+    prime_decompose, prime_decompose_level3, prime_decompose_with_level, PrimeDecompResult,
+    PrimeSieveLevel,
+};
 pub use rational_spectrum::{
     analyze_rational_spectrum, berkowitz_charpoly, berkowitz_charpoly_nat,
     factor_rational_spectrum, try_eval_cyclotomic_power, RationalSpectrum,
