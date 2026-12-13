@@ -68,8 +68,9 @@ fn parse_mode(s: &str, horizon: u64) -> Result<(TableMode, &'static str), String
         "one_step" | "onestep" | "step" => Ok((TableMode::OneStep, "one_step")),
         "horizon" | "t_step" => Ok((TableMode::Horizon(horizon), "horizon")),
         "fate" => Ok((TableMode::Fate, "fate")),
+        "past" | "preimage" | "goe" => Ok((TableMode::Past, "past")),
         other => Err(format!(
-            "unknown mode {other:?}; expected 'one_step', 'horizon', or 'fate'"
+            "unknown mode {other:?}; expected 'one_step', 'horizon', 'fate', or 'past'"
         )),
     }
 }
@@ -357,6 +358,11 @@ pub unsafe extern "C" fn blind_inspect_table_cell_json(query_json: *const c_char
             "fate": detail.fate,
             "fate_detail": detail.fate_detail,
             "next_s_preview": detail.next_s_preview,
+            "in_degree_kind": detail.in_degree_kind,
+            "in_degree_count": detail.in_degree_count,
+            "predecessors_sample": detail.predecessors_sample,
+            "row_goe_permille": detail.row_goe_permille,
+            "backward_basin_depth": detail.backward_basin_depth,
         });
         to_c_string(json!({ "ok": true, "report": report }).to_string())
     }))
@@ -405,6 +411,9 @@ pub unsafe extern "C" fn blind_build_prime_atlas_json(query_json: *const c_char)
                     "strict_hash": format!("{:016x}", e.strict_hash),
                     "behavioral_hash": format!("{:016x}", e.behavioral_hash),
                     "is_zero_test_capable": e.is_zero_test_capable,
+                    "is_conservative": e.is_conservative,
+                    "goe_permille": e.goe_permille,
+                    "finite_basin_depth": e.finite_basin_depth,
                     "engine_class": e.engine_class,
                 })
             })
@@ -417,6 +426,10 @@ pub unsafe extern "C" fn blind_build_prime_atlas_json(query_json: *const c_char)
             "entry_count": st.entry_count,
             "zero_test_capable_count": st.zero_test_capable_count,
             "monotone_count": st.monotone_count,
+            "conservative_count": st.conservative_count,
+            "dissipative_count": st.dissipative_count,
+            "mean_goe_permille": st.mean_goe_permille,
+            "saturated_basin_count": st.saturated_basin_count,
             "distinct_strict_hashes": st.distinct_strict_hashes,
             "distinct_behavioral_hashes": st.distinct_behavioral_hashes,
             "max_width": st.max_width,

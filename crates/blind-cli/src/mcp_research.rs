@@ -586,6 +586,7 @@ fn axiom_name(axiom: &ProofAxiom) -> &'static str {
         ProofAxiom::HierarchicalItsSummary(_) => "HierarchicalItsSummary",
         ProofAxiom::HierarchicalMultiLocIts(_) => "HierarchicalMultiLocIts",
         ProofAxiom::SemigroupGrowthWitness { .. } => "SemigroupGrowthWitness",
+        ProofAxiom::BackwardBasinSaturation(_) => "BackwardBasinSaturation",
     }
 }
 

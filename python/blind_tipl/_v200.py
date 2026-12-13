@@ -76,9 +76,10 @@ def inspect_table_cell(
     horizon: int = 1,
     limits: str = "l0",
     morton_width: int = 4,
+    mode: str | None = None,
 ) -> dict[str, Any]:
     """Deep exact mathematical inspection of a single cell (pid, s) on La Gran Tabla."""
-    payload = {
+    payload: dict[str, Any] = {
         "pid": _norm_dec(pid, "pid", 1),
         "s": _norm_dec(s, "s", 0),
         "coord": str(coord),
@@ -86,6 +87,8 @@ def inspect_table_cell(
         "limits": str(limits),
         "morton_width": _check_int(morton_width, "morton_width", 1),
     }
+    if mode is not None:
+        payload["mode"] = str(mode)
     return _call_json_query("blind_inspect_table_cell_json", payload)
 
 

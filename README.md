@@ -2,13 +2,20 @@
 
 > **The Integer Programming Language (TIPL) — Speed, with Memory as the final word.**
 
-Blind (`v2.0.0`) is a high-performance `MIT OR Apache-2.0` Rust + Python (`blind-tipl`) engine for compiling, analyzing, accelerating, proving, synthesizing, and caching programs encoded under the immutable `pid-tree-v1` bijection and the `.xd` textual language.
+Blind (`v2.1.0`) is a high-performance `MIT OR Apache-2.0` Rust + Python (`blind-tipl`) engine for compiling, analyzing, accelerating, proving, synthesizing, and caching programs encoded under the immutable `pid-tree-v1` bijection and the `.xd` textual language.
 
 Every positive integer $n \in \mathbb{N}^+$ decodes uniquely to an exact counter-machine tree operating on $\mathbb{N}^W$. Blind executes those programs at astronomical horizons ($T = 10^{12}$ and beyond) without losing exactness, certifies non-termination with standalone zero-`axiom` Lean 4 proofs and pure-`LIA` SMT-LIB2 (`z3`) verification scripts, bounds RAM via content-addressed structural interning, and persists durable mathematical facts to SQLite WAL v5 and zero-copy `BLNDSUCC` mmap snapshots.
 
 ---
 
-## Highlights in `v2.0.0`
+## Highlights in `v2.1.0`
+
+- **Exact Homogeneous-Cone Engine & Axiom 17 `ConeRouterLock` (`crates/blind-cone`, Wave 61):** Standalone zero-float, `wasm32`-compatible homogeneous hyperplane sign resolver & stateful `PathCone` (`resolve_delta_sign`, `resolve_delta_sign_batch`, `query_sign_possibilities`, `path_is_feasible`, `prune_cone_dead_ops`, `PathCone`), plus multi-cone / higher-period (`p = 3..8`) `ConeRouterLock` non-termination proofs (`cone_router_prove`) with zero-`axiom` Lean 4.36.0 & pure-`LIA` SMT-LIB2 export.
+- **Forest of the Past ($P^{-1}$), Axiom 18 `BackwardBasinSaturation` & Prime Sieve Level 3 (Wave 62):** Exact concrete & symbolic backward pre-image engine (`past_predecessors`: `GardenOfEden` / `Finite` / `InfiniteRay`), exact zero-float asymptotic GoE density (`past_forest_profile`), saturated backward halting-basin proofs (`backward_basin_prove`, Axiom 18, zero-`axiom` Lean 4.36.0 + pure-`LIA` SMT-LIB2), and Level 3 arithmetic cone-pruned Prime Sieve (`prime_decompose_level3`).
+- **La Gran Tabla v2 (`Past` Mode) & Blind Studio v4.1 (Wave 63):** Added 4-class `Past` / Garden-of-Eden phase rendering (`mode="past"` in Gödel & Morton), per-row parametric certificate tiling, general-L0 ray divergence, and offline **Blind Studio v4.1** Past Inspector fields (`in_degree_kind`, `in_degree_count`, `predecessors_sample`, `row_goe_permille`, `backward_basin_depth`).
+- **`PrimeAtlas` v2 Taxonomy, Depth-3 MITM Inverse Synthesis, 32 MCP Tools & `102/102` Live Lean 4.36.0 (Wave 64):** Upgraded `PrimeAtlas` (`BLNDPRAT` v2) with Past-Forest taxonomy (`is_conservative`, `goe_permille`, `finite_basin_depth`) and depth-3 MITM compositional synthesis (`inverse_search_primes(..., max_compose_depth=3)`), delivered 100% PyO3 == `BLIND_FORCE_CTYPES=1` parity across all `blind-cone` & `v2.1.0` APIs, expanded stdio MCP v2 to **32 tools + 5 resources** (`blind_past_forest`, `blind_prune_cone`), and verified **`102/102` live Lean 4.36.0 kernel theorems** (`16/16` in `--quick`).
+
+### Previous `v2.0.0` Highlights
 
 - **La Gran Tabla (`crates/blind-table`, Wave 57):** Standalone zero-float, `wasm32`-compatible 2D window renderer and cell inspector (`render_table_window`, `inspect_table_cell`) supporting arbitrary-precision (`10^300+`) Gödel p-adic sliding sieve + bitmask no-op filtering, Morton Z-order hypercube interval affine collapse, vertical `SuffixDag` sharing, and Asymptotic Fate classification (`Fixed`, `Periodic`, `Halts`, `ProvedNever`, `Diverges`, `Open`).
 - **Tabla Periódica de Primos & 28–30 bit Prime Expedition (Wave 58):** Added `PrimeAtlas` (`BLNDPRAT` v1 compact binary snapshot), compositional inverse program synthesis (`inverse_search_primes`: direct prime lookup, tensor product $P_1 \otimes P_2$, and 2-step composition $P_2 \circ P_1$ with 100% literal verification), and reproducible sampled `[2^b, 2^b + N)` (`b in {28, 29, 30}`) frontier expedition script (`scripts/expedition_28b_30b.py`).
@@ -56,15 +63,15 @@ Every positive integer $n \in \mathbb{N}^+$ decodes uniquely to an exact counter
   [6] blind-py & blind-ffi    ── GIL-free PyO3 `_core` (`memoryview`/NumPy batches, `SuccinctStore`, `hunt_frontier_batch`, BigInt),
                                  panic-safe C ABI (`cdylib`) fallback (`BLIND_FORCE_CTYPES=1`)
   [5] blind-cli               ── `decode`, `translate`, `eval`, `inspect`, `prove` (`--lean4`/`--smt2`), `search-seq`, `store`,
-                                 `mcp` (30 tools + 5 resources), lazy `DiskWindow` `repl`, parallel/SIMD `census`, `synth-matrix`, `leaf-matrix`, `ui` (Blind Studio v4)
+                                 `mcp` (32 tools + 5 resources), lazy `DiskWindow` `repl`, parallel/SIMD `census`, `synth-matrix`, `leaf-matrix`, `ui` (Blind Studio v4.1)
   [4] blind-store + table     ── Versioned SQLite WAL v5 (`pid_index`, `reverse_pids`, `d0_entries`, `hier_entries`, `DiskWindow`),
-                                 `SequenceAtlas`, `PrimeAtlas` (`BLNDPRAT` v1 + `inverse_search_primes`), zero-copy mmap `BLNDSUCC`, `blind-table` (La Gran Tabla 2D)
-  [3] blind-core + satellites ── L0 universal/relay-fusion/prime-frontier/Axioms 8–16/SinkProjected/Ehrhart 2.0/AVX2 SIMD/signed Skolem LRS,
-                                 `blind-ehrhart` (parallel Barvinok H-rep/Normaliz `.in`), `blind-its` (`NondetIts` + `MultiLocIts` + `bb` decider), `blind-circuit` v3 (`cols<=128` + external certifier),
-                                 zero-`axiom` Lean 4.36.0 (`92/92`: `BlindCert`, `BlindIts`, `BlindUniversal`, `BlindCircuit`, `BlindQdq`, `BlindBB`),
+                                 `SequenceAtlas`, `PrimeAtlas` (`BLNDPRAT` v2 + depth-3 MITM `inverse_search_primes`), zero-copy mmap `BLNDSUCC`, `blind-table` (La Gran Tabla v2 + `Past` mode)
+  [3] blind-core + satellites ── L0 universal/relay-fusion/prime-frontier/Axioms 8–18 (`ConeRouterLock`, `BackwardBasinSaturation`)/SinkProjected/Ehrhart 2.0/AVX2 SIMD/signed Skolem LRS,
+                                 `blind-cone` (exact homogeneous cones + `PathCone`), `blind-ehrhart` (parallel Barvinok H-rep/Normaliz `.in`), `blind-its` (`NondetIts` + `MultiLocIts` + `bb` decider), `blind-circuit` v3 (`cols<=128` + external certifier),
+                                 zero-`axiom` Lean 4.36.0 (`102/102`: `BlindCert`, `BlindIts`, `BlindUniversal`, `BlindCircuit`, `BlindQdq`, `BlindBB`),
                                  `seq_synth` (Hankel `F_p` deg `<= 10`), `d0/` (`EdgeDd` v3 `rel<=256`, signed `INT8 QDQ`),
                                  Hierarchy `L1 -> L0` stuttering + `HierarchicalMultiLocIts` + `HierarchicalItsSummary` + Mazurkiewicz hoisting + `Pool::inspect`
-  [2] blind-ir                ── Canonical `RegionIr` + `IrHash`, Prime PID Sieve, cross-level `hier_hoist`, rank-4 coexistence pruning, dead-at-cut, reservoir closure
+  [2] blind-ir                ── Canonical `RegionIr` + `IrHash`, Forest of the Past (`past/`), cone dead-op pruning (`cone_prune`), Prime PID Sieve, cross-level `hier_hoist`, rank-4 coexistence pruning, dead-at-cut, reservoir closure
   [1] blind-codec + bigint    ── Immutable `pid-tree-v1` bijection + `SmallNat` (`u64` inline -> `BigUint`) + `BitBudget`
 ```
 

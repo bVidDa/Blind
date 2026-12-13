@@ -709,6 +709,7 @@ fn axiom_name(axiom: &ProofAxiom) -> String {
         ProofAxiom::HierarchicalItsSummary(_) => "HierarchicalItsSummary".to_string(),
         ProofAxiom::HierarchicalMultiLocIts(_) => "HierarchicalMultiLocIts".to_string(),
         ProofAxiom::SemigroupGrowthWitness { .. } => "SemigroupGrowthWitness".to_string(),
+        ProofAxiom::BackwardBasinSaturation(_) => "BackwardBasinSaturation".to_string(),
     }
 }
 

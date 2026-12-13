@@ -65,7 +65,7 @@ if ($Mode -eq "Quick") {
     }
 
     Invoke-Step "Rust non-core crates --release (parallel)" {
-        cargo test --release -p blind-bigint -p blind-codec -p blind-ir -p blind-its -p blind-circuit -p blind-ehrhart -p blind-table -p blind-store -p blind-ffi -p blind-cli -p blind-py
+        cargo test --release -p blind-bigint -p blind-codec -p blind-cone -p blind-ir -p blind-its -p blind-circuit -p blind-ehrhart -p blind-table -p blind-store -p blind-ffi -p blind-cli -p blind-py
     }
 
     Invoke-Step "Rust blind-core functional/Lean/Z3 --release (parallel)" {
@@ -97,11 +97,11 @@ if ($Mode -eq "Quick") {
             if ($LASTEXITCODE -ne 0) { return }
             cargo clippy --workspace --all-targets -- -D warnings
             if ($LASTEXITCODE -ne 0) { return }
-            cargo check -p blind-table -p blind-core -p blind-its -p blind-circuit -p blind-ehrhart --target wasm32-unknown-unknown
+            cargo check -p blind-cone -p blind-table -p blind-core -p blind-its -p blind-circuit -p blind-ehrhart --target wasm32-unknown-unknown
             if ($LASTEXITCODE -ne 0) { return }
             ruff check python tests scripts benchmarks
         }
-        Invoke-Step "Lean 4.36.0 full kernel corpus (>= 90/90)" {
+        Invoke-Step "Lean 4.36.0 full kernel corpus (>= 100/100)" {
             $env:PYTHONPATH = "$RepoRoot\python;$RepoRoot"
             python -B scripts/verify_lean4_kernel.py
         }
