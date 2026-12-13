@@ -4,6 +4,7 @@
 //! All analysis, certificate discovery, micro-verification, SMT-LIB2 (`LIA`) export,
 //! and Lean 4.36.0 export are strictly **zero-float** (`i64`/`i128` exact arithmetic).
 
+pub mod bb;
 mod engines;
 pub mod export;
 pub mod multiloc;
@@ -13,6 +14,13 @@ mod solver_search;
 pub mod verify;
 
 use serde::{Deserialize, Serialize};
+
+pub use bb::{
+    decide_bb_tm, decide_ctl, export_ctl_lean4, export_periodic_lean4, export_translated_lean4,
+    simulate_tm, verify_ctl_certificate, verify_periodic_cycler, verify_translated_cycler,
+    BbDecision, BbNonHaltingProof, BbVerdict, CtlCertificate, Dir, SimOutcome, Transition,
+    TuringMachine,
+};
 
 pub use export::{export_its_lean4, export_its_smt2};
 pub use multiloc::{

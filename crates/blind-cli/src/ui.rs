@@ -2,6 +2,9 @@ use crate::ui_studio::{
     api_circuit, api_ehrhart, api_health, api_its, api_prime_sieve, api_prove, STUDIO_CSS,
     STUDIO_HTML, STUDIO_JS,
 };
+use crate::ui_table::{
+    api_bb_decide, api_circuit_certify, api_table_cell, api_table_window, TABLE_CSS, TABLE_JS,
+};
 use crate::{format_ops_json, hex16, json_esc, leaf_from_pid, synth_nat_core, synth_signed_core};
 use blind_bigint::Nat;
 use blind_codec::Limits;
@@ -62,17 +65,24 @@ fn dispatch(s: &TcpStream, db: Option<&Path>, pool: &mut Pool) -> R<Resp> {
     let ht = "text/html; charset=utf-8";
     let ct_css = "text/css; charset=utf-8";
     let ct_js = "application/javascript; charset=utf-8";
+    let ct_tjs = "text/javascript; charset=utf-8";
     let m405 = r#"{"ok":false,"error":"method not allowed"}"#.into();
     Ok(match (m.as_str(), p.as_str()) {
         ("GET", "/" | "/index.html") => (200, "OK", ht, STUDIO_HTML.into()),
         ("GET", "/ui_studio.css") => (200, "OK", ct_css, STUDIO_CSS.into()),
         ("GET", "/ui_studio.js") => (200, "OK", ct_js, STUDIO_JS.into()),
+        ("GET", "/ui_table.css") => (200, "OK", ct_css, TABLE_CSS.into()),
+        ("GET", "/ui_table.js") => (200, "OK", ct_tjs, TABLE_JS.into()),
         ("GET", "/api/health") => (200, "OK", JCT, api_health()),
         ("POST", "/api/prime-sieve") => (200, "OK", JCT, api_prime_sieve(&b)?),
         ("POST", "/api/prove") => (200, "OK", JCT, api_prove(pool, &b)?),
         ("POST", "/api/its") => (200, "OK", JCT, api_its(&b)?),
         ("POST", "/api/circuit") => (200, "OK", JCT, api_circuit(&b)?),
         ("POST", "/api/ehrhart") => (200, "OK", JCT, api_ehrhart(&b)?),
+        ("POST", "/api/table-window") => (200, "OK", JCT, api_table_window(&b)?),
+        ("POST", "/api/table-cell") => (200, "OK", JCT, api_table_cell(&b)?),
+        ("POST", "/api/bb-decide") => (200, "OK", JCT, api_bb_decide(&b)?),
+        ("POST", "/api/circuit-certify") => (200, "OK", JCT, api_circuit_certify(&b)?),
         ("POST", "/api/synth-matrix") => (200, "OK", JCT, api_synth(&b, false)?),
         ("POST", "/api/synth-signed") => (200, "OK", JCT, api_synth(&b, true)?),
         ("POST", "/api/synth-leaf") => (200, "OK", JCT, api_synth_leaf(&b)?),

@@ -202,7 +202,8 @@
       b.classList.toggle("active", on);
       b.setAttribute("aria-selected", on ? "true" : "false");
     });
-    document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${name}`));
+    document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${name}` || p.id === `tab-${name}`));
+    document.dispatchEvent(new CustomEvent("blind:tab-change", { detail: { tab: name } }));
   }
   function switchSubtab(group, name) {
     document.querySelectorAll(`.subtab[data-subgroup="${group}"]`).forEach((b) => b.classList.toggle("active", b.dataset.subtab === name));

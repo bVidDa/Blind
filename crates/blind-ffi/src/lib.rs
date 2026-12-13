@@ -27,6 +27,8 @@ pub mod v180;
 pub use v180::*;
 pub mod v190;
 pub use v190::*;
+pub mod v200;
+pub use v200::*;
 
 pub struct BlindPool {
     pub(crate) pool: Pool,

@@ -1,0 +1,674 @@
+//! Wave 58: "Tabla Periodica de Primos" — `PrimeAtlas` exact irreducible L0 prime index
+//! and compact deterministic binary snapshot format (`BLNDPRAT` v1).
+//!
+//! Indexes ONLY genuinely irreducible flat L0 primes (`prime_factorize_l0(...).is_irreducible_prime`)
+//! along with their exact structural hashes, `ZeroTestCapable` classification, engine class,
+//! and 4 canonical deterministic I/O probe fingerprints (2 non-zero + 2 zero-containing probes).
+//!
+//! Completely independent of SQLite `SCHEMA_VERSION = 5` and `BLNDSUCC` v1.
+
+use std::collections::BTreeMap;
+
+use blind_bigint::Nat;
+use blind_codec::{decode, Limits};
+use blind_core::census::classify_region_engine;
+use blind_core::l0::{classify_ops_monotonicity, decode_l0_u64_to_compact, MonotonicityClass};
+use blind_core::literal::{exec_op_nat, try_step_ops_u64};
+use blind_ir::{lower_tree, prime_factorize_l0, region_from_flat_ops, CompactOp};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::StoreError;
+
+pub const PRIME_ATLAS_MAGIC: &[u8; 8] = b"BLNDPRAT";
+pub const PRIME_ATLAS_VERSION: u32 = 1;
+const HEADER_LEN: usize = 40;
+const STACK_OPS_CAP: usize = 32;
+const FNV1A_64_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV1A_64_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+const SMALL_PRIMES: [u64; 32] = [
+    2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97,
+    101, 103, 107, 109, 113, 127, 131,
+];
+
+/// Exact metadata and 4-probe behavioral fingerprint for one irreducible TIPL prime PID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrimeAtlasEntry {
+    pub pid: u128,
+    pub width: u16,
+    pub ops_count: u16,
+    pub strict_hash: u64,
+    pub behavioral_hash: u64,
+    pub is_zero_test_capable: bool,
+    pub engine_class: String,
+    pub io_probes: Vec<Vec<u64>>,
+}
+
+impl PrimeAtlasEntry {
+    /// Decimal string representation of this prime PID.
+    #[must_use]
+    pub fn pid_decimal(&self) -> String {
+        self.pid.to_string()
+    }
+}
+
+/// Summary statistics for a [`PrimeAtlas`] snapshot (strictly zero-float).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrimeAtlasStats {
+    pub entry_count: usize,
+    pub scanned_pids: u64,
+    pub zero_test_capable_count: usize,
+    pub monotone_count: usize,
+    pub distinct_strict_hashes: usize,
+    pub distinct_behavioral_hashes: usize,
+    pub max_width: u16,
+    pub max_ops_count: u16,
+    pub engine_class_counts: Vec<(String, usize)>,
+}
+
+/// Compact indexed atlas of irreducible flat L0 prime PIDs ("Tabla Periodica de Primos").
+#[derive(Debug, Clone)]
+pub struct PrimeAtlas {
+    limits_kind: String,
+    scanned_pids: u64,
+    entries: Vec<PrimeAtlasEntry>,
+    by_pid: FxHashMap<u128, usize>,
+    by_probe_hash: FxHashMap<u64, Vec<usize>>,
+    by_width: FxHashMap<u16, Vec<usize>>,
+}
+
+impl PartialEq for PrimeAtlas {
+    fn eq(&self, other: &Self) -> bool {
+        self.limits_kind == other.limits_kind
+            && self.scanned_pids == other.scanned_pids
+            && self.entries == other.entries
+    }
+}
+
+impl Eq for PrimeAtlas {}
+
+/// Normalize `limits_kind` string into canonical label and `Limits`.
+#[must_use]
+pub(crate) fn parse_limits_kind(limits_kind: &str) -> (&'static str, Limits) {
+    match limits_kind.trim().to_ascii_lowercase().as_str() {
+        "d0" => ("d0", Limits::d0()),
+        "canonical" | "default" | "unlimited" => ("canonical", Limits::default()),
+        _ => ("l0", Limits::l0()),
+    }
+}
+
+fn limits_kind_to_tag(kind: &str) -> u32 {
+    match kind {
+        "d0" => 1,
+        "canonical" => 2,
+        _ => 0,
+    }
+}
+
+fn limits_tag_to_kind(tag: u32) -> Result<&'static str, StoreError> {
+    match tag {
+        0 => Ok("l0"),
+        1 => Ok("d0"),
+        2 => Ok("canonical"),
+        other => Err(StoreError::Decode(format!(
+            "unknown BLNDPRAT limits tag {other}"
+        ))),
+    }
+}
+
+#[inline]
+fn fnv1a_64_bytes(mut h: u64, data: &[u8]) -> u64 {
+    for &b in data {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(FNV1A_64_PRIME);
+    }
+    h
+}
+
+#[inline]
+fn fnv1a_64_u64(h: u64, v: u64) -> u64 {
+    fnv1a_64_bytes(h, &v.to_le_bytes())
+}
+
+/// Deterministically fold a 128-bit `strict_hash` into `u64` preserving all 128 bits.
+#[inline]
+#[must_use]
+pub(crate) fn fold_hash128_to_u64(h128: [u8; 16]) -> u64 {
+    let hi = u64::from_be_bytes(h128[0..8].try_into().unwrap());
+    let lo = u64::from_be_bytes(h128[8..16].try_into().unwrap());
+    let mixed = fnv1a_64_u64(fnv1a_64_u64(FNV1A_64_OFFSET, hi), lo);
+    hi ^ lo.rotate_left(29) ^ mixed
+}
+
+/// Deterministic 64-bit hash over exact `io_probes` outputs (for O(1) lookup and behavioral fingerprint).
+#[must_use]
+pub fn hash_io_probes(io_probes: &[Vec<u64>]) -> u64 {
+    let mut h = fnv1a_64_bytes(FNV1A_64_OFFSET, b"BLNDPRAT-IO-V1");
+    h = fnv1a_64_u64(h, io_probes.len() as u64);
+    for vec in io_probes {
+        h = fnv1a_64_u64(h, vec.len() as u64);
+        for &v in vec {
+            h = fnv1a_64_u64(h, v);
+        }
+    }
+    h
+}
+
+/// Construct the 4 canonical deterministic probe vectors for `width`:
+/// - Probe 0: strictly increasing non-zero primes (`[2, 3, 5, 7, ...]`)
+/// - Probe 1: strictly decreasing non-zero values (`[width+1, width, ..., 2]`)
+/// - Probe 2: zero-containing even-zero mask (`[0, 3, 0, 5, ...]`)
+/// - Probe 3: zero-containing odd-zero mask (`[2, 0, 4, 0, ...]`)
+///
+/// Including both non-zero and zero-containing probes ensures `ZeroTestCapable` / guarded
+/// transitions are explicitly fingerprinted.
+#[must_use]
+pub fn prime_atlas_probes(width: usize) -> [Vec<u64>; 4] {
+    let p0: Vec<u64> = (0..width)
+        .map(|i| {
+            SMALL_PRIMES
+                .get(i)
+                .copied()
+                .unwrap_or_else(|| 137 + 2 * ((i - SMALL_PRIMES.len()) as u64))
+        })
+        .collect();
+    let p1: Vec<u64> = (0..width).map(|i| (width - i + 1) as u64).collect();
+    let p2: Vec<u64> = (0..width)
+        .map(|i| if i % 2 == 0 { 0 } else { (i as u64) + 2 })
+        .collect();
+    let p3: Vec<u64> = (0..width)
+        .map(|i| if i % 2 == 0 { (i as u64) + 2 } else { 0 })
+        .collect();
+    [p0, p1, p2, p3]
+}
+
+/// Execute 1 pass of flat L0 `ops` on `input` exactly (with `Nat` overflow fallback).
+#[must_use]
+pub(crate) fn step_ops_exact_u64(ops: &[CompactOp], input: &[u64]) -> Option<Vec<u64>> {
+    let mut state = input.to_vec();
+    if try_step_ops_u64(ops, &mut state) {
+        return Some(state);
+    }
+    let mut nat_state: Vec<Nat> = input.iter().copied().map(Nat::from_u64).collect();
+    for op in ops {
+        exec_op_nat(op, &mut nat_state);
+    }
+    nat_state.into_iter().map(|v| v.to_u64()).collect()
+}
+
+/// Compute the 4 canonical 1-step probe outputs for a flat L0 program of width `width`.
+#[must_use]
+pub fn eval_prime_atlas_probes(ops: &[CompactOp], width: usize) -> Option<Vec<Vec<u64>>> {
+    let probes = prime_atlas_probes(width);
+    let mut out = Vec::with_capacity(4);
+    for p in &probes {
+        out.push(step_ops_exact_u64(ops, p)?);
+    }
+    Some(out)
+}
+
+fn decode_flat_ops_for_pid(
+    pid: u128,
+    is_l0: bool,
+    limits: &Limits,
+    stack_buf: &mut [CompactOp; STACK_OPS_CAP],
+    fallback_buf: &mut Vec<CompactOp>,
+) -> Option<(bool, usize, usize)> {
+    if pid == 0 {
+        return None;
+    }
+    if is_l0 {
+        if let Ok(pid_u64) = u64::try_from(pid) {
+            if let Some((len, width)) = decode_l0_u64_to_compact(pid_u64, stack_buf) {
+                return Some((true, len, width));
+            }
+        }
+    }
+    let nodes = decode(&Nat::from_u128(pid), limits, None).ok()?;
+    let ir = lower_tree(&nodes).ok()?;
+    let ops = ir.flat_ops()?;
+    fallback_buf.clear();
+    fallback_buf.extend_from_slice(ops);
+    Some((false, fallback_buf.len(), ir.width))
+}
+
+fn scan_chunk(start: u128, count: u64, is_l0: bool, limits: Limits) -> Vec<PrimeAtlasEntry> {
+    let mut stack_buf = [CompactOp {
+        sources: [0; 2],
+        guards: [0; 2],
+        targets: [0; 2],
+        nsrc: 0,
+        nguard: 0,
+        ntarget: 0,
+    }; STACK_OPS_CAP];
+    let mut fallback_buf = Vec::new();
+    let mut out = Vec::new();
+
+    for off in 0..count {
+        let Some(pid) = start.checked_add(u128::from(off)) else {
+            break;
+        };
+        if pid == 0 {
+            continue;
+        }
+        let Some((used_stack, len, width)) =
+            decode_flat_ops_for_pid(pid, is_l0, &limits, &mut stack_buf, &mut fallback_buf)
+        else {
+            continue;
+        };
+        if width == 0 || width > usize::from(u16::MAX) || len > usize::from(u16::MAX) {
+            continue;
+        }
+        let ops: &[CompactOp] = if used_stack {
+            &stack_buf[..len]
+        } else {
+            &fallback_buf[..len]
+        };
+
+        let fact = prime_factorize_l0(ops, width);
+        if !fact.is_irreducible_prime {
+            continue;
+        }
+
+        let Some(io_probes) = eval_prime_atlas_probes(ops, width) else {
+            continue;
+        };
+        let behavioral_hash = hash_io_probes(&io_probes);
+        let strict_hash = fold_hash128_to_u64(fact.strict.strict_hash);
+        let is_zero_test_capable =
+            classify_ops_monotonicity(ops, width) == MonotonicityClass::ZeroTestCapable;
+        let ir = region_from_flat_ops(ops.to_vec(), width);
+        let engine_class = classify_region_engine(&ir).label();
+
+        out.push(PrimeAtlasEntry {
+            pid,
+            width: width as u16,
+            ops_count: len as u16,
+            strict_hash,
+            behavioral_hash,
+            is_zero_test_capable,
+            engine_class,
+            io_probes,
+        });
+    }
+    out
+}
+
+type AtlasIndices = (
+    FxHashMap<u128, usize>,
+    FxHashMap<u64, Vec<usize>>,
+    FxHashMap<u16, Vec<usize>>,
+);
+
+fn rebuild_indices(entries: &[PrimeAtlasEntry]) -> AtlasIndices {
+    let mut by_pid = FxHashMap::with_capacity_and_hasher(entries.len(), Default::default());
+    let mut by_probe_hash: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
+    let mut by_width: FxHashMap<u16, Vec<usize>> = FxHashMap::default();
+    for (idx, e) in entries.iter().enumerate() {
+        by_pid.insert(e.pid, idx);
+        by_probe_hash
+            .entry(hash_io_probes(&e.io_probes))
+            .or_default()
+            .push(idx);
+        by_width.entry(e.width).or_default().push(idx);
+    }
+    (by_pid, by_probe_hash, by_width)
+}
+
+impl PrimeAtlas {
+    /// Scan `[p0, p0 + count)` under `limits_kind` (`"l0"`, `"d0"`, or `"canonical"`)
+    /// and index ONLY genuinely irreducible flat L0 primes.
+    #[must_use]
+    pub fn build_range(p0: u128, count: u64, limits_kind: &str) -> Self {
+        let (canonical_kind, limits) = parse_limits_kind(limits_kind);
+        let is_l0 = canonical_kind == "l0";
+        if count == 0 {
+            return Self {
+                limits_kind: canonical_kind.to_string(),
+                scanned_pids: 0,
+                entries: Vec::new(),
+                by_pid: FxHashMap::default(),
+                by_probe_hash: FxHashMap::default(),
+                by_width: FxHashMap::default(),
+            };
+        }
+
+        let n_threads = if count >= 4_096 {
+            std::thread::available_parallelism()
+                .map(usize::from)
+                .unwrap_or(1)
+                .clamp(1, 16)
+        } else {
+            1
+        };
+
+        let mut entries = if n_threads <= 1 {
+            scan_chunk(p0, count, is_l0, limits)
+        } else {
+            let chunk_size = count.div_ceil(n_threads as u64);
+            let mut merged = Vec::new();
+            std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(n_threads);
+                for ti in 0..n_threads {
+                    let off = (ti as u64).saturating_mul(chunk_size);
+                    if off >= count {
+                        break;
+                    }
+                    let Some(c_start) = p0.checked_add(u128::from(off)) else {
+                        break;
+                    };
+                    let c_len = (count - off).min(chunk_size);
+                    handles.push(scope.spawn(move || scan_chunk(c_start, c_len, is_l0, limits)));
+                }
+                for h in handles {
+                    merged.extend(h.join().expect("PrimeAtlas worker panicked"));
+                }
+            });
+            merged
+        };
+
+        entries.sort_unstable_by_key(|e| e.pid);
+        let (by_pid, by_probe_hash, by_width) = rebuild_indices(&entries);
+        Self {
+            limits_kind: canonical_kind.to_string(),
+            scanned_pids: count,
+            entries,
+            by_pid,
+            by_probe_hash,
+            by_width,
+        }
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[must_use]
+    pub fn limits_kind(&self) -> &str {
+        &self.limits_kind
+    }
+
+    #[must_use]
+    pub const fn scanned_pids(&self) -> u64 {
+        self.scanned_pids
+    }
+
+    #[must_use]
+    pub fn entries(&self) -> &[PrimeAtlasEntry] {
+        &self.entries
+    }
+
+    /// Look up an irreducible prime entry by exact PID.
+    #[must_use]
+    pub fn get_by_pid(&self, pid: u128) -> Option<&PrimeAtlasEntry> {
+        self.by_pid.get(&pid).map(|&idx| &self.entries[idx])
+    }
+
+    /// Look up all prime entries whose 4 canonical probe outputs match `io_probes` exactly.
+    #[must_use]
+    pub fn find_by_probes(&self, io_probes: &[Vec<u64>]) -> Vec<&PrimeAtlasEntry> {
+        let h = hash_io_probes(io_probes);
+        let Some(indices) = self.by_probe_hash.get(&h) else {
+            return Vec::new();
+        };
+        indices
+            .iter()
+            .filter_map(|&idx| {
+                let entry = &self.entries[idx];
+                (entry.io_probes.as_slice() == io_probes).then_some(entry)
+            })
+            .collect()
+    }
+
+    /// Return all indexed prime entries with exact `width`, in ascending PID order.
+    #[must_use]
+    pub fn entries_for_width(&self, width: u16) -> Vec<&PrimeAtlasEntry> {
+        self.by_width
+            .get(&width)
+            .map(|indices| indices.iter().map(|&idx| &self.entries[idx]).collect())
+            .unwrap_or_default()
+    }
+
+    /// Compute exact zero-float summary statistics over this atlas.
+    #[must_use]
+    pub fn stats(&self) -> PrimeAtlasStats {
+        let mut ztc = 0usize;
+        let mut strict_set = FxHashSet::default();
+        let mut beh_set = FxHashSet::default();
+        let mut max_width = 0u16;
+        let mut max_ops = 0u16;
+        let mut class_map: BTreeMap<String, usize> = BTreeMap::new();
+
+        for e in &self.entries {
+            if e.is_zero_test_capable {
+                ztc += 1;
+            }
+            strict_set.insert(e.strict_hash);
+            beh_set.insert(e.behavioral_hash);
+            max_width = max_width.max(e.width);
+            max_ops = max_ops.max(e.ops_count);
+            *class_map.entry(e.engine_class.clone()).or_insert(0) += 1;
+        }
+        let mut engine_class_counts: Vec<(String, usize)> = class_map.into_iter().collect();
+        engine_class_counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+        PrimeAtlasStats {
+            entry_count: self.entries.len(),
+            scanned_pids: self.scanned_pids,
+            zero_test_capable_count: ztc,
+            monotone_count: self.entries.len().saturating_sub(ztc),
+            distinct_strict_hashes: strict_set.len(),
+            distinct_behavioral_hashes: beh_set.len(),
+            max_width,
+            max_ops_count: max_ops,
+            engine_class_counts,
+        }
+    }
+
+    /// Serialize to compact deterministic `BLNDPRAT` v1 binary format with 64-bit integrity checksum.
+    #[must_use]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut body = Vec::with_capacity(self.entries.len().saturating_mul(96));
+        for e in &self.entries {
+            body.extend_from_slice(&e.pid.to_le_bytes());
+            body.extend_from_slice(&e.width.to_le_bytes());
+            body.extend_from_slice(&e.ops_count.to_le_bytes());
+            body.extend_from_slice(&e.strict_hash.to_le_bytes());
+            body.extend_from_slice(&e.behavioral_hash.to_le_bytes());
+            body.push(u8::from(e.is_zero_test_capable));
+
+            let cls_bytes = e.engine_class.as_bytes();
+            let cls_len = u16::try_from(cls_bytes.len()).unwrap_or(u16::MAX);
+            body.extend_from_slice(&cls_len.to_le_bytes());
+            body.extend_from_slice(&cls_bytes[..usize::from(cls_len)]);
+
+            let outer_len = u16::try_from(e.io_probes.len()).unwrap_or(u16::MAX);
+            body.extend_from_slice(&outer_len.to_le_bytes());
+            for probe in e.io_probes.iter().take(usize::from(outer_len)) {
+                let inner_len = u16::try_from(probe.len()).unwrap_or(u16::MAX);
+                body.extend_from_slice(&inner_len.to_le_bytes());
+                for &v in probe.iter().take(usize::from(inner_len)) {
+                    body.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+
+        let mut out = Vec::with_capacity(HEADER_LEN + body.len());
+        out.extend_from_slice(PRIME_ATLAS_MAGIC);
+        out.extend_from_slice(&PRIME_ATLAS_VERSION.to_le_bytes());
+        out.extend_from_slice(&limits_kind_to_tag(&self.limits_kind).to_le_bytes());
+        out.extend_from_slice(&(self.entries.len() as u64).to_le_bytes());
+        out.extend_from_slice(&self.scanned_pids.to_le_bytes());
+        let checksum = compute_checksum(&out[..32], &body);
+        out.extend_from_slice(&checksum.to_le_bytes());
+        out.extend_from_slice(&body);
+        out
+    }
+
+    /// Deserialize and strictly verify a `BLNDPRAT` v1 binary snapshot.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, StoreError> {
+        if bytes.len() < HEADER_LEN {
+            return Err(StoreError::Decode(format!(
+                "BLNDPRAT truncated header: {} bytes < {HEADER_LEN}",
+                bytes.len()
+            )));
+        }
+        if &bytes[0..8] != PRIME_ATLAS_MAGIC {
+            return Err(StoreError::Decode("invalid BLNDPRAT magic header".into()));
+        }
+        let version = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+        if version != PRIME_ATLAS_VERSION {
+            return Err(StoreError::Decode(format!(
+                "unsupported BLNDPRAT version {version}, expected {PRIME_ATLAS_VERSION}"
+            )));
+        }
+        let limits_tag = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
+        let limits_kind = limits_tag_to_kind(limits_tag)?;
+        let entry_count_u64 = u64::from_le_bytes(bytes[16..24].try_into().unwrap());
+        let scanned_pids = u64::from_le_bytes(bytes[24..32].try_into().unwrap());
+        let expected_checksum = u64::from_le_bytes(bytes[32..40].try_into().unwrap());
+        let body = &bytes[HEADER_LEN..];
+        let actual_checksum = compute_checksum(&bytes[0..32], body);
+        if actual_checksum != expected_checksum {
+            return Err(StoreError::Decode(format!(
+                "BLNDPRAT checksum mismatch: expected {expected_checksum:#018x}, got {actual_checksum:#018x}"
+            )));
+        }
+
+        let entry_count = usize::try_from(entry_count_u64)
+            .map_err(|_| StoreError::Decode("BLNDPRAT entry_count overflow".into()))?;
+        let mut cursor = SliceCursor::new(body);
+        let mut entries = Vec::with_capacity(entry_count.min(1_048_576));
+        let mut prev_pid: Option<u128> = None;
+
+        for _ in 0..entry_count {
+            let pid = cursor.read_u128()?;
+            if let Some(prev) = prev_pid {
+                if pid <= prev {
+                    return Err(StoreError::Decode(
+                        "BLNDPRAT entries must be strictly sorted by PID".into(),
+                    ));
+                }
+            }
+            prev_pid = Some(pid);
+
+            let width = cursor.read_u16()?;
+            let ops_count = cursor.read_u16()?;
+            let strict_hash = cursor.read_u64()?;
+            let behavioral_hash = cursor.read_u64()?;
+            let ztc_byte = cursor.read_u8()?;
+            let is_zero_test_capable = match ztc_byte {
+                0 => false,
+                1 => true,
+                other => {
+                    return Err(StoreError::Decode(format!(
+                        "invalid BLNDPRAT bool byte {other}"
+                    )))
+                }
+            };
+            let cls_len = usize::from(cursor.read_u16()?);
+            let cls_slice = cursor.read_bytes(cls_len)?;
+            let engine_class = std::str::from_utf8(cls_slice)
+                .map_err(|e| StoreError::Decode(format!("invalid BLNDPRAT UTF-8: {e}")))?
+                .to_string();
+
+            let outer_len = usize::from(cursor.read_u16()?);
+            let mut io_probes = Vec::with_capacity(outer_len);
+            for _ in 0..outer_len {
+                let inner_len = usize::from(cursor.read_u16()?);
+                let mut vec = Vec::with_capacity(inner_len);
+                for _ in 0..inner_len {
+                    vec.push(cursor.read_u64()?);
+                }
+                io_probes.push(vec);
+            }
+
+            entries.push(PrimeAtlasEntry {
+                pid,
+                width,
+                ops_count,
+                strict_hash,
+                behavioral_hash,
+                is_zero_test_capable,
+                engine_class,
+                io_probes,
+            });
+        }
+
+        if cursor.remaining() != 0 {
+            return Err(StoreError::Decode(format!(
+                "BLNDPRAT trailing bytes: {}",
+                cursor.remaining()
+            )));
+        }
+
+        let (by_pid, by_probe_hash, by_width) = rebuild_indices(&entries);
+        Ok(Self {
+            limits_kind: limits_kind.to_string(),
+            scanned_pids,
+            entries,
+            by_pid,
+            by_probe_hash,
+            by_width,
+        })
+    }
+}
+
+fn compute_checksum(hdr_prefix: &[u8], body: &[u8]) -> u64 {
+    let mut h = fnv1a_64_bytes(FNV1A_64_OFFSET, b"BLNDPRAT-CRC-V1");
+    h = fnv1a_64_bytes(h, hdr_prefix);
+    h = fnv1a_64_bytes(h, body);
+    h ^ (h >> 33)
+}
+
+struct SliceCursor<'a> {
+    buf: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> SliceCursor<'a> {
+    const fn new(buf: &'a [u8]) -> Self {
+        Self { buf, pos: 0 }
+    }
+
+    const fn remaining(&self) -> usize {
+        self.buf.len().saturating_sub(self.pos)
+    }
+
+    fn read_bytes(&mut self, n: usize) -> Result<&'a [u8], StoreError> {
+        let end = self
+            .pos
+            .checked_add(n)
+            .ok_or_else(|| StoreError::Decode("BLNDPRAT cursor overflow".into()))?;
+        if end > self.buf.len() {
+            return Err(StoreError::Decode("BLNDPRAT unexpected EOF".into()));
+        }
+        let slice = &self.buf[self.pos..end];
+        self.pos = end;
+        Ok(slice)
+    }
+
+    fn read_u8(&mut self) -> Result<u8, StoreError> {
+        Ok(self.read_bytes(1)?[0])
+    }
+
+    fn read_u16(&mut self) -> Result<u16, StoreError> {
+        Ok(u16::from_le_bytes(self.read_bytes(2)?.try_into().unwrap()))
+    }
+
+    fn read_u64(&mut self) -> Result<u64, StoreError> {
+        Ok(u64::from_le_bytes(self.read_bytes(8)?.try_into().unwrap()))
+    }
+
+    fn read_u128(&mut self) -> Result<u128, StoreError> {
+        Ok(u128::from_le_bytes(
+            self.read_bytes(16)?.try_into().unwrap(),
+        ))
+    }
+}

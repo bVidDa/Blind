@@ -22,6 +22,7 @@ mod synth;
 mod v170;
 mod v180;
 mod v190;
+mod v200;
 
 pyo3::create_exception!(_core, BlindError, PyValueError);
 pyo3::create_exception!(_core, BudgetError, BlindError);
@@ -646,6 +647,13 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(v190::verify_multiloc_its, m)?)?;
     m.add_function(wrap_pyfunction!(v190::flatten_l1_to_l0, m)?)?;
     m.add_function(wrap_pyfunction!(v190::hoist_hierarchy_info, m)?)?;
+    m.add_function(wrap_pyfunction!(v200::render_table_window, m)?)?;
+    m.add_function(wrap_pyfunction!(v200::inspect_table_cell, m)?)?;
+    m.add_function(wrap_pyfunction!(v200::build_prime_atlas, m)?)?;
+    m.add_function(wrap_pyfunction!(v200::inverse_search_primes, m)?)?;
+    m.add_function(wrap_pyfunction!(v200::certify_gf2_circuit, m)?)?;
+    m.add_function(wrap_pyfunction!(v200::synthesize_gf2_v3, m)?)?;
+    m.add_function(wrap_pyfunction!(v200::decide_bb_tm, m)?)?;
     m.add_function(wrap_pyfunction!(synth::hunt_frontier_batch, m)?)?;
     m.add_function(wrap_pyfunction!(succinct_py::build_succinct_store, m)?)?;
     m.add_function(wrap_pyfunction!(succinct_py::behavioral_hash, m)?)?;
