@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blind v2.4.0 — Pure Offline WebAssembly Explorer</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Blind v2.4.0 — Exact Offline WASM Engine</h1>
+      <div class="subtitle">Zero floats · Zero external network · Pure linear-memory cdylib</div>
+    </div>
+    <div class="status-bar">
+      <span id="wasm-status" class="badge">Loading blind_wasm.wasm...</span>
+      <label class="file-btn">Load local .wasm<input id="wasm-file" type="file" accept=".wasm"></label>
+    </div>
+  </header>
+
+  <main>
+    <section class="card wide">
+      <h2>1. La Gran Tabla (Fate / Past / Age)</h2>
+      <div class="controls">
+        <label class="field">p0<input id="gt-p0" value="1" size="8"></label>
+        <label class="field">rows<input id="gt-rows" type="number" value="24" min="1" max="128"></label>
+        <label class="field">s0<input id="gt-s0" value="1" size="8"></label>
+        <label class="field">cols<input id="gt-cols" type="number" value="48" min="1" max="256"></label>
+        <label class="field">coord<select id="gt-coord"><option value="godel">godel</option><option value="morton">morton</option></select></label>
+        <label class="field">mode<select id="gt-mode"><option value="fate">fate</option><option value="past">past</option><option value="age">age</option><option value="one_step">one_step</option></select></label>
+        <label class="field">limits<select id="gt-lim"><option value="l0">l0</option><option value="d0">d0</option><option value="canonical">canonical</option></select></label>
+        <button id="gt-run" type="button">Render Window</button>
+      </div>
+      <div id="gt-legend" class="legend"></div>
+      <div class="table-stage">
+        <canvas id="table-canvas" width="384" height="192"></canvas>
+        <pre id="gt-cell" class="out">Click any heatmap cell to inspect exact (pid, s) details.</pre>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>2. HierSynth (CALL-Lift Inverse Synthesis)</h2>
+      <div class="controls">
+        <label class="field">atlas count<input id="hs-count" type="number" value="2048" min="64" max="32768"></label>
+        <label class="field">max_timer<input id="hs-timer" type="number" value="32" min="2" max="256"></label>
+        <button id="hs-run" type="button">Synthesize CALL PID</button>
+      </div>
+      <label class="field">Partial I/O pairs JSON (null = wildcard; Multiplication without k=1)
+        <textarea id="hs-pairs">[[[2,3,0,0],[0,3,6,null]],[[4,5,0,0],[0,5,20,null]],[[3,7,1,0],[0,7,22,null]]]</textarea>
+      </label>
+      <pre id="hs-out" class="out">Ready.</pre>
+    </section>
+
+    <section class="card">
+      <h2>3. Exact PhaseAtlas (Zero-Float Rational Densities)</h2>
+      <div class="controls">
+        <label class="field">pid<input id="pa-pid" value="1771" size="10"></label>
+        <label class="field">stop_var<input id="pa-stop" type="number" value="0" min="0" max="15"></label>
+        <label class="field">limits<select id="pa-lim"><option value="l0">l0</option><option value="d0">d0</option><option value="canonical">canonical</option></select></label>
+        <button id="pa-run" type="button">Build PhaseAtlas</button>
+      </div>
+      <pre id="pa-out" class="out">Ready.</pre>
+    </section>
+
+    <section class="card">
+      <h2>4. Exact Past Age (10^18 Backward Spine)</h2>
+      <div class="controls">
+        <label class="field">pid<input id="age-pid" value="6399" size="10"></label>
+        <label class="field">state JSON<input id="age-state" value='["3","1000000000000000000","0"]' size="28"></label>
+        <label class="field">limits<select id="age-lim"><option value="l0">l0</option><option value="canonical">canonical</option></select></label>
+        <button id="age-run" type="button">Compute Age</button>
+      </div>
+      <pre id="age-out" class="out">Ready.</pre>
+    </section>
+
+    <section class="card">
+      <h2>5. TIPL -&gt; Canonical PID Compiler</h2>
+      <div class="controls">
+        <label class="field">limits<select id="tc-lim"><option value="canonical">canonical</option><option value="l0">l0</option><option value="d0">d0</option></select></label>
+        <label class="field">reduce_l1<select id="tc-red"><option value="true">true</option><option value="false">false</option></select></label>
+        <button id="tc-run" type="button">Compile TIPL</button>
+        <button id="tc-preset-mul" class="secondary" type="button">Preset: CALL 19</button>
+        <button id="tc-preset-delta" class="secondary" type="button">Preset: Delta</button>
+      </div>
+      <textarea id="tc-src">CALL (0) {
+  (1) -&gt; ()
+}</textarea>
+      <pre id="tc-out" class="out">Ready.</pre>
+    </section>
+  </main>
+
+  <script src="./blind_wasm.js"></script>
+  <script>
+    'use strict';
+    const PALETTE = ['#2b3a55', '#4cc9f0', '#3ddc97', '#ffb703', '#ff5c77', '#b565f2', '#f77f00', '#90be6d'];
+    const LEGENDS = {
+      fate: ['Fixed', 'Periodic', 'Halts', 'ProvedNever', 'Diverges', 'Open'],
+      past: ['GardenOfEden', 'InDeg1', 'FiniteFunnel', 'InfiniteRay', 'Unknown'],
+      age: ['GardenOfEden', 'ExactFinite', 'InfiniteCycle', 'InfiniteRay', 'Unknown'],
+      one_step: ['Identity', 'Decay', 'Growth', 'Conserved', 'Delta', 'Guarded'],
+    };
+    let engine = null;
+    let lastWin = null;
+    const $ = (id) => document.getElementById(id);
+
+    function setStatus(text, cls) {
+      const el = $('wasm-status');
+      el.textContent = text;
+      el.className = 'badge' + (cls ? ' ' + cls : '');
+    }
+
+    function renderLegend(mode) {
+      const frag = document.createDocumentFragment();
+      (LEGENDS[mode] || []).forEach((lbl, i) => {
+        const item = document.createElement('span');
+        item.className = 'swatch';
+        const box = document.createElement('span');
+        box.className = 'swatch-box';
+        box.style.background = PALETTE[i % PALETTE.length];
+        item.appendChild(box);
+        item.appendChild(document.createTextNode(lbl));
+        frag.appendChild(item);
+      });
+      $('gt-legend').replaceChildren(frag);
+    }
+
+    function drawHeatmap(win) {
+      const cvs = $('table-canvas');
+      cvs.width = win.cols;
+      cvs.height = win.rows;
+      const ctx = cvs.getContext('2d');
+      for (let r = 0; r < win.rows; r += 1) {
+        for (let c = 0; c < win.cols; c += 1) {
+          ctx.fillStyle = PALETTE[(win.codes[r * win.cols + c] || 0) % PALETTE.length];
+          ctx.fillRect(c, r, 1, 1);
+        }
+      }
+    }
+
+    function runSafe(outId, fn) {
+      const out = $(outId);
+      if (!engine) { out.textContent = 'WASM not loaded yet. Pick blind_wasm.wasm above.'; return; }
+      try { out.textContent = JSON.stringify(fn(), null, 2); }
+      catch (err) { out.textContent = 'Error: ' + String(err.message || err); }
+    }
+
+    function runTable() {
+      const mode = $('gt-mode').value;
+      renderLegend(mode);
+      runSafe('gt-cell', () => {
+        const win = engine.call('table_window', {
+          p0: $('gt-p0').value.trim(), rows: Number($('gt-rows').value),
+          s0: $('gt-s0').value.trim(), cols: Number($('gt-cols').value),
+          coord: $('gt-coord').value, mode, limits: $('gt-lim').value,
+        });
+        lastWin = { win, s0: BigInt($('gt-s0').value.trim()), coord: $('gt-coord').value, mode, limits: $('gt-lim').value };
+        drawHeatmap(win);
+        return { rows: win.rows, cols: win.cols, stats: win.stats };
+      });
+    }
+
+    $('table-canvas').addEventListener('click', (ev) => {
+      if (!engine || !lastWin) return;
+      const rect = ev.target.getBoundingClientRect();
+      const c = Math.min(lastWin.win.cols - 1, Math.max(0, Math.floor(((ev.clientX - rect.left) / rect.width) * lastWin.win.cols)));
+      const r = Math.min(lastWin.win.rows - 1, Math.max(0, Math.floor(((ev.clientY - rect.top) / rect.height) * lastWin.win.rows)));
+      const pid = lastWin.win.pids[r];
+      const s = (lastWin.s0 + BigInt(c)).toString();
+      runSafe('gt-cell', () => engine.call('table_cell', { pid, s, coord: lastWin.coord, mode: lastWin.mode, limits: lastWin.limits }));
+    });
+
+    $('gt-run').addEventListener('click', runTable);
+    $('hs-run').addEventListener('click', () => runSafe('hs-out', () => engine.call('inverse_hier', {
+      count: Number($('hs-count').value), max_timer: Number($('hs-timer').value), allow_guarded: false, pairs: JSON.parse($('hs-pairs').value),
+    })));
+    $('pa-run').addEventListener('click', () => runSafe('pa-out', () => engine.call('phase_atlas', {
+      pid: $('pa-pid').value.trim(), stop_variable: Number($('pa-stop').value), limits: $('pa-lim').value,
+    })));
+    $('age-run').addEventListener('click', () => runSafe('age-out', () => engine.call('past_age', {
+      pid: $('age-pid').value.trim(), state: JSON.parse($('age-state').value), limits: $('age-lim').value,
+    })));
+    $('tc-run').addEventListener('click', () => runSafe('tc-out', () => engine.call('compile_tipl', {
+      source: $('tc-src').value, limits: $('tc-lim').value, reduce_l1: $('tc-red').value === 'true',
+    })));
+    $('tc-preset-mul').addEventListener('click', () => { $('tc-src').value = 'CALL (0) {\n  (1) -> ()\n}'; });
+    $('tc-preset-delta').addEventListener('click', () => { $('tc-src').value = '(0, 1) | (2) -> (3)\n(3) -> (0, 2)'; });
+
+    function onEngineReady(inst) {
+      engine = inst;
+      const h = engine.health();
+      setStatus('WASM v' + engine.version() + ' (' + h.actions.length + ' actions)', 'ok');
+      runTable();
+    }
+
+    $('wasm-file').addEventListener('change', async (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+      try { onEngineReady(await window.BlindWasm.fromBytes(await file.arrayBuffer())); }
+      catch (err) { setStatus('Load failed: ' + String(err.message || err), 'err'); }
+    });
+
+    renderLegend('fate');
+    window.BlindWasm.load('./blind_wasm.wasm').then(onEngineReady).catch(() => {
+      setStatus('Select blind_wasm.wasm (offline file picker)', 'err');
+    });
+  </script>
+</body>
+</html>
