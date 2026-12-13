@@ -178,14 +178,15 @@ fn pool_ram_compaction_and_evict_heap_coalescing_exact_lru() {
         let _ = p200.evaluate(&ir, &st, &Nat::from_u64(20), None).unwrap();
     }
     let b200 = p200.stats().tracked_bytes;
-    eprintln!("[wave24_ram_compaction] 50_l0_tracked_bytes={b50} (was 65776), 200_mixed_tracked_bytes={b200} (was 265772)");
+    eprintln!("[wave24_ram_compaction] 50_l0_tracked_bytes={b50}, 200_mixed_tracked_bytes={b200}");
+    // Wave 67 accounts for real FxHashMap bucket/Arc/PidIndex/EvictHeap/GuardFlowPlan overhead.
     assert!(
-        b50 < 60_000,
-        "expected compacted 50-PID RAM < 60KB, got {b50}"
+        b50 < 120_000,
+        "expected compacted 50-PID real tracked RAM < 120KB, got {b50}"
     );
     assert!(
-        b200 < 235_000,
-        "expected compacted 200-PID RAM < 235KB, got {b200}"
+        b200 < 400_000,
+        "expected compacted 200-PID real tracked RAM < 400KB, got {b200}"
     );
 
     // 2. EvictHeap coalescing: hot-key repeated touches stay fast and preserve exact LRU eviction.

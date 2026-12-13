@@ -1,6 +1,6 @@
 use blind_bigint::Nat;
 use blind_codec::Limits;
-use blind_ir::{CompactOp, ComponentPart, IrHash, RegionDecomposition, RegionIr};
+use blind_ir::{CompactOp, IrHash, RegionDecomposition, RegionIr};
 use rustc_hash::FxHashMap;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -8,8 +8,7 @@ use std::sync::Arc;
 
 use crate::d0::power::PowerTouch;
 use crate::d0::{
-    GuardFlowPlan, LeafMatrix, LeafMatrixHash, LeafNode, MatrixHash, NatMatrix, SupportGraph,
-    SupportHash,
+    GuardFlowPlan, LeafMatrix, LeafMatrixHash, MatrixHash, NatMatrix, SupportGraph, SupportHash,
 };
 use crate::hierarchy::stop::DateSlice;
 use crate::hierarchy::summary::quotient::{HierQuotientCache, QuotientKey};
@@ -313,6 +312,8 @@ impl PaymentShape {
     }
 }
 
+pub(crate) use super::budget::{decomp_approx_bytes, leaf_matrix_approx_bytes};
+use super::budget::{guard_flow_tracked_bytes, hier_tracked_bytes};
 use super::Pool;
 
 #[derive(Clone, Debug)]
@@ -369,8 +370,9 @@ const RECENT_TOUCH_CAP: usize = 16;
 /// and lazy staleness checks. Coalesces hot-key touches in-place while preserving exact LRU order.
 #[derive(Debug, Default)]
 pub(super) struct EvictHeap {
-    heap: BinaryHeap<Reverse<(u64, EvictKey)>>,
+    pub(super) heap: BinaryHeap<Reverse<(u64, EvictKey)>>,
     recent: SmallVec<[(u64, EvictKey); RECENT_TOUCH_CAP]>,
+    pub(super) evictions_since_shrink: u64,
     pub(super) qcache: HierQuotientCache,
     pub(super) l0_plans: super::l0_cache::L0PlanCache,
 }
@@ -554,106 +556,6 @@ impl Pool {
         }
         self.evict_heap.rebuild(items);
     }
-
-    /// Evict cold LRU entries until `tracked_bytes <= config.max_ram_bytes`.
-    #[inline]
-    pub fn enforce_budget(&mut self) {
-        if self.tracked_bytes > self.config.max_ram_bytes {
-            self.enforce_budget_slow();
-        }
-    }
-
-    fn enforce_budget_slow(&mut self) {
-        let mut rebuilt = false;
-        while self.tracked_bytes > self.config.max_ram_bytes {
-            let Some((ts, victim)) = self.evict_heap.pop() else {
-                if !rebuilt {
-                    rebuilt = true;
-                    self.rebuild_evict_heap();
-                    continue;
-                }
-                break;
-            };
-            macro_rules! evict_m {
-                ($map:expr, $k:expr) => {{
-                    if $map.get(&$k).is_none_or(|e| e.last_used != ts) {
-                        continue;
-                    }
-                    $map.remove(&$k).map_or(0, |e| e.bytes)
-                }};
-            }
-            let removed_bytes = match victim {
-                EvictKey::Matrix(h) => {
-                    // A stale heap entry must not change the live entry's persistence flags.
-                    let bytes = evict_m!(self.matrix_cache, h);
-                    self.dirty_matrices.remove(&h);
-                    self.ephemeral_matrices.remove(&h);
-                    bytes
-                }
-                EvictKey::Support(h) => {
-                    let bytes = evict_m!(self.support_cache, h);
-                    self.dirty_supports.remove(&h);
-                    self.ephemeral_supports.remove(&h);
-                    bytes
-                }
-                EvictKey::LeafMatrix(h) => evict_m!(self.leaf_matrices, h),
-                EvictKey::GuardFlow(h) => evict_m!(self.guard_flows, h),
-                EvictKey::Summary(h) => {
-                    let bytes = evict_m!(self.child_summaries, h);
-                    self.dirty_summaries.remove(&h);
-                    bytes
-                }
-                EvictKey::Decomp(h) => evict_m!(self.decomp_cache, h),
-                EvictKey::Ir(h) => {
-                    if self.ir_cache.get(&h).is_none_or(|e| e.last_used != ts) {
-                        continue;
-                    }
-                    self.pid_index.evict(h);
-                    self.dirty_irs.remove(&h);
-                    self.ir_cache.remove(&h).map_or(0, |e| e.bytes)
-                }
-                EvictKey::Hier(h) => evict_m!(self.hier_cache, h),
-                EvictKey::PowerPlan(h) => {
-                    if self
-                        .power_cache
-                        .plans
-                        .get(&h)
-                        .is_none_or(|e| e.last_used != ts)
-                    {
-                        continue;
-                    }
-                    self.power_cache.remove_plan(&h)
-                }
-                EvictKey::PowerProduct(id) => {
-                    if !self
-                        .power_cache
-                        .product_ids
-                        .get(&id)
-                        .and_then(|k| self.power_cache.products.get(k))
-                        .is_some_and(|e| e.last_used == ts)
-                    {
-                        continue;
-                    }
-                    self.power_cache.remove_product_by_id(id)
-                }
-                EvictKey::Quotient(qk) => {
-                    let b = evict_m!(self.evict_heap.qcache.summaries, qk);
-                    self.evict_heap
-                        .qcache
-                        .ir_to_quotient
-                        .retain(|_, v| *v != qk);
-                    b
-                }
-                EvictKey::PureD0Tree(k) => evict_m!(self.evict_heap.qcache.pure_d0_trees, k),
-                EvictKey::GuardedD0(k) => evict_m!(self.evict_heap.qcache.guarded_d0, k),
-                EvictKey::LowerPlan(h) => evict_m!(self.evict_heap.qcache.lower_plans, h),
-                EvictKey::ProjCycle(h) => evict_m!(self.evict_heap.qcache.proj_cycles, h),
-                EvictKey::L0Plan(h) => evict_m!(self.evict_heap.l0_plans.entries, h),
-            };
-            self.tracked_bytes = self.tracked_bytes.saturating_sub(removed_bytes);
-            self.stats.evictions += 1;
-        }
-    }
 }
 
 pub(crate) fn insert_cold<K: Eq + core::hash::Hash, V>(
@@ -711,7 +613,7 @@ pub(crate) fn get_or_insert_guard<'a, K: Eq + core::hash::Hash>(
     }
     stats.guard_face_misses += 1;
     let gf = GuardFlowPlan::new(ops.to_vec(), width);
-    let bytes = gf.approx_bytes();
+    let bytes = guard_flow_tracked_bytes(&gf);
     *tracked_bytes += bytes;
     map.entry(key).or_insert(CacheEntry {
         value: gf,
@@ -720,39 +622,12 @@ pub(crate) fn get_or_insert_guard<'a, K: Eq + core::hash::Hash>(
     })
 }
 
-pub(super) fn leaf_matrix_approx_bytes(lm: &LeafMatrix) -> usize {
-    let nb: usize = lm
-        .nodes
-        .iter()
-        .map(|n| match n {
-            LeafNode::Leaf { mat, .. } => mat.approx_bytes(),
-            _ => 0,
-        })
-        .sum();
-    core::mem::size_of::<LeafMatrix>() + lm.nodes.capacity() * core::mem::size_of::<LeafNode>() + nb
-}
-
-pub(super) fn decomp_approx_bytes(d: &RegionDecomposition) -> usize {
-    let pb: usize = d
-        .parts
-        .iter()
-        .map(|p| {
-            (p.local_to_parent.capacity() + p.additive_local_sinks.capacity()) * 4
-                + p.region.approx_bytes()
-        })
-        .sum();
-    core::mem::size_of::<RegionDecomposition>()
-        + d.parts.capacity() * core::mem::size_of::<ComponentPart>()
-        + (d.untouched_vars.capacity() + d.write_only_sinks.capacity()) * 4
-        + pb
-}
-
 impl Pool {
     fn touch_hier_entry<R>(&mut self, h: IrHash, f: impl FnOnce(&mut HierEntry) -> R) -> R {
         let now = self.tick();
         let e = self.hier_cache.entry(h).or_insert_with(|| {
             let v = HierEntry::default();
-            let b = v.approx_bytes();
+            let b = hier_tracked_bytes(&v);
             self.tracked_bytes += b;
             CacheEntry {
                 value: v,
@@ -762,7 +637,7 @@ impl Pool {
         });
         e.last_used = now;
         let (old_b, out) = (e.bytes, f(&mut e.value));
-        e.bytes = e.value.approx_bytes();
+        e.bytes = hier_tracked_bytes(&e.value);
         self.tracked_bytes = self.tracked_bytes.saturating_sub(old_b) + e.bytes;
         self.record_touch(now, EvictKey::Hier(h));
         self.enforce_budget();
