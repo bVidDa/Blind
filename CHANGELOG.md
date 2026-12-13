@@ -3,7 +3,9 @@
 All notable changes to **Blind** are documented in this file.
 Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
-## [Unreleased]
+## [2.2.1] - 2026-12-13
+
+Maintenance & Exactness Polish (integrating `dev2.2.0-RC1` `99d4ec8` + `_bridge_synth.py` modularization):
 
 - Corrected flat and depth-one `Past` classifications across the sink probe limit.
   Reaching a search limit alone can no longer certify an empty or infinite preimage.
