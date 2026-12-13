@@ -1,43 +1,5 @@
-/*
- * Blind Studio v4.3 — Offline Local Frontend (ES2020, strict, zero external libs, XSS-safe DOM).
- *
- * === HTTP ASSET & JSON API CONTRACT (for `crates/blind-cli/src/ui_studio.rs`) ===
- * GET / | /index.html -> ui_studio.html | GET /ui_studio.css -> ui_studio.css | GET /ui_studio.js -> ui_studio.js
- * GET /api/health     -> { ok:true, version?, backend:"rust-cli"|"pyo3"|"ctypes", has_discover?:bool }
- * POST errors         -> 4xx/5xx + { ok:false, error:string }
- * 1. POST /api/prime-sieve
- *    Req:  { pid:string, include_asymptotic?:bool }
- *    Resp: { ok:true, pid:string, width:number, raw_op_count:number, raw_ops?:(string|Op)[],
- *            strict:{ strict_hash:string, canonical_pid?:string|null, op_count:number, ops?:(string|Op)[],
- *                     removed_dead_ops:number, removed_dead_targets:number, commuted_swaps:number, fixpoint_iters:number },
- *            factorization:{ is_irreducible_prime:bool,
- *              factors:[{ index?:number, vars:number[], op_count:number, strict_hash:string, canonical_pid?:string|null, ops?:(string|Op)[] }],
- *              passive_sinks:number[], const_guards:[{ var:number,
- *                branch_if_zero:{ op_count:number, strict_hash:string, canonical_pid?:string|null },
- *                branch_if_pos:{ op_count:number, strict_hash:string, canonical_pid?:string|null } }] },
- *            asymptotic?:{ asymptotic_min_rotation_hash:string|null, warning?:string } }
- * 2. POST /api/prove
- *    Req:  { pid:string, mode:"l0"|"d0"|"full", initial:number[], stop_variable:number, smt2?:bool, lean4?:bool }
- *    Resp: { ok:true, proven:bool, mode:string, axiom?:string, summary?:string, certificate?:object, smt2?:string|null, lean4?:string|null, reason?:string|null }
- * 3. POST /api/its
- *    Req:  { spec:object, smt2?:bool, lean4?:bool }  (MultiLocSpec or NondetIts JSON)
- *    Resp: { ok:true, status:string, axiom?:string, summary?:string, certificate?:object,
- *            counterexample?:{ trace:[number,(number|string)[]][], rule_names?:string[] }|null, smt2?:string|null, lean4?:string|null }
- * 4. POST /api/circuit
- *    Req:  { matrix:number[][], max_depth?:number|null, num_trials?:number|null, lean4?:bool }
- *    Resp: { ok:true, rows:number, cols:number, op_count:number, depth?:number|null, proved_optimal:bool, verified:bool,
- *            ops:[{ dst:number, lhs:number, rhs:number, mask?:number|string }], outputs:[{ row?:number, reg:number|null }], lean4?:string|null }
- * 5. POST /api/ehrhart
- *    Req:  { birkhoff_n?:number, magic_n?:number, normaliz_in?:string, eval_r?:string|null }
- *    Resp: { ok:true, dim:number, period:number, coeffs:string[][], volume:string, orbits:number,
- *            unimodular_cones:number, reciprocity_ok:bool, eval_value?:string|null }
- * 6. Legacy /api/synth-matrix, /api/synth-signed, /api/synth-leaf, /api/reverse-lookup (unchanged from ui.rs)
- * 7. POST /api/discover (Python `studio_api.handle_discover`, with direct Rust endpoint fallback on 404)
- *    Req:  { source:string|number|number[]|object, format?:"auto"|..., smt2?:bool, lean4?:bool }
- *    Resp: { ok:true, format:string, engine:string, verdict:string, smt2?:string|null, lean4?:string|null, details:any }
- * 8. POST /api/phase_atlas (Studio v4.3 global zero-float N^W PhaseAtlas + O(1) classify + Lean 4 / QF_LIA)
- * 9. POST /api/past_age (Studio v4.3 exact backward age up to 10^18 + primordial ancestor)
- */
+/* Blind Studio v4.3 — Offline Local Frontend (ES2020, strict, zero external libs, XSS-safe DOM).
+ * Endpoints: /api/{health,prime-sieve,prove,its,circuit,ehrhart,synth-matrix,synth-signed,synth-leaf,reverse-lookup,discover,phase_atlas,past_age}. */
 (() => {
   "use strict";
 
@@ -130,45 +92,21 @@
     ["PID 8 · Farkas", "8", "l0", "10, 4, 0", 0], ["PID 1223239 · Divisibility", "1223239", "l0", "1, 10, 3", 2],
     ["PID 1000000000023 · Depth 1", "1000000000023", "full", "1, 1, 1, 1", 0], ["PID 8 · Halting Ctrl", "8", "l0", "2, 10, 0", 0],
   ];
-  const ATLAS_PRESETS = [
-    ["PID 2 · 2-Var Delta", "2", "l0", 0, "5, 3"],
-    ["PID 8 · Farkas", "8", "l0", 0, "10, 4, 0"],
-    ["PID 6399 · 10^18 Spine", "6399", "l0", 0, "3, 5, 0"],
-    ["PID 1771 · Prime", "1771", "l0", 0, "4, 2, 1"],
-  ];
-  const AGE_PRESETS = [
-    ["PID 6399 · 10^18 Leap", "6399", "l0", "3, 1000000000000000000, 0", 64],
-    ["PID 6399 · Fixed Cycle", "6399", "l0", "3, 0, 0", 64],
-    ["PID 7303 · 10^18 Spine", "7303", "l0", "1000000000000000000, 3, 0", 64],
-    ["CAN PID 415 · Depth-2 CALL", "415", "canonical", "0, 0, 0", 64],
-  ];
+  const ATLAS_PRESETS = [["PID 2 · 2-Var Delta", "2", "l0", 0, "5, 3"], ["PID 8 · Farkas", "8", "l0", 0, "10, 4, 0"],
+    ["PID 6399 · 10^18 Spine", "6399", "l0", 0, "3, 5, 0"], ["PID 1771 · Prime", "1771", "l0", 0, "4, 2, 1"]];
+  const AGE_PRESETS = [["PID 6399 · 10^18 Leap", "6399", "l0", "3, 1000000000000000000, 0", 64],
+    ["PID 6399 · Fixed Cycle", "6399", "l0", "3, 0, 0", 64], ["PID 7303 · 10^18 Spine", "7303", "l0", "1000000000000000000, 3, 0", 64],
+    ["CAN PID 415 · Depth-2 CALL", "415", "canonical", "0, 0, 0", 64]];
   const ITS_PRESETS = [
-    ["Outer/InCall 2-Loc Safe", {
-      its: {
-        num_locs: 2, num_vars: 2, init_loc: 0,
-        init_constraints: { ineqs: [{ coeffs: [-1, 0], rhs: -1 }, { coeffs: [0, -1], rhs: 0 }] },
-        rules: [
-          { name: "enter_call", from_loc: 0, to_loc: 1, guard: { ineqs: [{ coeffs: [-1, 0], rhs: -1 }] }, mod_guards: [], update: [{ coeffs: [0, 0], constant: 0 }, { coeffs: [1, 0], constant: 0 }] },
-          { name: "return_outer", from_loc: 1, to_loc: 0, guard: { ineqs: [{ coeffs: [0, -1], rhs: -1 }] }, mod_guards: [], update: [{ coeffs: [0, 1], constant: 0 }, { coeffs: [0, 0], constant: 0 }] },
-        ],
-      },
-      mode: { Safety: { bad_loc: 0, bad_guard: { ineqs: [{ coeffs: [1, 0], rhs: 0 }] }, bad_mod_guards: [] } },
-    }],
-    ["2-Loc Ranking Term", {
-      its: {
-        num_locs: 2, num_vars: 1, init_loc: 0, init_constraints: { ineqs: [{ coeffs: [-1], rhs: -1 }] },
-        rules: [
-          { name: "dec_step", from_loc: 0, to_loc: 1, guard: { ineqs: [{ coeffs: [-1], rhs: -1 }] }, mod_guards: [], update: [{ coeffs: [1], constant: -1 }] },
-          { name: "back", from_loc: 1, to_loc: 0, guard: { ineqs: [{ coeffs: [-1], rhs: 0 }] }, mod_guards: [], update: [{ coeffs: [1], constant: 0 }] },
-        ],
-      },
-      mode: "Termination",
-    }],
-    ["NondetIts Safety (x>=1)", {
-      vars: ["x"], init: { ineqs: [{ coeffs: [-1], rhs: -1 }], mods: [] },
-      rules: [{ name: "inc", guard: { ineqs: [], mods: [] }, update: [{ coeffs: [1], constant: 1 }] }],
-      query: { kind: "safety", unsafe_disjuncts: [{ ineqs: [{ coeffs: [1], rhs: 0 }], mods: [] }] },
-    }],
+    ["Outer/InCall 2-Loc Safe", { its: { num_locs: 2, num_vars: 2, init_loc: 0, init_constraints: { ineqs: [{ coeffs: [-1, 0], rhs: -1 }, { coeffs: [0, -1], rhs: 0 }] }, rules: [
+      { name: "enter_call", from_loc: 0, to_loc: 1, guard: { ineqs: [{ coeffs: [-1, 0], rhs: -1 }] }, mod_guards: [], update: [{ coeffs: [0, 0], constant: 0 }, { coeffs: [1, 0], constant: 0 }] },
+      { name: "return_outer", from_loc: 1, to_loc: 0, guard: { ineqs: [{ coeffs: [0, -1], rhs: -1 }] }, mod_guards: [], update: [{ coeffs: [0, 1], constant: 0 }, { coeffs: [0, 0], constant: 0 }] },
+    ] }, mode: { Safety: { bad_loc: 0, bad_guard: { ineqs: [{ coeffs: [1, 0], rhs: 0 }] }, bad_mod_guards: [] } } }],
+    ["2-Loc Ranking Term", { its: { num_locs: 2, num_vars: 1, init_loc: 0, init_constraints: { ineqs: [{ coeffs: [-1], rhs: -1 }] }, rules: [
+      { name: "dec_step", from_loc: 0, to_loc: 1, guard: { ineqs: [{ coeffs: [-1], rhs: -1 }] }, mod_guards: [], update: [{ coeffs: [1], constant: -1 }] },
+      { name: "back", from_loc: 1, to_loc: 0, guard: { ineqs: [{ coeffs: [-1], rhs: 0 }] }, mod_guards: [], update: [{ coeffs: [1], constant: 0 }] },
+    ] }, mode: "Termination" }],
+    ["NondetIts Safety (x>=1)", { vars: ["x"], init: { ineqs: [{ coeffs: [-1], rhs: -1 }], mods: [] }, rules: [{ name: "inc", guard: { ineqs: [], mods: [] }, update: [{ coeffs: [1], constant: 1 }] }], query: { kind: "safety", unsafe_disjuncts: [{ ineqs: [{ coeffs: [1], rhs: 0 }], mods: [] }] } }],
   ];
   const SKINNY_4 = [[1, 0, 1, 1], [1, 0, 0, 0], [0, 1, 1, 0], [1, 0, 1, 0]];
   const MIDORI_4 = [[0, 1, 1, 1], [1, 0, 1, 1], [1, 1, 0, 1], [1, 1, 1, 0]];
@@ -187,27 +125,11 @@
     ["Cyclic Shift 3x3", [[0, 1, 0], [0, 0, 1], [1, 0, 0]], false],
   ];
   const DISCOVER_PRESETS = [
-    ["PID 8", "auto", "8"],
-    ["Fibonacci Seq", "auto", "1, 1, 2, 3, 5, 8, 13, 21, 34, 55"],
-    ["Normaliz 3-Simplex", "auto", NORM_3D],
-    ["bbchallenge TM", "auto", "1RB0LC_1RC1RB_1RD0LB_1RE1LA_1RA0RZ"],
+    ["PID 8", "auto", "8"], ["Fibonacci Seq", "auto", "1, 1, 2, 3, 5, 8, 13, 21, 34, 55"],
+    ["Normaliz 3-Simplex", "auto", NORM_3D], ["bbchallenge TM", "auto", "1RB0LC_1RC1RB_1RD0LB_1RE1LA_1RA0RZ"],
     ["ITS JSON", "auto", JSON.stringify(ITS_PRESETS[2][1], null, 2)],
-    ["Petri Net JSON", "auto", JSON.stringify({
-      places: [["ProdReady", 10], ["Buffer", 2], ["ConsReady", 10], ["Done", 1]],
-      transitions: [
-        ["Produce", [["ProdReady", 1]], [["Buffer", 1], ["ProdReady", 1]]],
-        ["Consume", [["Buffer", 1], ["ConsReady", 1]], [["Done", 1], ["ConsReady", 1]]],
-      ],
-      stop_place: "Done",
-    }, null, 2)],
-    ["QDQ INT8 JSON", "auto", JSON.stringify({
-      input_bounds: [[-10, 10], [-10, 10]],
-      layers: [
-        { weights: [[1, -1], [-1, 1], [1, -1], [0, 0]], bias: [0, 0, 20, 20], shift: 0, round_half_up: false, apply_relu: true, clamp_min: -128, clamp_max: 127 },
-        { weights: [[1, -1, -1, 1]], bias: [0], shift: 0, round_half_up: false, apply_relu: false, clamp_min: -128, clamp_max: 127 },
-      ],
-      unsafe_property: { clauses: [{ coeffs: [1], rhs: -1 }] },
-    }, null, 2)],
+    ["Petri Net JSON", "auto", JSON.stringify({ places: [["ProdReady", 10], ["Buffer", 2], ["ConsReady", 10], ["Done", 1]], transitions: [["Produce", [["ProdReady", 1]], [["Buffer", 1], ["ProdReady", 1]]], ["Consume", [["Buffer", 1], ["ConsReady", 1]], [["Done", 1], ["ConsReady", 1]]]], stop_place: "Done" }, null, 2)],
+    ["QDQ INT8 JSON", "auto", JSON.stringify({ input_bounds: [[-10, 10], [-10, 10]], layers: [{ weights: [[1, -1], [-1, 1], [1, -1], [0, 0]], bias: [0, 0, 20, 20], shift: 0, round_half_up: false, apply_relu: true, clamp_min: -128, clamp_max: 127 }, { weights: [[1, -1, -1, 1]], bias: [0], shift: 0, round_half_up: false, apply_relu: false, clamp_min: -128, clamp_max: 127 }], unsafe_property: { clauses: [{ coeffs: [1], rhs: -1 }] } }, null, 2)],
   ];
 
   // === Navigation & Theme ===
@@ -347,61 +269,33 @@
     showBusy(out, `Building global PhaseAtlas for PID ${pid}...`);
     try {
       const stRaw = $("atlasStateInput").value.trim();
-      const payload = {
-        pid,
-        limits: $("atlasLimitsSelect").value,
-        stop_variable: Math.max(0, Number($("atlasStopInput").value) || 0),
-        smt2: $("atlasSmt2Chk").checked,
-        lean4: $("atlasLean4Chk").checked,
-      };
+      const payload = { pid, limits: $("atlasLimitsSelect").value, stop_variable: Math.max(0, Number($("atlasStopInput").value) || 0),
+        smt2: $("atlasSmt2Chk").checked, lean4: $("atlasLean4Chk").checked };
       if (stRaw) payload.state = parseCsvDecs(stRaw);
       const d = await postJson("/api/phase_atlas", payload);
       const card = el("div", "result-card"), bg = el("div", "badge-group");
-      bg.append(badge(`PID ${d.pid ?? pid}`, "muted"),
-        badge(d.supported ? "PhaseAtlas Built" : "Unsupported", d.supported ? "strict" : "warn"));
-      if (d.supported) {
-        bg.append(badge(`Regions: ${d.region_count}`, "prime"),
-          badge(d.has_backward_basin ? "BackwardBasin Ready" : "Cone Partition", "gf2"));
-      }
+      bg.append(badge(`PID ${d.pid ?? pid}`, "muted"), badge(d.supported ? "PhaseAtlas Built" : "Unsupported", d.supported ? "strict" : "warn"));
+      if (d.supported) bg.append(badge(`Regions: ${d.region_count}`, "prime"), badge(d.has_backward_basin ? "BackwardBasin Ready" : "Cone Partition", "gf2"));
       if (d.smt2) bg.append(badge("QF_LIA SMT2", "z3"));
       if (d.lean4) bg.append(badge("Lean 4.36.0", "lean"));
       card.appendChild(bg);
-      if (!d.supported) {
-        card.appendChild(el("div", "note-banner", d.reason || "PhaseAtlas unsupported for this PID."));
-        out.replaceChildren(card);
-        return;
-      }
-      card.appendChild(mkKv([
-        ["Width / Stop Var", `${d.width} / x${d.stop_variable}`],
-        ["Halts Density", fmtRat(d.halt_density)],
-        ["Periodic Density", fmtRat(d.cycle_density)],
-        ["Diverges Density", fmtRat(d.div_density)],
-        ["NeverHalt Density", fmtRat(d.never_density)],
-        ["Open Density", fmtRat(d.open_density)],
-        ["Footprint", `${d.approx_bytes ?? "-"} B`],
-      ]));
+      if (!d.supported) { card.appendChild(el("div", "note-banner", d.reason || "PhaseAtlas unsupported for this PID.")); out.replaceChildren(card); return; }
+      card.appendChild(mkKv([["Width / Stop Var", `${d.width} / x${d.stop_variable}`], ["Halts Density", fmtRat(d.halt_density)],
+        ["Periodic Density", fmtRat(d.cycle_density)], ["Diverges Density", fmtRat(d.div_density)],
+        ["NeverHalt Density", fmtRat(d.never_density)], ["Open Density", fmtRat(d.open_density)], ["Footprint", `${d.approx_bytes ?? "-"} B`]]));
       if (d.classification) {
         const c = d.classification, cBox = el("div", "mini-card highlight");
-        cBox.append(
-          el("strong", "", `O(1) State Classification: [${(c.state || []).join(", ")}]`),
-          el("div", "", `Phase: ${c.phase} (${c.cert_kind}) · Region: ${c.region_index ?? "basin"} · ProvenNever: ${String(Boolean(c.proven_never))}`)
-        );
+        cBox.append(el("strong", "", `O(1) State Classification: [${(c.state || []).join(", ")}]`),
+          el("div", "", `Phase: ${c.phase} (${c.cert_kind}) · Region: ${c.region_index ?? "basin"} · ProvenNever: ${String(Boolean(c.proven_never))}`));
         card.appendChild(cBox);
       }
       const regs = Array.isArray(d.regions) ? d.regions : [];
       if (regs.length) {
         const rg = el("div", "factor-grid");
         regs.slice(0, 24).forEach((r) => {
-          const mc = el("div", "mini-card");
-          const cone = r.cone || {};
-          const zTxt = (cone.zero_vars || []).map((v) => `x${v}=0`).join(", ");
-          const pTxt = (cone.pos_vars || []).map((v) => `x${v}>0`).join(", ");
-          const iqTxt = (cone.ineqs || []).join(" & ");
-          mc.append(
-            el("strong", "", `Region #${r.index} · ${r.phase}`),
-            el("div", "", `Cert: ${r.cert_kind} · Density: ${fmtRat(r.density)}`),
-            el("div", "", [zTxt, pTxt, iqTxt].filter(Boolean).join(" ; ") || "N^W")
-          );
+          const mc = el("div", "mini-card"), cone = r.cone || {};
+          const desc = [(cone.zero_vars || []).map((v) => `x${v}=0`).join(", "), (cone.pos_vars || []).map((v) => `x${v}>0`).join(", "), (cone.ineqs || []).join(" & ")].filter(Boolean).join(" ; ") || "N^W";
+          mc.append(el("strong", "", `Region #${r.index} · ${r.phase}`), el("div", "", `Cert: ${r.cert_kind} · Density: ${fmtRat(r.density)}`), el("div", "", desc));
           rg.appendChild(mc);
         });
         card.append(el("div", "preset-label", `Homogeneous Phase Cones (${regs.length})`), rg);
@@ -416,25 +310,15 @@
     if (!/^\d+$/.test(pid) || pid === "0") { showErr(out, "Enter a positive decimal PID"); return; }
     showBusy(out, `Computing exact backward age for PID ${pid}...`);
     try {
-      const d = await postJson("/api/past_age", {
-        pid,
-        limits: $("ageLimitsSelect").value,
-        state: parseCsvDecs($("ageStateInput").value),
-        max_steps: Math.min(4096, Math.max(1, Number($("ageMaxStepsInput").value) || 64)),
-      });
-      const card = el("div", "result-card"), bg = el("div", "badge-group");
-      const k = String(d.kind || "Unknown");
+      const d = await postJson("/api/past_age", { pid, limits: $("ageLimitsSelect").value,
+        state: parseCsvDecs($("ageStateInput").value), max_steps: Math.min(4096, Math.max(1, Number($("ageMaxStepsInput").value) || 64)) });
+      const card = el("div", "result-card"), bg = el("div", "badge-group"), k = String(d.kind || "Unknown");
       const cls = k === "ExactFinite" ? "lean" : k === "GardenOfEden" ? "strict" : k === "InfiniteCycle" ? "prime" : k === "InfiniteRay" ? "barvinok" : "warn";
       bg.append(badge(`PID ${d.pid ?? pid}`, "muted"), badge(k, cls));
       if (d.has_calls) bg.append(badge(`CALL depth ${d.depth}`, "gf2"));
-      card.append(bg, mkKv([
-        ["Target State y", `[${(d.state || []).join(", ")}]`],
-        ["Exact Age", d.age ?? "infinite / unknown"],
-        ["Primordial Ancestor", d.primordial ? `[${d.primordial.join(", ")}]` : "-"],
-        ["Accelerated Leap Steps", d.accelerated_steps ?? "0"],
-        ["Spine Steps", String(d.spine_steps ?? 0)],
-        ["Cycle Period", d.cycle_period !== null && d.cycle_period !== undefined ? String(d.cycle_period) : "-"],
-      ]));
+      card.append(bg, mkKv([["Target State y", `[${(d.state || []).join(", ")}]`], ["Exact Age", d.age ?? "infinite / unknown"],
+        ["Primordial Ancestor", d.primordial ? `[${d.primordial.join(", ")}]` : "-"], ["Accelerated Leap Steps", d.accelerated_steps ?? "0"],
+        ["Spine Steps", String(d.spine_steps ?? 0)], ["Cycle Period", d.cycle_period !== null && d.cycle_period !== undefined ? String(d.cycle_period) : "-"]]));
       out.replaceChildren(card);
     } catch (err) { showErr(out, err); }
   }
