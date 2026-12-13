@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use blind_bigint::Nat;
 use blind_codec::{decode, Limits};
 use blind_core::l0::{
-    atlas_total_never_density, build_phase_atlas, classify_ops_monotonicity,
+    atlas_is_phase_mixed, atlas_total_never_density, build_phase_atlas, classify_ops_monotonicity,
     decode_l0_u64_to_compact, probe_age_tube_l0,
 };
 use blind_ir::past::MAX_PAST_VARS;
@@ -70,7 +70,7 @@ impl Default for MacroPyramidQuery {
 pub struct MacroTile {
     pub tile_index: usize,
     pub start_pid: u64,
-    pub end_pid: u64,
+    pub end_pid: u128,
     pub scanned: u64,
     pub prime_count: u64,
     pub prime_permille: u32,
@@ -122,7 +122,7 @@ fn scan_tile(
     include_phase_sample: bool,
     stack_buf: &mut [CompactOp; MAX_STACK_OPS],
 ) -> MacroTile {
-    let end_pid = start_pid.saturating_add(tile_len);
+    let end_pid = u128::from(start_pid) + u128::from(tile_len);
     let mut scanned = 0u64;
     let mut prime_count = 0u64;
     let mut strict_reducible = 0u64;
@@ -182,7 +182,7 @@ fn scan_tile(
                                 phase_halt += 1;
                             } else if !n_den.is_zero() && n_num == n_den {
                                 phase_never += 1;
-                            } else if !n_num.is_zero() && n_num < n_den {
+                            } else if atlas_is_phase_mixed(&atlas) {
                                 phase_mixed += 1;
                             }
                         }
@@ -219,8 +219,10 @@ fn scan_tile(
 fn tile_bounds(p0: u64, base: u64, rem: u64, tile_index: usize) -> (u64, u64) {
     let idx = tile_index as u64;
     let tile_len = base + u64::from(idx < rem);
-    let offset = idx * base + idx.min(rem);
-    (p0.saturating_add(offset), tile_len)
+    let offset = u128::from(idx) * u128::from(base) + u128::from(idx.min(rem));
+    let start_u128 = u128::from(p0) + offset;
+    let start_pid = u64::try_from(start_u128).unwrap_or(u64::MAX);
+    (start_pid, tile_len)
 }
 
 fn render_tiles_sequential(

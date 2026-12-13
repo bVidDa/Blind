@@ -286,7 +286,7 @@ fn studio_v5_http_endpoints_and_static_asset_hygiene() {
     );
     let pyr: Value = serde_json::from_str(&pyr_raw).expect("pyramid json");
     assert_eq!(pyr["ok"], true);
-    assert_eq!(pyr["total_scanned"], 500);
+    assert_eq!(pyr["total_scanned"], "500");
 
     let (_, qry_raw) = http_request(
         port,

@@ -150,6 +150,24 @@ pub fn atlas_total_never_density(atlas: &PhaseAtlas) -> (Nat, Nat) {
     (abs_nat(&sum.num), sum.den)
 }
 
+/// Return `true` iff `atlas` assigns strictly positive density to at least two distinct phases
+/// among `{Halts, Periodic, Diverges, NeverHalt, Open}`.
+#[must_use]
+pub fn atlas_is_phase_mixed(atlas: &PhaseAtlas) -> bool {
+    let buckets = [
+        &atlas.halt_density,
+        &atlas.cycle_density,
+        &atlas.div_density,
+        &atlas.never_density,
+        &atlas.open_density,
+    ];
+    let active = buckets
+        .iter()
+        .filter(|(n, d)| !d.is_zero() && !n.is_zero())
+        .count();
+    active >= 2
+}
+
 /// Probe boundary-zero vectors (`st[z] = 0`, non-zero entries `3` and `50`) for a non-trivial
 /// exact-finite backward age tube (`age >= 5` or `accelerated_steps > 0`).
 #[must_use]
@@ -223,9 +241,6 @@ fn decode_l0_fallback(pid: u64) -> Option<(Vec<CompactOp>, usize)> {
 
 fn spec_is_contradictory(spec: &BlindQuerySpec) -> bool {
     if spec.zero_test_only && spec.monotone_only {
-        return true;
-    }
-    if spec.require_phase_mixed && spec.require_never_all {
         return true;
     }
     if let (Some(lo), Some(hi)) = (spec.min_width, spec.max_width) {
@@ -323,7 +338,7 @@ fn eval_pid(
         if n_den.is_zero() {
             return None;
         }
-        if spec.require_phase_mixed && (n_num.is_zero() || n_num >= n_den) {
+        if spec.require_phase_mixed && !atlas_is_phase_mixed(&atlas) {
             return None;
         }
         if spec.require_never_all && n_num != n_den {

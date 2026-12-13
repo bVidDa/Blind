@@ -271,7 +271,7 @@
         (d.tiles || []).forEach((t) => {
           const jmp = t.exemplar_prime_pid != null ? String(t.exemplar_prime_pid) : String(t.start_pid);
           const lbl = `T${t.tile_index}: ${(t.prime_permille / 10).toFixed(1)}%P ${(t.zero_test_permille / 10).toFixed(0)}%ZT`;
-          const b = mkBtn(lbl, "chip", () => { st.p0 = parseBigPos(jmp, 1n); st.activePreset = null; syncInputs(); fetchWindow(); });
+          const b = mkBtn(lbl, "chip", () => { st.p0 = parseBigPos(jmp, 1n); st.limits = "l0"; st.activePreset = null; syncInputs(); fetchWindow(); });
           b.title = `[${t.start_pid}..${t.end_pid}) primes=${t.prime_count} exemplar=${jmp}`;
           strip.appendChild(b);
         });
@@ -300,7 +300,7 @@
         (d.hits || []).forEach((h) => {
           const extra = h.age_tube_sample_age ? ` age=${shortBig(h.age_tube_sample_age)}` : (h.phase_never_num ? ` N=${h.phase_never_num}/${h.phase_never_den}` : "");
           const b = mkBtn(`PID ${h.pid} (w${h.width}, ${h.ops_count}op${extra})`, "chip", () => {
-            st.p0 = parseBigPos(String(h.pid), 1n); st.activePreset = null; syncInputs(); fetchWindow();
+            st.p0 = parseBigPos(String(h.pid), 1n); st.limits = "l0"; st.activePreset = null; syncInputs(); fetchWindow();
           });
           chips.appendChild(b);
         });

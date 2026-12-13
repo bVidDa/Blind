@@ -10,9 +10,9 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use blind_bigint::Nat;
 use blind_codec::Limits;
 use blind_core::l0::{
-    build_universal_cts_l0 as core_build_universal_cts_l0, encode_cts_cursor,
+    build_universal_cts_l0 as core_build_universal_cts_l0,
     eval_universal_cts_l0 as core_eval_universal_cts_l0, export_lean4_universal_cts_soundness,
-    query_programs_l0, BlindQuerySpec, CTS_REG_C, CTS_REG_D, CTS_REG_M, DEFAULT_QUERY_LIMIT,
+    query_programs_l0, BlindQuerySpec, CTS_REG_D, CTS_REG_M, DEFAULT_QUERY_LIMIT,
 };
 use blind_core::tipl_parse::compile_tipl_source as core_compile_tipl_source;
 use blind_table::{
@@ -208,8 +208,8 @@ pub unsafe extern "C" fn blind_render_macro_pyramid_json(
             include_phase_sample,
         };
         let report = table_render_macro_pyramid(&query);
-        match serde_json::to_value(&report) {
-            Ok(v) => ok_report(v),
+        match serde_json::to_string(&report) {
+            Ok(s) => to_c_string(format!(r#"{{"ok":true,"report":{s}}}"#)),
             Err(e) => err_json(format!("serialize failed: {e}")),
         }
     }))
@@ -459,26 +459,18 @@ pub unsafe extern "C" fn blind_eval_universal_cts_l0_json(
             Ok(r) => r,
             Err(e) => return err_json(e),
         };
-        let exact_match = res.pool_agreed
-            && res.halted == res.reference.halted
-            && res.control_token_sum == Nat::ONE
-            && res.shadow_token_sum.is_zero()
-            && if res.halted {
-                res.final_regs[CTS_REG_D].is_zero()
-                    && res.final_regs[CTS_REG_M].is_zero()
-                    && encode_cts_cursor(&prods, res.reference.prod_idx)
-                        .is_ok_and(|exp_c| res.final_regs[CTS_REG_C] == exp_c)
-            } else {
-                true
-            };
         ok_report(json!({
             "halted": res.halted,
+            "at_cts_boundary": res.at_cts_boundary,
+            "cts_steps_completed": res.cts_steps_completed,
             "final_d": res.final_regs[CTS_REG_D].to_decimal_string(),
             "final_m": res.final_regs[CTS_REG_M].to_decimal_string(),
+            "final_data": res.final_data,
             "ref_halted": res.reference.halted,
             "ref_steps": res.reference.steps,
             "passes_used": res.tipl_passes,
-            "exact_match": exact_match,
+            "pool_agreed": res.pool_agreed,
+            "exact_match": res.exact_match,
         }))
     }))
     .unwrap_or_else(|_| err_json("panic in blind_eval_universal_cts_l0_json"))

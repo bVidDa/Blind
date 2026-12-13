@@ -12,7 +12,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 
 use crate::ir::{CompactOp, RegionIr};
-use crate::past::concrete::{inv_prog_concrete, InDegreeKind};
+use crate::past::age_bounds::{all_predecessors_guaranteed_goe, certify_unbounded_backward_ray};
+use crate::past::concrete::{inv_prog_concrete, step_ops_nat, InDegreeKind};
 use crate::past::hier_past::{inv_region_concrete, MAX_PAST_NESTING_DEPTH};
 
 const SPINE_INV_MAX_PREDS: usize = 128;
@@ -77,8 +78,8 @@ impl AgeResult {
 /// Exact structural image invariants of a flat program `ops`:
 /// variables guaranteed 0 after each prefix, variables guaranteed 0 in `P(N^W)`,
 /// and unguarded delta source pairs `(a, b)` satisfying `y[a] == 0 || y[b] == 0` in `P(N^W)`.
-struct ImageConstraints {
-    must_zero_after: Vec<Vec<bool>>,
+pub(super) struct ImageConstraints {
+    pub(super) must_zero_after: Vec<Vec<bool>>,
     must_zero_out: Vec<bool>,
     must_zero_pairs_out: Vec<(usize, usize)>,
 }
@@ -137,6 +138,23 @@ impl ImageConstraints {
     fn is_guaranteed_goe_state(&self, ops: &[CompactOp], st: &[Nat]) -> bool {
         self.is_interval_guaranteed_goe(ops, st, st)
     }
+
+    /// Soundly check whether every state `x` with `x[v] >= lo[v]` for all `v` is Garden of Eden.
+    #[inline]
+    pub(super) fn is_lower_bound_guaranteed_goe(&self, ops: &[CompactOp], lo: &[Nat]) -> bool {
+        let pos = |v: usize| !lo[v].is_zero();
+        if self.must_zero_out.iter().enumerate().any(|(v, &z)| z && pos(v)) {
+            return true;
+        }
+        if self.must_zero_pairs_out.iter().any(|&(a, b)| pos(a) && pos(b)) {
+            return true;
+        }
+        ops.last().is_some_and(|last| {
+            last.nsrc > 0
+                && last.guard_slice().iter().all(|&g| pos(g as usize))
+                && last.src_slice().iter().all(|&s| pos(s as usize))
+        })
+    }
 }
 
 fn sub_vec_nonneg(a: &[Nat], b: &[Nat]) -> Option<Vec<Nat>> {
@@ -162,7 +180,7 @@ fn sub_scaled_vec(base: &[Nat], delta: &[Nat], t: &Nat) -> Option<Vec<Nat>> {
     Some(out)
 }
 
-fn add_vec(a: &[Nat], b: &[Nat]) -> Vec<Nat> {
+pub(super) fn add_vec(a: &[Nat], b: &[Nat]) -> Vec<Nat> {
     a.iter().zip(b.iter()).map(|(x, y)| x.add_ref(y)).collect()
 }
 
@@ -455,7 +473,7 @@ fn find_certified_leap(
 
 enum SpineStep {
     Goe,
-    InfiniteRay,
+    FixedCycle,
     Unknown,
     Primordial(Vec<Nat>),
     Spine(Vec<Vec<Nat>>),
@@ -468,7 +486,19 @@ fn partition_spine_step(ops: &[CompactOp], width: usize, constraints: &ImageCons
     let info = inv_prog_concrete(ops, width, u, SPINE_INV_MAX_PREDS);
     match info.kind {
         InDegreeKind::GardenOfEden => SpineStep::Goe,
-        InDegreeKind::InfiniteRay => SpineStep::InfiniteRay,
+        InDegreeKind::InfiniteRay => {
+            if step_ops_nat(ops, u) == u || info.predecessors.iter().any(|p| p.as_slice() == u) {
+                return SpineStep::FixedCycle;
+            }
+            if all_predecessors_guaranteed_goe(ops, constraints, u) {
+                return info
+                    .predecessors
+                    .into_iter()
+                    .next()
+                    .map_or(SpineStep::Unknown, SpineStep::Primordial);
+            }
+            SpineStep::Unknown
+        }
         InDegreeKind::Unknown => SpineStep::Unknown,
         InDegreeKind::Finite => {
             let candidates = if !info.truncated {
@@ -494,9 +524,8 @@ fn partition_spine_step(ops: &[CompactOp], width: usize, constraints: &ImageCons
                 }
                 match inv_prog_concrete(ops, width, &p, 1).kind {
                     InDegreeKind::GardenOfEden => {}
-                    InDegreeKind::InfiniteRay => return SpineStep::InfiniteRay,
+                    InDegreeKind::InfiniteRay | InDegreeKind::Finite => spine.push(p),
                     InDegreeKind::Unknown => return SpineStep::Unknown,
-                    InDegreeKind::Finite => spine.push(p),
                 }
             }
             if spine.is_empty() {
@@ -522,6 +551,7 @@ fn explore_flat_branch(
     spine_total: &mut u64,
 ) -> AgeResult {
     let mut last_delta: Option<Vec<Nat>> = None;
+    let mut last_grow_delta: Option<Vec<Nat>> = None;
     loop {
         if *steps_budget == 0 {
             return AgeResult::terminal(AgeKind::Unknown, None, accel_total.clone(), *spine_total);
@@ -530,7 +560,7 @@ fn explore_flat_branch(
 
         match partition_spine_step(ops, width, constraints, &cur) {
             SpineStep::Goe => return AgeResult::finite(depth, Some(cur), accel_total.clone(), *spine_total),
-            SpineStep::InfiniteRay => return AgeResult::terminal(AgeKind::InfiniteRay, None, accel_total.clone(), *spine_total),
+            SpineStep::FixedCycle => return AgeResult::terminal(AgeKind::InfiniteCycle, Some(1), accel_total.clone(), *spine_total),
             SpineStep::Unknown => return AgeResult::terminal(AgeKind::Unknown, None, accel_total.clone(), *spine_total),
             SpineStep::Primordial(prim) => {
                 *spine_total += 1;
@@ -548,6 +578,7 @@ fn explore_flat_branch(
                 seen.insert(u1.clone(), path_depth);
 
                 if let Some(delta) = sub_vec_nonneg(&cur, &u1) {
+                    last_grow_delta = None;
                     if last_delta.as_ref().is_some_and(|ld| ld == &delta) {
                         let max_t = max_safe_leap(&u1, &delta);
                         if let Some(t) = find_certified_leap(ops, constraints, &u1, &delta, &max_t) {
@@ -562,8 +593,17 @@ fn explore_flat_branch(
                         }
                     }
                     last_delta = Some(delta);
+                } else if let Some(grow_delta) = sub_vec_nonneg(&u1, &cur) {
+                    last_delta = None;
+                    if last_grow_delta.as_ref().is_some_and(|ld| ld == &grow_delta)
+                        && certify_unbounded_backward_ray(ops, &cur, &grow_delta)
+                    {
+                        return AgeResult::terminal(AgeKind::InfiniteRay, None, accel_total.clone(), *spine_total);
+                    }
+                    last_grow_delta = Some(grow_delta);
                 } else {
                     last_delta = None;
+                    last_grow_delta = None;
                 }
                 cur = u1;
                 depth = next_depth;
@@ -618,12 +658,6 @@ pub fn compute_past_age(ops: &[CompactOp], width: usize, y: &[Nat], max_steps: u
     if constraints.is_guaranteed_goe_state(ops, y) {
         return AgeResult::goe(y);
     }
-    match inv_prog_concrete(ops, width, y, 1).kind {
-        InDegreeKind::GardenOfEden => return AgeResult::goe(y),
-        InDegreeKind::InfiniteRay => return AgeResult::terminal(AgeKind::InfiniteRay, None, Nat::ZERO, 0),
-        InDegreeKind::Unknown => return AgeResult::terminal(AgeKind::Unknown, None, Nat::ZERO, 0),
-        InDegreeKind::Finite => {}
-    }
 
     let mut seen: FxHashMap<Vec<Nat>, u64> = FxHashMap::default();
     seen.insert(y.to_vec(), 0);
@@ -652,7 +686,12 @@ pub fn compute_past_age_region(ir: &RegionIr, y: &[Nat], max_steps: usize) -> Ag
     let first = inv_region_concrete(ir, y, SPINE_INV_MAX_PREDS);
     match first.kind {
         InDegreeKind::GardenOfEden => return AgeResult::goe(y),
-        InDegreeKind::InfiniteRay => return AgeResult::terminal(AgeKind::InfiniteRay, None, Nat::ZERO, 0),
+        InDegreeKind::InfiniteRay => {
+            if first.predecessors.iter().any(|p| p.as_slice() == y) {
+                return AgeResult::terminal(AgeKind::InfiniteCycle, Some(1), Nat::ZERO, 1);
+            }
+            return AgeResult::terminal(AgeKind::Unknown, None, Nat::ZERO, 0);
+        }
         InDegreeKind::Unknown => return AgeResult::terminal(AgeKind::Unknown, None, Nat::ZERO, 0),
         InDegreeKind::Finite if first.truncated => return AgeResult::terminal(AgeKind::Unknown, None, Nat::ZERO, 0),
         InDegreeKind::Finite => {}
@@ -677,7 +716,12 @@ pub fn compute_past_age_region(ir: &RegionIr, y: &[Nat], max_steps: usize) -> Ag
             let info = inv_region_concrete(ir, u, SPINE_INV_MAX_PREDS);
             match info.kind {
                 InDegreeKind::GardenOfEden => deepest_prim = Some(u.clone()),
-                InDegreeKind::InfiniteRay => return AgeResult::terminal(AgeKind::InfiniteRay, None, Nat::ZERO, spine_steps),
+                InDegreeKind::InfiniteRay => {
+                    if info.predecessors.iter().any(|p| p.as_slice() == u.as_slice() || visited.contains(p)) {
+                        return AgeResult::terminal(AgeKind::InfiniteCycle, Some(depth + 1), Nat::ZERO, spine_steps);
+                    }
+                    return AgeResult::terminal(AgeKind::Unknown, None, Nat::ZERO, spine_steps);
+                }
                 InDegreeKind::Unknown => return AgeResult::terminal(AgeKind::Unknown, None, Nat::ZERO, spine_steps),
                 InDegreeKind::Finite if info.truncated => return AgeResult::terminal(AgeKind::Unknown, None, Nat::ZERO, spine_steps),
                 InDegreeKind::Finite => {
@@ -796,8 +840,33 @@ mod tests {
         assert!(r7627.accelerated_steps >= Nat::from_u64(249_999_999_999_999_990));
 
         let ir19 = lower_tree(&decode(&Nat::from_u64(19), &Limits::default(), None).unwrap()).unwrap();
-        assert_eq!(compute_past_age_region(&ir19, &nats(&[0, 0]), 32).kind, AgeKind::InfiniteRay);
+        let r19_zero = compute_past_age_region(&ir19, &nats(&[0, 0]), 32);
+        assert_eq!(r19_zero.kind, AgeKind::InfiniteCycle);
+        assert_eq!(r19_zero.cycle_period, Some(1));
         assert_eq!(compute_past_age_region(&ir19, &nats(&[1, 0]), 32).kind, AgeKind::GardenOfEden);
         assert_eq!(compute_past_age_region(&ir19, &nats(&[0, 2]), 32).kind, AgeKind::InfiniteCycle);
+    }
+
+    #[test]
+    fn l0_pid_775_infinite_indegree_finite_age_one() {
+        let (ops, w) = decode_l0(775);
+        // P(a, b) = (b, 0), P^2(a, b) = (0, 0).
+        // (1, 0) has infinitely many parents (a, 1), all of which are GoE -> exact age 1.
+        let r = compute_past_age(&ops, w, &nats(&[1, 0]), 64);
+        assert_eq!(r.kind, AgeKind::ExactFinite);
+        assert_eq!(r.age, Some(Nat::ONE));
+        let prim = r.primordial.as_ref().expect("primordial witness");
+        assert_eq!(step_ops_nat(&ops, prim), nats(&[1, 0]));
+        assert_eq!(inv_prog_concrete(&ops, w, prim, 1).kind, InDegreeKind::GardenOfEden);
+
+        // (0, 0) is a fixed point of PID 775 -> InfiniteCycle(1).
+        let r0 = compute_past_age(&ops, w, &nats(&[0, 0]), 64);
+        assert_eq!(r0.kind, AgeKind::InfiniteCycle);
+        assert_eq!(r0.cycle_period, Some(1));
+
+        // (0, 1) is GoE -> age 0.
+        let rg = compute_past_age(&ops, w, &nats(&[0, 1]), 64);
+        assert_eq!(rg.kind, AgeKind::GardenOfEden);
+        assert_eq!(rg.age, Some(Nat::ZERO));
     }
 }

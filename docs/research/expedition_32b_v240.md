@@ -1,10 +1,10 @@
 # Blind v2.4.0 — 32-Bit Frontier Expedition (`2^25` through `2^32 - 1`, 9,000,000 PIDs) & Constructive Universality Gap
 
-**Date:** 2026-12-13  
-**Engine:** Blind native release (`blind_tipl 2.3.0`: `hunt_prime_frontier`, AVX2 `simd_census_l0`, zero-float `build_phase_atlas`, exact `past_age`) + Blind v2.4.0 Wave 74 `UniversalCTS` (`785`-bit guardless `L0` record + Lean 4.36.0 soundness proof)  
+**Date:** 2026-12-13 (re-verified on `Blind v2.4.1`)  
+**Engine:** Blind native release (`blind_tipl 2.4.1`: `hunt_prime_frontier`, AVX2 `simd_census_l0`, zero-float `build_phase_atlas`, sound `past_age`) + Wave 74 `UniversalCTS` (`785`-bit guardless `L0` record + Lean 4.36.0 fused-machine simulation proof)  
 **Reproducible Command:** `python scripts/expedition_32b_v240.py`  
-**Scope:** Eight octave windows from `2^25` through the exact 32-bit unsigned ceiling `2^32 - 1 = 4,294,967,295` (**`9,000,000` PIDs total**).  
-**Integrity Guarantee:** Every number in this report is a direct empirical measurement from the native compiled engine on this machine. Zero synthetic estimates, zero projections, and 100% literal forward verification on every finite age-tube exemplar.
+**Scope:** Eight sampled octave windows from `2^25` through the exact 32-bit unsigned ceiling `2^32 - 1 = 4,294,967,295` (**`9,000,000` PIDs total**, representing an empirical sample rather than an exhaustive scan of all $2^{32}-1$ PIDs).  
+**Integrity Guarantee:** Every number in this report is a direct empirical measurement from the native compiled engine on this machine. Zero synthetic estimates, zero projections, and 100% independent literal oracle verification (`blind_tipl.oracle.oracle_evaluate` + `GardenOfEden` primordial check) on every finite age-tube exemplar.
 
 ---
 
@@ -17,7 +17,7 @@
 - **Full-window `ZeroTestCapable` census (`simd_census_l0`, AVX2):** `8,786,776 / 9,000,000` (**`97.6308%`**) `ZeroTestCapable` vs `213,224` (`2.3692%`) `MonotoneSubTuring`, while the hardest residual engine class `GeneralL0` remains ultra-sparse at **`790 / 9,000,000` (`0.0088%`)**
 - **Global zero-float `PhaseAtlas` survey (`128` primes/octave = `1,024` primes):** `1,014 / 1,024` (`99.02%`) built cleanly (`10,226` certified polyhedral regions), with **`919 / 1,014` (`90.63%`) achieving 100% zero-open closure** (`open_density == 0`); mean `Open` phase-space density rises sharply at `31–32` bits (`0.53%` at `2^26` → `11.66%` at `2^31` → `12.48%` at `2^32 - 2M`)
 - **Backward age-tube survey (`past_age` on `512` primes/octave × `3` forward-evolved seeds = `12,288` probes):** `27` `ExactFinite` positive-age tubes discovered across `2^26, 2^27, 2^28, 2^30` up to **`age = 26`** (`PID 134,265,522`), with **`27 / 27` (`100%`) passing literal forward verification** (`P^{age}(primordial) == target_state`, `0` failures)
-- **Constructive Universality Gap narrowed by `3.02×`:** Wave 74's `UniversalCTS` guardless `L0` compiler establishes a new constructive Turing-universal `L0` record at **`785` bits (`237` decimal digits, `52` ops, `38` vars, `0` guards)** — down `3.02×` from Wave 49's `2,370`-bit Universal FRACTRAN `L0` machine (`131` ops, `112` vars) — leaving a `753`-bit corridor between the empirically exhausted 32-bit frontier and proven guardless universality
+- **Constructive Universality Upper Bound compressed by `3.02×`:** Wave 74's `UniversalCTS` guardless `L0` compiler establishes a proven constructive Turing-universal `L0` upper bound at **`<= 785` bits (`237` decimal digits, `52` ops, `38` vars, `0` guards)** — down `3.02×` from Wave 49's `2,370`-bit Universal FRACTRAN `L0` machine (`131` ops, `112` vars). Combined with the `9,000,000`-PID empirical survey across `2^25..2^32 - 1` (which provides strong experimental evidence on default probes, **not** a formal lower-bound proof excluding universality below `32` bits), this documents a `753`-bit unexplored gap between our current empirical survey frontier and our proven constructive upper bound.
 
 ---
 
@@ -89,23 +89,23 @@ For each octave, `build_phase_atlas` was executed on the earliest `128` irreduci
 
 ---
 
-## 5. Backward Age-Tube Analysis (`past_age`) & Verified Exemplars
+## 5. Backward Age-Tube Analysis (`past_age`, `v2.4.1` Sound Engine) & Verified Exemplars
 
-For each octave, `512` discovered primes were probed across `3` deterministic forward-evolved interior states (`4,096` primes × `3` = **`12,288` `past_age` probes**). Every reported `ExactFinite` exemplar was **literally verified** by running `Pool::analyze(pid).evaluate(primordial, age).values == target_state`:
+For each octave, `512` discovered primes were probed across `3` deterministic forward-evolved interior states (`4,096` primes × `3` = **`12,288` `past_age` probes**). Under `Blind v2.4.1`'s corrected `Past Age` semantics (strictly distinguishing infinite 1-step in-degree from infinite backward temporal depth, detecting immediate fixed-point cycles, and conservatively reporting `Unknown` when neither finite GoE closure nor a certified acyclic backward ray applies), every reported `ExactFinite` exemplar was **independently verified** via `blind_tipl.oracle.oracle_evaluate` AND checked for `past_predecessors(pid, primordial)["in_degree_kind"] == "GardenOfEden"`:
 
-| Octave | Primes Probed | `ExactFinite` (Verified) | `InfiniteCycle` | `InfiniteRay` | `Unknown` | Max Verified Age | Verification Failures |
+| Octave | Primes Probed | `ExactFinite` (Verified) | `InfiniteCycle` | `InfiniteRay` (Certified) | `Unknown` | Max Verified Age | Verification Failures |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `2^25` | `512` | `0` | `204` | `949` | `383` | `0` | `0` |
-| `2^26` | `512` | `10` | `328` | `919` | `279` | `25` | `0` |
-| `2^27` | `512` | `12` | `351` | `826` | `347` | `26` | `0` |
-| `2^28` | `512` | `3` | `249` | `957` | `327` | `11` | `0` |
-| `2^29` | `512` | `0` | `157` | `1,101` | `278` | `0` | `0` |
-| `2^30` | `512` | `2` | `73` | `1,287` | `174` | `8` | `0` |
-| `2^31` | `512` | `0` | `68` | `1,396` | `72` | `0` | `0` |
-| `2^32-2M` | `512` | `0` | `56` | `1,339` | `141` | `0` | `0` |
-| **Total** | **`4,096`** | **`27`** | **`1,486`** | **`8,774`** | **`2,001`** | **`26`** | **`0`** |
+| `2^25` | `512` | `0` | `1,153` | `0` | `383` | `0` | `0` |
+| `2^26` | `512` | `10` | `1,222` | `1` | `303` | `25` | `0` |
+| `2^27` | `512` | `12` | `1,160` | `0` | `364` | `26` | `0` |
+| `2^28` | `512` | `3` | `1,196` | `6` | `331` | `11` | `0` |
+| `2^29` | `512` | `0` | `1,258` | `0` | `278` | `0` | `0` |
+| `2^30` | `512` | `2` | `1,355` | `0` | `179` | `8` | `0` |
+| `2^31` | `512` | `0` | `1,453` | `2` | `81` | `0` | `0` |
+| `2^32-2M` | `512` | `0` | `1,392` | `0` | `144` | `0` | `0` |
+| **Total** | **`4,096`** | **`27`** | **`10,189`** | **`9`** | **`2,063`** | **`26`** | **`0`** |
 
-- **Dissipative Backward Transition:** As bit-width rises from `2^25` to `2^31..2^32`, `InfiniteRay` climbs from `61.78%` (`949 / 1,536`) to `90.89%` (`1,396 / 1,536`) while `InfiniteCycle` falls from `22.85%` (`2^27`) to `3.65%` (`2^32-2M`), directly reflecting the scarcity of strictly conservative multi-op primes at high bit-widths.
+- **Fixed-Point / Cycle Dominance After `v2.4.1` Soundness Fix:** Once fixed-point/cycle states with sink variables are separated from infinite-depth rays, `82.92%` (`10,189 / 12,288`) of forward-evolved interior probes resolve as exact `InfiniteCycle`, `16.79%` (`2,063`) remain conservatively `Unknown`, `27` resolve as independently oracle-verified `ExactFinite` age tubes, and `9` satisfy the certified unbounded backward affine-ray theorem (`AgeKind::InfiniteRay`).
 
 ### Literally Verified Finite Age-Tube Exemplars (`P^{age}(primordial) == target_state`)
 
@@ -122,17 +122,19 @@ For each octave, `512` discovered primes were probed across `3` deterministic fo
 
 ---
 
-## 6. Constructive Universality Gap (`32-bit` Census vs `785-bit` `UniversalCTS` Record)
+## 6. Empirical 32-Bit Survey vs Proven `785`-Bit Constructive Upper Bound
 
-Combining this 32-bit empirical census with Wave 74's Fused-`JzDecInc` Zero-Shadow Universal Cyclic Tag System (`crates/blind-core/src/l0/universal_cts.rs`, `universal_cts_lean4.rs`) bounds the exact `L0` Turing-universality threshold from both sides:
+Combining this 32-bit empirical survey with Wave 74's Fused-`JzDecInc` Zero-Shadow Universal Cyclic Tag System (`crates/blind-core/src/l0/universal_cts.rs`, `universal_cts_lean4.rs`) documents our current empirical frontier against our proven constructive upper bound:
 
-| Milestone | Bit-Length | Decimal Digits | Ops | Vars | Guards | Formal Soundness Proof | Empirical / Theoretical Status |
+| Milestone | Bit-Length | Decimal Digits | Ops | Vars | Guards | Formal Proof Scope | Empirical / Theoretical Status |
 | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
-| **32-bit Census Ceiling** (`2^32 - 1`) | `32` | `10` | `3–4` | `5–8` | `0–6` | `PhaseAtlas` (`90.63%` full closure) | `0` open default-probe primes across `9,000,000` PIDs; `0.0088%` `GeneralL0` |
-| **Wave 74 `UniversalCTS` `L0` (NEW Record)** | **`785`** | **`237`** | **`52`** | **`38`** | **`0`** | **Lean 4.36.0 (`1,549`L, `0` axiom/`sorry`, `7.81 s`)** | **Constructive guardless Turing-universal `L0` (`Cook 2004` CTS + 2-Tag verified in `Pool`)** |
-| **Wave 49 Universal FRACTRAN `L0` (Prior)** | `2,370` | `714` | `131` | `112` | `0` | Lean 4.36.0 (Minsky gadget + small-machine live check) | Constructive guardless Turing-universal `L0` (`Conway 1987` FRACTRAN) |
+| **32-bit Sampled Survey** (`2^25..2^32 - 1`) | `32` | `10` | `3–4` | `5–8` | `0–6` | `PhaseAtlas` (`90.63%` full closure on `1,014` sampled primes) | **Empirical sample only** (`9,000,000` PIDs, `0` open default-probe primes, `0.0088%` `GeneralL0`); **not** a formal lower-bound proof |
+| **Wave 74 `UniversalCTS` `L0` (Upper Bound)** | **`785`** | **`237`** | **`52`** | **`38`** | **`0`** | **Lean 4.36.0 (`1,550`L, `0` axiom/`sorry`, `5.97 s`) proves fused `FusedL0Instr` pass simulation & halt fixed point** | **Proven constructive upper bound (`<= 785` bits)**; Cook 2-Tag $\to$ CTS embedding applies to parity-preserving / empty-post-step-1 2-Tag systems outside the Lean file |
+| **Wave 49 Universal FRACTRAN `L0` (Prior)** | `2,370` | `714` | `131` | `112` | `0` | Lean 4.36.0 (Minsky gadget + small-machine live check) | Earlier constructive guardless Turing-universal `L0` upper bound |
 
-### Key Takeaways on the Corridor (`32 b` ↔ `785 b`)
+### Key Takeaways & Scope Boundaries
 
-1. **`3.02×` Constructive Compression:** Replacing double-buffered Minsky FRACTRAN (`53` states, `7` regs, `131` ops, `112` vars) with a zero-shadow fused `JzDecInc`/`JzDecIncZInc` Cyclic Tag System (`25` states, `6` regs, `52` ops, `38` vars, `7` inline self-loop shadows) cuts `PID_universal(L0)` from `2,370` bits to **`785` bits (`-1,585` bits, `-66.88%`)**, while simultaneously making the **entire** universal machine small enough for live, standalone, zero-`axiom` Lean 4.36.0 kernel verification in **`7.81 s`**.
-2. **Remaining Open Corridor (`753` bits):** Below `32` bits, `9,000,000` sampled `L0` programs contain zero unexplained default-probe primes and are overwhelmingly dominated by `FiniteSupplyL0`, `NonrenewableL0`, and `LinearMatrix`/`Periodic` atlases, though `Open` phase-space density begins climbing (`11.66%` at `2^31`, `12.48%` at `2^32-2M`). The smallest truly universal `L0` program (`PID_min_univ(L0)`) is now bracketed rigorously inside **`(32, 785]` bits** (with `<= 52` ops and `0` guards).
+1. **`3.02×` Constructive Compression:** Replacing double-buffered Minsky FRACTRAN (`53` states, `7` regs, `131` ops, `112` vars) with a zero-shadow fused `JzDecInc`/`JzDecIncZInc` Cyclic Tag System (`25` states, `6` regs, `52` ops, `38` vars, `7` inline self-loop shadows) cuts the constructive guardless upper bound on `PID_universal(L0)` from `2,370` bits to **`<= 785` bits (`-1,585` bits, `-66.88%`)**, while making the entire fused-machine simulation invariant small enough for standalone zero-`axiom` Lean 4.36.0 kernel verification in **`5.97 s`**.
+2. **Exact Scope of Formal Proof vs Empirical Survey:**
+   - **Proven upper bound:** `PID_min_univ(L0) <= 785` bits (`<= 52` ops, `0` guards). The Lean 4.36.0 certificate (`BlindUniversalCTS`) formally verifies `stepPass_simulates_fused_bounded` and `halt_fixed_point` for the 25-state fused machine; the semantic reduction from parity-preserving 2-Tag systems to Cyclic Tag Systems (Cook 2004) is enforced and tested in Rust (`compile_two_tag_to_cts`) outside the Lean 4 file.
+   - **Unproven lower bound:** Scanning `9,000,000` sampled PIDs across `2^25..2^32 - 1` on default initial probes provides strong empirical evidence that `3–4`-op `L0` programs are predominantly decidable, but does **not** prove a mathematical lower bound excluding universality below `32` bits (which remains open).

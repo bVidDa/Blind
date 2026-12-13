@@ -242,24 +242,31 @@ pub fn compile_minsky_to_l0(
     if !has_non_halt {
         return Err("minsky program must contain at least one non-Halt instruction".into());
     }
-    let halt_state = program
+    let halt_states: Vec<usize> = program
         .iter()
         .enumerate()
-        .position(|(i, instr)| matches!(instr, MinskyInstr::Halt) && jumped_to[i])
-        .ok_or_else(|| {
-            "minsky program must contain at least one reachable Halt state".to_string()
-        })?;
+        .filter_map(|(i, instr)| matches!(instr, MinskyInstr::Halt).then_some(i))
+        .collect();
+    if halt_states.is_empty() {
+        return Err("minsky program must contain exactly one reachable Halt state (found 0)".into());
+    }
+    if halt_states.len() > 1 {
+        return Err(format!(
+            "minsky program must contain exactly one Halt state (found {} at indices {:?}); merge multiple halts to a single Halt target",
+            halt_states.len(),
+            halt_states
+        ));
+    }
+    let halt_state = halt_states[0];
+    if !jumped_to[halt_state] {
+        return Err(format!(
+            "Halt state {halt_state} is unreachable (no jumps target it)"
+        ));
+    }
     for (r, &used) in reg_used.iter().enumerate() {
         if !used {
             return Err(format!(
                 "register {r} is unreferenced; all 0..{num_regs} must appear"
-            ));
-        }
-    }
-    for (s, &instr) in program.iter().enumerate() {
-        if matches!(instr, MinskyInstr::Halt) && !jumped_to[s] {
-            return Err(format!(
-                "Halt state {s} is unreachable (no jumps target it)"
             ));
         }
     }

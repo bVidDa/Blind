@@ -8,9 +8,9 @@ use std::sync::OnceLock;
 use blind_bigint::Nat;
 use blind_codec::Limits;
 use blind_core::l0::{
-    build_universal_cts_l0 as core_build_universal_cts_l0, encode_cts_cursor,
+    build_universal_cts_l0 as core_build_universal_cts_l0,
     eval_universal_cts_l0 as core_eval_universal_cts_l0, export_lean4_universal_cts_soundness,
-    query_programs_l0, BlindQuerySpec, CTS_REG_C, CTS_REG_D, CTS_REG_M,
+    query_programs_l0, BlindQuerySpec, CTS_REG_D, CTS_REG_M,
 };
 use blind_core::tipl_parse::compile_tipl_source as core_compile_tipl_source;
 use blind_table::{
@@ -24,7 +24,7 @@ use serde_json::{json, Value};
 
 static JSON_LOADS: OnceLock<Py<PyAny>> = OnceLock::new();
 
-fn value_to_py(py: Python<'_>, val: &Value) -> PyResult<Py<PyAny>> {
+fn json_str_to_py(py: Python<'_>, s: &str) -> PyResult<Py<PyAny>> {
     let f = if let Some(f) = JSON_LOADS.get() {
         f
     } else {
@@ -32,9 +32,13 @@ fn value_to_py(py: Python<'_>, val: &Value) -> PyResult<Py<PyAny>> {
         let _ = JSON_LOADS.set(loaded);
         JSON_LOADS.get().unwrap()
     };
+    Ok(f.bind(py).call1((s,))?.unbind())
+}
+
+fn value_to_py(py: Python<'_>, val: &Value) -> PyResult<Py<PyAny>> {
     let s = serde_json::to_string(val)
         .map_err(|e| PyRuntimeError::new_err(format!("serialize error: {e}")))?;
-    Ok(f.bind(py).call1((s,))?.unbind())
+    json_str_to_py(py, &s)
 }
 
 fn py_to_u64_dec(obj: &Bound<'_, PyAny>, name: &str, min_val: u64) -> PyResult<u64> {
@@ -223,13 +227,13 @@ pub(crate) fn render_macro_pyramid(
         sample_per_tile: sample_per_tile.0,
         include_phase_sample,
     };
-    let val = py
+    let json_s = py
         .allow_threads(|| {
             let report = table_render_macro_pyramid(&query);
-            serde_json::to_value(&report).map_err(|e| format!("serialize failed: {e}"))
+            serde_json::to_string(&report).map_err(|e| format!("serialize failed: {e}"))
         })
         .map_err(PyValueError::new_err)?;
-    value_to_py(py, &val)
+    json_str_to_py(py, &json_s)
 }
 
 /// Structured program search over L0 PIDs `[start, start + count)`.
@@ -398,26 +402,18 @@ pub(crate) fn eval_universal_cts_l0(
         .allow_threads(|| -> Result<Value, String> {
             let prod_refs: Vec<&str> = prod_owned.iter().map(String::as_str).collect();
             let res = core_eval_universal_cts_l0(&prod_refs, &init_owned, max_passes)?;
-            let exact_match = res.pool_agreed
-                && res.halted == res.reference.halted
-                && res.control_token_sum == Nat::ONE
-                && res.shadow_token_sum.is_zero()
-                && if res.halted {
-                    res.final_regs[CTS_REG_D].is_zero()
-                        && res.final_regs[CTS_REG_M].is_zero()
-                        && encode_cts_cursor(&prod_refs, res.reference.prod_idx)
-                            .is_ok_and(|exp_c| res.final_regs[CTS_REG_C] == exp_c)
-                } else {
-                    true
-                };
             Ok(json!({
                 "halted": res.halted,
+                "at_cts_boundary": res.at_cts_boundary,
+                "cts_steps_completed": res.cts_steps_completed,
                 "final_d": res.final_regs[CTS_REG_D].to_decimal_string(),
                 "final_m": res.final_regs[CTS_REG_M].to_decimal_string(),
+                "final_data": res.final_data,
                 "ref_halted": res.reference.halted,
                 "ref_steps": res.reference.steps,
                 "passes_used": res.tipl_passes,
-                "exact_match": exact_match,
+                "pool_agreed": res.pool_agreed,
+                "exact_match": res.exact_match,
             }))
         })
         .map_err(PyValueError::new_err)?;

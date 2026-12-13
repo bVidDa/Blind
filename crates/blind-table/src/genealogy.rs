@@ -17,8 +17,7 @@ use blind_core::literal::step_ops_nat;
 use blind_core::proof_cert::prove_never_region_certificate;
 use blind_core::Pool;
 use blind_ir::past::{
-    compute_past_age_region, inv_prog_concrete, inv_region_concrete, past_ancestor_tree, AgeKind,
-    MAX_PAST_VARS,
+    compute_past_age_region, inv_prog_concrete, inv_region_concrete, AgeKind, MAX_PAST_VARS,
 };
 use blind_ir::{lower_tree, RegionIr};
 use serde::{Deserialize, Serialize};
@@ -69,8 +68,8 @@ pub struct GenealogyNode {
     pub state: Vec<String>,
     /// `"root"` | `"past"` | `"future"` | `"primordial"`
     pub role: String,
-    /// Negative for past ancestors, `0` for root, positive for future orbit states.
-    pub offset: i64,
+    /// Exact signed decimal offset (`"-..."` for past ancestors, `"0"` for root, `"+..."`/`"1"` for future).
+    pub offset: String,
 }
 
 /// Directed causal edge `from -> to` in the genealogy graph.
@@ -224,7 +223,7 @@ fn trace_forward_orbit(
             id: new_id,
             state: fmt_state(&next),
             role: "future".to_string(),
-            offset: step as i64,
+            offset: step.to_string(),
         });
         push_edge_unique(edges, seen_edges, prev_id, new_id, "P".to_string());
         seen.insert(next.clone(), (new_id, step));
@@ -315,20 +314,14 @@ pub fn trace_genealogy(q: &GenealogyQuery) -> Result<GenealogyReport, String> {
         id: 0,
         state: fmt_state(&state_nat),
         role: "root".to_string(),
-        offset: 0,
+        offset: "0".to_string(),
     }];
     let mut edges: Vec<GenealogyEdge> = Vec::new();
     let mut seen_edges: HashSet<(usize, usize)> = HashSet::new();
 
-    // 3a. Bounded backward ancestor BFS (using `past_ancestor_tree` budget check for flat ops).
+    // 3a. Bounded backward ancestor BFS.
     let mut past_node_map: FastHashMap<Vec<Nat>, usize> = FastHashMap::default();
     past_node_map.insert(state_nat.clone(), 0);
-
-    if let Some(ops) = ir.flat_ops() {
-        // Consult `past_ancestor_tree` to bound concrete flat-op ancestor exploration.
-        let _tree_summary =
-            past_ancestor_tree(ops, width, &state_nat, past_depth, max_past_nodes, None);
-    }
 
     if past_depth > 0 && max_past_nodes > 0 {
         let mut past_added = 0usize;
@@ -360,7 +353,7 @@ pub fn trace_genealogy(q: &GenealogyQuery) -> Result<GenealogyReport, String> {
                             id: pred_id,
                             state: fmt_state(&pred),
                             role: "past".to_string(),
-                            offset: -(depth as i64),
+                            offset: format!("-{depth}"),
                         });
                         past_node_map.insert(pred.clone(), pred_id);
                         push_edge_unique(
@@ -397,9 +390,14 @@ pub fn trace_genealogy(q: &GenealogyQuery) -> Result<GenealogyReport, String> {
                 let age_offset = age_res
                     .age
                     .as_ref()
-                    .and_then(Nat::to_u64)
-                    .map(|a| -(a.min(i64::MAX as u64) as i64))
-                    .unwrap_or(-i64::MAX);
+                    .map(|a| {
+                        if a.is_zero() {
+                            "0".to_string()
+                        } else {
+                            format!("-{}", a.to_decimal_string())
+                        }
+                    })
+                    .unwrap_or_else(|| "-1".to_string());
                 nodes.push(GenealogyNode {
                     id: prim_id,
                     state: fmt_state(prim),

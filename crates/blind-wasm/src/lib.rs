@@ -253,11 +253,11 @@ mod tests {
             "sample_per_tile": 64,
             "include_phase_sample": true,
         }));
-        assert_eq!(pyr["p0"], 1);
-        assert_eq!(pyr["total_span"], 10000);
+        assert_eq!(pyr["p0"], "1");
+        assert_eq!(pyr["total_span"], "10000");
         assert_eq!(pyr["num_tiles"], 16);
-        assert_eq!(pyr["total_scanned"], 10000);
-        assert_eq!(pyr["total_primes"], 176);
+        assert_eq!(pyr["total_scanned"], "10000");
+        assert_eq!(pyr["total_primes"], "176");
         assert_eq!(pyr["tiles"].as_array().unwrap().len(), 16);
 
         let qry = call(json!({
@@ -268,12 +268,12 @@ mod tests {
             "require_age_tube": true,
             "limit": 16,
         }));
-        assert_eq!(qry["scanned"], 2000);
+        assert_eq!(qry["scanned"], "2000");
         let hit_pids: Vec<u64> = qry["hits"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|h| h["pid"].as_u64().unwrap())
+            .map(|h| h["pid"].as_str().unwrap().parse::<u64>().unwrap())
             .collect();
         assert!(hit_pids.contains(&6399), "expected PID 6399 in {hit_pids:?}");
         assert!(hit_pids.contains(&7303), "expected PID 7303 in {hit_pids:?}");

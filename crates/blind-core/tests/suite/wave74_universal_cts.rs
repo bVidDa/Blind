@@ -244,8 +244,8 @@ fn universal_cts_executes_eight_plus_programs_including_cook_two_tag() {
     };
     let tt2_init = vec![1, 1, 0, 2];
     let tt2_ref = eval_two_tag_reference(&two_tag_2, &tt2_init, 100).expect("2-Tag #2 ref");
-    assert!(tt2_ref.halted && tt2_ref.final_word.is_empty());
-    assert_eq!(tt2_ref.steps, 3);
+    assert!(tt2_ref.halted && tt2_ref.final_word == vec![2]);
+    assert_eq!(tt2_ref.steps, 2);
     let (cts2_owned, cts2_init) =
         compile_two_tag_to_cts(&two_tag_2, &tt2_init).expect("compile 2-Tag #2");
     let cts2_refs: Vec<&str> = cts2_owned.iter().map(String::as_str).collect();

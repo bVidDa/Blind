@@ -52,9 +52,9 @@ pub(crate) fn api_specimens() -> Result<String, String> {
     let specimens = json!([
         {
             "id": "pid_19_call",
-            "title": "PID 19 · Depth-1 CALL InfiniteRay",
+            "title": "PID 19 · Depth-1 CALL Fixed Cycle",
             "badge": "L1 -> L0",
-            "summary": "Smallest hierarchical CALL program (IdempotentPreGuard L1 -> L0 reduction & infinite backward ray at [0, 0]).",
+            "summary": "Smallest hierarchical CALL program (IdempotentPreGuard L1 -> L0 reduction & period-1 InfiniteCycle fixed point at [0, 0]).",
             "pid": "19",
             "limits": "canonical",
             "stop_var": 0,
@@ -78,7 +78,7 @@ pub(crate) fn api_specimens() -> Result<String, String> {
             "tipl_source": pretty_pid(1771, &Limits::l0()),
             "inverse_mode": "l0",
             "inverse_pairs": [
-                [[4, 2, 1], [3, 0, 2]]
+                [[4, 2, 1], [1, 5, 0]]
             ]
         },
         {
@@ -93,7 +93,7 @@ pub(crate) fn api_specimens() -> Result<String, String> {
             "tipl_source": pretty_pid(6399, &Limits::l0()),
             "inverse_mode": "l0",
             "inverse_pairs": [
-                [[2, 0, 1], [3, 2, 0]]
+                [[2, 0, 1], [3, 1, 0]]
             ]
         },
         {
@@ -145,14 +145,56 @@ pub(crate) fn api_specimens() -> Result<String, String> {
     .to_string())
 }
 
+fn stringify_num_field(obj: &mut serde_json::Map<String, Value>, key: &str) {
+    if let Some(v) = obj.get_mut(key) {
+        if let Value::Number(n) = v {
+            *v = Value::String(n.to_string());
+        }
+    }
+}
+
+fn stringify_macro_pyramid_for_js(mut val: Value) -> Value {
+    if let Value::Object(ref mut map) = val {
+        for k in ["p0", "total_span", "total_scanned", "total_primes"] {
+            stringify_num_field(map, k);
+        }
+        if let Some(Value::Array(ref mut tiles)) = map.get_mut("tiles") {
+            for tile in tiles {
+                if let Value::Object(ref mut tmap) = tile {
+                    for k in ["start_pid", "end_pid", "scanned", "prime_count", "exemplar_prime_pid"] {
+                        stringify_num_field(tmap, k);
+                    }
+                }
+            }
+        }
+    }
+    val
+}
+
+fn stringify_query_programs_for_js(mut val: Value) -> Value {
+    if let Value::Object(ref mut map) = val {
+        for k in ["start", "count", "scanned"] {
+            stringify_num_field(map, k);
+        }
+        if let Some(Value::Array(ref mut hits)) = map.get_mut("hits") {
+            for hit in hits {
+                if let Value::Object(ref mut hmap) = hit {
+                    stringify_num_field(hmap, "pid");
+                }
+            }
+        }
+    }
+    val
+}
+
 pub(crate) fn api_macro_pyramid(body: &[u8]) -> Result<String, String> {
     let req = parse_body_obj(body)?;
-    with_ok_true(macro_pyramid_report(&req)?)
+    with_ok_true(stringify_macro_pyramid_for_js(macro_pyramid_report(&req)?))
 }
 
 pub(crate) fn api_query_programs(body: &[u8]) -> Result<String, String> {
     let req = parse_body_obj(body)?;
-    with_ok_true(query_programs_report(&req)?)
+    with_ok_true(stringify_query_programs_for_js(query_programs_report(&req)?))
 }
 
 pub(crate) fn api_genealogy(body: &[u8]) -> Result<String, String> {

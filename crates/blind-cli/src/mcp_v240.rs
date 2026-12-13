@@ -264,7 +264,43 @@ pub(crate) fn macro_pyramid_report(args: &Value) -> Result<Value, String> {
         include_phase_sample,
     };
     let report = render_macro_pyramid(&query);
-    serde_json::to_value(&report).map_err(|e| format!("failed to serialize macro pyramid: {e}"))
+    let tiles_json: Vec<Value> = report
+        .tiles
+        .iter()
+        .map(|t| {
+            let end_val = u64::try_from(t.end_pid)
+                .map(Value::from)
+                .unwrap_or_else(|_| Value::String(t.end_pid.to_string()));
+            json!({
+                "tile_index": t.tile_index,
+                "start_pid": t.start_pid,
+                "end_pid": end_val,
+                "scanned": t.scanned,
+                "prime_count": t.prime_count,
+                "prime_permille": t.prime_permille,
+                "strict_reducible_permille": t.strict_reducible_permille,
+                "composite_permille": t.composite_permille,
+                "passive_sink_permille": t.passive_sink_permille,
+                "const_guard_permille": t.const_guard_permille,
+                "zero_test_permille": t.zero_test_permille,
+                "phase_sampled": t.phase_sampled,
+                "phase_halt_permille": t.phase_halt_permille,
+                "phase_mixed_permille": t.phase_mixed_permille,
+                "phase_never_permille": t.phase_never_permille,
+                "age_tube_count": t.age_tube_count,
+                "exemplar_prime_pid": t.exemplar_prime_pid,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "p0": report.p0,
+        "total_span": report.total_span,
+        "num_tiles": report.num_tiles,
+        "total_scanned": report.total_scanned,
+        "total_primes": report.total_primes,
+        "elapsed_us": report.elapsed_us,
+        "tiles": tiles_json,
+    }))
 }
 
 pub(crate) fn query_programs_report(args: &Value) -> Result<Value, String> {
@@ -387,12 +423,15 @@ pub(crate) fn universal_cts_report(args: &Value) -> Result<Value, String> {
                 "eval".to_string(),
                 json!({
                     "halted": ev.halted,
+                    "at_cts_boundary": ev.at_cts_boundary,
+                    "cts_steps_completed": ev.cts_steps_completed,
                     "tipl_passes": ev.tipl_passes,
                     "final_regs": regs_dec,
                     "final_data": ev.final_data,
                     "control_token_sum": ev.control_token_sum.to_decimal_string(),
                     "shadow_token_sum": ev.shadow_token_sum.to_decimal_string(),
                     "pool_agreed": ev.pool_agreed,
+                    "exact_match": ev.exact_match,
                     "reference": {
                         "final_data": ev.reference.final_data,
                         "prod_idx": ev.reference.prod_idx,

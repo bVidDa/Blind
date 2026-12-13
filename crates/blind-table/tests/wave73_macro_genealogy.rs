@@ -87,11 +87,11 @@ fn wave73_macro_pyramid_exact_sieve_parity_and_phase_samples() {
     assert_eq!(sum_phase_sampled, 176, "all 176 primes sampled across 16 tiles");
     assert!(sum_age_tubes >= 3, "must detect at least PID 6399, 7303, 7627 age tubes");
 
-    let mut cursor = q.p0;
+    let mut cursor = u128::from(q.p0);
     for (idx, tile) in rep4.tiles.iter().enumerate() {
         assert_eq!(tile.tile_index, idx);
-        assert_eq!(tile.start_pid, cursor);
-        assert_eq!(tile.end_pid, cursor + tile.scanned);
+        assert_eq!(u128::from(tile.start_pid), cursor);
+        assert_eq!(tile.end_pid, cursor + u128::from(tile.scanned));
         cursor = tile.end_pid;
 
         let (p, sr, co, ps, cg) = direct_sieve_counts(tile.start_pid, tile.scanned);
@@ -114,7 +114,7 @@ fn wave73_macro_pyramid_exact_sieve_parity_and_phase_samples() {
         assert!(tile.phase_never_permille <= 1000);
 
         if let Some(ex) = tile.exemplar_prime_pid {
-            assert!(ex >= tile.start_pid && ex < tile.end_pid);
+            assert!(ex >= tile.start_pid && u128::from(ex) < tile.end_pid);
             let mut stack = [EMPTY_OP; 32];
             let (n, w) = decode_l0_u64_to_compact(ex, &mut stack).unwrap();
             assert_eq!(
@@ -125,7 +125,7 @@ fn wave73_macro_pyramid_exact_sieve_parity_and_phase_samples() {
             assert_eq!(tile.prime_count, 0);
         }
     }
-    assert_eq!(cursor, q.p0 + q.total_span);
+    assert_eq!(cursor, u128::from(q.p0) + u128::from(q.total_span));
 
     // JSON wrapper & serde roundtrip.
     let q_json = serde_json::to_string(&q).unwrap();
@@ -163,6 +163,22 @@ fn wave73_macro_pyramid_exact_sieve_parity_and_phase_samples() {
         include_phase_sample: false,
     });
     assert_eq!(ovf.total_scanned, 4);
+    assert_eq!(ovf.tiles.last().unwrap().end_pid, u128::from(u64::MAX) + 1);
+
+    let max_single = render_macro_pyramid(&MacroPyramidQuery {
+        p0: u64::MAX,
+        total_span: 1,
+        num_tiles: 1,
+        sample_per_tile: 1,
+        include_phase_sample: false,
+    });
+    assert_eq!(max_single.total_scanned, 1);
+    assert_eq!(max_single.tiles[0].start_pid, u64::MAX);
+    assert_eq!(max_single.tiles[0].end_pid, u128::from(u64::MAX) + 1);
+    assert_eq!(
+        max_single.tiles[0].end_pid - u128::from(max_single.tiles[0].start_pid),
+        1
+    );
 }
 
 #[test]
@@ -200,13 +216,17 @@ fn wave73_genealogy_pid_6399_1e18_and_small_spine() {
     assert!(r_big.never_density.is_some());
 
     // Graph must contain root, past nodes, primordial node, and future nodes.
-    assert!(r_big.nodes.iter().any(|n| n.role == "root" && n.offset == 0));
-    assert!(r_big.nodes.iter().any(|n| n.role == "past" && n.offset < 0));
+    assert!(r_big.nodes.iter().any(|n| n.role == "root" && n.offset == "0"));
+    assert!(r_big.nodes.iter().any(|n| n.role == "past" && n.offset.starts_with('-')));
+    assert!(r_big.nodes.iter().any(|n| {
+        n.role == "primordial"
+            && n.offset == "-333333333333333334"
+            && n.state == vec!["2", "0", "1"]
+    }));
     assert!(r_big
         .nodes
         .iter()
-        .any(|n| n.role == "primordial" && n.state == vec!["2", "0", "1"]));
-    assert!(r_big.nodes.iter().any(|n| n.role == "future" && n.offset > 0));
+        .any(|n| n.role == "future" && n.offset.parse::<i128>().unwrap_or(0) > 0));
     assert!(r_big
         .edges
         .iter()
@@ -255,7 +275,7 @@ fn wave73_genealogy_pid_6399_1e18_and_small_spine() {
     assert!(r_small
         .nodes
         .iter()
-        .any(|n| n.role == "primordial" && n.offset == -4 && n.state == vec!["2", "0", "1"]));
+        .any(|n| n.role == "primordial" && n.offset == "-4" && n.state == vec!["2", "0", "1"]));
 }
 
 #[test]
@@ -309,7 +329,7 @@ fn wave73_genealogy_pid_2_can_pid_19_and_json_roundtrips() {
     let r19 = trace_genealogy(&q19).unwrap();
     assert_eq!(r19.pid, "19");
     assert_eq!(r19.width, 2);
-    assert_eq!(r19.age_kind, "InfiniteRay");
+    assert_eq!(r19.age_kind, "InfiniteCycle");
     assert_eq!(r19.exact_age, None);
     assert_eq!(r19.phase, None);
     assert!(!r19.proven_never);

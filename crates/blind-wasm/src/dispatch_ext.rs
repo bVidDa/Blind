@@ -6,9 +6,8 @@
 
 use blind_bigint::Nat;
 use blind_core::l0::{
-    build_universal_cts_l0, encode_cts_cursor, eval_universal_cts_l0,
-    export_lean4_universal_cts_soundness, query_programs_l0, BlindQuerySpec, CTS_REG_C, CTS_REG_D,
-    CTS_REG_M, DEFAULT_QUERY_LIMIT,
+    build_universal_cts_l0, eval_universal_cts_l0, export_lean4_universal_cts_soundness,
+    query_programs_l0, BlindQuerySpec, CTS_REG_D, CTS_REG_M, DEFAULT_QUERY_LIMIT,
 };
 use blind_table::{
     render_macro_pyramid, trace_genealogy, GenealogyQuery, MacroPyramidQuery,
@@ -84,7 +83,40 @@ pub(crate) fn handle_macro_pyramid(req: &Value) -> Result<Value, String> {
         include_phase_sample,
     };
     let report = render_macro_pyramid(&query);
-    serde_json::to_value(&report).map_err(|e| format!("serialize failed: {e}"))
+    let tiles_json: Vec<Value> = report
+        .tiles
+        .iter()
+        .map(|t| {
+            json!({
+                "tile_index": t.tile_index,
+                "start_pid": t.start_pid.to_string(),
+                "end_pid": t.end_pid.to_string(),
+                "scanned": t.scanned.to_string(),
+                "prime_count": t.prime_count.to_string(),
+                "prime_permille": t.prime_permille,
+                "strict_reducible_permille": t.strict_reducible_permille,
+                "composite_permille": t.composite_permille,
+                "passive_sink_permille": t.passive_sink_permille,
+                "const_guard_permille": t.const_guard_permille,
+                "zero_test_permille": t.zero_test_permille,
+                "phase_sampled": t.phase_sampled,
+                "phase_halt_permille": t.phase_halt_permille,
+                "phase_mixed_permille": t.phase_mixed_permille,
+                "phase_never_permille": t.phase_never_permille,
+                "age_tube_count": t.age_tube_count,
+                "exemplar_prime_pid": t.exemplar_prime_pid.map(|p| p.to_string()),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "p0": report.p0.to_string(),
+        "total_span": report.total_span.to_string(),
+        "num_tiles": report.num_tiles,
+        "total_scanned": report.total_scanned.to_string(),
+        "total_primes": report.total_primes.to_string(),
+        "elapsed_us": report.elapsed_us,
+        "tiles": tiles_json,
+    }))
 }
 
 pub(crate) fn handle_query_programs(req: &Value) -> Result<Value, String> {
@@ -135,7 +167,32 @@ pub(crate) fn handle_query_programs(req: &Value) -> Result<Value, String> {
         limit,
     };
     let report = query_programs_l0(&spec);
-    serde_json::to_value(&report).map_err(|e| format!("serialize failed: {e}"))
+    let hits_json: Vec<Value> = report
+        .hits
+        .iter()
+        .map(|h| {
+            json!({
+                "pid": h.pid.to_string(),
+                "width": h.width,
+                "ops_count": h.ops_count,
+                "is_prime": h.is_prime,
+                "zero_test_capable": h.zero_test_capable,
+                "has_delta": h.has_delta,
+                "has_guard": h.has_guard,
+                "phase_never_num": h.phase_never_num,
+                "phase_never_den": h.phase_never_den,
+                "age_tube_sample_age": h.age_tube_sample_age,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "start": report.start.to_string(),
+        "count": report.count.to_string(),
+        "scanned": report.scanned.to_string(),
+        "matched_total": report.matched_total,
+        "elapsed_us": report.elapsed_us,
+        "hits": hits_json,
+    }))
 }
 
 pub(crate) fn handle_genealogy(req: &Value) -> Result<Value, String> {
@@ -198,26 +255,18 @@ pub(crate) fn handle_universal_cts(req: &Value) -> Result<Value, String> {
             .ok_or_else(|| "init_bits must be a binary string".to_string())?;
         let max_steps = parse_usize_field(req.get("max_steps"), 50_000, "max_steps")?;
         let res = eval_universal_cts_l0(&prods, init_bits, max_steps)?;
-        let exact_match = res.pool_agreed
-            && res.halted == res.reference.halted
-            && res.control_token_sum == Nat::ONE
-            && res.shadow_token_sum.is_zero()
-            && if res.halted {
-                res.final_regs[CTS_REG_D].is_zero()
-                    && res.final_regs[CTS_REG_M].is_zero()
-                    && encode_cts_cursor(&prods, res.reference.prod_idx)
-                        .is_ok_and(|exp_c| res.final_regs[CTS_REG_C] == exp_c)
-            } else {
-                true
-            };
         Some(json!({
             "halted": res.halted,
+            "at_cts_boundary": res.at_cts_boundary,
+            "cts_steps_completed": res.cts_steps_completed,
             "final_d": res.final_regs[CTS_REG_D].to_decimal_string(),
             "final_m": res.final_regs[CTS_REG_M].to_decimal_string(),
+            "final_data": res.final_data,
             "ref_halted": res.reference.halted,
             "ref_steps": res.reference.steps,
             "passes_used": res.tipl_passes,
-            "exact_match": exact_match,
+            "pool_agreed": res.pool_agreed,
+            "exact_match": res.exact_match,
         }))
     } else {
         None
@@ -235,4 +284,62 @@ pub(crate) fn handle_universal_cts(req: &Value) -> Result<Value, String> {
         "lean4": lean4_src,
         "eval": eval_val,
     }))
+}
+
+#[cfg(test)]
+mod v241_wasm_tests {
+    use crate::dispatch::dispatch_json;
+    use serde_json::{json, Value};
+
+    #[test]
+    fn wasm_64bit_pids_serialized_as_strings_and_bad_arity_rejected() {
+        let start = (1u64 << 53) + 1;
+        let q_raw = dispatch_json(
+            &json!({
+                "action": "query_programs",
+                "start": start.to_string(),
+                "count": 1000,
+                "prime_only": true,
+                "zero_test_only": true,
+                "limit": 4
+            })
+            .to_string(),
+        );
+        let q_val: Value = serde_json::from_str(&q_raw).unwrap();
+        assert_eq!(q_val["ok"], Value::Bool(true));
+        assert_eq!(q_val["report"]["start"], Value::String(start.to_string()));
+        for hit in q_val["report"]["hits"].as_array().unwrap() {
+            assert!(hit["pid"].is_string(), "WASM hit.pid must be a decimal string");
+        }
+
+        let p_raw = dispatch_json(
+            &json!({
+                "action": "macro_pyramid",
+                "p0": u64::MAX.to_string(),
+                "total_span": 1,
+                "num_tiles": 1
+            })
+            .to_string(),
+        );
+        let p_val: Value = serde_json::from_str(&p_raw).unwrap();
+        assert_eq!(p_val["ok"], Value::Bool(true));
+        let tile = &p_val["report"]["tiles"][0];
+        assert_eq!(tile["start_pid"], Value::String(u64::MAX.to_string()));
+        assert_eq!(
+            tile["end_pid"],
+            Value::String((u128::from(u64::MAX) + 1).to_string())
+        );
+
+        // Arity > 2 in ops must be rejected, never silently truncated.
+        let bad_raw = dispatch_json(
+            &json!({
+                "action": "past_age",
+                "program": [[[0, 1, 2], [], [3]]],
+                "state": [0, 0, 0, 0]
+            })
+            .to_string(),
+        );
+        let bad_val: Value = serde_json::from_str(&bad_raw).unwrap();
+        assert_eq!(bad_val["ok"], Value::Bool(false));
+    }
 }

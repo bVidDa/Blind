@@ -3,6 +3,26 @@
 All notable changes to **Blind** are documented in this file.
 Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
+## [2.4.1] - 2026-12-13
+
+Soundness, Precision & Audit Consolidation (`REVISION-v2.4.0` fixes, zero Swarm):
+
+- **Exact `Past Age` & `Genealogy` (`crates/blind-ir/src/past/{age.rs, age_bounds.rs}`, `crates/blind-table/src/genealogy.rs`):**
+  - Separated infinite 1-step in-degree (`InDegreeKind::InfiniteRay`) from infinite backward temporal depth (`AgeKind::InfiniteRay`): added immediate cycle detection (`CAN PID 19 [0,0]` & `L0 PID 775 [0,0]` -> `InfiniteCycle(1)`), a sound over-approximating backward interval propagator `all_predecessors_guaranteed_goe` proving `L0 PID 775 [1,0]` -> `ExactFinite(age=1, primordial=[0,1])`, a sound `certify_unbounded_backward_ray` certificate for genuine acyclic infinite rays, and conservative `Unknown` fallback when neither applies.
+  - Changed `GenealogyNode.offset` from `i64` to exact signed decimal `String` (preserving arbitrary precision above $2^{63}-1$, e.g. `PID 6399` at `[3, 10^24, 0]`) and removed the redundant discarded `past_ancestor_tree` call in `trace_genealogy`.
+- **`UniversalCTS`, `2-Tag → CTS` & Multi-`Halt` Soundness (`crates/blind-core/src/l0/{universal_cts.rs, universal_l0.rs}`, `blind-py`, `blind-ffi`, `blind-wasm`, `blind-cli`):**
+  - Unified `eval_two_tag_reference` halting condition (`word.len() < 2` checked both inside and after the step loop) and enforced Cook's halt-preserving precondition in `compile_two_tag_to_cts` (rejecting odd-length systems with nonempty post-step-1 productions that could halt at length 1 in 2-Tag while looping in Cook's $2k$-production CTS).
+  - Centralized `UniversalCtsEvalResult.exact_match` using exact CTS boundary detection (`q_0 == 1 && T == 0` or `HALT`), matching `eval_cts_reference` against actual `cts_steps_completed`, comparing `(D, M, C, final_data, halted)` bit-for-bit, and returning `final_data = None` + `exact_match = false` when interrupted mid-operation.
+  - Rejected multiple `Halt` states explicitly in both `compile_fused_l0` and `compile_minsky_to_l0`.
+- **64-bit JS Precision, WASM Validation, `L1 -> L0` Metadata & Studio v5 (`crates/blind-wasm`, `crates/blind-core/src/tipl_parse.rs`, `crates/blind-cli`, `web/blind-wasm-demo`):**
+  - Serialized all 64/128-bit PID and interval fields as exact decimal strings in `blind-wasm` and Studio HTTP (`/api/macro-pyramid`, `/api/query-programs`) to prevent JS 53-bit IEEE-754 collisions above $2^{53}$, and upgraded `MacroTile.end_pid` to `u128` (`[2^64-1, 2^64)` exact).
+  - Enforced TIPL arity (`1 <= |sources| <= 2`, `|guards| <= 2`, `|targets| <= 2`) and variable disjointness in `blind-wasm` `parse_region_val`.
+  - Exposed `reduced_pid_width`, `is_exact_one_pass`, `phase_one_var`, and `phase_active_var` in `TiplL1ReductionSummary` and WASM `reduce_l1`.
+  - Fixed two Studio v5 specimen `inverse_pairs` (`PID 1771` -> `[1, 5, 0]`, `PID 6399` -> `[3, 1, 0]`), `PID 19` title (`InfiniteCycle`), `0`-falsy form parsing in `ui_lab.js`, `st.limits = "l0"` navigation in `ui_table.js`, and `LEGENDS.one_step` + input validation in `web/blind-wasm-demo/index.html`.
+- **`require_phase_mixed`, Expedition Rigor & Regressions (`blind_query.rs`, `macro_zoom.rs`, `docs/research/expedition_32b_v240.md`, `tests/test_v241.py`):**
+  - Defined `atlas_is_phase_mixed` (`>= 2` nonzero phase density buckets, matching `PID 7622` `Halts + Open`), added independent `blind_tipl.oracle` + GoE checks to `scripts/expedition_32b_v240.py`, and clarified in `docs/research/expedition_32b_v240.md` that the 9M-PID 32-bit survey is empirical evidence (not a formal lower-bound proof) and delimited the Lean 4 simulation proof scope from the 2-Tag embedding.
+  - Added permanent regression tests in Rust, Python (`tests/test_v241.py` with 100% PyO3 == `BLIND_FORCE_CTYPES=1` parity), and live `wasm32` Node.js, and bumped workspace/Python version to **`2.4.1`**.
+
 ## [2.4.0] - 2026-12-13
 
 Waves 73–76: **Macro-Scale Grand Table Pyramid (`1x -> 10^6x`), `Blind Query` Structured Program Search & Unified Causal Genealogy Tracer**, **Constructive `785`-Bit Guardless `UniversalCTS L0` Record with Standalone Zero-Axiom Lean 4.36.0 Soundness Proof & 32-Bit 9M-PID Expedition**, **Readable TIPL -> Canonical PID Compiler & Zero-Dependency `blind-wasm` Offline WebAssembly Engine**, **Blind Studio v5 (6-Tab Lab & Specimens + Macro-Zoom / Blind Query)**, **44 MCP Tools**, & **Unified Live Lean 4.36.0 Corpus (`>= 155/155` Theorems)**.

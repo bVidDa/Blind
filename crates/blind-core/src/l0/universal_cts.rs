@@ -79,12 +79,15 @@ pub struct CtsEvalResult {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UniversalCtsEvalResult {
     pub halted: bool,
+    pub at_cts_boundary: bool,
+    pub cts_steps_completed: usize,
     pub tipl_passes: usize,
     pub final_regs: Vec<Nat>,
-    pub final_data: String,
+    pub final_data: Option<String>,
     pub control_token_sum: Nat,
     pub shadow_token_sum: Nat,
     pub pool_agreed: bool,
+    pub exact_match: bool,
     pub reference: CtsEvalResult,
 }
 
@@ -282,22 +285,31 @@ pub fn compile_fused_l0(
     if !has_non_halt {
         return Err("fused program must contain at least one non-Halt instruction".into());
     }
-    let halt_state = program
+    let halt_states: Vec<usize> = program
         .iter()
         .enumerate()
-        .position(|(i, instr)| matches!(instr, FusedL0Instr::Halt) && jumped_to[i])
-        .ok_or_else(|| "fused program must contain at least one reachable Halt state".to_string())?;
+        .filter_map(|(i, instr)| matches!(instr, FusedL0Instr::Halt).then_some(i))
+        .collect();
+    if halt_states.is_empty() {
+        return Err("fused program must contain exactly one reachable Halt state (found 0)".into());
+    }
+    if halt_states.len() > 1 {
+        return Err(format!(
+            "fused program must contain exactly one Halt state (found {} at indices {:?}); merge multiple halts to a single Halt target",
+            halt_states.len(),
+            halt_states
+        ));
+    }
+    let halt_state = halt_states[0];
+    if !jumped_to[halt_state] {
+        return Err(format!(
+            "Halt state {halt_state} is unreachable (no jumps target it)"
+        ));
+    }
     for (r, &used) in reg_used.iter().enumerate() {
         if !used {
             return Err(format!(
                 "register {r} is unreferenced; all 0..{num_regs} must appear"
-            ));
-        }
-    }
-    for (s, &instr) in program.iter().enumerate() {
-        if matches!(instr, FusedL0Instr::Halt) && !jumped_to[s] {
-            return Err(format!(
-                "Halt state {s} is unreachable (no jumps target it)"
             ));
         }
     }
@@ -603,26 +615,25 @@ pub fn eval_two_tag_reference(
     let mut word = init_word.to_vec();
     let mut steps = 0usize;
     while steps < max_steps {
-        if word.is_empty() {
+        if word.len() < 2 {
             return Ok(TwoTagEvalResult { final_word: word, steps, halted: true });
         }
         let head = word[0];
-        if word.len() == 1 {
-            if sys.productions[head].is_empty() {
-                word.clear();
-                steps += 1;
-            }
-            return Ok(TwoTagEvalResult { final_word: word, steps, halted: true });
-        }
         word.drain(0..2);
         word.extend_from_slice(&sys.productions[head]);
         steps += 1;
     }
-    let halted = word.is_empty();
+    let halted = word.len() < 2;
     Ok(TwoTagEvalResult { final_word: word, steps, halted })
 }
 
-/// Cook's (2004) binary one-hot translation from any 2-Tag System to a Cyclic Tag System.
+/// Cook's (2004) binary one-hot translation from a parity-preserving 2-Tag System to a Cyclic Tag System.
+///
+/// Soundness precondition: Cook's `2k`-production CTS halts iff the encoded word becomes empty,
+/// whereas a 2-Tag system halts whenever `word.len() < 2`. Therefore, for non-trivially halted
+/// inputs (`init_word.len() >= 2`), this compiler enforces the exact parity-preservation
+/// invariant (`init_word.len()` even and every production length even, or all productions empty)
+/// so length-1 words with nonempty productions are provably unreachable.
 pub fn compile_two_tag_to_cts(
     sys: &TwoTagSystem,
     init_word: &[usize],
@@ -649,7 +660,33 @@ pub fn compile_two_tag_to_cts(
         .map(|p| encode_word(p))
         .collect::<Result<_, _>>()?;
     cts_prods.extend(core::iter::repeat_n(String::new(), k));
-    Ok((cts_prods, encode_word(init_word)?))
+
+    // Validate symbols in `init_word`.
+    let encoded_init = encode_word(init_word)?;
+    if init_word.len() < 2 {
+        // Already halted in 2-Tag at step 0 -> emit empty CTS data so CTS halts at step 0.
+        return Ok((cts_prods, String::new()));
+    }
+
+    let has_nonempty_prod = sys.productions.iter().any(|p| !p.is_empty());
+    let parity_safe =
+        init_word.len() % 2 == 0 && sys.productions.iter().all(|p| p.len() % 2 == 0);
+    // Any symbol that can appear after step 1 is either in `init_word[2..]` or emitted by a production.
+    // If every such symbol has an empty production, any length-1 word reached after step >= 1
+    // immediately drains to `""` in Cook's CTS and halts faithfully.
+    let all_post_step1_symbols_empty_prod = init_word[2..]
+        .iter()
+        .chain(sys.productions.iter().flat_map(|p| p.iter()))
+        .all(|&sym| sys.productions[sym].is_empty());
+    if has_nonempty_prod && !parity_safe && !all_post_step1_symbols_empty_prod {
+        return Err(
+            "2-Tag system violates Cook's halt-preserving precondition \
+             (odd init_word or odd production length with nonempty post-step-1 productions can halt \
+             at length 1 in 2-Tag while looping in Cook's 2k-production CTS)"
+                .into(),
+        );
+    }
+    Ok((cts_prods, encoded_init))
 }
 
 impl UniversalCtsMachine {
@@ -674,21 +711,50 @@ impl UniversalCtsMachine {
         max_passes: usize,
         max_cts_steps: usize,
     ) -> Result<UniversalCtsEvalResult, String> {
-        let reference = eval_cts_reference(productions, init_data, max_cts_steps)?;
         let init_state = self.initial_state_for_cts(productions, init_data)?;
+        let q_start = self.compiled.state_vars[0];
+        let reg_d_var = self.compiled.reg_vars[CTS_REG_D];
+        let reg_m_var = self.compiled.reg_vars[CTS_REG_M];
+        let reg_t_var = self.compiled.reg_vars[CTS_REG_T];
 
         let mut state = init_state.clone();
         let mut passes = 0usize;
+        let mut cts_steps_completed = 0usize;
+        let mut at_cts_boundary = true;
+
         while passes < max_passes && !self.compiled.is_halted(&state) {
+            if at_cts_boundary
+                && cts_steps_completed >= max_cts_steps
+                && !(state[reg_d_var].is_zero() && state[reg_m_var] == Nat::ONE)
+            {
+                break;
+            }
             step_ops_nat(&self.compiled.ops, &mut state);
             passes += 1;
+            // In `universal_cts_program`, `q_0` is entered either from `1 -> 0` (with `T >= 1`
+            // during `divmod M by 2`) or from `23 -> 0` (with `T == 0` upon completing a CTS step).
+            if state[q_start] == Nat::ONE && state[reg_t_var].is_zero() {
+                cts_steps_completed += 1;
+                at_cts_boundary = true;
+            } else if self.compiled.is_halted(&state) {
+                at_cts_boundary = true;
+            } else {
+                at_cts_boundary = false;
+            }
         }
+
         let halted = self.compiled.is_halted(&state);
+        let control_token_sum = self.compiled.control_token_sum(&state);
+        let shadow_token_sum = self.compiled.shadow_token_sum(&state);
         let final_regs = self.compiled.extract_regs(&state);
+        let reference = eval_cts_reference(productions, init_data, cts_steps_completed)?;
         let final_data = if halted {
-            String::new()
+            (final_regs[CTS_REG_D].is_zero() && final_regs[CTS_REG_M].is_zero())
+                .then(String::new)
+        } else if at_cts_boundary {
+            decode_cts_data(&final_regs[CTS_REG_D], &final_regs[CTS_REG_M]).ok()
         } else {
-            decode_cts_data(&final_regs[CTS_REG_D], &final_regs[CTS_REG_M]).unwrap_or_default()
+            None
         };
 
         // Cross-check through Pool::analyze + Pool::evaluate on the canonical PID.
@@ -702,14 +768,36 @@ impl UniversalCtsMachine {
             .map_err(|e| format!("Pool::evaluate error: {e}"))?;
         let pool_agreed = pool_res.values == state;
 
+        let cursor_matches = encode_cts_cursor(productions, reference.prod_idx)
+            .is_ok_and(|exp_c| final_regs[CTS_REG_C] == exp_c);
+        let regs_match = if halted {
+            final_regs[CTS_REG_D].is_zero() && final_regs[CTS_REG_M].is_zero()
+        } else {
+            encode_cts_data(&reference.final_data)
+                .is_ok_and(|(exp_d, exp_m)| {
+                    final_regs[CTS_REG_D] == exp_d && final_regs[CTS_REG_M] == exp_m
+                })
+        };
+        let exact_match = pool_agreed
+            && at_cts_boundary
+            && control_token_sum == Nat::ONE
+            && shadow_token_sum.is_zero()
+            && halted == reference.halted
+            && final_data.as_deref() == Some(reference.final_data.as_str())
+            && cursor_matches
+            && regs_match;
+
         Ok(UniversalCtsEvalResult {
             halted,
+            at_cts_boundary,
+            cts_steps_completed,
             tipl_passes: passes,
             final_regs,
             final_data,
-            control_token_sum: self.compiled.control_token_sum(&state),
-            shadow_token_sum: self.compiled.shadow_token_sum(&state),
+            control_token_sum,
+            shadow_token_sum,
             pool_agreed,
+            exact_match,
             reference,
         })
     }
@@ -736,4 +824,57 @@ pub fn eval_universal_cts_l0(
 ) -> Result<UniversalCtsEvalResult, String> {
     let univ = build_universal_cts_l0()?;
     univ.eval_cts(productions, init_data, max_passes, max_passes)
+}
+
+#[cfg(test)]
+mod v241_soundness_tests {
+    use super::*;
+
+    #[test]
+    fn two_tag_reference_halting_consistent_and_odd_cook_rejected() {
+        let sys = TwoTagSystem {
+            productions: vec![vec![1], vec![1, 1]],
+        };
+        let r1 = eval_two_tag_reference(&sys, &[0, 0], 1).unwrap();
+        let r2 = eval_two_tag_reference(&sys, &[0, 0], 2).unwrap();
+        assert!(r1.halted);
+        assert!(r2.halted);
+        assert_eq!(r1.final_word, vec![1]);
+        assert_eq!(r1, r2);
+
+        // Odd-length production with nonempty productions violates Cook parity precondition.
+        assert!(compile_two_tag_to_cts(&sys, &[0, 0]).is_err());
+
+        // Even-length 2-Tag system compiles and simulates faithfully.
+        let even_sys = TwoTagSystem {
+            productions: vec![vec![1, 1], vec![]],
+        };
+        let (cts_prods, init_bits) = compile_two_tag_to_cts(&even_sys, &[0, 0, 0, 0]).unwrap();
+        let prod_refs: Vec<&str> = cts_prods.iter().map(String::as_str).collect();
+        let res = eval_universal_cts_l0(&prod_refs, &init_bits, 500_000).unwrap();
+        assert!(res.halted);
+        assert!(res.at_cts_boundary);
+        assert!(res.exact_match);
+    }
+
+    #[test]
+    fn universal_cts_mid_operation_exact_match_is_false_and_multi_halt_rejected() {
+        let mid = eval_universal_cts_l0(&["11"], "1", 1).unwrap();
+        assert!(!mid.halted);
+        assert!(!mid.at_cts_boundary);
+        assert_eq!(mid.final_data, None);
+        assert!(mid.pool_agreed);
+        assert!(!mid.exact_match);
+
+        let prog_two_halts = vec![
+            FusedL0Instr::JzDec {
+                reg: 0,
+                next_nz: 1,
+                next_z: 2,
+            },
+            FusedL0Instr::Halt,
+            FusedL0Instr::Halt,
+        ];
+        assert!(compile_fused_l0(1, &prog_two_halts).is_err());
+    }
 }

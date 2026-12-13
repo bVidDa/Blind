@@ -97,7 +97,7 @@
       fate: ['Fixed', 'Periodic', 'Halts', 'ProvedNever', 'Diverges', 'Open'],
       past: ['GardenOfEden', 'InDeg1', 'FiniteFunnel', 'InfiniteRay', 'Unknown'],
       age: ['GardenOfEden', 'ExactFinite', 'InfiniteCycle', 'InfiniteRay', 'Unknown'],
-      one_step: ['Identity', 'Decay', 'Growth', 'Conserved', 'Delta', 'Guarded'],
+      one_step: ['Identity', 'Grow', 'Shrink', 'BalancedShift', 'HaltOrZero'],
     };
     let engine = null;
     let lastWin = null;
@@ -144,16 +144,38 @@
       catch (err) { out.textContent = 'Error: ' + String(err.message || err); }
     }
 
+    function parsePosDec(raw, label) {
+      const s = String(raw ?? '').trim();
+      if (!/^[0-9]+$/.test(s) || BigInt(s) < 1n) {
+        throw new Error(`${label} must be a positive integer`);
+      }
+      return s;
+    }
+
+    function parseNonNegInt(raw, label, minV = 0) {
+      const s = String(raw ?? '').trim();
+      if (!/^[0-9]+$/.test(s)) {
+        throw new Error(`${label} must be a nonnegative integer`);
+      }
+      const n = Number(s);
+      if (!Number.isSafeInteger(n) || n < minV) {
+        throw new Error(`${label} must be an integer >= ${minV}`);
+      }
+      return n;
+    }
+
     function runTable() {
       const mode = $('gt-mode').value;
       renderLegend(mode);
       runSafe('gt-cell', () => {
+        const p0 = parsePosDec($('gt-p0').value, 'p0');
+        const s0 = parsePosDec($('gt-s0').value, 's0');
+        const rows = parseNonNegInt($('gt-rows').value, 'rows', 1);
+        const cols = parseNonNegInt($('gt-cols').value, 'cols', 1);
         const win = engine.call('table_window', {
-          p0: $('gt-p0').value.trim(), rows: Number($('gt-rows').value),
-          s0: $('gt-s0').value.trim(), cols: Number($('gt-cols').value),
-          coord: $('gt-coord').value, mode, limits: $('gt-lim').value,
+          p0, rows, s0, cols, coord: $('gt-coord').value, mode, limits: $('gt-lim').value,
         });
-        lastWin = { win, s0: BigInt($('gt-s0').value.trim()), coord: $('gt-coord').value, mode, limits: $('gt-lim').value };
+        lastWin = { win, s0: BigInt(s0), coord: $('gt-coord').value, mode, limits: $('gt-lim').value };
         drawHeatmap(win);
         return { rows: win.rows, cols: win.cols, stats: win.stats };
       });
@@ -171,13 +193,20 @@
 
     $('gt-run').addEventListener('click', runTable);
     $('hs-run').addEventListener('click', () => runSafe('hs-out', () => engine.call('inverse_hier', {
-      count: Number($('hs-count').value), max_timer: Number($('hs-timer').value), allow_guarded: false, pairs: JSON.parse($('hs-pairs').value),
+      count: parseNonNegInt($('hs-count').value, 'count', 1),
+      max_timer: parseNonNegInt($('hs-timer').value, 'max_timer', 1),
+      allow_guarded: false,
+      pairs: JSON.parse($('hs-pairs').value),
     })));
     $('pa-run').addEventListener('click', () => runSafe('pa-out', () => engine.call('phase_atlas', {
-      pid: $('pa-pid').value.trim(), stop_variable: Number($('pa-stop').value), limits: $('pa-lim').value,
+      pid: parsePosDec($('pa-pid').value, 'pid'),
+      stop_variable: parseNonNegInt($('pa-stop').value, 'stop_variable', 0),
+      limits: $('pa-lim').value,
     })));
     $('age-run').addEventListener('click', () => runSafe('age-out', () => engine.call('past_age', {
-      pid: $('age-pid').value.trim(), state: JSON.parse($('age-state').value), limits: $('age-lim').value,
+      pid: parsePosDec($('age-pid').value, 'pid'),
+      state: JSON.parse($('age-state').value),
+      limits: $('age-lim').value,
     })));
     $('tc-run').addEventListener('click', () => runSafe('tc-out', () => engine.call('compile_tipl', {
       source: $('tc-src').value, limits: $('tc-lim').value, reduce_l1: $('tc-red').value === 'true',

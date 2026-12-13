@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 import blind_tipl as b
+from blind_tipl.oracle import oracle_decode, oracle_evaluate
 
 L0 = b.Limits(max_depth=0)
 
@@ -181,7 +182,19 @@ def audit_octave(
                 if age_int > 0:
                     prim = [int(x) for x in prim_raw]
                     fwd = [int(v) for v in ap.evaluate(prim, age_int).values]
-                    ok = fwd == target
+                    # Independent literal oracle verification + Garden-of-Eden check on primordial.
+                    oracle_ok = True
+                    if age_int <= 256:
+                        cur_oracle = tuple(prim)
+                        tree = oracle_decode(pid_val, L0)
+                        for _ in range(age_int):
+                            cur_oracle = oracle_evaluate(tree, cur_oracle)[0]
+                        oracle_ok = list(cur_oracle) == target
+                    goe_ok = (
+                        b.past_predecessors(pid_val, prim, limits="l0")["in_degree_kind"]
+                        == "GardenOfEden"
+                    )
+                    ok = fwd == target and oracle_ok and goe_ok
                     if ok:
                         verified_exemplars += 1
                         if age_int > max_verified_age:

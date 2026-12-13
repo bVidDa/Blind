@@ -130,7 +130,7 @@ class TestBlindV230(unittest.TestCase):
     # ------------------------------------------------------------------
 
     def test_01_version_and_v230_exports(self) -> None:
-        self.assertEqual(ba.__version__, "2.4.0")
+        self.assertEqual(ba.__version__, "2.4.1")
         expected = (
             "inverse_search_hier",
             "reduce_l1_to_l0",
@@ -331,11 +331,11 @@ class TestBlindV230(unittest.TestCase):
         self.assertGreaterEqual(int(r7627["accelerated_steps"]), 249_999_999_999_999_990)
 
     def test_16_past_age_and_predecessors_depth2_pids_415_to_418_and_depth5_unknown(self) -> None:
-        # CAN PID 415 (depth=2) at [0,0,0] is InfiniteRay; 415..418 are exact (not Unknown!)
+        # CAN PID 415 (depth=2) at [0,0,0] has InfiniteRay in-degree and is a fixed point (InfiniteCycle age).
         p415 = ba.past_predecessors(415, [0, 0, 0], max_preds=8, limits="canonical")
         self.assertEqual(p415["in_degree_kind"], "InfiniteRay")
         a415 = ba.past_age(415, [0, 0, 0], limits="canonical", max_steps=16)
-        self.assertEqual(a415["kind"], "InfiniteRay")
+        self.assertEqual(a415["kind"], "InfiniteCycle")
 
         with ba.Pool() as pool:
             for pid in (416, 417, 418):
@@ -525,7 +525,7 @@ class TestBlindV230(unittest.TestCase):
         d_pyo3 = json.loads(p_pyo3.stdout)
         d_ct = json.loads(p_ct.stdout)
         self.assertEqual(d_pyo3, d_ct, "PyO3 and BLIND_FORCE_CTYPES=1 diverged on v2.3.0 surface!")
-        self.assertEqual(d_pyo3["version"], "2.4.0")
+        self.assertEqual(d_pyo3["version"], "2.4.1")
         self.assertTrue(d_pyo3["exp2"]["found"])
         self.assertEqual(d_pyo3["age_6399"]["age"], "333333333333333334")
         self.assertTrue(d_pyo3["hier_bb"]["proven"])

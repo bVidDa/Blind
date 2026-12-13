@@ -18,8 +18,12 @@ pub struct TiplL1ReductionSummary {
     pub regime: String,
     pub pid: Option<String>,
     pub flat_width: usize,
+    pub reduced_pid_width: Option<usize>,
     pub extra_vars: usize,
     pub orig_to_flat: Vec<usize>,
+    pub is_exact_one_pass: bool,
+    pub phase_one_var: Option<usize>,
+    pub phase_active_var: Option<usize>,
 }
 
 /// Complete compilation report for a readable TIPL source program.
@@ -527,17 +531,28 @@ pub fn compile_tipl_source(
     }
     let ir = lower_tree(&decoded).map_err(|e| format!("lower failed: {e}"))?;
     let l1_reduction = if reduce_l1 && ir.depth == 1 {
-        reduce_l1_to_l0(&ir).map(|red| TiplL1ReductionSummary {
-            regime: match red.regime {
-                L1ReduceRegime::DeadCallElim => "DeadCallElim",
-                L1ReduceRegime::IdempotentPreGuard => "IdempotentPreGuard",
-                L1ReduceRegime::StutteringFlatten => "StutteringFlatten",
+        reduce_l1_to_l0(&ir).map(|red| {
+            let reduced_pid_width = red.pid_dec.as_deref().and_then(|p| {
+                let p_nat = blind_bigint::Nat::from_decimal_str(p).ok()?;
+                let p_nodes = decode(&p_nat, &Limits::l0(), None).ok()?;
+                lower_tree(&p_nodes).ok().map(|flat_ir| flat_ir.width)
+            });
+            TiplL1ReductionSummary {
+                regime: match red.regime {
+                    L1ReduceRegime::DeadCallElim => "DeadCallElim",
+                    L1ReduceRegime::IdempotentPreGuard => "IdempotentPreGuard",
+                    L1ReduceRegime::StutteringFlatten => "StutteringFlatten",
+                }
+                .to_string(),
+                pid: red.pid_dec.clone(),
+                flat_width: red.flat_width,
+                reduced_pid_width,
+                extra_vars: red.extra_vars,
+                orig_to_flat: red.orig_to_flat.clone(),
+                is_exact_one_pass: red.is_exact_one_pass(),
+                phase_one_var: red.phase_one_var,
+                phase_active_var: red.phase_active_var,
             }
-            .to_string(),
-            pid: red.pid_dec,
-            flat_width: red.flat_width,
-            extra_vars: red.extra_vars,
-            orig_to_flat: red.orig_to_flat,
         })
     } else {
         None

@@ -93,13 +93,22 @@
       return;
     }
 
+    const parseBigOffset = (raw) => {
+      try { return BigInt(String(raw ?? "0").trim()); } catch (_) { return 0n; }
+    };
     const colBuckets = new Map();
     nodes.forEach((n) => {
-      const colKey = n.role === "primordial" ? -999999 : Number(n.offset || 0);
+      const colKey = n.role === "primordial" ? "primordial" : parseBigOffset(n.offset).toString();
       if (!colBuckets.has(colKey)) colBuckets.set(colKey, []);
       colBuckets.get(colKey).push(n);
     });
-    const sortedKeys = Array.from(colBuckets.keys()).sort((a, b) => a - b);
+    const sortedKeys = Array.from(colBuckets.keys()).sort((a, b) => {
+      if (a === b) return 0;
+      if (a === "primordial") return -1;
+      if (b === "primordial") return 1;
+      const ba = BigInt(a), bb = BigInt(b);
+      return ba < bb ? -1 : (ba > bb ? 1 : 0);
+    });
     const padX = 56, padY = 44;
     const stepX = sortedKeys.length > 1 ? (width - padX * 2) / (sortedKeys.length - 1) : 0;
     const pos = new Map();
@@ -339,6 +348,14 @@
     const genOut = el("div", "output-area");
     let lastGenData = null, lastGenCanvas = null;
 
+    const parseIntClamped = (raw, minV, maxV, fallback) => {
+      const t = String(raw ?? "").trim();
+      if (!t) return fallback;
+      const n = Number(t);
+      if (!Number.isFinite(n)) return fallback;
+      return Math.min(maxV, Math.max(minV, Math.trunc(n)));
+    };
+
     async function runGenealogy() {
       showBusy(genOut, "Tracing causal genealogy, exact age, and PhaseAtlas densities...");
       try {
@@ -346,9 +363,9 @@
           pid: genPid.value.trim(),
           limits: genLim.value,
           state: parseCsvDecs(genState.value),
-          stop_var: Math.max(0, Number(genStop.value) || 0),
-          past_depth: Math.min(6, Math.max(0, Number(genPast.value) || 4)),
-          future_steps: Math.min(16, Math.max(0, Number(genFut.value) || 6)),
+          stop_var: parseIntClamped(genStop.value, 0, 64, 0),
+          past_depth: parseIntClamped(genPast.value, 0, 6, 4),
+          future_steps: parseIntClamped(genFut.value, 0, 16, 6),
         });
         lastGenData = d;
         const card = el("div", "result-card");

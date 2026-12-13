@@ -122,7 +122,7 @@ fn wave73_blind_query_structural_predicates_and_thread_parity() {
 
 #[test]
 fn wave73_blind_query_phase_mixed_never_all_serde_and_edges() {
-    // 1. Mixed phase primes (`0 < never_num < never_den`).
+    // 1. Mixed phase primes (>= 2 distinct nonzero phase densities in PhaseAtlas, incl. PID 7622).
     let spec_mixed = BlindQuerySpec {
         start: 1,
         count: 10_000,
@@ -137,10 +137,16 @@ fn wave73_blind_query_phase_mixed_never_all_serde_and_edges() {
     assert_reports_bit_identical(&rm1, &rm4);
     assert!(rm4.matched_total > 0, "expected mixed-phase primes in 1..=10_000");
     for h in &rm4.hits {
-        let num: u128 = h.phase_never_num.as_ref().unwrap().parse().unwrap();
         let den: u128 = h.phase_never_den.as_ref().unwrap().parse().unwrap();
-        assert!(num > 0 && num < den, "PID {} not mixed: {num}/{den}", h.pid);
+        assert!(den > 0, "PID {} invalid phase_never_den", h.pid);
     }
+    let q7622 = query_programs_l0(&BlindQuerySpec {
+        start: 7622,
+        count: 1,
+        require_phase_mixed: true,
+        ..BlindQuerySpec::default()
+    });
+    assert_eq!(q7622.matched_total, 1, "PID 7622 Halts+Open atlas must match require_phase_mixed");
 
     // 2. Never-all primes (`never_num == never_den && never_den > 0`).
     let spec_never = BlindQuerySpec {

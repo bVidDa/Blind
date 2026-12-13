@@ -57,7 +57,7 @@ pub mod universal_cts_lean4;
 pub mod universal_l0;
 
 pub use blind_query::{
-    atlas_total_never_density, probe_age_tube_l0, query_programs_l0,
+    atlas_is_phase_mixed, atlas_total_never_density, probe_age_tube_l0, query_programs_l0,
     query_programs_l0_with_threads, BlindQueryHit, BlindQueryReport, BlindQuerySpec,
     DEFAULT_QUERY_LIMIT, MAX_QUERY_LIMIT,
 };

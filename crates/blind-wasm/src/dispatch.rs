@@ -256,7 +256,32 @@ fn parse_region_val(prog: &Value, lim: &Limits) -> Result<(Arc<RegionIr>, Option
             let s = parse_u32s(&triple[0], "sources")?;
             let g = parse_u32s(&triple[1], "guards")?;
             let t = parse_u32s(&triple[2], "targets")?;
+            if s.is_empty() || s.len() > 2 {
+                return Err(format!(
+                    "ops[{i}].sources must have 1 or 2 variables (got {})",
+                    s.len()
+                ));
+            }
+            if g.len() > 2 {
+                return Err(format!(
+                    "ops[{i}].guards must have at most 2 variables (got {})",
+                    g.len()
+                ));
+            }
+            if t.len() > 2 {
+                return Err(format!(
+                    "ops[{i}].targets must have at most 2 variables (got {})",
+                    t.len()
+                ));
+            }
+            let mut seen_vars: Vec<u32> = Vec::with_capacity(s.len() + g.len() + t.len());
             for &v in s.iter().chain(&g).chain(&t) {
+                if seen_vars.contains(&v) {
+                    return Err(format!(
+                        "ops[{i}] repeats variable {v} across sources/guards/targets (roles must be disjoint)"
+                    ));
+                }
+                seen_vars.push(v);
                 max_v = max_v.max(v as usize + 1);
             }
             ops.push(CompactOp::from_slices(&s, &g, &t));
@@ -610,12 +635,21 @@ fn handle_reduce_l1(req: &Value) -> Result<Value, String> {
     } else {
         None
     };
+    let reduced_pid_width = red.pid_dec.as_deref().and_then(|p| {
+        let p_nat = Nat::from_decimal_str(p).ok()?;
+        let p_nodes = codec_decode(&p_nat, &Limits::l0(), None).ok()?;
+        lower_tree(&p_nodes).ok().map(|flat_ir| flat_ir.width)
+    });
     Ok(json!({
         "regime": regime,
         "pid": red.pid_dec,
         "flat_width": red.flat_width,
+        "reduced_pid_width": reduced_pid_width,
         "orig_to_flat": red.orig_to_flat,
         "extra_vars": red.extra_vars,
+        "is_exact_one_pass": red.is_exact_one_pass(),
+        "phase_one_var": red.phase_one_var,
+        "phase_active_var": red.phase_active_var,
         "lean4": lean4_src,
     }))
 }

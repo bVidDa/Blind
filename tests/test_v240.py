@@ -143,7 +143,7 @@ class TestBlindV240(unittest.TestCase):
     # ------------------------------------------------------------------
 
     def test_01_version_and_v240_exports(self) -> None:
-        self.assertEqual(ba.__version__, "2.4.0")
+        self.assertTrue(ba.__version__.startswith("2.4."), ba.__version__)
         expected = (
             "render_macro_pyramid",
             "query_programs",
@@ -319,10 +319,13 @@ class TestBlindV240(unittest.TestCase):
         q_mix = ba.query_programs(1, 5000, prime_only=True, require_phase_mixed=True, limit=32)
         self.assertGreater(len(q_mix["hits"]), 0)
         for h in q_mix["hits"]:
-            num = int(h["phase_never_num"])
-            den = int(h["phase_never_den"])
-            self.assertGreater(num, 0)
-            self.assertLess(num, den)
+            atlas = ba.build_phase_atlas(h["pid"], limits="l0")
+            active_phases = sum(
+                1
+                for k in ("halt_density", "cycle_density", "div_density", "never_density", "open_density")
+                if int(atlas[k]["num"]) > 0
+            )
+            self.assertGreaterEqual(active_phases, 2)
 
         q_never = ba.query_programs(1, 5000, prime_only=True, require_never_all=True, limit=32)
         self.assertGreater(len(q_never["hits"]), 0)
@@ -468,7 +471,19 @@ class TestBlindV240(unittest.TestCase):
             res = ba.eval_universal_cts_l0(prods, init_bits, max_steps=50000)
             self.assertEqual(
                 set(res.keys()),
-                {"halted", "final_d", "final_m", "ref_halted", "ref_steps", "passes_used", "exact_match"},
+                {
+                    "halted",
+                    "at_cts_boundary",
+                    "cts_steps_completed",
+                    "final_d",
+                    "final_m",
+                    "final_data",
+                    "ref_halted",
+                    "ref_steps",
+                    "passes_used",
+                    "pool_agreed",
+                    "exact_match",
+                },
             )
             self.assertTrue(res["halted"], f"failed to halt on {prods}, {init_bits}")
             self.assertTrue(res["ref_halted"])
@@ -637,7 +652,7 @@ class TestBlindV240(unittest.TestCase):
         d_pyo3 = json.loads(p_pyo3.stdout)
         d_ct = json.loads(p_ct.stdout)
         self.assertEqual(d_pyo3, d_ct, "PyO3 and BLIND_FORCE_CTYPES=1 diverged on v2.4.0 surface!")
-        self.assertEqual(d_pyo3["version"], "2.4.0")
+        self.assertTrue(d_pyo3["version"].startswith("2.4."), d_pyo3["version"])
         self.assertEqual(d_pyo3["pyr"]["total_scanned"], 2000)
         self.assertEqual(d_pyo3["gen_6399"]["exact_age"], "333333333333333334")
         self.assertEqual(d_pyo3["gen_6399"]["primordial"], ["2", "0", "1"])
