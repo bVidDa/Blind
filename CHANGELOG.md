@@ -3,6 +3,26 @@
 All notable changes to **Blind** are documented in this file.
 Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
+## [2.3.0] - 2026-12-13
+
+Waves 69–72: **Exact Symbolic `L1 -> L0` Reduction & Hierarchical `CALL`-Lift Inverse Synthesis**, **Exact Backward Age $10^{18}$ Accelerator (`TableMode::Age`), Depth `2..4` Nested `CALL` Past Inversion & Hierarchical Axiom 18**, **Global Zero-Float `PhaseAtlas` with Parametric Lean 4.36.0 / `QF_LIA` Proofs**, **Modular `< 750L` Sanitation & `DiskStore v5` Persistence Slots `110..114`**, **Blind Studio v4.3**, & **39 MCP Tools**.
+
+- **Wave 69 — Exact Symbolic `L1 -> L0` Reduction & Hierarchical `CALL`-Lift Inverse Synthesis (`crates/blind-core/src/hierarchy/l1_reduce*`, `crates/blind-store/src/hier_inverse.rs`):**
+  - Added exact symbolic `reduce_l1_to_l0` with three provably sound regimes (`DeadCallElim`, `IdempotentPreGuard`, and `StutteringFlatten` — never using `behavioral_hash` as equivalence) and zero-axiom Lean 4.36.0 equivalence certifier `emit_lean4_l1_reduce` (audited across all 292 depth-1 `CALL` PIDs in Canonical `1..=1000` with 0 corner-grid mismatches and 13/13 live Lean 4.36.0 proofs accepted).
+  - Added `inverse_search_hier` recovering depth-1 hierarchical `CALL` PIDs from exact or `None`-wildcard I/O pairs via `PrimeBodyLift` (no `k = 1` needed: multiplication `a * b`, clamped subtraction `a - k * b`, guarded `div/mod`), `K1MitmLift`, and `MatrixPowerLift` (`2^k * x`, `3^k * x`, and 2D Fibonacci/Lucas from only `k >= 2` + `None` wildcards) with mandatory 100% literal `Pool` verification.
+- **Wave 70 — Exact Backward Age $10^{18}$ Accelerator, Depth `2..4` `CALL` Past Inversion, Hierarchical Axiom 18 & `TableMode::Age` (`crates/blind-ir/src/past/{age.rs, hier_past_call.rs}`, `crates/blind-core/src/{l0/hier_past_basin.rs, proof_cert/hier_past_lean4_emit.rs}`, `crates/blind-table/src/age_render.rs`):**
+  - Added `compute_past_age` / `compute_past_age_region` with Image-Subspace Spine Pruning and exact `O(|ops|)` affine symbolic leap certification, resolving `L0 PID 6399` at `[3, 10^18, 0]` (`age = 333,333,333,333,333,334`, primordial `[2, 0, 1]`) in microseconds.
+  - Generalized `inv_region_concrete` to nested `CALL` depth `2..4` (`MAX_PAST_NESTING_DEPTH = 4`, exact on `CAN PID 415..418`, soundly returning `Unknown` for `depth >= 5` or budget exhaustion).
+  - Added Hierarchical Axiom 18 (`try_prove_never_hier_backward_basin`, `verify_hier_backward_basin_cert`) covering both `StutteringFlatBasin` and `DirectCallPreservingBasin`, plus zero-axiom Lean 4.36.0 export `emit_lean4_hier_backward_basin`, and added `TableMode::Age` (`age_counts: [u64; 5]`) to `blind-table`.
+- **Wave 71 — Global Zero-Float `PhaseAtlas` & Parametric Lean 4.36.0 / `QF_LIA` Proofs (`crates/blind-core/src/l0/{phase_atlas*.rs, ehrhart*}`):**
+  - Added `build_phase_atlas`, zero-allocation `O(1)` `PhaseAtlas::classify_state`, accurate `approx_bytes()` RAM accounting, and `try_certify_never_from_atlas` partitioning `N^W` into exact homogeneous `PastCone` regions (`Halts`, `Periodic`, `Diverges`, `NeverHalt`, `Open`) with exact rational densities summing to `1/1` (`609/609` atlases built across all 176 L0 primes in `1..=10,000`, `93.8%` zero-open, 0 contradictions).
+  - Added universal parametric proof exporters `emit_lean4_phase_atlas_region` (`theorem phase_region_never_halts`) and `emit_smt2_phase_atlas_region` (`QF_LIA`, 3 `unsat` VCs).
+- **Wave 72 — Modular Sanitation, `DiskStore v5` Persistence Slots `110..114`, Full-Stack Parity, Blind Studio v4.3 & 39 MCP Tools (`crates/blind-store/src/persist_v230.rs`, `crates/blind-cli`, `benchmarks/native_v230_suite.py`):**
+  - Completed clean `< 750L` modular splits across 7 core/IR/store/FFI modules with zero behavior change and added `DiskStore v5` slots `110..114` (`SLOT_PAST_FOREST`, `SLOT_PHASE_ATLAS`, `SLOT_QUOTIENT_FORWARD`, `SLOT_QUOTIENT_REVERSE`, `SLOT_PRIME_ATLAS`) preserving `SCHEMA_VERSION = 5`.
+  - Expanded stdio MCP v2 server from **34 -> 39 tools (+ 5 resources)** (`mcp_v230.rs`: `blind_inverse_hier`, `blind_reduce_l1`, `blind_past_age`, `blind_phase_atlas`, `blind_hier_basin_prove`, plus `mode="age"` in `blind_render_table_window`).
+  - Upgraded **Blind Studio v4.3** (`ui_studio.*`, `ui_table.js`) with offline **Age (`mode="age"`)** Grand Table rendering (`age_counts` telemetry & 5-class legend), HTTP endpoints `POST /api/past_age` and `POST /api/phase_atlas`, and an interactive **PhaseAtlas & Exact Age** inspector (100% pure DOM, zero `innerHTML`, zero external URLs), plus native benchmark suite `benchmarks/native_v230_suite.py`.
+  - **Version Bump:** Bumped workspace crates (`Cargo.toml`), `pyproject.toml`, and `blind_tipl.__version__` to **`2.3.0`**.
+
 ## [2.2.1] - 2026-12-13
 
 Maintenance & Exactness Polish (integrating `dev2.2.0-RC1` `99d4ec8` + `_bridge_synth.py` modularization):

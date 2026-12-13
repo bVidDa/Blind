@@ -1,5 +1,5 @@
 /*
- * Blind Studio v3 — Offline Local Frontend (ES2020, strict, zero external libs, XSS-safe DOM).
+ * Blind Studio v4.3 — Offline Local Frontend (ES2020, strict, zero external libs, XSS-safe DOM).
  *
  * === HTTP ASSET & JSON API CONTRACT (for `crates/blind-cli/src/ui_studio.rs`) ===
  * GET / | /index.html -> ui_studio.html | GET /ui_studio.css -> ui_studio.css | GET /ui_studio.js -> ui_studio.js
@@ -35,6 +35,8 @@
  * 7. POST /api/discover (Python `studio_api.handle_discover`, with direct Rust endpoint fallback on 404)
  *    Req:  { source:string|number|number[]|object, format?:"auto"|..., smt2?:bool, lean4?:bool }
  *    Resp: { ok:true, format:string, engine:string, verdict:string, smt2?:string|null, lean4?:string|null, details:any }
+ * 8. POST /api/phase_atlas (Studio v4.3 global zero-float N^W PhaseAtlas + O(1) classify + Lean 4 / QF_LIA)
+ * 9. POST /api/past_age (Studio v4.3 exact backward age up to 10^18 + primordial ancestor)
  */
 (() => {
   "use strict";
@@ -73,6 +75,12 @@
     if (!parts.length) throw new Error("Expected at least one integer");
     return parts.map((s) => { if (!/^\d+$/.test(s)) throw new Error(`Invalid nonnegative integer: ${s}`); return Number(s); });
   };
+  const parseCsvDecs = (str) => {
+    const parts = str.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+    if (!parts.length) throw new Error("Expected at least one nonnegative integer");
+    return parts.map((s) => { if (!/^\d+$/.test(s)) throw new Error(`Invalid nonnegative integer: ${s}`); return s; });
+  };
+  const fmtRat = (r) => (r && r.num !== undefined && r.den !== undefined ? `${r.num}/${r.den}` : "-");
   const copyText = async (text, btn) => {
     if (!text) return;
     try {
@@ -121,6 +129,18 @@
   const PROVE_PRESETS = [
     ["PID 8 · Farkas", "8", "l0", "10, 4, 0", 0], ["PID 1223239 · Divisibility", "1223239", "l0", "1, 10, 3", 2],
     ["PID 1000000000023 · Depth 1", "1000000000023", "full", "1, 1, 1, 1", 0], ["PID 8 · Halting Ctrl", "8", "l0", "2, 10, 0", 0],
+  ];
+  const ATLAS_PRESETS = [
+    ["PID 2 · 2-Var Delta", "2", "l0", 0, "5, 3"],
+    ["PID 8 · Farkas", "8", "l0", 0, "10, 4, 0"],
+    ["PID 6399 · 10^18 Spine", "6399", "l0", 0, "3, 5, 0"],
+    ["PID 1771 · Prime", "1771", "l0", 0, "4, 2, 1"],
+  ];
+  const AGE_PRESETS = [
+    ["PID 6399 · 10^18 Leap", "6399", "l0", "3, 1000000000000000000, 0", 64],
+    ["PID 6399 · Fixed Cycle", "6399", "l0", "3, 0, 0", 64],
+    ["PID 7303 · 10^18 Spine", "7303", "l0", "1000000000000000000, 3, 0", 64],
+    ["CAN PID 415 · Depth-2 CALL", "415", "canonical", "0, 0, 0", 64],
   ];
   const ITS_PRESETS = [
     ["Outer/InCall 2-Loc Safe", {
@@ -321,6 +341,104 @@
     } catch (err) { showErr(out, err); }
   }
 
+  async function runPhaseAtlas() {
+    const out = $("proofOut"), pid = $("atlasPidInput").value.trim();
+    if (!/^\d+$/.test(pid) || pid === "0") { showErr(out, "Enter a positive decimal PID"); return; }
+    showBusy(out, `Building global PhaseAtlas for PID ${pid}...`);
+    try {
+      const stRaw = $("atlasStateInput").value.trim();
+      const payload = {
+        pid,
+        limits: $("atlasLimitsSelect").value,
+        stop_variable: Math.max(0, Number($("atlasStopInput").value) || 0),
+        smt2: $("atlasSmt2Chk").checked,
+        lean4: $("atlasLean4Chk").checked,
+      };
+      if (stRaw) payload.state = parseCsvDecs(stRaw);
+      const d = await postJson("/api/phase_atlas", payload);
+      const card = el("div", "result-card"), bg = el("div", "badge-group");
+      bg.append(badge(`PID ${d.pid ?? pid}`, "muted"),
+        badge(d.supported ? "PhaseAtlas Built" : "Unsupported", d.supported ? "strict" : "warn"));
+      if (d.supported) {
+        bg.append(badge(`Regions: ${d.region_count}`, "prime"),
+          badge(d.has_backward_basin ? "BackwardBasin Ready" : "Cone Partition", "gf2"));
+      }
+      if (d.smt2) bg.append(badge("QF_LIA SMT2", "z3"));
+      if (d.lean4) bg.append(badge("Lean 4.36.0", "lean"));
+      card.appendChild(bg);
+      if (!d.supported) {
+        card.appendChild(el("div", "note-banner", d.reason || "PhaseAtlas unsupported for this PID."));
+        out.replaceChildren(card);
+        return;
+      }
+      card.appendChild(mkKv([
+        ["Width / Stop Var", `${d.width} / x${d.stop_variable}`],
+        ["Halts Density", fmtRat(d.halt_density)],
+        ["Periodic Density", fmtRat(d.cycle_density)],
+        ["Diverges Density", fmtRat(d.div_density)],
+        ["NeverHalt Density", fmtRat(d.never_density)],
+        ["Open Density", fmtRat(d.open_density)],
+        ["Footprint", `${d.approx_bytes ?? "-"} B`],
+      ]));
+      if (d.classification) {
+        const c = d.classification, cBox = el("div", "mini-card highlight");
+        cBox.append(
+          el("strong", "", `O(1) State Classification: [${(c.state || []).join(", ")}]`),
+          el("div", "", `Phase: ${c.phase} (${c.cert_kind}) · Region: ${c.region_index ?? "basin"} · ProvenNever: ${String(Boolean(c.proven_never))}`)
+        );
+        card.appendChild(cBox);
+      }
+      const regs = Array.isArray(d.regions) ? d.regions : [];
+      if (regs.length) {
+        const rg = el("div", "factor-grid");
+        regs.slice(0, 24).forEach((r) => {
+          const mc = el("div", "mini-card");
+          const cone = r.cone || {};
+          const zTxt = (cone.zero_vars || []).map((v) => `x${v}=0`).join(", ");
+          const pTxt = (cone.pos_vars || []).map((v) => `x${v}>0`).join(", ");
+          const iqTxt = (cone.ineqs || []).join(" & ");
+          mc.append(
+            el("strong", "", `Region #${r.index} · ${r.phase}`),
+            el("div", "", `Cert: ${r.cert_kind} · Density: ${fmtRat(r.density)}`),
+            el("div", "", [zTxt, pTxt, iqTxt].filter(Boolean).join(" ; ") || "N^W")
+          );
+          rg.appendChild(mc);
+        });
+        card.append(el("div", "preset-label", `Homogeneous Phase Cones (${regs.length})`), rg);
+      }
+      renderCodePair(card, d.smt2, d.lean4, `blind_phase_atlas_${pid}`);
+      out.replaceChildren(card);
+    } catch (err) { showErr(out, err); }
+  }
+
+  async function runPastAge() {
+    const out = $("proofOut"), pid = $("agePidInput").value.trim();
+    if (!/^\d+$/.test(pid) || pid === "0") { showErr(out, "Enter a positive decimal PID"); return; }
+    showBusy(out, `Computing exact backward age for PID ${pid}...`);
+    try {
+      const d = await postJson("/api/past_age", {
+        pid,
+        limits: $("ageLimitsSelect").value,
+        state: parseCsvDecs($("ageStateInput").value),
+        max_steps: Math.min(4096, Math.max(1, Number($("ageMaxStepsInput").value) || 64)),
+      });
+      const card = el("div", "result-card"), bg = el("div", "badge-group");
+      const k = String(d.kind || "Unknown");
+      const cls = k === "ExactFinite" ? "lean" : k === "GardenOfEden" ? "strict" : k === "InfiniteCycle" ? "prime" : k === "InfiniteRay" ? "barvinok" : "warn";
+      bg.append(badge(`PID ${d.pid ?? pid}`, "muted"), badge(k, cls));
+      if (d.has_calls) bg.append(badge(`CALL depth ${d.depth}`, "gf2"));
+      card.append(bg, mkKv([
+        ["Target State y", `[${(d.state || []).join(", ")}]`],
+        ["Exact Age", d.age ?? "infinite / unknown"],
+        ["Primordial Ancestor", d.primordial ? `[${d.primordial.join(", ")}]` : "-"],
+        ["Accelerated Leap Steps", d.accelerated_steps ?? "0"],
+        ["Spine Steps", String(d.spine_steps ?? 0)],
+        ["Cycle Period", d.cycle_period !== null && d.cycle_period !== undefined ? String(d.cycle_period) : "-"],
+      ]));
+      out.replaceChildren(card);
+    } catch (err) { showErr(out, err); }
+  }
+
   // === Tab 3: Circuit & Polytope Studio ===
   async function runCircuit() {
     const out = $("studioOut");
@@ -492,6 +610,12 @@
     })));
     ITS_PRESETS.forEach(([lbl, spec]) => $("itsPresets").appendChild(mkBtn(lbl, "chip", () => { $("itsJsonInput").value = JSON.stringify(spec, null, 2); })));
     $("itsJsonInput").value = JSON.stringify(ITS_PRESETS[0][1], null, 2);
+    ATLAS_PRESETS.forEach(([lbl, pid, lim, sv, st]) => $("atlasPresets").appendChild(mkBtn(lbl, "chip", () => {
+      $("atlasPidInput").value = pid; $("atlasLimitsSelect").value = lim; $("atlasStopInput").value = String(sv); $("atlasStateInput").value = st; runPhaseAtlas();
+    })));
+    AGE_PRESETS.forEach(([lbl, pid, lim, st, ms]) => $("agePresets").appendChild(mkBtn(lbl, "chip", () => {
+      $("agePidInput").value = pid; $("ageLimitsSelect").value = lim; $("ageStateInput").value = st; $("ageMaxStepsInput").value = String(ms); runPastAge();
+    })));
 
     [["SKINNY 4x4", SKINNY_4], ["Midori 4x4", MIDORI_4], ["AES 32x32 MixColumns", null]].forEach(([lbl, mat]) => {
       $("circuitPresets").appendChild(mkBtn(lbl, "chip", () => { $("circuitMatrixInput").value = JSON.stringify(mat || buildAes32()); }));
@@ -520,6 +644,7 @@
     $("discoverInput").value = DISCOVER_PRESETS[1][2];
 
     [["primeRunBtn", runPrimeSieve], ["proveRunBtn", runProvePid], ["itsRunBtn", runVerifyIts],
+      ["atlasRunBtn", runPhaseAtlas], ["ageRunBtn", runPastAge],
       ["circuitRunBtn", runCircuit], ["ehrhartRunBtn", runEhrhart], ["matrixRunBtn", runMatrixSynth],
       ["leafRunBtn", runLeafSynth], ["lookupRunBtn", runLookup], ["discoverRunBtn", runDiscover],
     ].forEach(([id, fn]) => $(id).addEventListener("click", fn));

@@ -1,6 +1,6 @@
 use crate::ui_studio::{
-    api_circuit, api_ehrhart, api_health, api_its, api_prime_sieve, api_prove, STUDIO_CSS,
-    STUDIO_HTML, STUDIO_JS,
+    api_circuit, api_ehrhart, api_health, api_its, api_past_age, api_phase_atlas, api_prime_sieve,
+    api_prove, STUDIO_CSS, STUDIO_HTML, STUDIO_JS,
 };
 use crate::ui_table::{
     api_bb_decide, api_circuit_certify, api_past_tree, api_table_cell, api_table_window, TABLE_CSS,
@@ -80,6 +80,8 @@ fn dispatch(s: &TcpStream, db: Option<&Path>, pool: &mut Pool) -> R<Resp> {
         ("POST", "/api/its") => (200, "OK", JCT, api_its(&b)?),
         ("POST", "/api/circuit") => (200, "OK", JCT, api_circuit(&b)?),
         ("POST", "/api/ehrhart") => (200, "OK", JCT, api_ehrhart(&b)?),
+        ("POST", "/api/past_age") => (200, "OK", JCT, api_past_age(&b)?),
+        ("POST", "/api/phase_atlas") => (200, "OK", JCT, api_phase_atlas(&b)?),
         ("POST", "/api/table-window") => (200, "OK", JCT, api_table_window(&b)?),
         ("POST", "/api/table-cell") => (200, "OK", JCT, api_table_cell(&b)?),
         ("POST", "/api/past_tree") => (200, "OK", JCT, api_past_tree(&b)?),

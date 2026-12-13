@@ -1,7 +1,7 @@
 //! Zero-extra-dependency JSON-RPC 2.0 stdio MCP v2 server (`blind mcp`).
 //!
 //! Maintains a persistent warm `Pool` + optional WAL v5 `DiskStore` across tool calls and serves
-//! bounded, paginated JSON responses for all 34 Blind MCP tools plus 5 read-only MCP resources.
+//! bounded, paginated JSON responses for all 39 Blind MCP tools plus 5 read-only MCP resources.
 
 use blind_bigint::Nat;
 use blind_codec::{decode, Limits};
@@ -40,6 +40,10 @@ use crate::mcp_v200::{
 };
 use crate::mcp_v210::{handle_past_forest, handle_prune_cone, v210_tools_schema};
 use crate::mcp_v220::{handle_inverse_search_batch, handle_past_ancestor_tree, v220_tools_schema};
+use crate::mcp_v230::{
+    handle_hier_basin_prove, handle_inverse_hier, handle_past_age, handle_phase_atlas,
+    handle_reduce_l1, v230_tools_schema,
+};
 use crate::search_cmd::{io_result_to_json, orbit_result_to_json, parse_io_pairs, parse_nat_list};
 use crate::store_cmd::lookup_succinct_query;
 use crate::{format_nodes, hex16, parse_matrix_tokens, synth_nat_core, synth_signed_core};
@@ -330,6 +334,7 @@ fn tools_schema() -> Value {
         items.extend(v200_tools_schema());
         items.extend(v210_tools_schema());
         items.extend(v220_tools_schema());
+        items.extend(v230_tools_schema());
     }
     val
 }
@@ -394,6 +399,11 @@ fn handle_tool_call(state: &mut McpState, req_id: Value, params: &Value) -> Valu
         "blind_prune_cone" => handle_prune_cone(&args),
         "blind_past_ancestor_tree" => handle_past_ancestor_tree(&args),
         "blind_inverse_search_batch" => handle_inverse_search_batch(&args),
+        "blind_inverse_hier" => handle_inverse_hier(&args),
+        "blind_reduce_l1" => handle_reduce_l1(&args),
+        "blind_past_age" => handle_past_age(&args),
+        "blind_phase_atlas" => handle_phase_atlas(&args),
+        "blind_hier_basin_prove" => handle_hier_basin_prove(&args),
         _ => return rpc_err(req_id, -32602, format!("unknown tool: {name}")),
     };
     match res {

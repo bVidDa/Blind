@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 
 use crate::mcp_v180::handle_ehrhart_hrep;
 use crate::mcp_v190::{parse_pos_pid_field, prime_decompose_report, verify_multiloc_its_report};
+use crate::mcp_v230::{past_age_report, phase_atlas_report};
 
 pub(crate) const STUDIO_HTML: &str = include_str!("ui_studio.html");
 pub(crate) const STUDIO_CSS: &str = include_str!("ui_studio.css");
@@ -349,5 +350,17 @@ pub(crate) fn api_circuit(body: &[u8]) -> Result<String, String> {
 pub(crate) fn api_ehrhart(body: &[u8]) -> Result<String, String> {
     let req = parse_body_obj(body)?;
     let rep = handle_ehrhart_hrep(&req)?;
+    with_ok_true(rep)
+}
+
+pub(crate) fn api_past_age(body: &[u8]) -> Result<String, String> {
+    let req = parse_body_obj(body)?;
+    let rep = past_age_report(&req)?;
+    with_ok_true(rep)
+}
+
+pub(crate) fn api_phase_atlas(body: &[u8]) -> Result<String, String> {
+    let req = parse_body_obj(body)?;
+    let rep = phase_atlas_report(&req)?;
     with_ok_true(rep)
 }

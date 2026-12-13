@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Blind Studio v4.1 — Local Exact Math, Formal Proofs &amp; Grand Table Atlas</title>
+  <title>Blind Studio v4.3 — Local Exact Math, Formal Proofs &amp; Grand Table Atlas</title>
   <link rel="stylesheet" href="/ui_studio.css">
   <link rel="stylesheet" href="/ui_table.css">
 </head>
 <body>
   <header class="topbar">
     <div class="brand-wrap">
-      <div class="brand">BLIND <span class="brand-accent">STUDIO v4.1</span></div>
+      <div class="brand">BLIND <span class="brand-accent">STUDIO v4.3</span></div>
       <span id="serverModePill" class="badge badge-muted">Local Loopback · 100% Offline</span>
     </div>
     <nav class="tabs" role="tablist" aria-label="Blind Studio Modules">
@@ -79,6 +79,7 @@
       <div class="subtabs" role="tablist" aria-label="Proof Modes">
         <button class="subtab active" type="button" data-subgroup="proof" data-subtab="pid" data-endpoint="/api/prove">PID Never-Stop Prover</button>
         <button class="subtab" type="button" data-subgroup="proof" data-subtab="its" data-endpoint="/api/its">Multi-Location ITS Verifier</button>
+        <button class="subtab" type="button" data-subgroup="proof" data-subtab="atlas" data-endpoint="/api/phase_atlas">PhaseAtlas &amp; Exact Age</button>
       </div>
 
       <div id="proof-sub-pid" class="subpanel active control-card">
@@ -113,6 +114,45 @@
           <label class="check-field"><input id="itsSmt2Chk" type="checkbox" checked><span>Export SMT-LIB2</span></label>
           <label class="check-field"><input id="itsLean4Chk" type="checkbox" checked><span>Export Lean 4.36.0</span></label>
           <button id="itsRunBtn" class="btn-primary" type="button">Verify ITS</button>
+        </div>
+      </div>
+
+      <div id="proof-sub-atlas" class="subpanel control-card">
+        <div class="preset-bar"><span class="preset-label">PhaseAtlas Presets:</span><div id="atlasPresets" class="chip-row"></div></div>
+        <div class="form-row">
+          <label class="field"><span>PID (flat L0)</span><input id="atlasPidInput" type="text" value="2" autocomplete="off"></label>
+          <label class="field">
+            <span>Limits</span>
+            <select id="atlasLimitsSelect">
+              <option value="l0">L0 (flat)</option>
+              <option value="d0">D0 (delta-free)</option>
+              <option value="canonical">Canonical</option>
+            </select>
+          </label>
+          <label class="field field-sm"><span>Stop Var</span><input id="atlasStopInput" type="number" min="0" value="0"></label>
+          <label class="field field-grow"><span>Classify State (optional, comma &#8469;)</span><input id="atlasStateInput" type="text" value="5, 3" placeholder="e.g. 5, 3" autocomplete="off"></label>
+        </div>
+        <div class="form-row">
+          <label class="check-field"><input id="atlasSmt2Chk" type="checkbox"><span>Export QF_LIA SMT2</span></label>
+          <label class="check-field"><input id="atlasLean4Chk" type="checkbox"><span>Export Lean 4.36.0</span></label>
+          <button id="atlasRunBtn" class="btn-primary" type="button">Build PhaseAtlas</button>
+        </div>
+
+        <hr style="border:0;border-top:1px solid var(--border);margin:6px 0">
+        <div class="preset-bar"><span class="preset-label">Exact Age Presets (10^18 Spine):</span><div id="agePresets" class="chip-row"></div></div>
+        <div class="form-row">
+          <label class="field"><span>PID</span><input id="agePidInput" type="text" value="6399" autocomplete="off"></label>
+          <label class="field">
+            <span>Limits</span>
+            <select id="ageLimitsSelect">
+              <option value="l0">L0 (flat)</option>
+              <option value="d0">D0 (delta-free)</option>
+              <option value="canonical">Canonical (depth 0..4)</option>
+            </select>
+          </label>
+          <label class="field field-grow"><span>Target State y (exact decimal &#8469;)</span><input id="ageStateInput" type="text" value="3, 1000000000000000000, 0" autocomplete="off"></label>
+          <label class="field field-sm"><span>Max Steps</span><input id="ageMaxStepsInput" type="number" min="1" max="4096" value="64"></label>
+          <button id="ageRunBtn" class="btn-primary" type="button">Compute Exact Age</button>
         </div>
       </div>
       <div id="proofOut" class="output-area"></div>
