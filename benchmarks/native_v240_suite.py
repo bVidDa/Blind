@@ -245,23 +245,23 @@ def run_v240_suite(bt: Any, *, rounds: int = 7, quick: bool = False) -> list[dic
     cts_eval = record(
         "univ_cts",
         "eval_universal_cts_halt_10",
-        lambda: bt.eval_universal_cts_l0(["0", ""], "10", max_passes=5000),
+        lambda: bt.eval_universal_cts_l0(["0", ""], "10", max_steps=5000),
         n_rounds=r_med,
         items=1,
     )
     assert bool(cts_eval["halted"]) is True
-    assert bool(cts_eval["pool_agreed"]) is True
-    rows[-1]["tipl_passes"] = int(cts_eval["tipl_passes"])
+    assert bool(cts_eval["exact_match"]) is True
+    rows[-1]["passes_used"] = int(cts_eval["passes_used"])
 
     cts_multi = record(
         "univ_cts",
         "eval_universal_cts_010_11",
-        lambda: bt.eval_universal_cts_l0(["010", "11"], "1", max_passes=2000),
+        lambda: bt.eval_universal_cts_l0(["010", "11"], "1", max_steps=2000),
         n_rounds=r_heavy,
         items=1,
     )
-    assert bool(cts_multi["pool_agreed"]) is True
-    rows[-1]["tipl_passes"] = int(cts_multi["tipl_passes"])
+    assert bool(cts_multi["exact_match"]) is True
+    rows[-1]["passes_used"] = int(cts_multi["passes_used"])
 
     # ------------------------------------------------------------------
     # 5. Wave 75: Readable TIPL Compiler (`compile_tipl_source`)
