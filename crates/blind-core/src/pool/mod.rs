@@ -1,3 +1,4 @@
+pub(crate) mod budget;
 pub(crate) mod evict;
 pub mod l0_cache;
 mod persist;
@@ -31,9 +32,12 @@ use crate::hierarchy::partial_auto::PartialAutoCacheEntry;
 use crate::hierarchy::summary::{build_child_summary, ChildSummary};
 use crate::types::{EvalError, EvalResult, PoolConfig, PoolStats, StopResult};
 
+use budget::{
+    decomp_singleton_bytes, decomp_tracked_bytes, guard_flow_tracked_bytes, ir_tracked_bytes,
+    summary_tracked_bytes,
+};
 use evict::{
-    decomp_approx_bytes, get_or_insert_guard, update_min_pid, CacheEntry, CachedDecomp, EvictHeap,
-    EvictKey, GuardKey,
+    get_or_insert_guard, update_min_pid, CacheEntry, CachedDecomp, EvictHeap, EvictKey, GuardKey,
 };
 
 const MAX_LEAF_REL_VARS: usize = 8;
@@ -313,7 +317,7 @@ impl Pool {
             self.record_touch(now, EvictKey::Ir(hash));
             return hash;
         }
-        let bytes = ir.approx_bytes();
+        let bytes = ir_tracked_bytes(&ir, self.ir_cache.is_empty(), self.config.max_ram_bytes);
         self.tracked_bytes += bytes;
         self.ir_cache.insert(
             hash,
@@ -386,12 +390,13 @@ impl Pool {
         }
         let decomp = decompose_region(region);
         if decomp.parts.len() <= 1 && decomp.write_only_sinks.is_empty() {
-            self.tracked_bytes += 1;
+            let bytes = decomp_singleton_bytes();
+            self.tracked_bytes += bytes;
             self.decomp_cache.insert(
                 hash,
                 CacheEntry {
                     value: CachedDecomp::Singleton,
-                    bytes: 1,
+                    bytes,
                     last_used: now,
                 },
             );
@@ -401,7 +406,7 @@ impl Pool {
         }
         let decomp = Arc::new(decomp);
         self.register_canonical_decomp(&hash, &decomp);
-        let bytes = decomp_approx_bytes(&decomp);
+        let bytes = decomp_tracked_bytes(&decomp);
         self.tracked_bytes += bytes;
         self.decomp_cache.insert(
             hash,
@@ -472,7 +477,7 @@ impl Pool {
         if let Some(mat) = built_mat {
             self.intern_matrix_and_support_opt(mat, persist);
         }
-        let bytes = summary.approx_bytes();
+        let bytes = summary_tracked_bytes(&summary);
         self.tracked_bytes += bytes;
         self.child_summaries.insert(
             ir_hash,
@@ -707,7 +712,7 @@ impl Pool {
             let r = entry
                 .value
                 .evaluate(initial, steps, stop_variable, &self.config.bit_budget)?;
-            entry.bytes = entry.value.approx_bytes();
+            entry.bytes = guard_flow_tracked_bytes(&entry.value);
             self.tracked_bytes = self.tracked_bytes.saturating_sub(old_bytes) + entry.bytes;
             r
         };

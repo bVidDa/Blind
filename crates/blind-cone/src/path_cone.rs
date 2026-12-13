@@ -2,21 +2,67 @@
 
 use num_bigint::BigInt;
 use num_traits::Zero;
+use smallvec::SmallVec;
 
 use crate::arith::normalize_big_vec;
 use crate::dd::{DdAbort, DdConeBig, DdConeI128};
 use crate::simplex::{find_interior_point_simplex_big, is_feasible_big, query_sign_simplex_big};
 use crate::{Branch, PathConstraint, SignPossibilities, DEFAULT_MAX_RAYS};
 
+/// Stack-first flat `i128` constraint history for `DdI128`.
+/// Stores all coordinates contiguously in a single inline buffer (holding up to 6 constraints
+/// in 4D, or 4 in 5D/6D with zero heap allocations) and promotes to `BigInt` lazily only
+/// when `DdI128` overflows or falls back to `Simplex`.
+#[derive(Clone, Debug, Default)]
+struct I128History {
+    coords: SmallVec<[i128; 24]>,
+    branches: SmallVec<[Branch; 8]>,
+}
+
+impl I128History {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            coords: SmallVec::new(),
+            branches: SmallVec::new(),
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, delta: &[i128], branch: Branch) {
+        self.coords.extend_from_slice(delta);
+        self.branches.push(branch);
+    }
+
+    #[cold]
+    fn to_big(&self, dim: usize) -> Vec<(Vec<BigInt>, Branch)> {
+        debug_assert_eq!(self.coords.len(), self.branches.len() * dim);
+        self.branches
+            .iter()
+            .enumerate()
+            .map(|(i, &b)| {
+                let row = &self.coords[i * dim..(i + 1) * dim];
+                (delta_to_big(row), b)
+            })
+            .collect()
+    }
+}
+
+#[inline]
+fn delta_to_big(delta: &[i128]) -> Vec<BigInt> {
+    delta.iter().map(|&v| BigInt::from(v)).collect()
+}
+
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)] // DdI128 is the stack-first fast lane (zero heap allocs for d <= 6).
 enum ConeBackend {
     Empty {
         dim: usize,
     },
     DdI128 {
         cone: DdConeI128,
-        /// Exact history kept only to seamlessly switch to Simplex if `max_rays` is exceeded.
-        history: Vec<(Vec<BigInt>, Branch)>,
+        /// Exact `i128` history kept stack-first to seamlessly promote on overflow or `max_rays`.
+        history: I128History,
     },
     DdBig {
         cone: DdConeBig,
@@ -56,7 +102,7 @@ impl PathCone {
         Self {
             backend: ConeBackend::DdI128 {
                 cone: DdConeI128::positive_orthant(dim),
-                history: Vec::new(),
+                history: I128History::new(),
             },
             max_rays,
         }
@@ -175,21 +221,22 @@ impl PathCone {
     /// Intersect this cone in place with `(delta, branch)`.
     pub fn intersect_in_place(&mut self, delta: &[i128], branch: Branch) {
         let max_rays = self.max_rays;
-        let db: Vec<BigInt> = delta.iter().map(|&v| BigInt::from(v)).collect();
         match &mut self.backend {
             ConeBackend::Empty { .. } => {}
             ConeBackend::DdI128 { cone, history } => {
                 let dim = cone.dim();
                 match cone.intersect_in_place(delta, branch, max_rays) {
                     Ok(()) => {
-                        history.push((db, branch));
                         if cone.is_empty() {
                             self.backend = ConeBackend::Empty { dim };
+                        } else {
+                            history.push(delta, branch);
                         }
                     }
                     Err(DdAbort::Overflow) => {
+                        let db = delta_to_big(delta);
                         let mut big = cone.to_big();
-                        let mut hist = std::mem::take(history);
+                        let mut hist = history.to_big(dim);
                         match big.intersect_in_place(&db, branch, max_rays) {
                             Ok(()) => {
                                 hist.push((db, branch));
@@ -209,14 +256,15 @@ impl PathCone {
                         }
                     }
                     Err(DdAbort::RayLimitExceeded) => {
-                        let mut hist = std::mem::take(history);
-                        hist.push((db, branch));
+                        let mut hist = history.to_big(dim);
+                        hist.push((delta_to_big(delta), branch));
                         self.backend = Self::history_to_simplex(dim, &hist);
                     }
                 }
             }
             ConeBackend::DdBig { cone, history } => {
                 let dim = delta.len();
+                let db = delta_to_big(delta);
                 match cone.intersect_in_place(&db, branch, max_rays) {
                     Ok(()) => {
                         history.push((db, branch));
@@ -232,6 +280,7 @@ impl PathCone {
                 }
             }
             ConeBackend::Simplex { dim, eqs, gts } => {
+                let db = delta_to_big(delta);
                 match branch {
                     Branch::Eq => eqs.push(db),
                     Branch::Gt => gts.push(db),
@@ -266,7 +315,6 @@ impl PathCone {
     /// Split into `(cone_lt, cone_eq, cone_gt)` sharing boundary rays in a single DD pass.
     pub fn split_ternary(&self, delta: &[i128]) -> (Self, Self, Self) {
         let max_rays = self.max_rays;
-        let db: Vec<BigInt> = delta.iter().map(|&v| BigInt::from(v)).collect();
         match &self.backend {
             ConeBackend::Empty { dim } => {
                 let e = Self::empty_cone(*dim);
@@ -281,7 +329,7 @@ impl PathCone {
                                 Self::empty_cone(dim)
                             } else {
                                 let mut h = history.clone();
-                                h.push((db.clone(), b));
+                                h.push(delta, b);
                                 Self {
                                     backend: ConeBackend::DdI128 {
                                         cone: c,
@@ -302,7 +350,7 @@ impl PathCone {
                         let promoted = Self {
                             backend: ConeBackend::DdBig {
                                 cone: big,
-                                history: history.clone(),
+                                history: history.to_big(dim),
                             },
                             max_rays,
                         };
@@ -317,6 +365,7 @@ impl PathCone {
             }
             ConeBackend::DdBig { cone, history } => {
                 let dim = delta.len();
+                let db = delta_to_big(delta);
                 match cone.split_ternary(&db, max_rays) {
                     Ok((lt, eq, gt)) => {
                         let wrap = |c: DdConeBig, b: Branch| -> Self {
@@ -367,13 +416,13 @@ impl PathCone {
                 if cone.is_empty() {
                     return None;
                 }
-                let rays = cone.rays_i128();
                 let dim = cone.dim();
-                if rays.is_empty() || dim == 0 {
+                let flat = cone.ray_coords_flat();
+                if flat.is_empty() || dim == 0 {
                     return None;
                 }
                 let mut sum = vec![BigInt::zero(); dim];
-                for r in &rays {
+                for r in flat.chunks_exact(dim) {
                     for (slot, &v) in sum.iter_mut().zip(r.iter()) {
                         *slot += v;
                     }

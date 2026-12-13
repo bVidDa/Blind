@@ -58,3 +58,100 @@ mod wave53_prime_sieve;
 mod wave54_hier_multiloc;
 mod wave55_hier_hoist;
 mod wave62_past_basin;
+mod wave67_pool_cone_mem;
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+struct ThreadCountingAlloc;
+
+thread_local! {
+    static TRACK_ENABLED: Cell<bool> = const { Cell::new(false) };
+    static TRACK_ALLOCS: Cell<u64> = const { Cell::new(0) };
+    static TRACK_ALLOC_BYTES: Cell<u64> = const { Cell::new(0) };
+    static TRACK_LIVE_BYTES: Cell<isize> = const { Cell::new(0) };
+}
+
+#[global_allocator]
+static SUITE_ALLOC: ThreadCountingAlloc = ThreadCountingAlloc;
+
+#[inline]
+fn on_alloc(size: usize) {
+    let _ = TRACK_ENABLED.try_with(|en| {
+        if en.get() {
+            let _ = TRACK_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
+            let _ = TRACK_ALLOC_BYTES.try_with(|b| b.set(b.get().wrapping_add(size as u64)));
+            let _ = TRACK_LIVE_BYTES.try_with(|l| l.set(l.get() + size as isize));
+        }
+    });
+}
+
+#[inline]
+fn on_dealloc(size: usize) {
+    let _ = TRACK_ENABLED.try_with(|en| {
+        if en.get() {
+            let _ = TRACK_LIVE_BYTES.try_with(|l| l.set(l.get() - size as isize));
+        }
+    });
+}
+
+#[inline]
+fn on_realloc(old_size: usize, new_size: usize) {
+    let _ = TRACK_ENABLED.try_with(|en| {
+        if en.get() {
+            let _ = TRACK_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
+            let _ = TRACK_ALLOC_BYTES.try_with(|b| b.set(b.get().wrapping_add(new_size as u64)));
+            let _ = TRACK_LIVE_BYTES
+                .try_with(|l| l.set(l.get() + new_size as isize - old_size as isize));
+        }
+    });
+}
+
+unsafe impl GlobalAlloc for ThreadCountingAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let p = System.alloc(layout);
+        if !p.is_null() {
+            on_alloc(layout.size());
+        }
+        p
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        on_dealloc(layout.size());
+        System.dealloc(ptr, layout);
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        let p = System.alloc_zeroed(layout);
+        if !p.is_null() {
+            on_alloc(layout.size());
+        }
+        p
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        let p = System.realloc(ptr, layout, new_size);
+        if !p.is_null() {
+            on_realloc(layout.size(), new_size);
+        }
+        p
+    }
+}
+
+pub(crate) fn reset_thread_alloc_stats() {
+    TRACK_ENABLED.with(|e| e.set(false));
+    TRACK_ALLOCS.with(|c| c.set(0));
+    TRACK_ALLOC_BYTES.with(|b| b.set(0));
+    TRACK_LIVE_BYTES.with(|l| l.set(0));
+    TRACK_ENABLED.with(|e| e.set(true));
+}
+
+pub(crate) fn pause_thread_alloc_stats() -> (u64, u64, isize) {
+    TRACK_ENABLED.with(|e| e.set(false));
+    (
+        TRACK_ALLOCS.with(Cell::get),
+        TRACK_ALLOC_BYTES.with(Cell::get),
+        TRACK_LIVE_BYTES.with(Cell::get),
+    )
+}
+
+pub(crate) fn current_thread_live_bytes() -> isize {
+    TRACK_LIVE_BYTES.with(Cell::get)
+}

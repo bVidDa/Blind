@@ -906,3 +906,86 @@ fn wave61_performance_benchmarks() {
         );
     }
 }
+
+#[test]
+fn wave67_path_cone_stack_first_perf_and_promotions() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    let c4_raw: [([i128; 4], Branch); 4] = [
+        ([1, -1, 0, 0], Branch::Gt),
+        ([0, 1, -1, 0], Branch::Gt),
+        ([0, 0, 1, -1], Branch::Gt),
+        ([1, 0, -2, 0], Branch::Lt),
+    ];
+    let c4: Vec<PathConstraint<'_>> = c4_raw
+        .iter()
+        .map(|(d, b)| PathConstraint::new(d.as_slice(), *b))
+        .collect();
+    let cut = [1i128, -2, 1, 0];
+
+    let iters = 10_000u64;
+    let t0 = Instant::now();
+    for _ in 0..iters {
+        let base = PathCone::positive_orthant(4).intersect_path(black_box(&c4));
+        let res = base.split_ternary(black_box(&cut));
+        black_box(res);
+    }
+    let ns_per_call = t0.elapsed().as_nanos() / (iters as u128);
+    eprintln!("[wave67_cone] 4D intersect_path + split_ternary = {ns_per_call} ns/call");
+
+    // 1. Overflow promotion during split_ternary (DdI128 -> DdBig) must match Simplex oracle.
+    let big: i128 = 1i128 << 70;
+    let d1 = [big, -(big + 1), 0, 0];
+    let d2 = [0, big + 3, -big, 0];
+    let d3 = [0, 0, big, -(big - 5)];
+    let p_ov = [
+        PathConstraint::new(&d1, Branch::Gt),
+        PathConstraint::new(&d2, Branch::Gt),
+        PathConstraint::new(&d3, Branch::Gt),
+    ];
+    let base_ov = PathCone::positive_orthant(4).intersect_path(&p_ov);
+    let split_cut = [big, -big - 7, 3, -2];
+    let (ov_lt, ov_eq, ov_gt) = base_ov.split_ternary(&split_cut);
+    let probe = [big, 0, 0, -big];
+    assert_eq!(
+        ov_lt.query_sign(&probe),
+        base_ov.intersect(&split_cut, Branch::Lt).query_sign(&probe)
+    );
+    assert_eq!(
+        ov_eq.query_sign(&probe),
+        base_ov.intersect(&split_cut, Branch::Eq).query_sign(&probe)
+    );
+    assert_eq!(
+        ov_gt.query_sign(&probe),
+        base_ov.intersect(&split_cut, Branch::Gt).query_sign(&probe)
+    );
+
+    // 2. RayLimitExceeded promotion to Simplex during intersect_path and split_ternary.
+    let low_base = PathCone::positive_orthant_with_max_rays(4, 3).intersect_path(&c4);
+    let (l_lt, l_eq, l_gt) = low_base.split_ternary(&cut);
+    let hi_base = PathCone::positive_orthant(4).intersect_path(&c4);
+    let (h_lt, h_eq, h_gt) = hi_base.split_ternary(&cut);
+    for p in [
+        [1, 0, 0, -2],
+        [2, -1, -1, 0],
+        [1, -1, 1, -1],
+        [3, -2, -1, 1],
+    ] {
+        assert_eq!(l_lt.query_sign(&p), h_lt.query_sign(&p));
+        assert_eq!(l_eq.query_sign(&p), h_eq.query_sign(&p));
+        assert_eq!(l_gt.query_sign(&p), h_gt.query_sign(&p));
+    }
+    assert!(low_base.interior_point_big().is_some());
+
+    // 3. Multi-word ZeroSet (> 64 hyperplanes) in DdConeI128 must remain 100% exact.
+    let mut cone = PathCone::positive_orthant(4);
+    for k in 1i128..=70 {
+        // x0 + k*x1 - x2 > 0 (weak redundant/tightening cuts that push num_hyperplanes > 64)
+        cone.intersect_in_place(&[k + 1, k, -1, 0], Branch::Gt);
+    }
+    assert!(!cone.is_empty());
+    let (w_lt, w_eq, w_gt) = cone.split_ternary(&[1, -1, 0, 0]);
+    assert!(!w_lt.is_empty() && !w_eq.is_empty() && !w_gt.is_empty());
+    assert!(w_eq.interior_point_big().is_some());
+}
