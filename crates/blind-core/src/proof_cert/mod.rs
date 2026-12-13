@@ -512,7 +512,9 @@ pub fn export_lean4_region_theorem(
     crate::lean4_export::export_lean4_region_theorem(region, initial, cert)
 }
 
+pub mod hier_past_lean4;
 pub use crate::lean4_export::{
     export_lean4_parametric_theorem, export_lean4_split_bundle, Lean4SplitBundle,
 };
 pub use crate::smt2_export::export_smt2_region_theorem;
+pub use hier_past_lean4::export_lean4_call_infinite_ray;
