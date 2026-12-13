@@ -1,12 +1,12 @@
-"""Live real-kernel Lean 4 verifier across ALL Blind proof families (102 certificates).
+"""Live real-kernel Lean 4 verifier across ALL Blind proof families (110 certificates).
 
 Discovers `lean` on PATH, generates Lean 4
 certificates spanning every flat, hierarchical, compositional ITS, MultiLocIts, FlattenedL1,
 HierarchicalMultiLocIts, parametric, Comparator-split, Petri, NondetIts, BlindUniversal,
 BlindCircuit, BlindQdq, BlindBB, PrimeFrontier 28b-30b, ConeRouterLock (Axiom 17),
-BackwardBasinSaturation (Axiom 18), and BB bridge family, audits ZERO
-`axiom`/`sorry`/`admit`/Mathlib/`native_decide`, runs the real Lean 4 kernel in a temporary
-directory, prints a summary table, and exits 0 iff 100% PASS (`>= 100/100`).
+BackwardBasinSaturation (Axiom 18), HierPast InfiniteRay/FiniteExact, and BB bridge family,
+audits ZERO `axiom`/`sorry`/`admit`/Mathlib/`native_decide`, runs the real Lean 4 kernel in
+a temporary directory, prints a summary table, and exits 0 iff 100% PASS (`>= 110/110`).
 """
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ from lean4_corpus_v180 import build_v180_cases  # noqa: E402
 from lean4_corpus_v190 import build_v190_cases  # noqa: E402
 from lean4_corpus_v200 import build_v200_cases  # noqa: E402
 from lean4_corpus_v210 import build_v210_cases  # noqa: E402
+from lean4_v220_certs import build_v220_cases  # noqa: E402
 
 L0 = Limits(max_depth=0)
 FORBIDDEN_TOKENS = (
@@ -326,7 +327,7 @@ def _build_its_cases() -> list[LeanCertCase]:
 
 
 def build_certificate_corpus(*, quick: bool = False) -> list[LeanCertCase]:
-    """Generate 102 Lean 4 formal certificates (or 16 fast representative certs when `quick=True`)."""
+    """Generate 110 Lean 4 formal certificates (or 18 fast representative certs when `quick=True`)."""
     if quick:
         cases: list[LeanCertCase] = [
             _prove_flat_case("farkas_pid2", "FarkasDual", 2, [10, 4], 0, quick=True),
@@ -367,6 +368,7 @@ def build_certificate_corpus(*, quick: bool = False) -> list[LeanCertCase]:
         cases.extend(build_v190_cases(LeanCertCase, _prove_flat_case, _encode_and_prove, quick=True))
         cases.extend(build_v200_cases(LeanCertCase, _prove_flat_case, quick=True))
         cases.extend(build_v210_cases(LeanCertCase, quick=True))
+        cases.extend(build_v220_cases(LeanCertCase, quick=True))
         return cases
 
     cases = []
@@ -735,6 +737,9 @@ def build_certificate_corpus(*, quick: bool = False) -> list[LeanCertCase]:
     # 35-36. Wave 61-64 v2.1.0 Exporters (Axiom 17 ConeRouterLock + Axiom 18 BackwardBasinSaturation)
     cases.extend(build_v210_cases(LeanCertCase))
 
+    # 37. Wave 68 v2.2.0 Exporters (HierPast InfiniteRay/FiniteExact + RealPID BackwardBasinSaturation)
+    cases.extend(build_v220_cases(LeanCertCase))
+
     if quick:
         return [c for c in cases if c.quick]
     return cases
@@ -860,7 +865,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     passed = sum(1 for r in results if r.passed)
-    min_required = 1 if args.quick else 100
+    min_required = 1 if args.quick else 110
     if passed == len(results) and passed >= min_required:
         return 0
     return 1
