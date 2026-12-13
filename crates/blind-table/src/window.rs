@@ -382,6 +382,7 @@ fn render_godel_fate(
     let mut pool = Pool::default();
     let mut total_slots = 0u64;
     let mut unique_evals = 0u64;
+    let mut noop_cells = 0u64;
 
     for (row_idx, row) in dag.rows.iter().enumerate() {
         let row_codes = &mut codes[row_idx * cols..(row_idx + 1) * cols];
@@ -398,6 +399,11 @@ fn render_godel_fate(
         );
         total_slots += sl;
         unique_evals += uq;
+        noop_cells += row_codes
+            .iter()
+            .zip(row_mags.iter())
+            .filter(|&(&code, &mag)| code == FateKind::Fixed.code() && mag == 0)
+            .count() as u64;
     }
 
     stats.horizontal_collapse_x100 = compute_collapse_x100(
@@ -406,7 +412,7 @@ fn render_godel_fate(
         cols as u64,
         sieve.unique_cols.len() as u64,
     );
-    stats.noop_permille = compute_permille(stats.fate_counts[0], stats.cells);
+    stats.noop_permille = compute_permille(noop_cells, stats.cells);
 }
 
 fn render_morton_onestep(
@@ -500,6 +506,7 @@ fn render_morton_fate(
 ) {
     let mut width_plans: FastHashMap<usize, MortonWidthPlan> = FastHashMap::default();
     let mut pool = Pool::default();
+    let mut noop_cells = 0u64;
 
     for (row_idx, row) in dag.rows.iter().enumerate() {
         let row_codes = &mut codes[row_idx * cols..(row_idx + 1) * cols];
@@ -509,6 +516,7 @@ fn render_morton_fate(
             row_codes.fill(FateKind::Fixed.code());
             row_mags.fill(0);
             stats.fate_counts[0] += cols as u64;
+            noop_cells += cols as u64;
             continue;
         }
         let plan = width_plans
@@ -524,9 +532,14 @@ fn render_morton_fate(
             row_mags,
             &mut stats.fate_counts,
         );
+        noop_cells += row_codes
+            .iter()
+            .zip(row_mags.iter())
+            .filter(|&(&code, &mag)| code == FateKind::Fixed.code() && mag == 0)
+            .count() as u64;
     }
 
-    stats.noop_permille = compute_permille(stats.fate_counts[0], stats.cells);
+    stats.noop_permille = compute_permille(noop_cells, stats.cells);
 }
 
 fn eval_godel_flat_horizon(

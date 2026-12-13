@@ -1,8 +1,8 @@
 //! Deep single-cell inspection (`inspect_table_cell`) for La Gran Tabla.
 
-use blind_bigint::{BitBudget, Nat, SignedInt};
+use blind_bigint::{Nat, SignedInt};
 use blind_codec::{decode, Node, Row};
-use blind_core::literal::{step_ops_nat, step_region_literal};
+use blind_core::literal::step_ops_nat;
 use blind_core::Pool;
 use blind_ir::past::{
     box_goe_permille, compute_backward_basin, inv_prog_concrete, InDegreeKind, MAX_PAST_VARS,
@@ -33,7 +33,8 @@ pub fn inspect_table_cell(query: &TableCellQuery) -> Result<TableCellDetail, Str
             (fact.is_irreducible_prime, fact.factors.len())
         }
     } else {
-        (false, usize::from(!nodes.is_empty()))
+        // L0 factorization is undefined for a CALL region.
+        (false, 0)
     };
 
     let state_in: Vec<Nat> = match query.coord {
@@ -45,24 +46,19 @@ pub fn inspect_table_cell(query: &TableCellQuery) -> Result<TableCellDetail, Str
     };
 
     let mut pool = Pool::default();
-    let state_out = match query.mode {
-        TableMode::OneStep | TableMode::Fate | TableMode::Past => {
-            if let Some(ops) = ir.flat_ops() {
-                let mut y = state_in.clone();
-                step_ops_nat(ops, &mut y);
-                y
-            } else {
-                let mut y = state_in.clone();
-                step_region_literal(&ir, &mut y, &BitBudget::default())
-                    .map_err(|e| e.to_string())?;
-                y
-            }
-        }
-        TableMode::Horizon(k) => {
-            pool.evaluate(&ir, &state_in, &Nat::from_u64(k), None)
-                .map_err(|e| e.to_string())?
-                .values
-        }
+    let steps = match query.mode {
+        TableMode::OneStep | TableMode::Fate | TableMode::Past => 1,
+        TableMode::Horizon(k) => k,
+    };
+    let state_out = if let (Some(ops), 1) = (ir.flat_ops(), steps) {
+        let mut y = state_in.clone();
+        step_ops_nat(ops, &mut y);
+        y
+    } else {
+        // A single outer pass may have an arbitrary-precision CALL timer.
+        pool.evaluate(&ir, &state_in, &Nat::from_u64(steps), None)
+            .map_err(|e| e.to_string())?
+            .values
     };
 
     let (delta_strs, multiplier_num, multiplier_den, is_identity, next_s_preview) =
@@ -145,7 +141,11 @@ pub fn inspect_table_cell(query: &TableCellQuery) -> Result<TableCellDetail, Str
         };
 
     let mut fate_ctx = RowFateCtx::from_region(&ir);
-    let fate_out = fate_ctx.classify_nat(&state_in, query.fate_max_steps, &mut pool);
+    let fate_out = if ir.has_calls && steps == 1 {
+        fate_ctx.classify_region(&state_in, query.fate_max_steps, &mut pool, Some(&state_out))
+    } else {
+        fate_ctx.classify_nat(&state_in, query.fate_max_steps, &mut pool)
+    };
 
     let (
         in_degree_kind,

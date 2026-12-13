@@ -15,12 +15,14 @@
 //!    executing it through `blind-core` (`Pool::analyze` + `Pool::evaluate`) on ALL I/O pairs.
 
 use blind_bigint::Nat;
-use blind_codec::{decode, encode, Limits, Node, Row};
+use blind_codec::{encode, Limits, Node, Row};
 use blind_core::Pool;
-use blind_ir::{lower_tree, ops_commute, prime_normalize_l0, CompactOp};
+use blind_ir::{ops_commute, prime_normalize_l0, CompactOp};
 use smallvec::SmallVec;
 
-use crate::prime_atlas::{parse_limits_kind, prime_atlas_probes, step_ops_exact_u64, PrimeAtlas};
+use crate::prime_atlas::{
+    parse_limits_kind, prime_atlas_probes, step_ops_exact_u64, FlatDecoder, PrimeAtlas,
+};
 use crate::prime_inverse_mitm::{try_composition_2_mitm, try_composition_3_mitm};
 
 const MAX_ENUM_SUBSET_VARS: usize = 8;
@@ -127,17 +129,18 @@ impl<'a> SearchCtx<'a> {
 }
 
 fn decode_atlas_primes(atlas: &PrimeAtlas, limits: &Limits) -> Vec<DecodedPrime> {
+    let mut decoder = FlatDecoder::new();
+    let is_l0 = atlas.limits_kind() == "l0";
     atlas
         .entries()
         .iter()
         .filter_map(|e| {
-            let nodes = decode(&Nat::from_u128(e.pid), limits, None).ok()?;
-            let ir = lower_tree(&nodes).ok()?;
-            let ops = ir.flat_ops()?.to_vec();
-            Some(DecodedPrime {
+            let (ops, width) = decoder.decode(e.pid, is_l0, limits)?;
+            // Wider programs are only eligible for exact probe lookup.
+            (width <= MAX_PERM_WIDTH).then(|| DecodedPrime {
                 pid: e.pid,
-                width: ir.width,
-                ops,
+                width,
+                ops: ops.to_vec(),
             })
         })
         .collect()
@@ -663,21 +666,11 @@ fn try_tensor_product(
     })
 }
 
-/// Compositional Inverse Program Synthesis over [`PrimeAtlas`].
-///
-/// Recovers a minimal valid TIPL PID matching ALL `(input, output)` pairs via:
-/// - Identity detection,
-/// - Direct Prime lookup (canonical probes + permutation-aware search),
-/// - Disjoint component splitting & tensor product recombination (`P1 (x) P2`),
-/// - Meet-in-the-Middle 2-step sequential composition (`P2 o P1`) when `max_compose_depth >= 2`,
-/// - Meet-in-the-Middle 3-step sequential composition (`P3 o P2 o P1`) when `max_compose_depth >= 3`.
-///
-/// Every returned PID is 100% literally verified through `blind-core` on ALL provided pairs.
-#[must_use]
-pub fn inverse_search_primes(
+fn inverse_search_primes_with_cache(
     atlas: &PrimeAtlas,
     pairs: &[(Vec<u64>, Vec<u64>)],
     max_compose_depth: usize,
+    decoded_cache: &mut Option<Vec<DecodedPrime>>,
 ) -> InversePrimeResult {
     if pairs.is_empty() {
         return InversePrimeResult::not_found(0);
@@ -700,7 +693,7 @@ pub fn inverse_search_primes(
     if let Some(res) = try_fast_probe_lookup(atlas, &mut ctx) {
         return res;
     }
-    let primes = decode_atlas_primes(atlas, &limits);
+    let primes = decoded_cache.get_or_insert_with(|| decode_atlas_primes(atlas, &limits));
     if primes.is_empty() {
         return InversePrimeResult::not_found(ctx.candidates_checked);
     }
@@ -711,37 +704,74 @@ pub fn inverse_search_primes(
         .collect();
     let all_vars: Vec<u32> = (0..width).map(|v| v as u32).collect();
 
-    if let Some(res) = try_single_prime_on_vars(&primes, &active_vars, &mut ctx) {
+    if let Some(res) = try_single_prime_on_vars(primes, &active_vars, &mut ctx) {
         return res;
     }
     if active_vars.len() < width {
-        if let Some(res) = try_single_prime_on_vars(&primes, &all_vars, &mut ctx) {
+        if let Some(res) = try_single_prime_on_vars(primes, &all_vars, &mut ctx) {
             return res;
         }
     }
-    if let Some(res) = try_tensor_product(&primes, &active_vars, &mut ctx) {
+    if let Some(res) = try_tensor_product(primes, &active_vars, &mut ctx) {
         return res;
     }
     if max_compose_depth >= 2 {
-        if let Some(res) = try_composition_2_mitm(&primes, &active_vars, &mut ctx) {
+        if let Some(res) = try_composition_2_mitm(primes, &active_vars, &mut ctx) {
             return res;
         }
         if active_vars.len() < width {
-            if let Some(res) = try_composition_2_mitm(&primes, &all_vars, &mut ctx) {
+            if let Some(res) = try_composition_2_mitm(primes, &all_vars, &mut ctx) {
                 return res;
             }
         }
     }
     if max_compose_depth >= 3 {
-        if let Some(res) = try_composition_3_mitm(&primes, &active_vars, &mut ctx) {
+        if let Some(res) = try_composition_3_mitm(primes, &active_vars, &mut ctx) {
             return res;
         }
         if active_vars.len() < width {
-            if let Some(res) = try_composition_3_mitm(&primes, &all_vars, &mut ctx) {
+            if let Some(res) = try_composition_3_mitm(primes, &all_vars, &mut ctx) {
                 return res;
             }
         }
     }
 
     InversePrimeResult::not_found(ctx.candidates_checked)
+}
+
+/// Compositional Inverse Program Synthesis over [`PrimeAtlas`].
+///
+/// Recovers a minimal valid TIPL PID matching ALL `(input, output)` pairs via:
+/// - Identity detection,
+/// - Direct Prime lookup (canonical probes + permutation-aware search),
+/// - Disjoint component splitting & tensor product recombination (`P1 (x) P2`),
+/// - Meet-in-the-Middle 2-step sequential composition (`P2 o P1`) when `max_compose_depth >= 2`,
+/// - Meet-in-the-Middle 3-step sequential composition (`P3 o P2 o P1`) when `max_compose_depth >= 3`.
+///
+/// Every returned PID is 100% literally verified through `blind-core` on ALL provided pairs.
+#[must_use]
+pub fn inverse_search_primes(
+    atlas: &PrimeAtlas,
+    pairs: &[(Vec<u64>, Vec<u64>)],
+    max_compose_depth: usize,
+) -> InversePrimeResult {
+    let mut decoded_cache = None;
+    inverse_search_primes_with_cache(atlas, pairs, max_compose_depth, &mut decoded_cache)
+}
+
+/// Run an ordered batch of independent compositional inverse queries against one shared [`PrimeAtlas`],
+/// reusing lazily decoded prime operations across queries without sharing verification state.
+#[must_use]
+pub fn inverse_search_primes_batch(
+    atlas: &PrimeAtlas,
+    queries: &[Vec<(Vec<u64>, Vec<u64>)>],
+    max_compose_depth: usize,
+) -> Vec<InversePrimeResult> {
+    let mut decoded_cache = None;
+    queries
+        .iter()
+        .map(|pairs| {
+            inverse_search_primes_with_cache(atlas, pairs, max_compose_depth, &mut decoded_cache)
+        })
+        .collect()
 }

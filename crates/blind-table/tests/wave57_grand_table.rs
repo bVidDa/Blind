@@ -542,6 +542,41 @@ fn horizon_prime_only_hierarchical_and_inspect_cell() {
 }
 
 #[test]
+fn fate_noop_counts_only_immediate_fixed_points() {
+    // L0 PID 19 drains both registers. Of (0,0), (1,0), (0,1), only (0,0) is unchanged.
+    for (coord, s0) in [(TableCoord::Godel, "1"), (TableCoord::Morton, "0")] {
+        let query = TableWindowQuery {
+            p0: "19".to_string(),
+            rows: 1,
+            s0: s0.to_string(),
+            cols: 3,
+            coord,
+            mode: TableMode::Fate,
+            limits: TableLimitsKind::L0,
+            prime_only: false,
+            fate_max_steps: None,
+        };
+        let res = render_table_window(&query).unwrap();
+        assert_eq!(res.codes, [0, 2, 0]);
+        assert_eq!(res.magnitudes, [0, 1, 1]);
+        assert_eq!(res.stats.fate_counts, [2, 0, 1, 0, 0, 0]);
+        assert_eq!(res.stats.noop_permille, 333);
+
+        if coord == TableCoord::Morton {
+            // (0, 2^64) takes one step to stabilize via the arbitrary-precision path.
+            let large = render_table_window(&TableWindowQuery {
+                s0: "680564733841876926926749214863536422912".to_string(),
+                cols: 1,
+                ..query
+            })
+            .unwrap();
+            assert_eq!(large.stats.fate_counts[0], 1);
+            assert_eq!(large.stats.noop_permille, 0);
+        }
+    }
+}
+
+#[test]
 fn fate_rich_window_100x100_zero_oracle_discrepancies() {
     // Rich L0 neighborhood around PID 1750..1850 containing resource loops, periodic orbits,
     // proved-never trajectories, halting trajectories, and diverging trajectories.

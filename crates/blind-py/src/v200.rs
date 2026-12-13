@@ -15,7 +15,11 @@ use blind_core::circuit::{
 };
 use blind_core::its::decide_bb_tm as core_decide_bb_tm;
 use blind_ir::{lower_tree, prime_factorize_l0, CompactOp};
-use blind_store::{inverse_search_primes as store_inverse_search_primes, PrimeAtlas};
+use blind_store::{
+    inverse_search_primes as store_inverse_search_primes,
+    inverse_search_primes_batch as store_inverse_search_primes_batch, InversePrimeResult,
+    PrimeAtlas,
+};
 use blind_table::{
     inspect_table_cell as table_inspect_cell, render_table_window as table_render_window,
     TableCellQuery, TableCoord, TableLimitsKind, TableMode, TableWindowQuery,
@@ -261,7 +265,7 @@ pub(crate) fn inspect_table_cell(
     let limits_k = parse_limits_kind(limits)?;
     let mode_k = if let Some(m) = mode {
         parse_mode(m, horizon)?.0
-    } else if horizon > 1 {
+    } else if horizon != 1 {
         TableMode::Horizon(horizon)
     } else {
         TableMode::OneStep
@@ -325,12 +329,10 @@ pub(crate) fn build_prime_atlas(
         Some(v) => py_to_u128(v, "p0")?,
         None => 1u128,
     };
-    if p0_u == 0 {
-        return Err(PyValueError::new_err("p0 must be >= 1"));
-    }
-    let limits_owned = limits.to_string();
+    PrimeAtlas::validate_range(p0_u, count).map_err(PyValueError::new_err)?;
+    let limits_s = limits_str(parse_limits_kind(limits)?);
     let val = py.allow_threads(|| {
-        let atlas = PrimeAtlas::build_range(p0_u, count, &limits_owned);
+        let atlas = PrimeAtlas::build_range(p0_u, count, limits_s);
         let st = atlas.stats();
         let entries_json: Vec<Value> = atlas
             .entries()
@@ -373,24 +375,7 @@ pub(crate) fn build_prime_atlas(
     value_to_py(py, &val)
 }
 
-/// Compositional inverse program synthesis over `PrimeAtlas`.
-#[pyfunction]
-#[pyo3(signature = (pairs, p0=None, count=10000, limits="l0", max_compose_depth=2))]
-pub(crate) fn inverse_search_primes(
-    py: Python<'_>,
-    pairs: &Bound<'_, PyAny>,
-    p0: Option<&Bound<'_, PyAny>>,
-    count: u64,
-    limits: &str,
-    max_compose_depth: usize,
-) -> PyResult<Py<PyAny>> {
-    let p0_u = match p0.filter(|v| !v.is_none()) {
-        Some(v) => py_to_u128(v, "p0")?,
-        None => 1u128,
-    };
-    if p0_u == 0 {
-        return Err(PyValueError::new_err("p0 must be >= 1"));
-    }
+fn extract_prime_pairs(pairs: &Bound<'_, PyAny>) -> PyResult<Vec<(Vec<u64>, Vec<u64>)>> {
     let mut parsed_pairs: Vec<(Vec<u64>, Vec<u64>)> = Vec::new();
     for pair_obj in pairs.try_iter()? {
         let pair = pair_obj?;
@@ -413,20 +398,81 @@ pub(crate) fn inverse_search_primes(
         }
         parsed_pairs.push((inp, out));
     }
-    let limits_owned = limits.to_string();
+    Ok(parsed_pairs)
+}
+
+fn inverse_result_to_json(res: InversePrimeResult, atlas: &PrimeAtlas) -> Value {
+    json!({
+        "found": res.found,
+        "pid": res.pid,
+        "kind": res.kind,
+        "factor_pids": res.factor_pids,
+        "verified_pairs": res.verified_pairs,
+        "candidates_checked": res.candidates_checked,
+        "atlas_entries": atlas.len(),
+        "limits": atlas.limits_kind(),
+    })
+}
+
+/// Compositional inverse program synthesis over `PrimeAtlas`.
+#[pyfunction]
+#[pyo3(signature = (pairs, p0=None, count=10000, limits="l0", max_compose_depth=2))]
+pub(crate) fn inverse_search_primes(
+    py: Python<'_>,
+    pairs: &Bound<'_, PyAny>,
+    p0: Option<&Bound<'_, PyAny>>,
+    count: u64,
+    limits: &str,
+    max_compose_depth: usize,
+) -> PyResult<Py<PyAny>> {
+    let p0_u = match p0.filter(|v| !v.is_none()) {
+        Some(v) => py_to_u128(v, "p0")?,
+        None => 1u128,
+    };
+    PrimeAtlas::validate_range(p0_u, count).map_err(PyValueError::new_err)?;
+    let limits_s = limits_str(parse_limits_kind(limits)?);
+    let parsed_pairs = extract_prime_pairs(pairs)?;
     let val = py.allow_threads(|| {
-        let atlas = PrimeAtlas::build_range(p0_u, count, &limits_owned);
+        let atlas = PrimeAtlas::build_range(p0_u, count, limits_s);
         let res = store_inverse_search_primes(&atlas, &parsed_pairs, max_compose_depth);
-        json!({
-            "found": res.found,
-            "pid": res.pid,
-            "kind": res.kind,
-            "factor_pids": res.factor_pids,
-            "verified_pairs": res.verified_pairs,
-            "candidates_checked": res.candidates_checked,
-            "atlas_entries": atlas.len(),
-            "limits": atlas.limits_kind(),
-        })
+        inverse_result_to_json(res, &atlas)
+    });
+    value_to_py(py, &val)
+}
+
+/// Ordered batch compositional inverse synthesis sharing one `PrimeAtlas` and lazy decoded ops.
+#[pyfunction]
+#[pyo3(signature = (queries, p0=None, count=10000, limits="l0", max_compose_depth=2))]
+pub(crate) fn inverse_search_primes_batch(
+    py: Python<'_>,
+    queries: &Bound<'_, PyAny>,
+    p0: Option<&Bound<'_, PyAny>>,
+    count: u64,
+    limits: &str,
+    max_compose_depth: usize,
+) -> PyResult<Py<PyAny>> {
+    let p0_u = match p0.filter(|v| !v.is_none()) {
+        Some(v) => py_to_u128(v, "p0")?,
+        None => 1u128,
+    };
+    PrimeAtlas::validate_range(p0_u, count).map_err(PyValueError::new_err)?;
+    let limits_s = limits_str(parse_limits_kind(limits)?);
+    let mut parsed_queries = Vec::new();
+    for q_obj in queries.try_iter()? {
+        parsed_queries.push(extract_prime_pairs(&q_obj?)?);
+    }
+    if parsed_queries.is_empty() {
+        return value_to_py(py, &Value::Array(Vec::new()));
+    }
+    let val = py.allow_threads(|| {
+        let atlas = PrimeAtlas::build_range(p0_u, count, limits_s);
+        let results = store_inverse_search_primes_batch(&atlas, &parsed_queries, max_compose_depth);
+        Value::Array(
+            results
+                .into_iter()
+                .map(|r| inverse_result_to_json(r, &atlas))
+                .collect(),
+        )
     });
     value_to_py(py, &val)
 }
@@ -456,7 +502,7 @@ pub(crate) fn certify_gf2_circuit(
                             "matrix_rows[{r}][{c}] = {b} is not in {{0, 1}}"
                         )));
                     }
-                    if b == 1 {
+                    if b == 1 && c < 128 {
                         mask |= 1u128 << c;
                     }
                     cnt += 1;
@@ -561,6 +607,7 @@ pub(crate) fn synthesize_gf2_v3(
 
     let val = py
         .allow_threads(|| -> Result<Value, String> {
+            opts.validate_depth(&rows_mat)?;
             let circuit = core_synth_gf2_v3(&rows_mat, opts);
             verify_gf2_circuit_wide(&rows_mat, &circuit)?;
             let lean4 = emit_lean4.then(|| export_gf2_wide_circuit_lean4(&rows_mat, &circuit));

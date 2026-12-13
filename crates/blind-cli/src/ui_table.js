@@ -73,9 +73,9 @@
     const n = Number(cps); if (!Number.isFinite(n)) return String(cps);
     return n >= 1e6 ? `${(n / 1e6).toFixed(2)}M /s` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k /s` : `${n} /s`;
   };
-  const fmtX100 = (v, ratio) => (v === null || v === undefined ? "-"
+  const fmtX100 = (v) => (v === null || v === undefined ? "-"
     : !Number.isFinite(Number(v)) ? String(v)
-    : `${(Number(v) / 100).toFixed(2)}${ratio ? "\u00d7" : "%"}`);
+    : `${(Number(v) / 100).toFixed(2)}\u00d7`);
   const fmtPermille = (v) => (v === null || v === undefined ? "\u2014"
     : !Number.isFinite(Number(v)) ? String(v)
     : `${(Number(v) / 10).toFixed(1)}%`);
@@ -124,7 +124,7 @@
 
     const st = {
       p0: 1n, s0: 1n, rows: 64, cols: 64, coord: "godel", mode: "one_step", horizon: 4,
-      limits: "l0", prime_only: false, morton_width: 4, activePreset: "origin", loaded: false,
+      limits: "l0", prime_only: false, activePreset: "origin", loaded: false,
       windowData: null, hoverCell: null, selectedCell: null, drag: null,
       winSeq: 0, cellSeq: 0, winAbort: null, offCanvas: document.createElement("canvas"),
     };
@@ -175,12 +175,8 @@
     const gridSelect = mkSelect("tableGridSelect", GRID_SIZES.map((n) => [n, `${n}\u00d7${n}`]), 64, () => {
       const sz = Number(gridSelect.value) || 64; st.rows = sz; st.cols = sz; fetchWindow();
     });
-    const mwSelect = mkSelect("tableMortonWidth", [2, 3, 4, 5, 6, 7, 8].map((w) => [w, `W = ${w}`]), 4, () => {
-      st.morton_width = Math.min(8, Math.max(2, Number(mwSelect.value) || 4));
-      if (st.coord === "morton") fetchWindow();
-    });
     const gridMortonPair = el("div", "table-field-pair");
-    gridMortonPair.append(mkField("Grid Size", gridSelect), mkField("Morton Width", mwSelect));
+    gridMortonPair.append(mkField("Grid Size", gridSelect), mkField("Morton Width", el("output", "", "Per program")));
 
     const modeSeg = el("div", "table-seg table-seg-mode"), modeBtns = {};
     [["one_step", "1-Step \u0394", "1-Step State Delta"],
@@ -259,13 +255,12 @@
       st.p0 = parseBigPos(p0Input.value, st.p0);
       st.s0 = parseBigPos(s0Input.value, st.s0);
       st.horizon = Math.min(256, Math.max(1, Number(horInput.value) || 1));
-      st.morton_width = Math.min(8, Math.max(2, Number(mwSelect.value) || 4));
       st.activePreset = null; syncInputs();
     }
 
     function syncInputs() {
       p0Input.value = st.p0.toString(); s0Input.value = st.s0.toString();
-      gridSelect.value = String(st.rows); mwSelect.value = String(st.morton_width); mwSelect.disabled = st.coord !== "morton";
+      gridSelect.value = String(st.rows);
       limitsSelect.value = st.limits; horInput.value = String(st.horizon); horInput.disabled = st.mode !== "horizon";
       primeChk.checked = st.prime_only;
       Object.entries(coordBtns).forEach(([k, b]) => { b.classList.toggle("active", k === st.coord); b.setAttribute("aria-pressed", String(k === st.coord)); });
@@ -300,8 +295,8 @@
       const s = (d && d.stats) || {}, effMode = (d && d.mode) || st.mode;
       telemVals.elapsed_us.textContent = fmtUs(s.elapsed_us);
       telemVals.cells_per_sec.textContent = fmtRate(s.cells_per_sec);
-      telemVals.horizontal_collapse.textContent = fmtX100(s.horizontal_collapse_x100, true);
-      telemVals.suffix_sharing.textContent = fmtX100(s.suffix_sharing_x100, false);
+      telemVals.horizontal_collapse.textContent = fmtX100(s.horizontal_collapse_x100);
+      telemVals.suffix_sharing.textContent = fmtX100(s.suffix_sharing_x100);
       telemVals.morton_affine_rows.textContent = s.morton_affine_rows !== undefined ? String(s.morton_affine_rows) : "-";
       telemVals.noop_pct.textContent = s.noop_permille !== undefined ? `${(Number(s.noop_permille) / 10).toFixed(1)}%` : "-";
       telemVals.primes_rendered.textContent = s.primes_rendered !== undefined ? String(s.primes_rendered) : "-";
@@ -395,7 +390,7 @@
       try {
         const d = await postJson("/api/table-window", {
           p0: st.p0.toString(), s0: st.s0.toString(), rows: st.rows, cols: st.cols, coord: st.coord,
-          mode: st.mode, horizon: st.horizon, limits: st.limits, prime_only: st.prime_only, morton_width: st.morton_width,
+          mode: st.mode, horizon: st.horizon, limits: st.limits, prime_only: st.prime_only,
         }, st.winAbort ? st.winAbort.signal : undefined);
         if (seq !== st.winSeq) return;
         st.windowData = d; st.selectedCell = null; st.loaded = true;
@@ -486,7 +481,7 @@
       inspBody.replaceChildren(el("div", "table-inspector-empty", `Inspecting PID ${shortBig(pid)}, s = ${shortBig(s)}\u2026`));
       try {
         const cell = await postJson("/api/table-cell", {
-          pid: String(pid), s: String(s), coord: st.coord, mode: st.mode, horizon: st.horizon, limits: st.limits, morton_width: st.morton_width,
+          pid: String(pid), s: String(s), coord: st.coord, mode: st.mode, horizon: st.horizon, limits: st.limits,
         });
         if (seq !== st.cellSeq) return;
         renderInspector(cell);

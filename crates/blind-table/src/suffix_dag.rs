@@ -9,7 +9,7 @@ use blind_bigint::Nat;
 use blind_codec::{decode, Limits};
 use blind_core::l0::decode_l0_u64_to_compact;
 use blind_core::literal::{step_ops_nat, try_step_ops_u128, try_step_ops_u64};
-use blind_ir::{lower_tree, prime_factorize_l0, CompactOp, RegionIr};
+use blind_ir::{irreducible_prime_hash_l0, lower_tree, prime_factorize_l0, CompactOp, RegionIr};
 use core::hash::BuildHasherDefault;
 use std::sync::Arc;
 
@@ -183,8 +183,7 @@ impl SuffixDag {
                         if !can_be_irreducible_prime(&stack_buf[..len], w) {
                             continue;
                         }
-                        let fact = prime_factorize_l0(&stack_buf[..len], w);
-                        if !fact.is_irreducible_prime {
+                        if irreducible_prime_hash_l0(&stack_buf[..len], w).is_none() {
                             continue;
                         }
                         let pid = Nat::from_u64(pid_u);
@@ -209,7 +208,7 @@ impl SuffixDag {
                             pid_str,
                             width: w,
                             is_prime: true,
-                            prime_factors: fact.factors.len(),
+                            prime_factors: 1,
                             ops: flat_ops,
                             region: None,
                             suffix_id,
@@ -260,7 +259,7 @@ impl SuffixDag {
                     (fact.is_irreducible_prime, fact.factors.len())
                 }
             } else {
-                (false, 1)
+                (false, 0)
             };
 
             if prime_only && !is_prime {

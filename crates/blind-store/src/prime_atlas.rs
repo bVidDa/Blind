@@ -16,7 +16,7 @@ use blind_core::census::classify_region_engine;
 use blind_core::l0::{classify_ops_monotonicity, decode_l0_u64_to_compact, MonotonicityClass};
 use blind_core::literal::{exec_op_nat, try_step_ops_u64};
 use blind_ir::past::{box_goe_permille, compute_backward_basin};
-use blind_ir::{lower_tree, prime_factorize_l0, region_from_flat_ops, CompactOp};
+use blind_ir::{irreducible_prime_hash_l0, lower_tree, region_from_flat_ops, CompactOp};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::StoreError;
@@ -82,7 +82,8 @@ pub struct PrimeAtlas {
     scanned_pids: u64,
     entries: Vec<PrimeAtlasEntry>,
     by_pid: FxHashMap<u128, usize>,
-    by_probe_hash: FxHashMap<u64, Vec<usize>>,
+    by_probe_hash: FxHashMap<u64, usize>,
+    next_probe: Vec<usize>,
     by_width: FxHashMap<u16, Vec<usize>>,
 }
 
@@ -101,7 +102,7 @@ impl Eq for PrimeAtlas {}
 pub(crate) fn parse_limits_kind(limits_kind: &str) -> (&'static str, Limits) {
     match limits_kind.trim().to_ascii_lowercase().as_str() {
         "d0" => ("d0", Limits::d0()),
-        "canonical" | "default" | "unlimited" => ("canonical", Limits::default()),
+        "canonical" | "full" | "default" | "unlimited" => ("canonical", Limits::default()),
         _ => ("l0", Limits::l0()),
     }
 }
@@ -216,41 +217,53 @@ pub fn eval_prime_atlas_probes(ops: &[CompactOp], width: usize) -> Option<Vec<Ve
     Some(out)
 }
 
-fn decode_flat_ops_for_pid(
-    pid: u128,
-    is_l0: bool,
-    limits: &Limits,
-    stack_buf: &mut [CompactOp; STACK_OPS_CAP],
-    fallback_buf: &mut Vec<CompactOp>,
-) -> Option<(bool, usize, usize)> {
-    if pid == 0 {
-        return None;
-    }
-    if is_l0 {
-        if let Ok(pid_u64) = u64::try_from(pid) {
-            if let Some((len, width)) = decode_l0_u64_to_compact(pid_u64, stack_buf) {
-                return Some((true, len, width));
-            }
+pub(crate) struct FlatDecoder {
+    stack_buf: [CompactOp; STACK_OPS_CAP],
+    fallback_buf: Vec<CompactOp>,
+}
+
+impl FlatDecoder {
+    pub(crate) fn new() -> Self {
+        Self {
+            stack_buf: [CompactOp {
+                sources: [0; 2],
+                guards: [0; 2],
+                targets: [0; 2],
+                nsrc: 0,
+                nguard: 0,
+                ntarget: 0,
+            }; STACK_OPS_CAP],
+            fallback_buf: Vec::new(),
         }
     }
-    let nodes = decode(&Nat::from_u128(pid), limits, None).ok()?;
-    let ir = lower_tree(&nodes).ok()?;
-    let ops = ir.flat_ops()?;
-    fallback_buf.clear();
-    fallback_buf.extend_from_slice(ops);
-    Some((false, fallback_buf.len(), ir.width))
+
+    pub(crate) fn decode(
+        &mut self,
+        pid: u128,
+        is_l0: bool,
+        limits: &Limits,
+    ) -> Option<(&[CompactOp], usize)> {
+        if pid == 0 {
+            return None;
+        }
+        if is_l0 {
+            if let Ok(pid_u64) = u64::try_from(pid) {
+                if let Some((len, width)) = decode_l0_u64_to_compact(pid_u64, &mut self.stack_buf) {
+                    return Some((&self.stack_buf[..len], width));
+                }
+            }
+        }
+        let nodes = decode(&Nat::from_u128(pid), limits, None).ok()?;
+        let ir = lower_tree(&nodes).ok()?;
+        let ops = ir.flat_ops()?;
+        self.fallback_buf.clear();
+        self.fallback_buf.extend_from_slice(ops);
+        Some((self.fallback_buf.as_slice(), ir.width))
+    }
 }
 
 fn scan_chunk(start: u128, count: u64, is_l0: bool, limits: Limits) -> Vec<PrimeAtlasEntry> {
-    let mut stack_buf = [CompactOp {
-        sources: [0; 2],
-        guards: [0; 2],
-        targets: [0; 2],
-        nsrc: 0,
-        nguard: 0,
-        ntarget: 0,
-    }; STACK_OPS_CAP];
-    let mut fallback_buf = Vec::new();
+    let mut decoder = FlatDecoder::new();
     let mut out = Vec::new();
 
     for off in 0..count {
@@ -260,30 +273,23 @@ fn scan_chunk(start: u128, count: u64, is_l0: bool, limits: Limits) -> Vec<Prime
         if pid == 0 {
             continue;
         }
-        let Some((used_stack, len, width)) =
-            decode_flat_ops_for_pid(pid, is_l0, &limits, &mut stack_buf, &mut fallback_buf)
-        else {
+        let Some((ops, width)) = decoder.decode(pid, is_l0, &limits) else {
             continue;
         };
+        let len = ops.len();
         if width == 0 || width > usize::from(u16::MAX) || len > usize::from(u16::MAX) {
             continue;
         }
-        let ops: &[CompactOp] = if used_stack {
-            &stack_buf[..len]
-        } else {
-            &fallback_buf[..len]
-        };
 
-        let fact = prime_factorize_l0(ops, width);
-        if !fact.is_irreducible_prime {
+        let Some(strict_hash_128) = irreducible_prime_hash_l0(ops, width) else {
             continue;
-        }
+        };
 
         let Some(io_probes) = eval_prime_atlas_probes(ops, width) else {
             continue;
         };
         let behavioral_hash = hash_io_probes(&io_probes);
-        let strict_hash = fold_hash128_to_u64(fact.strict.strict_hash);
+        let strict_hash = fold_hash128_to_u64(strict_hash_128);
         let is_zero_test_capable =
             classify_ops_monotonicity(ops, width) == MonotonicityClass::ZeroTestCapable;
         let (goe_permille, is_conservative) = box_goe_permille(ops, width, 3);
@@ -311,43 +317,73 @@ fn scan_chunk(start: u128, count: u64, is_l0: bool, limits: Limits) -> Vec<Prime
     out
 }
 
-type AtlasIndices = (
-    FxHashMap<u128, usize>,
-    FxHashMap<u64, Vec<usize>>,
-    FxHashMap<u16, Vec<usize>>,
-);
-
-fn rebuild_indices(entries: &[PrimeAtlasEntry]) -> AtlasIndices {
-    let mut by_pid = FxHashMap::with_capacity_and_hasher(entries.len(), Default::default());
-    let mut by_probe_hash: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
-    let mut by_width: FxHashMap<u16, Vec<usize>> = FxHashMap::default();
-    for (idx, e) in entries.iter().enumerate() {
-        by_pid.insert(e.pid, idx);
-        by_probe_hash
-            .entry(hash_io_probes(&e.io_probes))
-            .or_default()
-            .push(idx);
-        by_width.entry(e.width).or_default().push(idx);
+/// Size of the intersection of the requested interval with positive u128 PIDs.
+fn representable_count(p0: u128, count: u64) -> u64 {
+    if p0 == 0 {
+        return count.saturating_sub(1);
     }
-    (by_pid, by_probe_hash, by_width)
+    u128::from(count).min(u128::MAX - p0 + 1) as u64
 }
 
 impl PrimeAtlas {
+    fn indexed(
+        kind: &str,
+        scanned_pids: u64,
+        entries: Vec<PrimeAtlasEntry>,
+        from_scan: bool,
+    ) -> Self {
+        let mut by_pid = FxHashMap::with_capacity_and_hasher(entries.len(), Default::default());
+        let mut by_probe_hash =
+            FxHashMap::with_capacity_and_hasher(entries.len(), Default::default());
+        let mut next_probe = vec![usize::MAX; entries.len()];
+        let mut by_width: FxHashMap<u16, Vec<usize>> = FxHashMap::default();
+        for (idx, e) in entries.iter().enumerate() {
+            by_pid.insert(e.pid, idx);
+            by_width.entry(e.width).or_default().push(idx);
+        }
+        // Reverse insertion preserves ascending PID lookup order with one head per hash.
+        for (idx, e) in entries.iter().enumerate().rev() {
+            let hash = if from_scan {
+                e.behavioral_hash
+            } else {
+                hash_io_probes(&e.io_probes)
+            };
+            if let Some(next) = by_probe_hash.insert(hash, idx) {
+                next_probe[idx] = next;
+            }
+        }
+        Self {
+            limits_kind: kind.to_owned(),
+            scanned_pids,
+            entries,
+            by_pid,
+            by_probe_hash,
+            next_probe,
+            by_width,
+        }
+    }
+
+    /// Validate an exact range for callers that cannot accept partial scans.
+    pub fn validate_range(p0: u128, count: u64) -> Result<(), &'static str> {
+        if p0 == 0 {
+            return Err("p0 must be >= 1");
+        }
+        if representable_count(p0, count) != count {
+            return Err("last PID in PrimeAtlas range exceeds u128");
+        }
+        Ok(())
+    }
+
     /// Scan `[p0, p0 + count)` under `limits_kind` (`"l0"`, `"d0"`, or `"canonical"`)
     /// and index ONLY genuinely irreducible flat L0 primes.
     #[must_use]
     pub fn build_range(p0: u128, count: u64, limits_kind: &str) -> Self {
+        let count = representable_count(p0, count);
+        let p0 = p0.max(1);
         let (canonical_kind, limits) = parse_limits_kind(limits_kind);
         let is_l0 = canonical_kind == "l0";
         if count == 0 {
-            return Self {
-                limits_kind: canonical_kind.to_string(),
-                scanned_pids: 0,
-                entries: Vec::new(),
-                by_pid: FxHashMap::default(),
-                by_probe_hash: FxHashMap::default(),
-                by_width: FxHashMap::default(),
-            };
+            return Self::indexed(canonical_kind, 0, Vec::new(), true);
         }
 
         let n_threads = if count >= 4_096 {
@@ -359,7 +395,7 @@ impl PrimeAtlas {
             1
         };
 
-        let mut entries = if n_threads <= 1 {
+        let entries = if n_threads <= 1 {
             scan_chunk(p0, count, is_l0, limits)
         } else {
             let chunk_size = count.div_ceil(n_threads as u64);
@@ -384,16 +420,8 @@ impl PrimeAtlas {
             merged
         };
 
-        entries.sort_unstable_by_key(|e| e.pid);
-        let (by_pid, by_probe_hash, by_width) = rebuild_indices(&entries);
-        Self {
-            limits_kind: canonical_kind.to_string(),
-            scanned_pids: count,
-            entries,
-            by_pid,
-            by_probe_hash,
-            by_width,
-        }
+        // Workers are joined in ascending range order.
+        Self::indexed(canonical_kind, count, entries, true)
     }
 
     #[must_use]
@@ -431,16 +459,17 @@ impl PrimeAtlas {
     #[must_use]
     pub fn find_by_probes(&self, io_probes: &[Vec<u64>]) -> Vec<&PrimeAtlasEntry> {
         let h = hash_io_probes(io_probes);
-        let Some(indices) = self.by_probe_hash.get(&h) else {
-            return Vec::new();
-        };
-        indices
-            .iter()
-            .filter_map(|&idx| {
-                let entry = &self.entries[idx];
-                (entry.io_probes.as_slice() == io_probes).then_some(entry)
-            })
-            .collect()
+        let mut matches = Vec::new();
+        if let Some(&head) = self.by_probe_hash.get(&h) {
+            let mut idx = head;
+            while let Some(entry) = self.entries.get(idx) {
+                if entry.io_probes.as_slice() == io_probes {
+                    matches.push(entry);
+                }
+                idx = self.next_probe[idx];
+            }
+        }
+        matches
     }
 
     /// Return all indexed prime entries with exact `width`, in ascending PID order.
@@ -663,15 +692,7 @@ impl PrimeAtlas {
             )));
         }
 
-        let (by_pid, by_probe_hash, by_width) = rebuild_indices(&entries);
-        Ok(Self {
-            limits_kind: limits_kind.to_string(),
-            scanned_pids,
-            entries,
-            by_pid,
-            by_probe_hash,
-            by_width,
-        })
+        Ok(Self::indexed(limits_kind, scanned_pids, entries, false))
     }
 }
 

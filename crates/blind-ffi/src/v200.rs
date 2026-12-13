@@ -15,7 +15,11 @@ use blind_core::circuit::{
 };
 use blind_core::its::decide_bb_tm as core_decide_bb_tm;
 use blind_ir::{lower_tree, prime_factorize_l0, CompactOp};
-use blind_store::{inverse_search_primes as store_inverse_search_primes, PrimeAtlas};
+use blind_store::{
+    inverse_search_primes as store_inverse_search_primes,
+    inverse_search_primes_batch as store_inverse_search_primes_batch, InversePrimeResult,
+    PrimeAtlas,
+};
 use blind_table::{
     inspect_table_cell as table_inspect_cell, render_table_window as table_render_window,
     TableCellQuery, TableCoord, TableLimitsKind, TableMode, TableWindowQuery,
@@ -170,7 +174,7 @@ fn parse_matrix_rows_u128(rows_val: &Value, cols: usize) -> Result<Vec<u128>, St
                 if v > 1 {
                     return Err(format!("matrix_rows[{r}][{c}] = {v} is not in {{0, 1}}"));
                 }
-                if v == 1 {
+                if v == 1 && c < 128 {
                     mask |= 1u128 << c;
                 }
             }
@@ -212,7 +216,13 @@ pub unsafe extern "C" fn blind_render_table_window_json(query_json: *const c_cha
             Ok(c) => c,
             Err(e) => return err_json(e),
         };
-        let horizon = req.get("horizon").and_then(Value::as_u64).unwrap_or(1);
+        let horizon = match req.get("horizon") {
+            None | Some(Value::Null) => 1u64,
+            Some(v) => match v.as_u64() {
+                Some(h) => h,
+                None => return err_json("horizon must be a nonnegative integer fitting in u64"),
+            },
+        };
         let (mode, mode_name) = match parse_mode(
             req.get("mode")
                 .and_then(Value::as_str)
@@ -301,13 +311,19 @@ pub unsafe extern "C" fn blind_inspect_table_cell_json(query_json: *const c_char
             Ok(c) => c,
             Err(e) => return err_json(e),
         };
-        let horizon = req.get("horizon").and_then(Value::as_u64).unwrap_or(1);
+        let horizon = match req.get("horizon") {
+            None | Some(Value::Null) => 1u64,
+            Some(v) => match v.as_u64() {
+                Some(h) => h,
+                None => return err_json("horizon must be a nonnegative integer fitting in u64"),
+            },
+        };
         let mode = if let Some(m_str) = req.get("mode").and_then(Value::as_str) {
             match parse_mode(m_str, horizon) {
                 Ok((m, _)) => m,
                 Err(e) => return err_json(e),
             }
-        } else if horizon > 1 {
+        } else if horizon != 1 {
             TableMode::Horizon(horizon)
         } else {
             TableMode::OneStep
@@ -385,18 +401,10 @@ pub unsafe extern "C" fn blind_build_prime_atlas_json(query_json: *const c_char)
             Ok(_) => return err_json("query must be a JSON object"),
             Err(e) => return err_json(format!("invalid JSON: {e}")),
         };
-        let p0 = match req.get("p0") {
-            None | Some(Value::Null) => 1u128,
-            Some(v) => match parse_u128_value(v, "p0") {
-                Ok(n) => n,
-                Err(e) => return err_json(e),
-            },
+        let (p0, count, limits) = match parse_atlas_range(&req) {
+            Ok(range) => range,
+            Err(e) => return err_json(e),
         };
-        if p0 == 0 {
-            return err_json("p0 must be >= 1");
-        }
-        let count = req.get("count").and_then(Value::as_u64).unwrap_or(10_000);
-        let limits = req.get("limits").and_then(Value::as_str).unwrap_or("l0");
 
         let atlas = PrimeAtlas::build_range(p0, count, limits);
         let st = atlas.stats();
@@ -442,6 +450,75 @@ pub unsafe extern "C" fn blind_build_prime_atlas_json(query_json: *const c_char)
     .unwrap_or_else(|_| err_json("internal panic in blind_build_prime_atlas_json"))
 }
 
+type PrimePairs = Vec<(Vec<u64>, Vec<u64>)>;
+
+fn parse_atlas_range(req: &Value) -> Result<(u128, u64, &'static str), String> {
+    let p0 = match req.get("p0") {
+        None | Some(Value::Null) => 1u128,
+        Some(v) => parse_u128_value(v, "p0")?,
+    };
+    let count = match req.get("count") {
+        None | Some(Value::Null) => 10_000u64,
+        Some(v) => v
+            .as_u64()
+            .ok_or_else(|| "count must be a nonnegative integer fitting in u64".to_string())?,
+    };
+    PrimeAtlas::validate_range(p0, count).map_err(str::to_string)?;
+    let limits_raw = match req.get("limits") {
+        None | Some(Value::Null) => "l0",
+        Some(v) => v
+            .as_str()
+            .ok_or_else(|| "limits must be a string".to_string())?,
+    };
+    let limits = limits_str(parse_limits_kind(limits_raw)?);
+    Ok((p0, count, limits))
+}
+
+fn parse_prime_pairs(value: &Value, field: &str) -> Result<PrimePairs, String> {
+    let arr = value
+        .as_array()
+        .ok_or_else(|| format!("missing required array field '{field}'"))?;
+    let mut pairs = Vec::with_capacity(arr.len());
+    for (idx, p) in arr.iter().enumerate() {
+        let Some(pair_arr) = p.as_array().filter(|a| a.len() == 2) else {
+            return Err(format!(
+                "{field}[{idx}] must be a 2-element array [in, out]"
+            ));
+        };
+        let parse_vec = |v: &Value, lbl: &str| -> Result<Vec<u64>, String> {
+            let a = v
+                .as_array()
+                .ok_or_else(|| format!("{field}[{idx}].{lbl} must be an array"))?;
+            a.iter()
+                .enumerate()
+                .map(|(j, x)| {
+                    x.as_u64().ok_or_else(|| {
+                        format!("{field}[{idx}].{lbl}[{j}] must be a nonnegative u64")
+                    })
+                })
+                .collect()
+        };
+        pairs.push((
+            parse_vec(&pair_arr[0], "in")?,
+            parse_vec(&pair_arr[1], "out")?,
+        ));
+    }
+    Ok(pairs)
+}
+
+fn inverse_result_json(res: InversePrimeResult, atlas: &PrimeAtlas) -> Value {
+    json!({
+        "found": res.found,
+        "pid": res.pid,
+        "kind": res.kind,
+        "factor_pids": res.factor_pids,
+        "verified_pairs": res.verified_pairs,
+        "candidates_checked": res.candidates_checked,
+        "atlas_entries": atlas.len(),
+        "limits": atlas.limits_kind(),
+    })
+}
+
 /// Compositional inverse program synthesis over `PrimeAtlas` from a JSON query object.
 ///
 /// # Safety
@@ -460,70 +537,78 @@ pub unsafe extern "C" fn blind_inverse_search_primes_json(
             Ok(_) => return err_json("query must be a JSON object"),
             Err(e) => return err_json(format!("invalid JSON: {e}")),
         };
-        let p0 = match req.get("p0") {
-            None | Some(Value::Null) => 1u128,
-            Some(v) => match parse_u128_value(v, "p0") {
-                Ok(n) => n,
-                Err(e) => return err_json(e),
-            },
+        let (p0, count, limits) = match parse_atlas_range(&req) {
+            Ok(range) => range,
+            Err(e) => return err_json(e),
         };
-        if p0 == 0 {
-            return err_json("p0 must be >= 1");
-        }
-        let count = req.get("count").and_then(Value::as_u64).unwrap_or(10_000);
-        let limits = req.get("limits").and_then(Value::as_str).unwrap_or("l0");
         let max_compose_depth = req
             .get("max_compose_depth")
             .and_then(Value::as_u64)
             .unwrap_or(2) as usize;
-
-        let Some(pairs_arr) = req.get("pairs").and_then(Value::as_array) else {
+        let Some(pairs_val) = req.get("pairs") else {
             return err_json("missing required array field 'pairs'");
         };
-        let mut pairs: Vec<(Vec<u64>, Vec<u64>)> = Vec::with_capacity(pairs_arr.len());
-        for (idx, p) in pairs_arr.iter().enumerate() {
-            let Some(pair_arr) = p.as_array().filter(|a| a.len() == 2) else {
-                return err_json(format!("pairs[{idx}] must be a 2-element array [in, out]"));
-            };
-            let parse_vec = |v: &Value, lbl: &str| -> Result<Vec<u64>, String> {
-                let a = v
-                    .as_array()
-                    .ok_or_else(|| format!("pairs[{idx}].{lbl} must be an array"))?;
-                a.iter()
-                    .enumerate()
-                    .map(|(j, x)| {
-                        x.as_u64().ok_or_else(|| {
-                            format!("pairs[{idx}].{lbl}[{j}] must be a nonnegative u64")
-                        })
-                    })
-                    .collect()
-            };
-            let inp = match parse_vec(&pair_arr[0], "in") {
-                Ok(v) => v,
-                Err(e) => return err_json(e),
-            };
-            let out = match parse_vec(&pair_arr[1], "out") {
-                Ok(v) => v,
-                Err(e) => return err_json(e),
-            };
-            pairs.push((inp, out));
-        }
+        let pairs = match parse_prime_pairs(pairs_val, "pairs") {
+            Ok(p) => p,
+            Err(e) => return err_json(e),
+        };
 
         let atlas = PrimeAtlas::build_range(p0, count, limits);
         let res = store_inverse_search_primes(&atlas, &pairs, max_compose_depth);
-        let report = json!({
-            "found": res.found,
-            "pid": res.pid,
-            "kind": res.kind,
-            "factor_pids": res.factor_pids,
-            "verified_pairs": res.verified_pairs,
-            "candidates_checked": res.candidates_checked,
-            "atlas_entries": atlas.len(),
-            "limits": atlas.limits_kind(),
-        });
+        let report = inverse_result_json(res, &atlas);
         to_c_string(json!({ "ok": true, "report": report }).to_string())
     }))
     .unwrap_or_else(|_| err_json("internal panic in blind_inverse_search_primes_json"))
+}
+
+/// Ordered batch compositional inverse program synthesis sharing one `PrimeAtlas`.
+///
+/// # Safety
+/// `query_json` must be a valid NUL-terminated UTF-8 JSON string.
+#[no_mangle]
+pub unsafe extern "C" fn blind_inverse_search_primes_batch_json(
+    query_json: *const c_char,
+) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        let raw = match read_cstr(query_json) {
+            Ok(s) => s,
+            Err(e) => return err_json(e),
+        };
+        let req: Value = match serde_json::from_str::<Value>(raw) {
+            Ok(v) if v.is_object() => v,
+            Ok(_) => return err_json("query must be a JSON object"),
+            Err(e) => return err_json(format!("invalid JSON: {e}")),
+        };
+        let (p0, count, limits) = match parse_atlas_range(&req) {
+            Ok(range) => range,
+            Err(e) => return err_json(e),
+        };
+        let max_compose_depth = req
+            .get("max_compose_depth")
+            .and_then(Value::as_u64)
+            .unwrap_or(2) as usize;
+        let Some(queries_arr) = req.get("queries").and_then(Value::as_array) else {
+            return err_json("missing required array field 'queries'");
+        };
+        let mut queries = Vec::with_capacity(queries_arr.len());
+        for (qi, qv) in queries_arr.iter().enumerate() {
+            match parse_prime_pairs(qv, &format!("queries[{qi}]")) {
+                Ok(p) => queries.push(p),
+                Err(e) => return err_json(e),
+            }
+        }
+        if queries.is_empty() {
+            return to_c_string(json!({ "ok": true, "report": [] }).to_string());
+        }
+        let atlas = PrimeAtlas::build_range(p0, count, limits);
+        let results = store_inverse_search_primes_batch(&atlas, &queries, max_compose_depth);
+        let report: Vec<Value> = results
+            .into_iter()
+            .map(|r| inverse_result_json(r, &atlas))
+            .collect();
+        to_c_string(json!({ "ok": true, "report": report }).to_string())
+    }))
+    .unwrap_or_else(|_| err_json("internal panic in blind_inverse_search_primes_batch_json"))
 }
 
 /// Independently verify and optionally emit a Lean 4.36.0 proof for an external GF(2) XOR circuit.
@@ -654,6 +739,9 @@ pub unsafe extern "C" fn blind_synthesize_gf2_v3_json(query_json: *const c_char)
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
+        if let Err(e) = opts.validate_depth(&matrix) {
+            return err_json(e);
+        }
         let circuit = core_synth_gf2_v3(&matrix, opts);
         if let Err(e) = verify_gf2_circuit_wide(&matrix, &circuit) {
             return err_json(format!("internal circuit verification failed: {e}"));

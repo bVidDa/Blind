@@ -653,6 +653,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(v200::inspect_table_cell, m)?)?;
     m.add_function(wrap_pyfunction!(v200::build_prime_atlas, m)?)?;
     m.add_function(wrap_pyfunction!(v200::inverse_search_primes, m)?)?;
+    m.add_function(wrap_pyfunction!(v200::inverse_search_primes_batch, m)?)?;
     m.add_function(wrap_pyfunction!(v200::certify_gf2_circuit, m)?)?;
     m.add_function(wrap_pyfunction!(v200::synthesize_gf2_v3, m)?)?;
     m.add_function(wrap_pyfunction!(v200::decide_bb_tm, m)?)?;

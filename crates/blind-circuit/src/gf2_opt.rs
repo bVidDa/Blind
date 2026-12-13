@@ -57,6 +57,28 @@ impl Default for Gf2SynthOptions {
     }
 }
 
+impl Gf2SynthOptions {
+    /// A depth-d circuit of two-input XORs can depend on at most 2^d inputs per output.
+    /// Check the binary matrix before entering the narrow or wide synthesis kernels.
+    pub fn validate_depth(&self, matrix: &[Vec<u8>]) -> Result<(), String> {
+        let Some(depth) = self.max_depth.filter(|&d| d < usize::BITS as usize) else {
+            return Ok(());
+        };
+        let cap = 1usize << depth;
+        for (r, row) in matrix.iter().enumerate() {
+            if row.len() > cap {
+                let weight = row.iter().filter(|&&b| b == 1).count();
+                if weight > cap {
+                    return Err(format!(
+                        "row {r} has weight {weight} > 2^{depth}: impossible within max_depth={depth}"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Transposes a binary matrix `M` (`rows x cols`) into `M^T` (`cols x rows`).
 pub fn transpose_matrix(matrix: &[Vec<u8>]) -> Vec<Vec<u8>> {
     if matrix.is_empty() {

@@ -149,12 +149,13 @@ def _eval_under_ctypes(code: str) -> Any:
 
 class Wave60V200Tests(unittest.TestCase):
     def test_version_and_v200_exports(self) -> None:
-        self.assertEqual(ba.__version__, "2.1.0")
+        self.assertEqual(ba.__version__, "2.1.1")
         for sym in (
             "render_table_window",
             "inspect_table_cell",
             "build_prime_atlas",
             "inverse_search_primes",
+            "inverse_search_primes_batch",
             "certify_gf2_circuit",
             "synthesize_gf2_v3",
             "decide_bb_tm",
@@ -162,6 +163,27 @@ class Wave60V200Tests(unittest.TestCase):
         ):
             self.assertTrue(hasattr(ba, sym), f"missing export {sym}")
             self.assertIn(sym, ba.__all__)
+
+    def test_inspector_zero_horizon_matches_window(self) -> None:
+        # PID 775 changes on each of its first two steps, unlike an immediate fixed point.
+        for coord, s, initial in (("godel", 6, ["1", "1"]), ("morton", 2, ["0", "1"])):
+            with self.subTest(coord=coord):
+                window = ba.render_table_window(775, s, 1, 1, coord=coord, mode="horizon", horizon=0)
+                self.assertEqual(window["codes"], [0])
+                cell = ba.inspect_table_cell(775, s, coord=coord, horizon=0)
+                self.assertEqual(cell["state_in"], initial)
+                self.assertEqual(cell["state_out"], initial)
+                self.assertTrue(cell["is_identity"])
+                self.assertEqual(cell["delta"], ["0", "0"])
+                self.assertEqual(cell["next_s_preview"], str(s))
+                self.assertEqual(ba.inspect_table_cell(775, s, coord=coord)["state_out"], ["1", "0"])
+                self.assertEqual(ba.inspect_table_cell(775, s, coord=coord, horizon=4)["state_out"], ["0", "0"])
+
+    def test_table_horizon_exceeding_u64_is_not_silently_reset(self) -> None:
+        with self.assertRaises((ValueError, OverflowError)):
+            ba.inspect_table_cell(775, 6, horizon=1 << 64)
+        with self.assertRaises((ValueError, OverflowError)):
+            ba.render_table_window(775, 6, 1, 1, mode="horizon", horizon=1 << 64)
 
     def test_v200_all_six_apis_and_pyo3_ctypes_parity(self) -> None:
         # 1. render_table_window (Godel + Morton + BigInt 2^48 x 10^30)
@@ -278,7 +300,7 @@ class Wave60V200Tests(unittest.TestCase):
 
             code, _, raw = _http_req(f"{base}/api/health")
             self.assertEqual(code, 200)
-            self.assertEqual(json.loads(raw)["version"], "2.1.0")
+            self.assertEqual(json.loads(raw)["version"], "2.1.1")
 
             # POST /api/table-window
             code, _, raw = _http_req(
@@ -314,6 +336,24 @@ class Wave60V200Tests(unittest.TestCase):
             self.assertEqual((tc["pid"], tc["s"], tc["coord"]), ("8", "12", "godel"))
             self.assertIsInstance(tc["prime_factors"], list)
 
+            for params, expected in (
+                ({"horizon": 0}, ["1", "1"]),
+                ({"mode": "one_step", "horizon": 4}, ["1", "0"]),
+                ({"mode": "fate", "horizon": 4}, ["1", "0"]),
+                ({"mode": "horizon", "horizon": 4}, ["0", "0"]),
+            ):
+                with self.subTest(params=params):
+                    code, _, raw = _http_req(f"{base}/api/table-cell", {"pid": "775", "s": "6", **params})
+                    self.assertEqual(code, 200)
+                    self.assertEqual(json.loads(raw)["state_out"], expected)
+
+            for path in ("table-window", "table-cell"):
+                for invalid in (-1, 1.5, 1 << 64):
+                    with self.subTest(path=path, invalid=invalid):
+                        code, _, raw = _http_req(f"{base}/api/{path}", {"mode": "horizon", "horizon": invalid})
+                        self.assertEqual(code, 400)
+                        self.assertIn("horizon", json.loads(raw)["error"])
+
             # POST /api/bb-decide
             code, _, raw = _http_req(
                 f"{base}/api/bb-decide",
@@ -348,7 +388,7 @@ class Wave60V200Tests(unittest.TestCase):
                 "params": {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {},
-                    "clientInfo": {"name": "w60b-test", "version": "2.1.0"},
+                    "clientInfo": {"name": "w60b-test", "version": "2.1.1"},
                 },
             },
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
@@ -403,7 +443,7 @@ class Wave60V200Tests(unittest.TestCase):
             check=True,
         )
         resps = {r["id"]: r for r in (json.loads(line) for line in proc.stdout.splitlines() if line.strip())}
-        self.assertEqual(resps[1]["result"]["serverInfo"]["version"], "2.1.0")
+        self.assertEqual(resps[1]["result"]["serverInfo"]["version"], "2.1.1")
         names = [t["name"] for t in resps[2]["result"]["tools"]]
         self.assertEqual(len(names), 32)
         for tool in (

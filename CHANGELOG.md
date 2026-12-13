@@ -3,6 +3,19 @@
 All notable changes to **Blind** are documented in this file.
 Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
+## [2.1.1] - 2026-12-13
+
+Maintenance & Performance Polish (integrating `dev2.0.0-RC1` fixes + compact `PrimeAtlas` + batch MITM synthesis):
+
+- **Hierarchical Table Stability & Exact Input Bounds (`crates/blind-table`, `crates/blind-circuit`, `crates/blind-py`, `crates/blind-ffi`, `crates/blind-cli`):**
+  - Routed hierarchical `CALL` rows in `blind-table` (`fate.rs`, `inspect.rs`) through pooled acceleration (`Pool::evaluate` / `step_region_with_pool`) and reused the inspector's first pass, preventing literal timer loops on astronomical `CALL` timers (`PID 19`, $s = 2^{256}$); replayed incomplete fixed-width `u128` passes from their valid pre-step `Nat` state (`crates/blind-table/tests/fate_regression.rs`).
+  - Fixed `noop_permille` in `Fate` mode (`window.rs`) to count only step-0 immediate fixed points (`mag == 0`), reported `prime_factor_count = 0` for `CALL` regions (`suffix_dag.rs`, `inspect.rs`), fixed `suffix_sharing` `×` display and unused `morton_width` selector in `ui_table.js`, and aligned `horizon == 0` / `u64` bounds validation across PyO3, FFI, and MCP.
+  - Added strict boundary validation (`tests/test_v200_input_bounds.py`): `PrimeAtlas::validate_range` (rejects `p0 == 0`, `u128` range overflow, unknown `limits`, and accepts `"full"` as canonical alias), `Gf2SynthOptions::validate_depth` (rejects rows with weight $> 2^{\text{max\_depth}}$), guarded bit-129 shift wrap in `certify_gf2_circuit`, and rejected embedded NUL bytes in `decide_bb_tm`.
+- **Compact `PrimeAtlas` & Shared-Atlas MITM Batches (`crates/blind-ir`, `crates/blind-store`, `docs/adr/0020-prime-atlas-batches.md`):**
+  - Added `irreducible_prime_hash_l0` in `blind-ir` (skipping unused factor payloads & const-guard branches for rejected PIDs, verified 100% against `prime_factorize_l0` on `1..=4096`) and replaced per-bucket `Vec<usize>` probe chains with an intrusive `next_probe` linked index in `PrimeAtlas` (preserving `v2.1.0` Past-Forest taxonomy & `BLNDPRAT` v2).
+  - Exposed ordered batch synthesis **`inverse_search_primes_batch`** across Rust, PyO3, C ABI (`blind_inverse_search_primes_batch_json`), and Python sharing one `PrimeAtlas` and lazy decoded-op cache directly on top of the `v2.1.0` depth-2/depth-3 MITM engine (`tests/test_prime_batches.py`, `benchmarks/prime_batches.py`).
+- **Version Bump:** Bumped workspace crates (`Cargo.toml`), `pyproject.toml`, and `blind_tipl.__version__` to **`2.1.1`**.
+
 ## [2.1.0] - 2026-12-13
 
 Waves 61–64: **`blind-cone` Exact Homogeneous-Cone Engine & Axiom 17 (`ConeRouterLock`)**, **Forest of the Past ($P^{-1}$) & Axiom 18 (`BackwardBasinSaturation`)**, **Exact Zero-Float GoE Density & Prime Sieve Level 3**, **La Gran Tabla v2 (`Past` / Garden-of-Eden Mode & Parametric Cone Tiling)**, **`PrimeAtlas` v2 Past-Forest Taxonomy & Depth-3 MITM Inverse Synthesis**, **Blind Studio v4.1**, **32 MCP Tools**, **100% PyO3 == `ctypes` Parity**, & **`102/102` Live Lean 4.36.0 Kernel Verification**.

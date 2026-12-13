@@ -127,6 +127,12 @@ fn limits_str(k: TableLimitsKind) -> &'static str {
     }
 }
 
+fn parse_horizon(args: &Value) -> Result<u64, String> {
+    args.get("horizon")
+        .map_or(Some(1), Value::as_u64)
+        .ok_or_else(|| "horizon must be a nonnegative integer fitting in u64".to_string())
+}
+
 fn parse_mode(s: &str, horizon: u64) -> Result<(TableMode, &'static str), String> {
     match s.trim().to_ascii_lowercase().as_str() {
         "one_step" | "onestep" | "step" => Ok((TableMode::OneStep, "one_step")),
@@ -222,7 +228,7 @@ pub(crate) fn render_table_window_report(args: &Value) -> Result<Value, String> 
         ));
     }
     let coord = parse_coord(args.get("coord").and_then(Value::as_str).unwrap_or("godel"))?;
-    let horizon = args.get("horizon").and_then(Value::as_u64).unwrap_or(1);
+    let horizon = parse_horizon(args)?;
     let (mode, mode_name) = parse_mode(
         args.get("mode")
             .and_then(Value::as_str)
@@ -277,10 +283,10 @@ pub(crate) fn inspect_table_cell_report(args: &Value) -> Result<Value, String> {
     let pid = parse_dec_field(args, "pid", "1")?;
     let s = parse_dec_field(args, "s", "1")?;
     let coord = parse_coord(args.get("coord").and_then(Value::as_str).unwrap_or("godel"))?;
-    let horizon = args.get("horizon").and_then(Value::as_u64).unwrap_or(1);
+    let horizon = parse_horizon(args)?;
     let mode = if let Some(m) = args.get("mode").and_then(Value::as_str) {
         parse_mode(m, horizon)?.0
-    } else if horizon > 1 {
+    } else if horizon != 1 {
         TableMode::Horizon(horizon)
     } else {
         TableMode::OneStep
@@ -368,7 +374,7 @@ pub(crate) fn certify_gf2_circuit_report(args: &Value) -> Result<Value, String> 
                     .as_u64()
                     .filter(|&x| x <= 1)
                     .ok_or_else(|| format!("matrix_rows[{r}][{c}] must be 0 or 1"))?;
-                if v == 1 {
+                if v == 1 && c < 128 {
                     mask |= 1u128 << c;
                 }
             }
@@ -445,14 +451,17 @@ pub(crate) fn handle_prime_atlas_search(args: &Value) -> Result<Value, String> {
         None | Some(Value::Null) => 1u128,
         Some(v) => parse_u128_value(v, "p0")?,
     };
-    if p0 == 0 {
-        return Err("p0 must be >= 1".to_string());
-    }
-    let count = args.get("count").and_then(Value::as_u64).unwrap_or(10_000);
+    let count = args
+        .get("count")
+        .map_or(Some(10_000), Value::as_u64)
+        .ok_or_else(|| "count must be a nonnegative integer fitting in u64".to_string())?;
+    PrimeAtlas::validate_range(p0, count).map_err(str::to_string)?;
     if count > MAX_ATLAS_COUNT {
         return Err(format!("count exceeds MCP limit {MAX_ATLAS_COUNT}"));
     }
-    let limits = args.get("limits").and_then(Value::as_str).unwrap_or("l0");
+    let limits = limits_str(parse_limits_kind(
+        args.get("limits").and_then(Value::as_str).unwrap_or("l0"),
+    )?);
     let atlas = PrimeAtlas::build_range(p0, count, limits);
 
     if let Some(pairs_arr) = args.get("pairs").and_then(Value::as_array) {

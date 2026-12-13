@@ -10,7 +10,23 @@ use blind_its::bb::{
     BbVerdict, SimOutcome, TuringMachine,
 };
 
-const LEAN_EXE: &str = r"C:\Users\bvidd\.elan\bin\lean.exe";
+fn find_lean_exe() -> std::path::PathBuf {
+    if let Ok(out) = Command::new("lean").arg("--version").output() {
+        if out.status.success() {
+            return std::path::PathBuf::from("lean");
+        }
+    }
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        let cand = std::path::PathBuf::from(home)
+            .join(".elan")
+            .join("bin")
+            .join(if cfg!(windows) { "lean.exe" } else { "lean" });
+        if cand.is_file() {
+            return cand;
+        }
+    }
+    std::path::PathBuf::from("lean")
+}
 
 fn assert_clean_lean4_and_check(label: &str, code: &str) -> u128 {
     for forbidden in [
@@ -44,10 +60,10 @@ fn assert_clean_lean4_and_check(label: &str, code: &str) -> u128 {
     std::fs::write(&path, code).expect("write temp .lean file");
 
     let start = Instant::now();
-    let output = Command::new(LEAN_EXE)
+    let output = Command::new(find_lean_exe())
         .arg(&path)
         .output()
-        .expect("failed to invoke lean.exe 4.36.0");
+        .expect("failed to invoke lean 4.36.0");
     let elapsed_ms = start.elapsed().as_millis();
     let _ = std::fs::remove_file(&path);
 

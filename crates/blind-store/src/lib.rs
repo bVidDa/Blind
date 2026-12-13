@@ -49,7 +49,9 @@ pub use crate::prime_atlas::{
     eval_prime_atlas_probes, hash_io_probes, prime_atlas_probes, PrimeAtlas, PrimeAtlasEntry,
     PrimeAtlasStats, PRIME_ATLAS_MAGIC, PRIME_ATLAS_VERSION,
 };
-pub use crate::prime_inverse::{inverse_search_primes, InversePrimeResult};
+pub use crate::prime_inverse::{
+    inverse_search_primes, inverse_search_primes_batch, InversePrimeResult,
+};
 pub use crate::schema::{SyncMode, SCHEMA_VERSION};
 pub use crate::select::LoadStats;
 pub use crate::seq_search::{

@@ -10,7 +10,8 @@
 
 use blind_bigint::{BitBudget, Nat};
 use blind_core::d0::{MaskKey, NatMatrix, SupportGraph, SupportMatrix};
-use blind_core::literal::{step_ops_nat, step_region_literal, try_step_ops_u128, try_step_ops_u64};
+use blind_core::hierarchy::step_region_with_pool;
+use blind_core::literal::{check_state_budget, step_ops_nat, try_step_ops_u128, try_step_ops_u64};
 use blind_core::proof_cert::{prove_never_region_certificate, ProofAxiom};
 use blind_core::{prove_never_certificate, Pool, StopResult};
 use blind_ir::{region_from_flat_ops, CompactOp, RegionIr};
@@ -192,7 +193,7 @@ impl<'a> RowFateCtx<'a> {
         }
         let Some(ops) = self.ops else {
             let xn: Vec<Nat> = x0.iter().copied().map(Nat::from_u64).collect();
-            return self.classify_nat(&xn, Some(limit), pool);
+            return self.classify_region(&xn, Some(limit), pool, None);
         };
         if ops.is_empty() {
             return FateOutcome::fixed(0);
@@ -294,9 +295,6 @@ impl<'a> RowFateCtx<'a> {
         max_steps: Option<u32>,
         pool: &mut Pool,
     ) -> FateOutcome {
-        if let Some(x64) = x0.iter().map(Nat::to_u64).collect::<Option<Vec<u64>>>() {
-            return self.classify_u64(&x64, max_steps, pool);
-        }
         let limit = max_steps.unwrap_or(DEFAULT_FATE_MAX_STEPS).max(1);
         let width = self.width;
         if width == 0 {
@@ -305,6 +303,9 @@ impl<'a> RowFateCtx<'a> {
         let check_halt = !x0[0].is_zero();
 
         if let Some(ops) = self.ops {
+            if let Some(x64) = x0.iter().map(Nat::to_u64).collect::<Option<Vec<u64>>>() {
+                return self.classify_u64(&x64, max_steps, pool);
+            }
             if ops.is_empty() {
                 return FateOutcome::fixed(0);
             }
@@ -356,7 +357,7 @@ impl<'a> RowFateCtx<'a> {
             let nat_cap = limit.min(HIER_SIM_STEPS);
             match sim_flat_nat(ops, x0, nat_cap, check_halt, &budget) {
                 NatSimResult::Outcome(o) => return o,
-                NatSimResult::Unresolved(late) => {
+                NatSimResult::Unresolved(late, completed) => {
                     if !check_halt {
                         if let Some(reason) = detect_general_l0_divergence_nat(ops, &late, false) {
                             return FateOutcome::diverges(reason);
@@ -370,29 +371,49 @@ impl<'a> RowFateCtx<'a> {
                             return FateOutcome::proved_never("MonotoneRay".to_string());
                         }
                     }
-                    return FateOutcome::open(nat_cap);
+                    return FateOutcome::open(completed);
                 }
             }
         }
 
-        // Hierarchical `RegionIr` path.
+        self.classify_region(x0, max_steps, pool, None)
+    }
+
+    // CALL rows must never return to the flat u64 dispatcher, even when the
+    // initial values fit. Inspection can reuse the exact first pass.
+    pub(crate) fn classify_region(
+        &self,
+        x0: &[Nat],
+        max_steps: Option<u32>,
+        pool: &mut Pool,
+        first_pass: Option<&[Nat]>,
+    ) -> FateOutcome {
         let Some(region) = self.region else {
             return FateOutcome::open(0);
         };
+        let check_halt = !x0[0].is_zero();
         let budget = BitBudget {
             max_value_bits: Some(16_384),
             ..BitBudget::default()
         };
-        let sim_cap = limit.min(HIER_SIM_STEPS);
+        let sim_cap = max_steps
+            .unwrap_or(DEFAULT_FATE_MAX_STEPS)
+            .clamp(1, HIER_SIM_STEPS);
         let mut state = x0.to_vec();
         let mut tortoise = state.clone();
+        let mut prev = state.clone();
         let mut power = 1u32;
         let mut lam = 0u32;
 
         for step in 1..=sim_cap {
-            let prev = state.clone();
-            if step_region_literal(region, &mut state, &budget).is_err() {
-                break;
+            prev.clone_from(&state);
+            if let Some(first) = first_pass.filter(|_| step == 1) {
+                state.clone_from_slice(first);
+            } else if step_region_with_pool(pool, region, &mut state).is_err() {
+                return FateOutcome::open(step - 1);
+            }
+            if check_state_budget(&state, &budget).is_err() {
+                return FateOutcome::open(step - 1);
             }
             if check_halt && state[0].is_zero() {
                 return FateOutcome::halts(step);
@@ -446,11 +467,16 @@ impl<'a> RowFateCtx<'a> {
         let mut lam = 0u32;
         let rem = limit.saturating_sub(steps_done).min(64);
         let mut prev = s128.clone();
+        let mut completed = steps_done;
         for step in 1..=rem {
             prev.copy_from_slice(&s128);
             if !try_step_ops_u128(ops, &mut s128) {
+                // A failed pass can have executed a prefix of the program.
+                // Only complete states are valid starting points for proofs.
+                s128 = prev;
                 break;
             }
+            completed += 1;
             if check_halt && s128[0] == 0 {
                 return FateOutcome::halts(steps_done + step);
             }
@@ -471,14 +497,25 @@ impl<'a> RowFateCtx<'a> {
                 lam = 0;
             }
         }
-        let xn: Vec<Nat> = x0.iter().copied().map(Nat::from_u64).collect();
         let late_nat: Vec<Nat> = s128.iter().copied().map(Nat::from_u128).collect();
         if !check_halt {
             if let Some(reason) = detect_general_l0_divergence_nat(ops, &late_nat, false) {
                 return FateOutcome::diverges(reason);
             }
         }
+        if completed < steps_done + rem {
+            let budget = BitBudget {
+                max_value_bits: Some(16_384),
+                ..BitBudget::default()
+            };
+            let cap = (limit - completed).min(HIER_SIM_STEPS);
+            match sim_flat_nat(ops, &late_nat, cap, check_halt, &budget) {
+                NatSimResult::Outcome(out) => return adjust_outcome_offset(out, completed),
+                NatSimResult::Unresolved(_, taken) => completed += taken,
+            }
+        }
         if check_halt {
+            let xn: Vec<Nat> = x0.iter().copied().map(Nat::from_u64).collect();
             if let Some(o) = self.try_prove_never_flat(ops, &xn, pool) {
                 return o;
             }
@@ -486,7 +523,7 @@ impl<'a> RowFateCtx<'a> {
                 return FateOutcome::proved_never("MonotoneRay".to_string());
             }
         }
-        FateOutcome::open(limit)
+        FateOutcome::open(completed)
     }
 
     fn resolve_slow_u64(
@@ -570,7 +607,7 @@ enum SimResult {
 
 enum NatSimResult {
     Outcome(FateOutcome),
-    Unresolved(Vec<Nat>),
+    Unresolved(Vec<Nat>, u32),
 }
 
 fn sim_flat_u64(ops: &[CompactOp], x0: &[u64], limit: u32, check_halt: bool) -> SimResult {
@@ -631,7 +668,7 @@ fn sim_flat_nat(
             .iter()
             .any(|v| budget.check_value_bits(v.bit_len()).is_err())
         {
-            return NatSimResult::Unresolved(prev);
+            return NatSimResult::Unresolved(prev, step - 1);
         }
         if check_halt && state[0].is_zero() {
             return NatSimResult::Outcome(FateOutcome::halts(step));
@@ -653,7 +690,7 @@ fn sim_flat_nat(
             lam = 0;
         }
     }
-    NatSimResult::Unresolved(state)
+    NatSimResult::Unresolved(state, limit)
 }
 
 fn adjust_outcome_offset(o: FateOutcome, offset: u32) -> FateOutcome {

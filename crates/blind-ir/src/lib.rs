@@ -35,8 +35,9 @@ pub use past::{
     PastConeLimit, PastExpr, PastTreeResult, MAX_PAST_INEQS, MAX_PAST_VARS,
 };
 pub use prime_sieve::{
-    asymptotic_conjugacy_l0, ops_commute, prime_factorize_l0, prime_normalize_l0,
-    AsymptoticConjugacy, ConstGuardBranch, PrimeFactor, PrimeFactorization, StrictNormalForm,
+    asymptotic_conjugacy_l0, irreducible_prime_hash_l0, ops_commute, prime_factorize_l0,
+    prime_normalize_l0, AsymptoticConjugacy, ConstGuardBranch, PrimeFactor, PrimeFactorization,
+    StrictNormalForm,
 };
 
 #[cfg(test)]
@@ -44,6 +45,26 @@ mod tests {
     use super::*;
     use blind_bigint::Nat;
     use blind_codec::{decode, translate, Limits};
+
+    #[test]
+    fn prime_hash_matches_full_factorization() {
+        assert_eq!(irreducible_prime_hash_l0(&[], 0), None);
+        let limits = Limits::l0();
+        let mut primes = 0;
+        for pid in 1..=4096 {
+            let tree = decode(&Nat::from_u64(pid), &limits, None).unwrap();
+            let ir = lower_tree(&tree).unwrap();
+            let ops = ir.flat_ops().unwrap();
+            let full = prime_factorize_l0(ops, ir.width);
+            assert_eq!(
+                irreducible_prime_hash_l0(ops, ir.width),
+                full.is_irreducible_prime.then_some(full.strict.strict_hash),
+                "L0 PID {pid}"
+            );
+            primes += usize::from(full.is_irreducible_prime);
+        }
+        assert!(primes > 0 && primes < 4096);
+    }
 
     #[test]
     fn ir_hash_decoupled_from_limits_and_pid() {

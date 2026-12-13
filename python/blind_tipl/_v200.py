@@ -54,6 +54,9 @@ def render_table_window(
     morton_width: int = 4,
 ) -> dict[str, Any]:
     """Render an exact 2D window of La Gran Tabla (Godel p-adic or Morton Z-order)."""
+    hor = _check_int(horizon, "horizon", 0)
+    if hor > _U64_MAX:
+        raise ValueError("horizon exceeds u64")
     payload = {
         "p0": _norm_dec(p0, "p0", 1),
         "s0": _norm_dec(s0, "s0", 0),
@@ -61,7 +64,7 @@ def render_table_window(
         "cols": _check_int(cols, "cols", 0),
         "coord": str(coord),
         "mode": str(mode),
-        "horizon": _check_int(horizon, "horizon", 0),
+        "horizon": hor,
         "limits": str(limits),
         "prime_only": bool(prime_only),
         "morton_width": _check_int(morton_width, "morton_width", 1),
@@ -79,11 +82,14 @@ def inspect_table_cell(
     mode: str | None = None,
 ) -> dict[str, Any]:
     """Deep exact mathematical inspection of a single cell (pid, s) on La Gran Tabla."""
+    hor = _check_int(horizon, "horizon", 0)
+    if hor > _U64_MAX:
+        raise ValueError("horizon exceeds u64")
     payload: dict[str, Any] = {
         "pid": _norm_dec(pid, "pid", 1),
         "s": _norm_dec(s, "s", 0),
         "coord": str(coord),
-        "horizon": _check_int(horizon, "horizon", 0),
+        "horizon": hor,
         "limits": str(limits),
         "morton_width": _check_int(morton_width, "morton_width", 1),
     }
@@ -92,22 +98,41 @@ def inspect_table_cell(
     return _call_json_query("blind_inspect_table_cell_json", payload)
 
 
-def build_prime_atlas(
-    p0: int | str = 1,
-    count: int = 10000,
-    limits: str = "l0",
-) -> dict[str, Any]:
-    """Build an exact irreducible PrimeAtlas over [p0, p0 + count)."""
+def _atlas_payload(p0: int | str, count: int, limits: str) -> dict[str, Any]:
     p0_s = _norm_dec(p0, "p0", 1)
     if int(p0_s) > _U128_MAX:
         raise ValueError("p0 exceeds u128")
     cnt = _check_int(count, "count", 0)
     if cnt > _U64_MAX:
         raise ValueError("count exceeds u64")
-    return _call_json_query(
-        "blind_build_prime_atlas_json",
-        {"p0": p0_s, "count": cnt, "limits": str(limits)},
-    )
+    return {"p0": p0_s, "count": cnt, "limits": str(limits)}
+
+
+def _norm_pairs(pairs: Iterable[tuple[Iterable[int], Iterable[int]]]) -> list[list[list[int]]]:
+    norm_pairs: list[list[list[int]]] = []
+    for pair in pairs:
+        items = list(pair)
+        if len(items) != 2:
+            raise ValueError("each pair must have 2 vectors (in, out)")
+        inp = [_check_int(x, "pairs input", 0) for x in items[0]]
+        out = [_check_int(x, "pairs output", 0) for x in items[1]]
+        for x in inp:
+            if x > _U64_MAX:
+                raise OverflowError("pairs input exceeds u64")
+        for x in out:
+            if x > _U64_MAX:
+                raise OverflowError("pairs output exceeds u64")
+        norm_pairs.append([inp, out])
+    return norm_pairs
+
+
+def build_prime_atlas(
+    p0: int | str = 1,
+    count: int = 10000,
+    limits: str = "l0",
+) -> dict[str, Any]:
+    """Build an exact irreducible PrimeAtlas over [p0, p0 + count)."""
+    return _call_json_query("blind_build_prime_atlas_json", _atlas_payload(p0, count, limits))
 
 
 def inverse_search_primes(
@@ -118,31 +143,24 @@ def inverse_search_primes(
     max_compose_depth: int = 2,
 ) -> dict[str, Any]:
     """Compositional inverse program synthesis over PrimeAtlas."""
-    p0_s = _norm_dec(p0, "p0", 1)
-    if int(p0_s) > _U128_MAX:
-        raise ValueError("p0 exceeds u128")
-    cnt = _check_int(count, "count", 0)
-    if cnt > _U64_MAX:
-        raise ValueError("count exceeds u64")
-    depth = _check_int(max_compose_depth, "max_compose_depth", 0)
-    norm_pairs: list[list[list[int]]] = []
-    for pair in pairs:
-        items = list(pair)
-        if len(items) != 2:
-            raise ValueError("each pair must have 2 vectors (in, out)")
-        inp = [_check_int(x, "pairs input", 0) for x in items[0]]
-        out = [_check_int(x, "pairs output", 0) for x in items[1]]
-        norm_pairs.append([inp, out])
-    return _call_json_query(
-        "blind_inverse_search_primes_json",
-        {
-            "pairs": norm_pairs,
-            "p0": p0_s,
-            "count": cnt,
-            "limits": str(limits),
-            "max_compose_depth": depth,
-        },
-    )
+    payload = _atlas_payload(p0, count, limits)
+    payload["max_compose_depth"] = _check_int(max_compose_depth, "max_compose_depth", 0)
+    payload["pairs"] = _norm_pairs(pairs)
+    return _call_json_query("blind_inverse_search_primes_json", payload)
+
+
+def inverse_search_primes_batch(
+    queries: Iterable[Iterable[tuple[Iterable[int], Iterable[int]]]],
+    p0: int | str = 1,
+    count: int = 10000,
+    limits: str = "l0",
+    max_compose_depth: int = 2,
+) -> list[dict[str, Any]]:
+    """Ordered batch compositional inverse synthesis sharing one PrimeAtlas."""
+    payload = _atlas_payload(p0, count, limits)
+    payload["max_compose_depth"] = _check_int(max_compose_depth, "max_compose_depth", 0)
+    payload["queries"] = [_norm_pairs(pairs) for pairs in queries]
+    return _call_json_query("blind_inverse_search_primes_batch_json", payload)
 
 
 def certify_gf2_circuit(
@@ -212,6 +230,8 @@ def decide_bb_tm(
     """Decide a standard bbchallenge Turing machine with sound cycle/CTL & Lean 4 proofs."""
     if not isinstance(tm_str, str):
         raise TypeError("tm_str must be a str")
+    if "\x00" in tm_str:
+        raise ValueError("tm_str cannot contain an embedded NUL")
     steps = _check_int(max_steps, "max_steps", 0)
     if steps > _U64_MAX:
         raise ValueError("max_steps exceeds u64")

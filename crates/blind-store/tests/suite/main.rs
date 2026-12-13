@@ -1,6 +1,7 @@
 //! Unified integration test suite for $crate (single link binary for fast builds).
 
 mod orbit_batch;
+mod prime_range;
 mod scale_100k;
 mod wal_crash_audit;
 mod wal_stress;

@@ -7,7 +7,7 @@ from collections.abc import Iterable
 
 from ._bridge import DEFAULT_MAX_INSTRUCTIONS, FORMAT_ID, Call, _check_int
 
-__version__ = "2.1.0"
+__version__ = "2.1.1"
 
 __all__ = [
     "__version__",
@@ -51,6 +51,7 @@ __all__ = [
     "hunt_prime_frontier",
     "inspect_table_cell",
     "inverse_search_primes",
+    "inverse_search_primes_batch",
     "leaf_matrix",
     "leaf_matrix_info",
     "lower_petri_net",
@@ -124,6 +125,7 @@ if _core_mod is not None:
     hunt_prime_frontier = _core_mod.hunt_prime_frontier
     inspect_table_cell = _core_mod.inspect_table_cell
     inverse_search_primes = _core_mod.inverse_search_primes
+    inverse_search_primes_batch = _core_mod.inverse_search_primes_batch
     leaf_matrix_info = _core_mod.leaf_matrix_info
     leaf_matrix = _core_mod.leaf_matrix_info
     lower_petri_net = _core_mod.lower_petri_net
@@ -204,6 +206,7 @@ else:
         decide_bb_tm,
         inspect_table_cell,
         inverse_search_primes,
+        inverse_search_primes_batch,
         render_table_window,
         synthesize_gf2_v3,
     )

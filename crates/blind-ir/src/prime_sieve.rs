@@ -552,7 +552,7 @@ fn uf_find(parent: &mut [usize], mut x: usize) -> usize {
     x
 }
 
-fn extract_factors(strict: &StrictNormalForm) -> Vec<PrimeFactor> {
+fn component_parents(strict: &StrictNormalForm) -> Vec<usize> {
     let (m, aw) = (strict.ops.len(), strict.active_width);
     let (mut parent, mut var_owner) = ((0..m).collect::<Vec<_>>(), vec![None::<usize>; aw]);
     for (idx, op) in strict.ops.iter().enumerate() {
@@ -567,6 +567,12 @@ fn extract_factors(strict: &StrictNormalForm) -> Vec<PrimeFactor> {
             }
         }
     }
+    parent
+}
+
+fn extract_factors(strict: &StrictNormalForm) -> Vec<PrimeFactor> {
+    let (m, aw) = (strict.ops.len(), strict.active_width);
+    let mut parent = component_parents(strict);
     let (mut root_to_group, mut groups) = (vec![None; m], Vec::<Vec<CompactOp>>::new());
     for (idx, &op) in strict.ops.iter().enumerate() {
         let r = uf_find(&mut parent, idx);
@@ -611,6 +617,29 @@ fn extract_factors(strict: &StrictNormalForm) -> Vec<PrimeFactor> {
             .then_with(|| a.orig_vars.cmp(&b.orig_vars))
     });
     factors
+}
+
+fn prime_candidate(strict: &StrictNormalForm) -> bool {
+    !strict.ops.is_empty() && strict.active_width != 0 && !strict.is_strictly_reduced()
+}
+
+/// Return the strict hash iff [`prime_factorize_l0`] would report an irreducible prime.
+/// Atlas scans need neither the factor payloads nor the two branches of each static guard.
+#[must_use]
+pub fn irreducible_prime_hash_l0(ops: &[CompactOp], width: usize) -> Option<[u8; 16]> {
+    let strict = prime_normalize_l0(ops, width);
+    if !prime_candidate(&strict) {
+        return None;
+    }
+    // A write-only sink or read-only guard is exactly a mismatch between these sets.
+    let (is_read, is_written) = classify_rw(&strict.ops, strict.active_width);
+    if is_read != is_written {
+        return None;
+    }
+    // Each connected component has one self-parent, even before path compression.
+    let parent = component_parents(&strict);
+    let roots = parent.iter().enumerate().filter(|(i, p)| *i == **p).count();
+    (roots == 1).then_some(strict.strict_hash)
 }
 
 /// Level 2: Compute connected-component factorization, passive sinks, and const-guard branches.
