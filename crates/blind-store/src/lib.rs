@@ -2,6 +2,7 @@ pub mod behavioral_index;
 pub mod codec_bin;
 pub mod entries;
 pub mod fast_io;
+pub mod hier_inverse;
 pub mod mmap_index;
 pub mod orbit_bridge;
 pub mod persist_v230;
@@ -10,6 +11,7 @@ pub mod prime_atlas;
 pub mod prime_inverse;
 pub(crate) mod prime_inverse_d3;
 pub(crate) mod prime_inverse_mitm;
+pub(crate) mod prime_inverse_tensor;
 pub mod schema;
 pub mod select;
 pub mod seq_search;
@@ -40,6 +42,7 @@ pub use crate::behavioral_index::{
     PROBE5_PRIMES,
 };
 pub use crate::entries::{DeltaSaveStats, SLOT_FIRST_ZERO, SLOT_LEAF_OR_GUARD, SLOT_SUPPORT_ORBIT};
+pub use crate::hier_inverse::{inverse_search_hier, HierInverseResult};
 pub use crate::mmap_index::{
     encode_pid_key, MmapEntryRef, MmapIndex, MmapRecord, StratifiedMmapIndex,
 };
