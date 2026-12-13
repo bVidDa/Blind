@@ -16,6 +16,7 @@ use crate::d0::{
 };
 use crate::hierarchy::summary::ChildSummary;
 use crate::pool::evict::{CacheEntry, CachedDecomp, EvictKey, GuardKey, HierEntry};
+use crate::pool::pid_index::Alias;
 use crate::pool::Pool;
 
 /// Eviction burst threshold before amortized auto-compaction checks cache capacities.
@@ -44,6 +45,13 @@ const fn set_entry_overhead<K>() -> usize {
     let slot = size_of::<K>() + 1;
     slot + (slot >> 1)
 }
+
+// Each additional key needs a forward slot, an alias in a growable owner
+// list, and (for arbitrary Limits) a boxed key. Reserve the latter even for
+// compact aliases so we need no per-owner counter or extra map.
+const EXTRA_PID_BYTES: usize = map_entry_overhead::<(Nat, Limits), IrHash>()
+    + 2 * size_of::<Alias>()
+    + size_of::<(Nat, Limits)>();
 
 /// Per-entry overhead for `ir_cache` (`FxHashMap<IrHash, CacheEntry<Arc<RegionIr>>>`
 /// + `Arc` control block + `PidIndex` forward/dirty/clean owners + `canonical_irs` + `dirty_irs`
@@ -186,18 +194,47 @@ fn set_is_bloated<K>(set: &FxHashSet<K>) -> bool {
 }
 
 impl Pool {
+    #[inline]
+    fn reserved_pid_slots(&self) -> usize {
+        // The IR charge already reserves one key per resident IR. A tight
+        // payload-only single-IR budget also permits the canonical/L0 pair.
+        let n = self.ir_cache.len();
+        n + usize::from(n == 1 && self.config.max_ram_bytes < IR_ENTRY_OVERHEAD)
+    }
+
+    #[inline]
+    pub(super) fn cache_bytes(&self) -> usize {
+        let extra = self
+            .pid_index
+            .forward
+            .len()
+            .saturating_sub(self.reserved_pid_slots());
+        self.tracked_bytes + self.pid_index.pid_heap_bytes + extra * EXTRA_PID_BYTES
+    }
+
+    // Bulk restore can supply PID rows before loading their owners. Avoid
+    // retaining an unbounded index until the final enforce_budget call.
+    pub(super) fn fits_loaded_pid(&self, pid: &Nat) -> bool {
+        let charge = if self.pid_index.forward.len() >= self.reserved_pid_slots() {
+            EXTRA_PID_BYTES
+        } else {
+            0
+        };
+        charge + 2 * pid.heap_bytes() <= self.remaining_cache_bytes()
+    }
+
     /// Evict cold LRU entries until `tracked_bytes <= config.max_ram_bytes`,
     /// running amortized compaction after large eviction bursts.
     #[inline]
     pub fn enforce_budget(&mut self) {
-        if self.tracked_bytes > self.config.max_ram_bytes {
+        if self.cache_bytes() > self.config.max_ram_bytes {
             self.enforce_budget_slow();
         }
     }
 
     fn enforce_budget_slow(&mut self) {
         let mut rebuilt = false;
-        while self.tracked_bytes > self.config.max_ram_bytes {
+        while self.cache_bytes() > self.config.max_ram_bytes {
             let Some((ts, victim)) = self.evict_heap.pop() else {
                 if !rebuilt {
                     rebuilt = true;

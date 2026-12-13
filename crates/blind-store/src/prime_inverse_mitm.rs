@@ -5,8 +5,7 @@
 //! - [`ForwardIndex`] stores all state vectors in ONE flat contiguous `data: Vec<u64>` buffer
 //!   (`stride = width`), indexed by `FxHashMap<u64, SmallVec<[u32; 2]>>` with zero `Vec<u64>`
 //!   heap copies per state, `u32` IDs in `by_coord`, and inline `SmallVec<[T; 4]>` member buckets.
-//! - All inner stepping loops use `step_ops_exact_u64_into` + stack `SmallVec<[u64; 8]>` scratch
-//!   buffers for zero heap allocations on the `u64` fast path.
+//! - Inner stepping loops use stack scratch buffers for zero heap allocations on the `u64` fast path.
 //! - [`BackwardAction`] separates pre-image computation (`inv_prog_concrete` + Garden-of-Eden
 //!   pruning) from index probing so Depth-3 can lazily cache Tier-0 plans and reuse them in Tier-1.
 
@@ -18,8 +17,8 @@ use smallvec::SmallVec;
 
 use crate::prime_atlas::step_ops_exact_u64_into;
 use crate::prime_inverse::{
-    encode_ops_exact_order, generate_permutations, remap_ops, DecodedPrime, InversePrimeResult,
-    OutputSlice, SearchCtx, MAX_EMBEDDINGS_PER_WIDTH, MAX_PERM_WIDTH,
+    encode_ops_exact_order, generate_permutations, matches_subset, remap_ops, DecodedPrime,
+    InversePrimeResult, OutputSlice, SearchCtx, MAX_EMBEDDINGS_PER_WIDTH, MAX_PERM_WIDTH,
 };
 
 pub(crate) const MITM_PREDS_CAP: usize = 64;
@@ -408,17 +407,7 @@ pub(crate) fn matches_embedded<O: OutputSlice>(
             return false;
         }
     }
-    let mut sub_in: SmallVec<[u64; 8]> = SmallVec::with_capacity(emb.len());
-    for &v in emb {
-        sub_in.push(full_in[v as usize]);
-    }
-    let mut sub_out: SmallVec<[u64; 8]> = SmallVec::new();
-    if !step_ops_exact_u64_into(ops, &sub_in, &mut sub_out) {
-        return false;
-    }
-    emb.iter()
-        .enumerate()
-        .all(|(i, &v)| full_exp.matches_val(v as usize, sub_out[i]))
+    matches_subset(ops, emb, full_in, full_exp)
 }
 
 #[inline]

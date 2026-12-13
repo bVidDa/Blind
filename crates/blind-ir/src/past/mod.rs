@@ -7,6 +7,7 @@ pub mod basin;
 pub mod concrete;
 pub mod fast_u64;
 pub mod hier_past;
+mod sink;
 pub mod symbolic;
 
 pub use basin::{compute_backward_basin, state_in_basin, BackwardBasinResult};

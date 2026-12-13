@@ -16,10 +16,13 @@ struct ProgramSlot {
 }
 
 /// Opaque IDs for one bridge pool. Never recycle an ID, even after LRU eviction.
-/// Keep only live handle IDs, cache-resident IRs, and at most one hot C program alive outside the cache.
+/// Legacy C IDs live as long as their pool. Managed clients release each reference.
+/// Both modes keep at most one hot C program alive outside the cache.
 #[derive(Default)]
 pub struct ProgramRegistry {
     next_id: u64,
+    pool_lifetime_ids: bool,
+    live_slots: usize,
     slots: FxHashMap<u64, ProgramSlot>,
     ids: FxHashMap<IrHash, u64>,
     recent: Option<(u64, IrHash)>,
@@ -27,6 +30,14 @@ pub struct ProgramRegistry {
 }
 
 impl ProgramRegistry {
+    /// For callers of the original C ABI, which has no mandatory release operation.
+    pub fn with_pool_lifetime_ids() -> Self {
+        Self {
+            pool_lifetime_ids: true,
+            ..Self::default()
+        }
+    }
+
     fn analyze_inner(
         &mut self,
         pool: &mut Pool,
@@ -39,32 +50,31 @@ impl ProgramRegistry {
         let ir = pool.analyze(pid, limits, max_instructions)?;
         let hash = ir.ir_hash;
         let id = if let Some((rid, rhash)) = self.recent {
-            if rhash == hash && self.slots.contains_key(&rid) {
+            // prune_dead invalidates recent when its slot disappears.
+            if rhash == hash {
                 rid
             } else {
-                self.intern_hash(pool, pid, limits, hash)
+                self.intern_hash(pid, limits, hash)
             }
         } else {
-            self.intern_hash(pool, pid, limits, hash)
+            self.intern_hash(pid, limits, hash)
         };
         self.recent = Some((id, hash));
         if track_ref {
-            if let Some(slot) = self.slots.get_mut(&id) {
-                slot.refs = slot.refs.saturating_add(1);
-            }
+            self.acquire(id);
         }
-        let prune_limit = pool
-            .stats()
-            .ir_entries
-            .saturating_mul(2)
-            .max(REGISTRY_PRUNE_FLOOR);
-        if self.slots.len() > prune_limit {
+        // A sweep must reclaim roughly half the table to amortize its cost.
+        // Live and resident slots may overlap, so their sum is an upper bound.
+        if !self.pool_lifetime_ids
+            && self.slots.len() > REGISTRY_PRUNE_FLOOR
+            && self.slots.len() / 2 >= self.live_slots + pool.ir_cache.len()
+        {
             self.prune_dead(pool, Some(id));
         }
         Ok((id, ir))
     }
 
-    fn intern_hash(&mut self, _pool: &Pool, pid: &Nat, limits: &Limits, hash: IrHash) -> u64 {
+    fn intern_hash(&mut self, pid: &Nat, limits: &Limits, hash: IrHash) -> u64 {
         match self.ids.entry(hash) {
             Entry::Occupied(entry) => *entry.get(),
             Entry::Vacant(entry) => {
@@ -108,6 +118,7 @@ impl ProgramRegistry {
 
     /// The C caller receives only an ID. Move its Arc into a single hot slot
     /// so even immediately evicted IRs can be evaluated without decoding again.
+    /// Managed pools transfer one reference to the caller, including on an alias hit.
     pub fn analyze_handle(
         &mut self,
         pool: &mut Pool,
@@ -115,7 +126,8 @@ impl ProgramRegistry {
         limits: &Limits,
         max_instructions: Option<usize>,
     ) -> Result<(u64, &RegionIr), EvalError> {
-        let (id, ir) = self.analyze_inner(pool, pid, limits, max_instructions, false)?;
+        let (id, ir) =
+            self.analyze_inner(pool, pid, limits, max_instructions, !self.pool_lifetime_ids)?;
         let slot = self.last.insert((id, ir));
         Ok((id, &slot.1))
     }
@@ -124,6 +136,7 @@ impl ProgramRegistry {
     #[inline]
     pub fn acquire(&mut self, id: u64) {
         if let Some(slot) = self.slots.get_mut(&id) {
+            self.live_slots += usize::from(slot.refs == 0);
             slot.refs = slot.refs.saturating_add(1);
         }
     }
@@ -132,13 +145,16 @@ impl ProgramRegistry {
     #[inline]
     pub fn release(&mut self, id: u64) {
         if let Some(slot) = self.slots.get_mut(&id) {
+            self.live_slots -= usize::from(slot.refs == 1);
             slot.refs = slot.refs.saturating_sub(1);
         }
     }
 
     /// Reclaim dead registry entries (`refs == 0` and already evicted from `pool`) and shrink maps.
     pub fn prune_and_shrink(&mut self, pool: &Pool) {
-        self.prune_dead(pool, None);
+        if !self.pool_lifetime_ids {
+            self.prune_dead(pool, None);
+        }
         self.slots.shrink_to_fit();
         self.ids.shrink_to_fit();
     }
@@ -261,6 +277,38 @@ mod tests {
         programs.slots.get_mut(&0).unwrap().alias =
             Alias::new(&Nat::from_u64(7), &Limits::default());
         assert!(programs.resolve(&pool, id).is_none());
+    }
+
+    #[test]
+    fn managed_aliases_survive_until_last_release_then_prune() {
+        let mut pool = tiny_pool();
+        let mut programs = ProgramRegistry::default();
+        let mut held = Vec::new();
+        for pid in 1..=REGISTRY_PRUNE_FLOOR + 2 {
+            let (id, _) = programs
+                .analyze_handle(&mut pool, &Nat::from_u64(pid as u64), &Limits::l0(), None)
+                .unwrap();
+            held.push(id);
+        }
+        let (alias, _) = programs
+            .analyze_handle(&mut pool, &Nat::ONE, &Limits::default(), None)
+            .unwrap();
+        assert_eq!(alias, held[0]);
+        assert_eq!(programs.live_slots, held.len());
+        for id in held {
+            programs.release(id);
+        }
+        assert_eq!(programs.live_slots, 1);
+        let (next, _) = programs
+            .analyze_handle(&mut pool, &Nat::from_u64(2), &Limits::l0(), None)
+            .unwrap();
+        assert_eq!(programs.slots.len(), 2);
+        assert_eq!(programs.live_slots, 2);
+        programs.release(alias);
+        programs.prune_and_shrink(&pool);
+        assert!(programs.resolve(&pool, alias).is_none());
+        assert!(programs.resolve(&pool, next).is_some());
+        programs.release(next);
     }
 
     #[test]

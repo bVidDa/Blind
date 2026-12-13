@@ -155,7 +155,7 @@ impl Pool {
 
     #[must_use]
     pub fn remaining_cache_bytes(&self) -> usize {
-        self.config.max_ram_bytes.saturating_sub(self.tracked_bytes)
+        self.config.max_ram_bytes.saturating_sub(self.cache_bytes())
     }
 
     #[must_use]
@@ -166,7 +166,7 @@ impl Pool {
     #[must_use]
     pub fn stats(&self) -> PoolStats {
         let mut s = self.stats;
-        s.tracked_bytes = self.tracked_bytes;
+        s.tracked_bytes = self.cache_bytes();
         s.max_ram_bytes = self.config.max_ram_bytes;
         s.ir_entries = self.ir_cache.len();
         s.matrix_entries = self.matrix_cache.len();

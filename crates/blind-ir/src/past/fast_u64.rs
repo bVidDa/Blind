@@ -2,29 +2,29 @@
 //!
 //! Pre-analyzes sink operations, forward pieces, and static Garden-of-Eden filters ONCE per
 //! program in [`PreparedPastOps`], then evaluates concrete states in place on a stack-first
-//! `SmallVec<[u64; 8]>` buffer (falling back to exact `Nat` only on `u64` overflow).
+//! `SmallVec<[u64; 8]>` buffer with exact `Nat` fallback for overflow or unresolved bounds.
 //!
 //! Zero floating-point arithmetic, zero `blind-core` dependency, `wasm32`-clean.
 
 use blind_bigint::Nat;
-use blind_cone::mixed::{check_mixed_feasible_default, MixedFeas};
 use smallvec::{smallvec, SmallVec};
 
+use super::sink::{fixed_pair, permits_unprobed};
 use crate::ir::CompactOp;
 use crate::past::concrete::{
-    bounded_piece_max_d, has_concrete_predecessor, is_conservative_ops, op_mentions_any,
-    piece_has_sink_recession, splitmix64, BOX_EXACT_MAX_STATES, BOX_SAMPLE_COUNT, SINK_PROBE_MAX_D,
+    has_concrete_predecessor, is_conservative_ops, op_mentions_any, splitmix64,
+    BOX_EXACT_MAX_STATES, BOX_SAMPLE_COUNT, EXACT_COUNT_STEP_BUDGET, SINK_PROBE_MAX_D,
 };
-use crate::past::symbolic::{enumerate_forward_pieces, ForwardPiece, MAX_PAST_VARS};
+use crate::past::symbolic::{enumerate_forward_pieces, ForwardPiece};
 
 #[derive(Debug, Clone, Copy)]
-struct Overflow;
+struct RetryNat;
 
 #[derive(Debug, Clone)]
-struct SinkPrep {
-    independent: bool,
-    has_recession: bool,
-    pieces: Option<Vec<ForwardPiece>>,
+enum SinkPrep {
+    Independent,
+    Fixed(usize, usize),
+    Probe(Option<Vec<ForwardPiece>>),
 }
 
 /// Pre-analyzed flat TIPL program for high-throughput concrete predecessor existence queries.
@@ -97,24 +97,16 @@ impl PreparedPastOps {
                 if op.ntarget == 0 && idx > 0 {
                     let prefix = &ops[..idx];
                     let srcs = op.src_slice();
-                    let independent = !op_mentions_any(prefix, srcs);
-                    if independent {
-                        sink_preps[idx] = Some(SinkPrep {
-                            independent: true,
-                            has_recession: false,
-                            pieces: None,
-                        });
+                    let prep = if !op_mentions_any(prefix, srcs) {
+                        SinkPrep::Independent
                     } else {
                         let pieces = enumerate_forward_pieces(prefix, width, 64);
-                        let has_recession = pieces.as_ref().is_some_and(|ps| {
-                            ps.iter().any(|p| piece_has_sink_recession(p, width, srcs))
-                        });
-                        sink_preps[idx] = Some(SinkPrep {
-                            independent: false,
-                            has_recession,
-                            pieces,
-                        });
-                    }
+                        match pieces.as_deref().and_then(|p| fixed_pair(p, width, srcs)) {
+                            Some((s, t)) => SinkPrep::Fixed(s, t),
+                            None => SinkPrep::Probe(pieces),
+                        }
+                    };
+                    sink_preps[idx] = Some(prep);
                 }
             }
         }
@@ -143,10 +135,10 @@ impl PreparedPastOps {
         self.static_goe_masks.iter().any(|&m| (nz_mask & m) == m)
     }
 
-    /// Exact concrete predecessor existence check on a `u64` state slice.
+    /// Conservative existence filter. Only proven absence returns false.
     ///
     /// Runs in place on a stack-first `SmallVec<[u64; 8]>` and falls back to exact `Nat`
-    /// only if intermediate predecessor values overflow `u64`.
+    /// on overflow or when an unresolved search needs symbolic bounds.
     #[must_use]
     pub fn has_concrete_predecessor_u64(&self, y: &[u64]) -> bool {
         assert_eq!(y.len(), self.width, "state length must equal program width");
@@ -182,14 +174,17 @@ impl PreparedPastOps {
         let mut buf: SmallVec<[u64; 8]> = SmallVec::from_slice(y);
         match self.has_pred_rec_u64(self.ops.len() - 1, &mut buf) {
             Ok(ans) => ans,
-            Err(Overflow) => {
+            Err(RetryNat) => {
                 let y_nat: Vec<Nat> = y.iter().copied().map(Nat::from_u64).collect();
                 has_concrete_predecessor(&self.ops, self.width, &y_nat)
             }
         }
     }
 
-    fn has_pred_rec_u64(&self, idx: usize, buf: &mut [u64]) -> Result<bool, Overflow> {
+    // On Ok every change to buf is undone. On RetryNat discard the entire
+    // scratch buffer. Undoing an ancestor on a partially modified child can
+    // itself overflow. The caller restarts with the untouched input.
+    fn has_pred_rec_u64(&self, idx: usize, buf: &mut [u64]) -> Result<bool, RetryNat> {
         let op = &self.ops[idx];
 
         let guard_zero = op.guard_slice().iter().any(|&g| buf[g as usize] == 0);
@@ -229,27 +224,22 @@ impl PreparedPastOps {
                 return Ok(false);
             }
 
+            if max_d > EXACT_COUNT_STEP_BUDGET as u64 {
+                return Err(RetryNat);
+            }
             let mut applied = 0u64;
-            let mut outcome = Ok(false);
+            let mut found = false;
             for _ in 1..=max_d {
                 if !try_inc_srcs(buf, srcs) {
-                    outcome = Err(Overflow);
-                    break;
+                    return Err(RetryNat);
                 }
                 for &t in tgts {
                     buf[t as usize] -= 1;
                 }
                 applied += 1;
-                match self.has_pred_rec_u64(idx - 1, buf) {
-                    Ok(true) => {
-                        outcome = Ok(true);
-                        break;
-                    }
-                    Ok(false) => {}
-                    Err(Overflow) => {
-                        outcome = Err(Overflow);
-                        break;
-                    }
+                if self.has_pred_rec_u64(idx - 1, buf)? {
+                    found = true;
+                    break;
                 }
             }
             if applied > 0 {
@@ -260,7 +250,7 @@ impl PreparedPastOps {
                     buf[t as usize] += applied;
                 }
             }
-            return outcome;
+            return Ok(found);
         }
 
         // Pure sink op (`ntarget == 0`, `idx > 0`).
@@ -272,68 +262,38 @@ impl PreparedPastOps {
         let Some(sink) = self.sink_preps.get(idx).and_then(Option::as_ref) else {
             return Ok(false);
         };
-        if sink.independent {
-            return Ok(false);
-        }
+        let pieces = match sink {
+            SinkPrep::Independent => return Ok(false),
+            SinkPrep::Fixed(s, t) => {
+                // d=0 was already rejected. No other candidate is possible.
+                if buf[*t] <= buf[*s] {
+                    return Ok(false);
+                }
+                let d = buf[*t] - buf[*s];
+                for &s in srcs {
+                    let x = &mut buf[s as usize];
+                    *x = x.checked_add(d).ok_or(RetryNat)?;
+                }
+                let found = self.has_pred_rec_u64(idx - 1, buf)?;
+                for &s in srcs {
+                    buf[s as usize] -= d;
+                }
+                return Ok(found);
+            }
+            SinkPrep::Probe(pieces) => pieces,
+        };
 
         // Probe d = 1..=SINK_PROBE_MAX_D in place.
         let mut applied = 0u64;
-        let mut outcome = Ok(false);
+        let mut found = false;
         for _ in 1..=SINK_PROBE_MAX_D {
             if !try_inc_srcs(buf, srcs) {
-                outcome = Err(Overflow);
-                break;
+                return Err(RetryNat);
             }
             applied += 1;
-            match self.has_pred_rec_u64(idx - 1, buf) {
-                Ok(true) => {
-                    outcome = Ok(true);
-                    break;
-                }
-                Ok(false) => {}
-                Err(Overflow) => {
-                    outcome = Err(Overflow);
-                    break;
-                }
-            }
-        }
-
-        // If all pieces are bounded (no recession) and 0..=SINK_PROBE_MAX_D failed,
-        // check whether any bounded piece allows d > SINK_PROBE_MAX_D.
-        if matches!(outcome, Ok(false)) && !sink.has_recession {
-            if let Some(pieces) = &sink.pieces {
-                // Temporarily restore buf to d = 0 before querying piece bounds.
-                for &s in srcs {
-                    buf[s as usize] -= applied;
-                }
-                applied = 0;
-
-                if let Some(extra_max_d) = bounded_max_d_above_probe(pieces, self.width, srcs, buf)
-                {
-                    // Jump directly to SINK_PROBE_MAX_D + 1 and probe up to extra_max_d.
-                    if !try_add_srcs(buf, srcs, SINK_PROBE_MAX_D) {
-                        return Err(Overflow);
-                    }
-                    applied = SINK_PROBE_MAX_D;
-                    for _ in (SINK_PROBE_MAX_D + 1)..=extra_max_d {
-                        if !try_inc_srcs(buf, srcs) {
-                            outcome = Err(Overflow);
-                            break;
-                        }
-                        applied += 1;
-                        match self.has_pred_rec_u64(idx - 1, buf) {
-                            Ok(true) => {
-                                outcome = Ok(true);
-                                break;
-                            }
-                            Ok(false) => {}
-                            Err(Overflow) => {
-                                outcome = Err(Overflow);
-                                break;
-                            }
-                        }
-                    }
-                }
+            if self.has_pred_rec_u64(idx - 1, buf)? {
+                found = true;
+                break;
             }
         }
 
@@ -342,7 +302,16 @@ impl PreparedPastOps {
                 buf[s as usize] -= applied;
             }
         }
-        outcome
+        if !found {
+            // A recession direction can leave the sink amount fixed above
+            // the probe window. Only a proven upper bound permits rejection.
+            let pieces = pieces.as_deref().ok_or(RetryNat)?;
+            let y: SmallVec<[Nat; 8]> = buf.iter().copied().map(Nat::from_u64).collect();
+            if permits_unprobed(pieces, srcs, &y) {
+                return Err(RetryNat);
+            }
+        }
+        Ok(found)
     }
 }
 
@@ -374,152 +343,6 @@ fn try_inc_srcs(buf: &mut [u64], srcs: &[u32]) -> bool {
             false
         }
     }
-}
-
-#[inline]
-fn try_add_srcs(buf: &mut [u64], srcs: &[u32], delta: u64) -> bool {
-    if srcs.len() == 1 {
-        let s0 = srcs[0] as usize;
-        if let Some(v) = buf[s0].checked_add(delta) {
-            buf[s0] = v;
-            true
-        } else {
-            false
-        }
-    } else {
-        let s0 = srcs[0] as usize;
-        let s1 = srcs[1] as usize;
-        if s0 == s1 {
-            if let Some(v) = delta.checked_mul(2).and_then(|d2| buf[s0].checked_add(d2)) {
-                buf[s0] = v;
-                true
-            } else {
-                false
-            }
-        } else if let (Some(v0), Some(v1)) =
-            (buf[s0].checked_add(delta), buf[s1].checked_add(delta))
-        {
-            buf[s0] = v0;
-            buf[s1] = v1;
-            true
-        } else {
-            false
-        }
-    }
-}
-
-/// Fast single-check test: does `piece` allow any feasible `d >= threshold` for `y_u64`?
-fn piece_allows_d_ge_u64(
-    piece: &ForwardPiece,
-    width: usize,
-    srcs: &[u32],
-    y: &[u64],
-    threshold: u64,
-) -> Option<bool> {
-    const MAX_HOM_VARS: usize = MAX_PAST_VARS + 1;
-    let mut y_i128 = [0i128; MAX_PAST_VARS];
-    for (slot, &yv) in y_i128.iter_mut().zip(y.iter()).take(width) {
-        if yv > (1u64 << 50) {
-            return None;
-        }
-        *slot = i128::from(yv);
-    }
-
-    let dim = width + 1;
-    let zero_mask = u64::from(piece.cone.zero_mask);
-    let pos_mask = u64::from(piece.cone.pos_mask) | (1u64 << width);
-
-    let mut rows: Vec<([i128; MAX_HOM_VARS], bool)> = Vec::new();
-    for &(u, st) in &piece.cone.ineqs {
-        let mut r = [0i128; MAX_HOM_VARS];
-        for (slot, &c) in r.iter_mut().zip(u.c.iter()).take(width) {
-            *slot = i128::from(c);
-        }
-        rows.push((r, st));
-    }
-    let push_eq = |rows: &mut Vec<([i128; MAX_HOM_VARS], bool)>, r: [i128; MAX_HOM_VARS]| {
-        if r[..dim].iter().all(|&v| v == 0) {
-            return;
-        }
-        let mut neg = [0i128; MAX_HOM_VARS];
-        for (dst, &src) in neg.iter_mut().zip(r.iter()).take(dim) {
-            *dst = -src;
-        }
-        rows.push((r, false));
-        rows.push((neg, false));
-    };
-
-    for (v, val_v) in piece.vals.iter().enumerate().take(width) {
-        if srcs.contains(&(v as u32)) {
-            continue;
-        }
-        let mut r = [0i128; MAX_HOM_VARS];
-        for (slot, &c) in r.iter_mut().zip(val_v.c.iter()).take(width) {
-            *slot = i128::from(c);
-        }
-        r[width] = -y_i128[v];
-        push_eq(&mut rows, r);
-    }
-
-    let s0 = srcs[0] as usize;
-    if srcs.len() == 2 {
-        let s1 = srcs[1] as usize;
-        let mut r = [0i128; MAX_HOM_VARS];
-        for (i, slot) in r.iter_mut().enumerate().take(width) {
-            *slot = i128::from(piece.vals[s0].c[i]) - i128::from(piece.vals[s1].c[i]);
-        }
-        r[width] = -(y_i128[s0] - y_i128[s1]);
-        push_eq(&mut rows, r);
-    }
-
-    let mut r = [0i128; MAX_HOM_VARS];
-    for (i, slot) in r.iter_mut().enumerate().take(width) {
-        *slot = i128::from(piece.vals[s0].c[i]);
-    }
-    r[width] = -(y_i128[s0] + i128::from(threshold));
-    rows.push((r, false));
-
-    let refs: Vec<(&[i128], bool)> = rows.iter().map(|(row, st)| (&row[..dim], *st)).collect();
-    Some(check_mixed_feasible_default(dim, zero_mask, pos_mask, &refs) == MixedFeas::Sat)
-}
-
-/// Returns `Some(max_d)` ONLY when every bounded piece succeeds AND `max_d > SINK_PROBE_MAX_D`.
-/// Returns `None` when all pieces are bounded `<= SINK_PROBE_MAX_D` OR any piece falls back
-/// (matching `SinkRayAnalysis::Fallback`, which probes `0..=SINK_PROBE_MAX_D`).
-fn bounded_max_d_above_probe(
-    pieces: &[ForwardPiece],
-    width: usize,
-    srcs: &[u32],
-    y: &[u64],
-) -> Option<u64> {
-    let mut any_above = false;
-    for piece in pieces {
-        match piece_allows_d_ge_u64(piece, width, srcs, y, SINK_PROBE_MAX_D + 1) {
-            Some(true) => {
-                any_above = true;
-            }
-            Some(false) => {}
-            None => return None,
-        }
-    }
-    if !any_above {
-        return None;
-    }
-
-    let y_nat: Vec<Nat> = y.iter().copied().map(Nat::from_u64).collect();
-    let mut bounded_max = 0u64;
-    for piece in pieces {
-        match bounded_piece_max_d(piece, width, srcs, &y_nat) {
-            Some(Some(d_hi)) => {
-                if d_hi > bounded_max {
-                    bounded_max = d_hi;
-                }
-            }
-            Some(None) => {}
-            None => return None,
-        }
-    }
-    (bounded_max > SINK_PROBE_MAX_D).then_some(bounded_max)
 }
 
 /// Standalone zero-churn `u64` concrete predecessor check (builds [`PreparedPastOps`] once).

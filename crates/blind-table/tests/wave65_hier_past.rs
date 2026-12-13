@@ -9,13 +9,27 @@ use blind_bigint::Nat;
 use blind_codec::{decode, Limits, Node, Row};
 use blind_core::Pool;
 use blind_ir::lower_tree;
-use blind_ir::past::{inv_region_concrete, InDegreeKind};
+use blind_ir::past::{inv_region_concrete, InDegreeKind, PastCellInfo};
 use blind_table::past_render::encode_past_cell;
 use blind_table::{
     godel_decode_single, inspect_table_cell, morton_deinterleave, render_table_window,
     TableCellQuery, TableCoord, TableLimitsKind, TableMode, TableWindowQuery, TableWindowResult,
 };
 use std::collections::{HashMap, HashSet};
+
+#[test]
+fn finite_with_missing_count_needs_two_witnesses_for_funnel() {
+    let mut info = PastCellInfo {
+        kind: InDegreeKind::Finite,
+        exact_count: None,
+        predecessors: vec![vec![Nat::ONE]],
+        truncated: true,
+        has_sink_op: true,
+    };
+    assert_eq!(encode_past_cell(&info), (4, 0));
+    info.predecessors.push(vec![Nat::ZERO]);
+    assert_eq!(encode_past_cell(&info), (2, 255));
+}
 
 fn nat_vec(vals: &[u64]) -> Vec<Nat> {
     vals.iter().copied().map(Nat::from_u64).collect()

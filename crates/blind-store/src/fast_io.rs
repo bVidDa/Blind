@@ -713,8 +713,7 @@ fn load_indexes(
             let pid =
                 Nat::from_decimal_str(row.get_ref(0)?.as_str()?).map_err(StoreError::Decode)?;
             let limits = decode_limits(row.get_ref(1)?.as_blob()?)?;
-            pool.insert_loaded_pid_index(pid, limits, ih);
-            Ok(true)
+            Ok(pool.try_insert_loaded_pid_index(pid, limits, ih))
         },
     )?;
 

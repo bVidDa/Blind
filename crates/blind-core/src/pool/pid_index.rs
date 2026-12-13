@@ -43,6 +43,8 @@ impl Alias {
 #[derive(Default)]
 pub(super) struct PidIndex {
     pub(super) forward: FxHashMap<Key, IrHash>,
+    // Both the forward key and its eviction alias may own a BigUint.
+    pub(super) pid_heap_bytes: usize,
     dirty: Owners,
     // Clean snapshots need no duplicate bookkeeping until the first actual eviction.
     clean: Option<Owners>,
@@ -67,6 +69,7 @@ impl PidIndex {
     pub(super) fn insert(&mut self, key: Key, hash: IrHash, mut dirty: bool) -> bool {
         let (fresh, alias) = match self.forward.entry(key) {
             Entry::Vacant(entry) => {
+                self.pid_heap_bytes += 2 * entry.key().0.heap_bytes();
                 if !dirty && self.clean.is_none() {
                     entry.insert(hash);
                     return true;
@@ -117,7 +120,9 @@ impl PidIndex {
             let mut owners = Owners::default();
             // The common streaming case has one pending alias for every key.
             // Mixed snapshots need a single linear partition, even for many aliases.
-            if self.dirty.len() != self.forward.len() {
+            if self.dirty.len() != self.forward.len()
+                && self.dirty.values().map(|keys| keys.len()).sum::<usize>() != self.forward.len()
+            {
                 let pending: super::FxHashSet<_> = self.pending().map(|(key, _)| key).collect();
                 for (key, &owner) in &self.forward {
                     if !pending.contains(key) {
@@ -134,7 +139,11 @@ impl PidIndex {
         for owners in [&mut self.dirty, clean] {
             if let Some(keys) = owners.remove(&hash) {
                 for alias in keys {
-                    alias.with_key(|key| self.forward.remove(key));
+                    alias.with_key(|key| {
+                        if self.forward.remove(key).is_some() {
+                            self.pid_heap_bytes -= 2 * key.0.heap_bytes();
+                        }
+                    });
                 }
             }
         }
@@ -165,6 +174,78 @@ impl PidIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Pool, PoolConfig};
+
+    fn limits(i: u64) -> Limits {
+        Limits {
+            max_depth: Some(i),
+            ..Limits::default()
+        }
+    }
+
+    #[test]
+    fn aliases_pay_once_and_follow_their_owner_on_eviction() {
+        let mut pool = Pool::new(PoolConfig {
+            max_ram_bytes: 65_536,
+            ..PoolConfig::default()
+        });
+        let ir = pool.analyze(&Nat::ONE, &limits(1), None).unwrap();
+        let base = pool.stats().tracked_bytes;
+        pool.analyze(&Nat::ONE, &limits(2), None).unwrap();
+        let pair = pool.stats().tracked_bytes;
+        assert!(pair > base);
+        pool.clear_dirty();
+        pool.insert_loaded_pid_index(Nat::ONE, limits(2), ir.ir_hash);
+        pool.analyze(&Nat::ONE, &limits(2), None).unwrap();
+        assert_eq!(pool.stats().tracked_bytes, pair);
+        assert_eq!(pool.remaining_cache_bytes(), 65_536 - pair);
+        for i in 3..=10_000 {
+            let current = pool.analyze(&Nat::ONE, &limits(i), None).unwrap();
+            assert_eq!(current.ir_hash, ir.ir_hash);
+            assert!(pool.stats().tracked_bytes <= 65_536);
+            assert!(pool.pid_index().len() < 1024);
+        }
+        assert!(pool.stats().evictions > 0);
+        pool.config.max_ram_bytes = 1;
+        pool.enforce_budget();
+        assert!(pool.pid_index().is_empty());
+        assert_eq!(pool.dirty_pid_index_entries().count(), 0);
+        assert_eq!(pool.stats().tracked_bytes, 0);
+    }
+
+    #[test]
+    fn clean_alias_admission_is_bounded_in_both_load_orders() {
+        let ir = Pool::default()
+            .analyze(&Nat::ONE, &limits(1), None)
+            .unwrap();
+        for keys_first in [false, true] {
+            let mut pool = Pool::new(PoolConfig {
+                max_ram_bytes: 65_536,
+                ..PoolConfig::default()
+            });
+            if !keys_first {
+                pool.insert_loaded_ir(ir.clone());
+            }
+            for i in 1..=10_000 {
+                pool.insert_loaded_pid_index(Nat::ONE, limits(i), ir.ir_hash);
+            }
+            let n = pool.pid_index().len();
+            assert!((2..1024).contains(&n));
+            assert_eq!(pool.stats().disk_loads, n as u64 + u64::from(!keys_first));
+            if keys_first {
+                pool.insert_loaded_ir(ir.clone());
+            }
+            pool.enforce_budget();
+            assert!(pool.stats().tracked_bytes <= 65_536);
+            assert_eq!(pool.pid_index().len(), n);
+            assert!(!pool.has_dirty());
+            assert_eq!(
+                pool.analyze(&Nat::ONE, &limits(1), None).unwrap().ir_hash,
+                ir.ir_hash
+            );
+            assert_eq!(pool.stats().ir_hits, 1);
+        }
+    }
 
     #[test]
     fn mixed_aliases_survive_reload_save_and_owner_changes() {
@@ -185,6 +266,7 @@ mod tests {
         assert!(index.insert(local.clone(), a, true));
         assert!(index.insert(moved.clone(), a, true));
         assert!(index.insert(large.clone(), b, true));
+        assert_eq!(index.pid_heap_bytes, 2 * large.0.heap_bytes());
         assert!(!index.insert(local.clone(), a, false));
         assert!(!index.insert(moved.clone(), b, false));
         assert_eq!(index.pending().count(), 3);
@@ -202,6 +284,7 @@ mod tests {
         assert!(!index.insert(moved.clone(), a, false));
         assert!(!index.insert(large.clone(), b, true));
         index.evict(b);
+        assert_eq!(index.pid_heap_bytes, 0);
         assert!(!index.has_dirty());
         assert_eq!(index.forward.len(), 1);
         assert_eq!(index.forward[&moved], a);

@@ -249,6 +249,52 @@ fn wave66_build_range_for_inverse_parity_and_speedup() {
 }
 
 #[test]
+fn wildcard_search_keeps_intermediate_prefix_widths() {
+    let atlas = PrimeAtlas::build_range_for_inverse(2, 1, "l0");
+    for width in [3, 5, 65] {
+        let mut input = vec![9; width];
+        input[..2].copy_from_slice(&[5, 2]);
+        let mut out = vec![None; width];
+        out[0] = Some(3);
+        let query = vec![(input, out)];
+        let result = inverse_search_primes_partial(&atlas, &query, 1);
+        assert!(result.found, "width={width}: {result:?}");
+        verify_partial_pid(result.pid.as_deref().unwrap(), &query);
+        if width == 65 {
+            // A long hidden suffix must not induce a search over subsets.
+            assert_eq!(result.candidates_checked, 1);
+        }
+    }
+
+    // Both observed entries change, and register 1 is hidden only on row 1.
+    let query = vec![
+        (vec![5, 2, 8], vec![Some(3), None, None]),
+        (vec![2, 5, 7], vec![None, Some(3), Some(7)]),
+    ];
+    let res = inverse_search_primes_partial(&atlas, &query, 1);
+    assert_eq!(res.pid.as_deref(), Some("2"));
+    verify_partial_pid("2", &query);
+    let impossible = vec![(vec![5, 2, 9], vec![Some(3), None, Some(8)])];
+    assert!(!inverse_search_primes_partial(&atlas, &impossible, 1).found);
+}
+
+#[test]
+fn wildcard_wide_output_is_not_truncated() {
+    // (a, b) -> (0, a+b) -> (a+b, 0). Only the hidden coordinate exceeds u64.
+    let nodes = [
+        Node::Ordinary(Row::new(smallvec![0], smallvec![], smallvec![1])),
+        Node::Ordinary(Row::new(smallvec![1], smallvec![], smallvec![0])),
+    ];
+    let pid = encode(&nodes, &Limits::l0()).unwrap().0;
+    let atlas = PrimeAtlas::build_range_for_inverse(pid.to_u128().unwrap(), 1, "l0");
+    let hidden = vec![(vec![u64::MAX, 1], vec![None, Some(0)])];
+    let observed = vec![(vec![u64::MAX, 1], vec![Some(0), Some(0)])];
+    let res = inverse_search_primes_partial(&atlas, &hidden, 1);
+    assert_eq!(res.pid, Some(pid.to_decimal_string()));
+    assert!(!inverse_search_primes_partial(&atlas, &observed, 1).found);
+}
+
+#[test]
 fn wave66_partial_wildcard_synthesis_depths_1_2_3_and_batch() {
     let atlas = PrimeAtlas::build_range_for_inverse(1, 10_000, "l0");
     let mut pool = Pool::default();
@@ -424,6 +470,19 @@ fn wave66_partial_wildcard_synthesis_depths_1_2_3_and_batch() {
     assert_eq!(res_d3.kind, "Composition3");
     assert_eq!(res_d3.verified_pairs, d3_partial.len());
     verify_partial_pid(res_d3.pid.as_deref().unwrap(), &d3_partial);
+
+    // With only PID 1771 available, the MITM embeddings must still be able
+    // to use a proper prefix of the observed width at either depth.
+    let one_prime = PrimeAtlas::build_range_for_inverse(1771, 1, "l0");
+    for (depth, mut query) in [(2, d2_partial.clone()), (3, d3_partial.clone())] {
+        for (x, y) in &mut query {
+            x.push(9);
+            y.push(None);
+        }
+        let res = inverse_search_primes_partial(&one_prime, &query, depth);
+        assert!(res.found, "depth={depth}: {res:?}");
+        verify_partial_pid(res.pid.as_deref().unwrap(), &query);
+    }
 
     // 7. Depth-3 partial with wildcard outside outer prime embedding (669 o 1771^2, hidden x2).
     let mut ops_669_1771_2 = Vec::new();

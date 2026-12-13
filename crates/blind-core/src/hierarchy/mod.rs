@@ -79,8 +79,33 @@ pub fn eval_region_with_pool(
             terminated: false,
         });
     }
-    if region.width <= 4 || steps.to_u64().is_some_and(|t| t <= 8) {
-        if let Some(ops) = region.flat_ops() {
+    if let Some(ops) = region.flat_ops() {
+        let short = steps.to_u64().is_some_and(|t| t <= 8);
+        // Keep the small-region solver and its reusable plans for long runs.
+        if region.width <= 4 && !short {
+            return eval_flat_cached(pool, region, ops, initial, steps, stop_variable);
+        }
+        // Avoid repeated steps and rebuilding a decomposition when no target
+        // feeds a source or guard. Each firing clears at least one source,
+        // and a zero that blocked a firing cannot be replenished either.
+        if stop_variable.is_none() && ops.len() <= 2 {
+            let reads = region.ports.reads();
+            if ops
+                .iter()
+                .all(|op| op.nsrc > 0 && op.target_slice().iter().all(|t| !reads.contains(t)))
+            {
+                let mut values = initial.to_vec();
+                step_ops_nat(ops, &mut values);
+                check_state_budget(&values, &budget)?;
+                return Ok(EvalResult {
+                    values,
+                    steps: steps.clone(),
+                    first_zero: StopResult::Never,
+                    terminated: false,
+                });
+            }
+        }
+        if short {
             return eval_flat_cached(pool, region, ops, initial, steps, stop_variable);
         }
     }

@@ -10,6 +10,19 @@ import blind_tipl as ba  # noqa: E402
 
 
 class PrimeBatchTests(unittest.TestCase):
+    def test_hiding_a_suffix_preserves_the_single_prime(self) -> None:
+        queries = [
+            [([5, 2, 9], [3, 0, 9])],
+            [([5, 2, 9], [3, None, 9])],
+            [([5, 2, 9], [3, None, None])],
+            [([5, 2, 9], [3, None, 8])],
+        ]
+        opts = dict(p0=2, count=1, max_compose_depth=1)
+        batch = ba.inverse_search_primes_batch(queries, **opts)
+        self.assertEqual(batch, [ba.inverse_search_primes(q, **opts) for q in queries])
+        self.assertEqual([r["pid"] for r in batch], ["2", "2", "2", None])
+        self.assertEqual([r["verified_pairs"] for r in batch], [1, 1, 1, 0])
+
     def test_batch_is_independent_and_ordered(self) -> None:
         direct = [([5, 2], [3, 0]), ([2, 5], [0, 3]), ([4, 4], [0, 0])]
         compose = [([a, b], [max(0, b - a), 0]) for a, b in [(2, 5), (7, 3), (4, 4), (0, 6), (9, 0)]]

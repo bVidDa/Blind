@@ -31,6 +31,30 @@ A bulk SQLite read could decode an entire snapshot before evicting most of it.
   fit, check costs for auxiliary records too. A partial warm-up can return fewer
   loaded rows. Callers with known targets can continue to use `load_selected`.
 
+## RC1 follow-up for v2.2.0
+
+The original C constructor, `blind_pool_new`, promises a pool-local ID for the
+life of the pool. Eviction may discard the decoded IR. It cannot discard the
+compact identity needed to recover an ID, even during `shrink_to_fit`.
+Clients that can balance references may use `blind_pool_new_managed`. Every
+successful analysis transfers one reference, including on repeated hits.
+Acquire one reference for each additional owner and release each exactly once.
+The ctypes bridge uses this protocol when available and retains compatibility
+with previous libraries. Cached programs can outlive a weak reference to the pool.
+
+Count live slots on transitions between zero and one reference. Automatic pruning
+of a managed registry waits until at least half the slots are reclaimable, using
+the sum of resident IRs and live slots as an upper bound on the protected set.
+Explicit compaction can reclaim unreferenced, evicted entries sooner.
+
+The estimated cache charge includes one PID slot per resident IR, with room for
+the canonical/L0 pair in a single-IR cache smaller than the usual IR overhead.
+Additional aliases pay for a map entry, owner storage and a possible boxed key.
+Large PID heap storage is charged twice for the forward and reverse keys.
+This intentionally overestimates compact and clean aliases. The calculation
+uses the map lengths and one running heap counter. SQLite checks the charge
+before admitting another key. This changes neither the schema nor persisted keys.
+
 ## Checks
 
 Compare both bridges, old IDs across eviction, aliases, limits, incremental saves and
@@ -40,3 +64,9 @@ SQLite buffers and scratch allocations can also contribute to process memory.
 In particular, a batch can still group decoded support, power and hierarchy rows
 before checking admission of each assembled object. The index of canonical minima
 and the handle registry grow with the number of distinct programs in a live pool.
+
+For the RC1 alias stress check, use a 64 KiB cache and PID 1 with distinct
+depth limits. After warming 100 keys, extend to 100,000 and compact. Across
+four fresh Windows processes per build the private byte increase was
+23.65–24.03 MiB on 33ca435 and 0–4 KiB on RC1. This measures the change
+after warm-up and compaction, not peak memory or total process size.

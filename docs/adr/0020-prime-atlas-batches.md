@@ -53,6 +53,23 @@ individual calls. The Wave 58 Rust tests cover probe ordering, snapshots,
 composition and candidate counts. The IR differential test compares the
 lightweight decision with full factorization on the first 4096 L0 PIDs.
 
+## Partial output follow-up for v2.2.0
+
+A hidden output may be a scratch register or an untouched suffix. For input
+`(5,2,9)`, PID 2 matches both `(3,None,9)` and `(3,None,None)`. Restricting
+the second search to the changed positions or to all hidden positions
+misses its width-two prefix.
+
+After the original stages miss, check the remaining contiguous prefixes
+that cover every observed change and fit the permutation limit. Canonical
+width-`k` programs operate on the first `k` registers. This keeps previous
+winners first and avoids enumerating arbitrary wildcard subsets. The
+atlas, embedding and composition limits still apply.
+
+Compare permutations in local coordinates before remapping instructions.
+On final-step overflow restart from the input in exact naturals and check
+only the observed outputs. Always verify the resulting PID literally.
+
 ## RC1 review measurements
 
 Local Windows release builds, compared with `0fd244d`. The table uses L0

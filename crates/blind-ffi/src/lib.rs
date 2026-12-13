@@ -151,8 +151,28 @@ pub unsafe extern "C" fn blind_free_cstr(ptr: *mut c_char) {
     }
 }
 
+/// Legacy C API. Every returned program ID remains valid until the pool is freed.
 #[no_mangle]
 pub extern "C" fn blind_pool_new(max_ram_bytes: u64, max_value_bits: u64) -> *mut BlindPool {
+    new_pool(
+        max_ram_bytes,
+        max_value_bits,
+        ProgramRegistry::with_pool_lifetime_ids(),
+    )
+}
+
+/// Managed C API. Each successful analyze call owns one reference, including
+/// repeated IDs. Balance each with blind_pool_release_program. Additional owners
+/// must call blind_pool_acquire_program before the original reference is released.
+#[no_mangle]
+pub extern "C" fn blind_pool_new_managed(
+    max_ram_bytes: u64,
+    max_value_bits: u64,
+) -> *mut BlindPool {
+    new_pool(max_ram_bytes, max_value_bits, ProgramRegistry::default())
+}
+
+fn new_pool(max_ram_bytes: u64, max_value_bits: u64, programs: ProgramRegistry) -> *mut BlindPool {
     let res = catch_unwind(|| {
         let mut cfg = PoolConfig::default();
         if max_ram_bytes > 0 {
@@ -171,7 +191,7 @@ pub extern "C" fn blind_pool_new(max_ram_bytes: u64, max_value_bits: u64) -> *mu
         };
         Box::into_raw(Box::new(BlindPool {
             pool: Pool::new(cfg),
-            programs: ProgramRegistry::default(),
+            programs,
             attached_disk: None,
         }))
     });

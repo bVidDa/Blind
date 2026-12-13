@@ -4,14 +4,13 @@
 //! Zero floating-point arithmetic, zero `blind-core` dependency, `wasm32`-clean.
 
 use blind_bigint::Nat;
-use blind_cone::mixed::{check_mixed_feasible_default, MixedFeas};
 use rustc_hash::FxHashSet;
 use serde::Serialize;
 
+use super::sink::{analyze_interacting_sink, permits_unprobed, SinkRayAnalysis};
 use crate::ir::CompactOp;
-use crate::past::symbolic::{enumerate_forward_pieces, ForwardPiece, PastCone, MAX_PAST_VARS};
 
-const EXACT_COUNT_STEP_BUDGET: usize = 8_192;
+pub(super) const EXACT_COUNT_STEP_BUDGET: usize = 8_192;
 pub(crate) const SINK_PROBE_MAX_D: u64 = 64;
 pub(crate) const BOX_EXACT_MAX_STATES: u64 = 4_096;
 pub(crate) const BOX_SAMPLE_COUNT: u64 = 512;
@@ -115,6 +114,7 @@ struct InvAcc {
     preds: Vec<Vec<Nat>>,
     exact_count: Option<u64>,
     truncated: bool,
+    uncertain: bool,
     infinite_ray: bool,
     found_any: bool,
     steps: usize,
@@ -130,6 +130,7 @@ impl InvAcc {
             preds: Vec::with_capacity(max_preds.min(64)),
             exact_count: Some(0),
             truncated: false,
+            uncertain: false,
             infinite_ray: false,
             found_any: false,
             steps: 0,
@@ -152,6 +153,18 @@ impl InvAcc {
         }
     }
 
+    fn incomplete(&mut self, uncertain: bool) {
+        self.uncertain |= uncertain;
+        self.truncated = true;
+        self.exact_count = None;
+    }
+
+    fn child(&self, need: usize) -> Self {
+        let mut sub = Self::new(need, self.has_sink_op, self.stop_after_first);
+        sub.step_budget = self.step_budget.saturating_sub(self.steps);
+        sub
+    }
+
     #[inline]
     fn should_stop(&mut self) -> bool {
         if self.stop_after_first && self.found_any {
@@ -160,10 +173,14 @@ impl InvAcc {
         if self.infinite_ray && self.preds.len() >= self.max_preds {
             return true;
         }
+        if self.steps >= self.step_budget {
+            self.incomplete(self.has_sink_op || !self.found_any);
+            return true;
+        }
         if !self.has_sink_op
             && self.found_any
             && self.preds.len() >= self.max_preds
-            && (self.exact_count.is_none() || self.steps >= self.step_budget)
+            && self.exact_count.is_none()
         {
             self.exact_count = None;
             self.truncated = true;
@@ -210,197 +227,6 @@ fn add_ray_u64(base: &[Nat], srcs: &[u32], d: u64) -> Vec<Nat> {
         x[s as usize] = x[s as usize].add_u64(d);
     }
     x
-}
-
-enum SinkRayAnalysis {
-    /// Every valid `d` for `y + d * e_srcs` is bounded above by `max_d`.
-    Bounded(u64),
-    /// Some forward piece(s) have a non-zero recession ray; `bounded_cap` bounds all other pieces.
-    HasRecession {
-        recession_cones: Vec<PastCone>,
-        bounded_cap: u64,
-        bounded_truncated: bool,
-    },
-    /// Analysis exceeded symbolic limits; use conservative concrete probing.
-    Fallback,
-}
-
-fn push_eq_pair<const N: usize>(rows: &mut Vec<([i128; N], bool)>, r: [i128; N], width: usize) {
-    if r[..width].iter().all(|&v| v == 0) {
-        return;
-    }
-    let mut neg_r = [0i128; N];
-    for (dst, &src) in neg_r.iter_mut().zip(r.iter()).take(width) {
-        *dst = -src;
-    }
-    rows.push((r, false));
-    rows.push((neg_r, false));
-}
-
-pub(crate) fn piece_has_sink_recession(piece: &ForwardPiece, width: usize, srcs: &[u32]) -> bool {
-    let mut rows: Vec<([i128; MAX_PAST_VARS], bool)> = Vec::new();
-    for &(u, _) in &piece.cone.ineqs {
-        let mut r = [0i128; MAX_PAST_VARS];
-        for (slot, &c) in r.iter_mut().zip(u.c.iter()).take(width) {
-            *slot = i128::from(c);
-        }
-        rows.push((r, false));
-    }
-    for (v, val_v) in piece.vals.iter().enumerate().take(width) {
-        if srcs.contains(&(v as u32)) {
-            continue;
-        }
-        let mut r = [0i128; MAX_PAST_VARS];
-        for (slot, &c) in r.iter_mut().zip(val_v.c.iter()).take(width) {
-            *slot = i128::from(c);
-        }
-        push_eq_pair(&mut rows, r, width);
-    }
-    if srcs.len() == 2 {
-        let (s0, s1) = (srcs[0] as usize, srcs[1] as usize);
-        let mut r = [0i128; MAX_PAST_VARS];
-        for (i, slot) in r.iter_mut().enumerate().take(width) {
-            *slot = i128::from(piece.vals[s0].c[i]) - i128::from(piece.vals[s1].c[i]);
-        }
-        push_eq_pair(&mut rows, r, width);
-    }
-    let mut sum_r = [0i128; MAX_PAST_VARS];
-    sum_r[..width].fill(1);
-    rows.push((sum_r, true));
-
-    let refs: Vec<(&[i128], bool)> = rows.iter().map(|(r, st)| (&r[..width], *st)).collect();
-    check_mixed_feasible_default(width, u64::from(piece.cone.zero_mask), 0, &refs) == MixedFeas::Sat
-}
-
-/// Exact rational upper bound on `d = vals[s0] · x - y[s0]` over a bounded forward piece.
-/// Returns `None` if `y` doesn't fit in `i64` or bound exceeds `u64` search cap.
-pub(crate) fn bounded_piece_max_d(
-    piece: &ForwardPiece,
-    width: usize,
-    srcs: &[u32],
-    y: &[Nat],
-) -> Option<Option<u64>> {
-    const MAX_HOM_VARS: usize = MAX_PAST_VARS + 1;
-    let mut y_i128 = [0i128; MAX_PAST_VARS];
-    for (slot, yv) in y_i128.iter_mut().zip(y.iter()).take(width) {
-        let v = yv.to_u64()?;
-        if v > (1u64 << 50) {
-            return None;
-        }
-        *slot = i128::from(v);
-    }
-
-    let dim = width + 1; // coordinate `width` is homogenizing constant `t > 0`.
-    let zero_mask = u64::from(piece.cone.zero_mask);
-    let pos_mask = u64::from(piece.cone.pos_mask) | (1u64 << width);
-
-    let mut base_rows: Vec<([i128; MAX_HOM_VARS], bool)> = Vec::new();
-    for &(u, st) in &piece.cone.ineqs {
-        let mut r = [0i128; MAX_HOM_VARS];
-        for (slot, &c) in r.iter_mut().zip(u.c.iter()).take(width) {
-            *slot = i128::from(c);
-        }
-        base_rows.push((r, st));
-    }
-    for (v, val_v) in piece.vals.iter().enumerate().take(width) {
-        if srcs.contains(&(v as u32)) {
-            continue;
-        }
-        let mut r = [0i128; MAX_HOM_VARS];
-        for (slot, &c) in r.iter_mut().zip(val_v.c.iter()).take(width) {
-            *slot = i128::from(c);
-        }
-        r[width] = -y_i128[v];
-        push_eq_pair(&mut base_rows, r, dim);
-    }
-    let s0 = srcs[0] as usize;
-    if srcs.len() == 2 {
-        let s1 = srcs[1] as usize;
-        let mut r = [0i128; MAX_HOM_VARS];
-        for (i, slot) in r.iter_mut().enumerate().take(width) {
-            *slot = i128::from(piece.vals[s0].c[i]) - i128::from(piece.vals[s1].c[i]);
-        }
-        r[width] = -(y_i128[s0] - y_i128[s1]);
-        push_eq_pair(&mut base_rows, r, dim);
-    }
-
-    let test_d_ge = |d_val: u64| -> bool {
-        let mut rows = base_rows.clone();
-        let mut r = [0i128; MAX_HOM_VARS];
-        for i in 0..width {
-            r[i] = i128::from(piece.vals[s0].c[i]);
-        }
-        r[width] = -(y_i128[s0] + i128::from(d_val));
-        rows.push((r, false));
-        let refs: Vec<(&[i128], bool)> = rows.iter().map(|(row, st)| (&row[..dim], *st)).collect();
-        check_mixed_feasible_default(dim, zero_mask, pos_mask, &refs) == MixedFeas::Sat
-    };
-
-    if !test_d_ge(0) {
-        return Some(None); // This piece has no solution even for d >= 0.
-    }
-    let mut hi = 1u64;
-    while test_d_ge(hi) {
-        if hi >= (1u64 << 40) {
-            return None;
-        }
-        hi <<= 1;
-    }
-    let mut lo = hi >> 1;
-    // Invariant: test_d_ge(lo) == true, test_d_ge(hi) == false.
-    while lo + 1 < hi {
-        let mid = lo + (hi - lo) / 2;
-        if test_d_ge(mid) {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    Some(Some(lo))
-}
-
-fn analyze_interacting_sink(
-    prefix: &[CompactOp],
-    width: usize,
-    srcs: &[u32],
-    y: &[Nat],
-) -> SinkRayAnalysis {
-    let Some(pieces) = enumerate_forward_pieces(prefix, width, 64) else {
-        return SinkRayAnalysis::Fallback;
-    };
-    let mut recession_cones = Vec::new();
-    let mut bounded_max: u64 = 0;
-    let mut bounded_failed = false;
-
-    for piece in &pieces {
-        if piece_has_sink_recession(piece, width, srcs) {
-            recession_cones.push(piece.cone.clone());
-        } else {
-            match bounded_piece_max_d(piece, width, srcs, y) {
-                Some(Some(d_hi)) => {
-                    if d_hi > bounded_max {
-                        bounded_max = d_hi;
-                    }
-                }
-                Some(None) => {}
-                None => {
-                    bounded_failed = true;
-                }
-            }
-        }
-    }
-
-    if !recession_cones.is_empty() {
-        return SinkRayAnalysis::HasRecession {
-            recession_cones,
-            bounded_cap: bounded_max.min(SINK_PROBE_MAX_D),
-            bounded_truncated: bounded_failed || bounded_max > SINK_PROBE_MAX_D,
-        };
-    }
-    if bounded_failed {
-        return SinkRayAnalysis::Fallback;
-    }
-    SinkRayAnalysis::Bounded(bounded_max)
 }
 
 fn inv_rec(ops: &[CompactOp], width: usize, idx: usize, y: &[Nat], acc: &mut InvAcc) {
@@ -481,6 +307,17 @@ fn inv_rec(ops: &[CompactOp], width: usize, idx: usize, y: &[Nat], acc: &mut Inv
             return;
         }
 
+        // A preceding unconditional transfer cleared this target. Only
+        // d = y[target] can restore that zero, irrespective of its bit size.
+        let prev = &ops[idx - 1];
+        if prev.nsrc == 1 && prev.nguard == 0 && tgts.contains(&prev.sources[0]) {
+            let d = &y[prev.sources[0] as usize];
+            if d <= max_d {
+                inv_rec(ops, width, idx - 1, &build_predecessor(op, y, d), acc);
+            }
+            return;
+        }
+
         // Internal node (`idx > 0`): iterate d = 0..=max_d.
         let mut d = Nat::ZERO;
         loop {
@@ -512,8 +349,12 @@ fn inv_rec(ops: &[CompactOp], width: usize, idx: usize, y: &[Nat], acc: &mut Inv
     if !op_mentions_any(prefix, srcs) {
         // Fast path: earlier ops are completely independent of `srcs`.
         let need = acc.max_preds.saturating_sub(acc.preds.len()).max(1);
-        let mut sub = InvAcc::new(need, acc.has_sink_op, acc.stop_after_first);
+        let mut sub = acc.child(need);
         inv_rec(ops, width, idx - 1, y, &mut sub);
+        acc.steps += sub.steps;
+        if sub.uncertain && !sub.found_any {
+            acc.incomplete(true);
+        }
         if sub.found_any || sub.infinite_ray {
             acc.infinite_ray = true;
             acc.found_any = true;
@@ -532,7 +373,13 @@ fn inv_rec(ops: &[CompactOp], width: usize, idx: usize, y: &[Nat], acc: &mut Inv
 
     // Interacting sink: earlier ops touch `srcs`. Decide exact boundedness vs recession ray.
     match analyze_interacting_sink(prefix, width, srcs, y) {
+        SinkRayAnalysis::Fixed(d) => {
+            if let Some(d) = d {
+                inv_rec(ops, width, idx - 1, &build_predecessor(op, y, &d), acc);
+            }
+        }
         SinkRayAnalysis::Bounded(max_d) => {
+            let prior_uncertainty = acc.uncertain;
             for d in 0..=max_d {
                 let x = add_ray_u64(y, srcs, d);
                 inv_rec(ops, width, idx - 1, &x, acc);
@@ -540,26 +387,27 @@ fn inv_rec(ops: &[CompactOp], width: usize, idx: usize, y: &[Nat], acc: &mut Inv
                     break;
                 }
             }
+            // No piece has a recession direction. Even if the shared
+            // budget expires, this branch can add only finitely many
+            // inputs. Preserve unresolved siblings and the missing count.
+            if acc.found_any {
+                acc.uncertain = prior_uncertainty;
+            }
         }
         SinkRayAnalysis::HasRecession {
-            recession_cones,
-            bounded_cap,
+            recession,
             bounded_truncated,
         } => {
-            if bounded_truncated {
-                acc.truncated = true;
-                acc.exact_count = None;
-            }
-            let probe_max = SINK_PROBE_MAX_D.max(bounded_cap);
-            for d in 0..=probe_max {
+            for d in 0..=SINK_PROBE_MAX_D {
                 let x = add_ray_u64(y, srcs, d);
                 let prev_len = acc.preds.len();
-                let mut sub = InvAcc::new(
-                    acc.max_preds.saturating_sub(prev_len).max(1),
-                    acc.has_sink_op,
-                    false,
-                );
+                let mut sub = acc.child(acc.max_preds.saturating_sub(prev_len).max(1));
                 inv_rec(ops, width, idx - 1, &x, &mut sub);
+                acc.steps += sub.steps;
+                if sub.uncertain || sub.truncated {
+                    // A missing sample might belong to a recession piece.
+                    acc.incomplete(true);
+                }
                 if sub.infinite_ray {
                     acc.infinite_ray = true;
                     acc.found_any = true;
@@ -567,7 +415,7 @@ fn inv_rec(ops: &[CompactOp], width: usize, idx: usize, y: &[Nat], acc: &mut Inv
                     acc.truncated = true;
                 }
                 for p in sub.preds {
-                    if !acc.infinite_ray && recession_cones.iter().any(|c| c.contains_nat(&p)) {
+                    if !acc.infinite_ray && recession.iter().any(|c| c.cone.contains_nat(&p)) {
                         acc.infinite_ray = true;
                         acc.exact_count = None;
                         acc.truncated = true;
@@ -590,31 +438,33 @@ fn inv_rec(ops: &[CompactOp], width: usize, idx: usize, y: &[Nat], acc: &mut Inv
                     break;
                 }
             }
+            if !acc.infinite_ray
+                && !(acc.stop_after_first && acc.found_any)
+                && (bounded_truncated || permits_unprobed(&recession, srcs, y))
+            {
+                acc.incomplete(true);
+            }
         }
-        SinkRayAnalysis::Fallback => {
-            let mut hits_positive_d = 0u64;
+        SinkRayAnalysis::Fallback { finite } => {
+            // Sampling supplies witnesses only. It can prove neither a ray
+            // nor emptiness. Finiteness needs an independent boundedness proof.
+            let mut sub = acc.child(acc.max_preds.saturating_sub(acc.preds.len()).max(1));
             for d in 0..=SINK_PROBE_MAX_D {
                 let x = add_ray_u64(y, srcs, d);
-                let prev_found = acc.found_any;
-                let prev_preds = acc.preds.len();
-                let prev_count = acc.exact_count;
-                inv_rec(ops, width, idx - 1, &x, acc);
-                if d > 0
-                    && (acc.preds.len() > prev_preds
-                        || (!prev_found && acc.found_any)
-                        || acc.exact_count != prev_count)
-                {
-                    hits_positive_d += 1;
-                    if hits_positive_d >= 4 && d >= 16 {
-                        acc.infinite_ray = true;
-                        acc.exact_count = None;
-                        acc.truncated = true;
-                    }
-                }
-                if acc.should_stop() {
+                inv_rec(ops, width, idx - 1, &x, &mut sub);
+                if sub.should_stop() || (finite && sub.preds.len() >= sub.max_preds) {
                     break;
                 }
             }
+            acc.steps += sub.steps;
+            acc.infinite_ray |= sub.infinite_ray;
+            acc.found_any |= sub.found_any;
+            acc.incomplete(!finite || !sub.found_any);
+            acc.preds.extend(
+                sub.preds
+                    .into_iter()
+                    .take(acc.max_preds.saturating_sub(acc.preds.len())),
+            );
         }
     }
 }
@@ -622,7 +472,7 @@ fn inv_rec(ops: &[CompactOp], width: usize, idx: usize, y: &[Nat], acc: &mut Inv
 /// Exact 1-pass concrete backward pre-image `P^{-1}(y)` of a state `y ∈ N^width`.
 ///
 /// Chaining backwards over `ops.iter().rev()`, returns up to `max_preds` concrete predecessors,
-/// the exact `InDegreeKind` (`GardenOfEden`, `Finite`, or `InfiniteRay`), exact predecessor
+/// a proven `InDegreeKind` (or `Unknown` when the budget is exhausted), exact predecessor
 /// count when finite and untruncated, and whether `ops` contains a pure sink op.
 #[must_use]
 pub fn inv_prog_concrete(
@@ -658,6 +508,14 @@ pub fn inv_prog_concrete(
             predecessors: acc.preds,
             has_sink_op,
         }
+    } else if acc.uncertain {
+        PastCellInfo {
+            kind: InDegreeKind::Unknown,
+            exact_count: None,
+            truncated: true,
+            predecessors: acc.preds,
+            has_sink_op,
+        }
     } else if !acc.found_any {
         PastCellInfo {
             kind: InDegreeKind::GardenOfEden,
@@ -677,7 +535,8 @@ pub fn inv_prog_concrete(
     }
 }
 
-/// Fast exact check: does `y` have at least one concrete predecessor under `ops`?
+/// Conservative existence filter. Only proven absence returns false.
+/// Use [`inv_prog_concrete`] to distinguish unknowns from actual witnesses.
 #[must_use]
 pub fn has_concrete_predecessor(ops: &[CompactOp], width: usize, y: &[Nat]) -> bool {
     assert_eq!(y.len(), width, "state length must equal program width");
@@ -687,7 +546,7 @@ pub fn has_concrete_predecessor(ops: &[CompactOp], width: usize, y: &[Nat]) -> b
     let has_sink_op = !is_conservative_ops(ops);
     let mut acc = InvAcc::new(1, has_sink_op, true);
     inv_rec(ops, width, ops.len() - 1, y, &mut acc);
-    acc.found_any || acc.infinite_ray
+    acc.found_any || acc.infinite_ray || acc.uncertain
 }
 
 /// BFS backward ancestor tree rooted at `root`, bounded by `max_depth` and `max_nodes`.
@@ -721,10 +580,10 @@ pub fn past_ancestor_tree(
     let mut total_nodes = 1usize;
     let mut hit_infinite_ray = false;
     let mut saturated = false;
+    let mut any_truncated = false;
 
     for _depth in 1..=max_depth {
         let mut next_frontier: Vec<Vec<Nat>> = Vec::new();
-        let mut any_truncated = false;
         let mut hit_budget = false;
 
         for node in &frontier {
@@ -793,8 +652,9 @@ pub(crate) fn splitmix64(state: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Exact (for small boxes `w <= 4`, `(bound+1)^w <= 4096`) or deterministic canonical grid
-/// Garden-of-Eden density in permille (`0..=1000`), paired with `is_conservative: bool`.
+/// Proven Garden-of-Eden density in permille, paired with `is_conservative`.
+/// Enumerate small boxes (`w <= 4`, `(bound+1)^w <= 4096`) or sample deterministically.
+/// Unresolved states do not contribute to the numerator.
 ///
 /// Routed through [`crate::past::PreparedPastOps`] + zero-churn stack `u64` inversion.
 #[must_use]

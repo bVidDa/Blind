@@ -56,6 +56,50 @@ fn check_against_literal(ops: &[CompactOp], width: usize, init: &[u64], max_t: u
 }
 
 #[test]
+fn flat_write_only_outputs_stabilize_without_hiding_feedback_or_overflow() {
+    use blind_core::{Pool, PoolConfig};
+    let mut pool = Pool::default();
+    let wide = Nat::from_u128(1u128 << 100);
+    for ops in [
+        vec![op(&[0, 1], &[2, 3], &[4, 5])],
+        vec![op(&[0, 1], &[2], &[4, 5]), op(&[3], &[], &[4])],
+        // A later op can activate a guard or refill a source for pass two.
+        vec![op(&[0], &[2], &[4, 5]), op(&[3], &[], &[2])],
+        vec![op(&[0], &[1], &[4, 5]), op(&[3], &[], &[0])],
+    ] {
+        let ir = region_from_flat_ops(ops, 6);
+        for g in [0, 1] {
+            let mut x = nats(&[3, 5, g, 9, 0, 1]);
+            x[4] = wide.clone();
+            for t in [1, 5, 8, 9] {
+                let expected =
+                    eval_region_literal(&ir, &x, &n(t), None, &BitBudget::default()).unwrap();
+                let got = pool.evaluate(&ir, &x, &n(t), None).unwrap();
+                assert_eval_parity(&got, &expected, "flat sink boundary");
+            }
+            for sv in [None, Some(0)] {
+                let expected =
+                    eval_region_literal(&ir, &x, &n(20), sv, &BitBudget::default()).unwrap();
+                let got = pool.evaluate(&ir, &x, &n(20), sv).unwrap();
+                assert_eval_parity(&got, &expected, "flat sink");
+                if sv.is_none() {
+                    let long = pool.evaluate(&ir, &x, &wide, sv).unwrap();
+                    assert_eq!(long.steps, wide);
+                    assert_eq!(long.values, expected.values);
+                }
+            }
+        }
+    }
+    let mut config = PoolConfig::default();
+    config.bit_budget.max_value_bits = Some(8);
+    let mut limited = Pool::new(config);
+    let ir = region_from_flat_ops(vec![op(&[0, 1], &[2, 3], &[4, 5])], 6);
+    assert!(limited
+        .evaluate(&ir, &nats(&[1, 1, 1, 1, 255, 0]), &n(20), None)
+        .is_err());
+}
+
+#[test]
 fn pid1771_t1e12_stop_exact_and_fast() {
     let ir = lower_tree(&decode(&n(1771), &Limits::l0(), None).unwrap()).unwrap();
     let (ops, b) = (ir.flat_ops().unwrap(), BitBudget::default());

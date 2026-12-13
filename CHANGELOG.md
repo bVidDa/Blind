@@ -3,6 +3,20 @@
 All notable changes to **Blind** are documented in this file.
 Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
+## [Unreleased]
+
+- Corrected flat and depth-one `Past` classifications across the sink probe limit.
+  Reaching a search limit alone can no longer certify an empty or infinite preimage.
+  An incomplete ancestor search does not report saturation.
+- Recovered single-prime matches with both hidden scratch registers and an untouched
+  suffix. A hidden final coordinate may exceed 64 bits. Visible results remain exact.
+- Kept legacy C program IDs valid until pool destruction. Added managed C handles for
+  ctypes, balanced shallow copies and avoided repeated registry scans with many live handles.
+- Accounted for additional PID aliases and large PID storage during insertion and SQLite
+  warm-up. Restored child summaries now use the same charge as newly computed summaries.
+- Avoided repeated work on flat programs of up to two instructions when all targets
+  are write-only. The first pass then gives the final state at any positive horizon.
+
 ## [2.2.0] - 2026-12-13
 
 Waves 65–68: **Hierarchical `CALL` Past-Forest (`inv_region_concrete` & `InDegreeKind::Unknown`)**, **`41×–52×` Zero-Churn `box_goe_permille`**, **Inverse-Lite `PrimeAtlas` & Zero-Churn Incremental Depth-3 MITM with `None` Wildcards**, **Real `Pool` RAM Accounting & `shrink_to_fit()`**, **Zero-Allocation Stack-First `PathCone` (`blind-cone` v2.1)**, **Zero-Copy `as_bytes=True` Grand Table (`512×512`) & Blind Studio v4.2**, **`89×` Parallel `hunt_prime_frontier` (`14.8M PIDs/s`, 4M-PID `28–31b` Expedition)**, **34 MCP Tools**, & **`110/110` Live Lean 4.36.0 Kernel Verification**.

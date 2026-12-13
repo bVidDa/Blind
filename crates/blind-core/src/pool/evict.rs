@@ -313,7 +313,7 @@ impl PaymentShape {
 }
 
 pub(crate) use super::budget::{decomp_approx_bytes, leaf_matrix_approx_bytes};
-use super::budget::{guard_flow_tracked_bytes, hier_tracked_bytes};
+use super::budget::{guard_flow_tracked_bytes, hier_tracked_bytes, summary_tracked_bytes};
 use super::Pool;
 
 #[derive(Clone, Debug)]
@@ -481,9 +481,23 @@ impl Pool {
     }
     /// Insert a persisted `(pid, limits) -> ir_hash` mapping loaded from disk without dirtying.
     pub fn insert_loaded_pid_index(&mut self, pid: Nat, limits: Limits, ir_hash: IrHash) {
-        if self.pid_index.insert((pid, limits), ir_hash, false) {
+        self.try_insert_loaded_pid_index(pid, limits, ir_hash);
+    }
+    /// Return false if the extra alias would exceed the available cache budget.
+    pub fn try_insert_loaded_pid_index(
+        &mut self,
+        pid: Nat,
+        limits: Limits,
+        ir_hash: IrHash,
+    ) -> bool {
+        let key = (pid, limits);
+        if !self.fits_loaded_pid(&key.0) && !self.pid_index.forward.contains_key(&key) {
+            return false;
+        }
+        if self.pid_index.insert(key, ir_hash, false) {
             self.stats.disk_loads += 1;
         }
+        true
     }
     pub fn insert_loaded_matrix(&mut self, mat: NatMatrix) {
         let (h, b) = (mat.hash, mat.approx_bytes());
@@ -494,7 +508,7 @@ impl Pool {
         load_cold!(self, support_cache, h, graph, b, EvictKey::Support(h));
     }
     pub fn insert_loaded_summary(&mut self, ir_hash: IrHash, summary: ChildSummary) {
-        let b = summary.approx_bytes();
+        let b = summary_tracked_bytes(&summary);
         load_cold!(
             self,
             child_summaries,
@@ -838,6 +852,18 @@ impl Pool {
             q.proj_cycles.len(),
         )
     }
+}
+
+#[test]
+fn loaded_summary_has_the_same_charge_as_a_new_one() {
+    let op = CompactOp::from_slices(&[0, 1], &[], &[2]);
+    let ir = blind_ir::region_from_flat_ops(vec![op], 3);
+    let mut hot = Pool::default();
+    let summary = hot.get_or_build_child_summary(&ir);
+    let mut cold = Pool::default();
+    cold.insert_loaded_summary(ir.ir_hash, summary);
+    assert_eq!(cold.stats().tracked_bytes, hot.stats().tracked_bytes);
+    assert!(!cold.has_dirty());
 }
 
 #[test]

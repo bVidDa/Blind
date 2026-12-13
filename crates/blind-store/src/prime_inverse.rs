@@ -16,13 +16,12 @@
 
 use blind_bigint::Nat;
 use blind_codec::{encode, Limits, Node, Row};
+use blind_core::literal::{step_ops_nat, try_step_ops_u64};
 use blind_core::Pool;
 use blind_ir::{ops_commute, prime_normalize_l0, CompactOp};
 use smallvec::SmallVec;
 
-use crate::prime_atlas::{
-    parse_limits_kind, prime_atlas_probes, step_ops_exact_u64_into, FlatDecoder, PrimeAtlas,
-};
+use crate::prime_atlas::{parse_limits_kind, prime_atlas_probes, FlatDecoder, PrimeAtlas};
 use crate::prime_inverse_d3::try_composition_3_mitm;
 use crate::prime_inverse_mitm::try_composition_2_mitm;
 
@@ -405,11 +404,35 @@ pub(crate) fn encode_ops_exact_order(ops: &[CompactOp], limits: &Limits) -> Opti
     st.best
 }
 
-fn ops_match_all_pairs<O: OutputSlice>(ops: &[CompactOp], pairs: &[(Vec<u64>, O)]) -> bool {
-    let mut got: SmallVec<[u64; 8]> = SmallVec::new();
-    pairs
+/// Check the final step in local coordinates. Only observed results must fit u64.
+#[inline]
+pub(crate) fn matches_subset<O: OutputSlice>(
+    ops: &[CompactOp],
+    subset: &[u32],
+    inp: &[u64],
+    exp: &O,
+) -> bool {
+    let mut buf = [0; MAX_PERM_WIDTH];
+    let got = &mut buf[..subset.len()];
+    for (x, &v) in got.iter_mut().zip(subset) {
+        *x = inp[v as usize];
+    }
+    if try_step_ops_u64(ops, got) {
+        return subset
+            .iter()
+            .zip(got.iter())
+            .all(|(&v, &x)| exp.matches_val(v as usize, x));
+    }
+    // The failed pass may have changed the buffer. Restart from the original input.
+    let mut wide: SmallVec<[Nat; MAX_PERM_WIDTH]> = subset
         .iter()
-        .all(|(inp, exp)| step_ops_exact_u64_into(ops, inp, &mut got) && exp.all_match(&got))
+        .map(|&v| Nat::from_u64(inp[v as usize]))
+        .collect();
+    step_ops_nat(ops, &mut wide);
+    subset.iter().zip(wide.iter()).all(|(&v, x)| {
+        exp.known_val(v as usize)
+            .is_none_or(|want| x.to_u64() == Some(want))
+    })
 }
 
 fn ops_match_subset_pairs<O: OutputSlice>(
@@ -417,25 +440,9 @@ fn ops_match_subset_pairs<O: OutputSlice>(
     subset: &[u32],
     pairs: &[(Vec<u64>, O)],
 ) -> bool {
-    let mut sub_in: SmallVec<[u64; 8]> = SmallVec::with_capacity(subset.len());
-    let mut got: SmallVec<[u64; 8]> = SmallVec::new();
-    for (inp, exp) in pairs {
-        sub_in.clear();
-        for &v in subset {
-            sub_in.push(inp[v as usize]);
-        }
-        if !step_ops_exact_u64_into(ops, &sub_in, &mut got) {
-            return false;
-        }
-        if subset
-            .iter()
-            .enumerate()
-            .any(|(i, &v)| !exp.matches_val(v as usize, got[i]))
-        {
-            return false;
-        }
-    }
-    true
+    pairs
+        .iter()
+        .all(|(inp, exp)| matches_subset(ops, subset, inp, exp))
 }
 
 pub(crate) fn generate_permutations(items: &[u32], out: &mut Vec<Vec<u32>>) {
@@ -493,15 +500,19 @@ fn try_single_prime_on_vars<O: OutputSlice>(
     if k == 0 || k > MAX_PERM_WIDTH {
         return None;
     }
+    let mut candidates = primes.iter().filter(|p| p.width == k).peekable();
+    candidates.peek()?;
     let mut perms = Vec::new();
     generate_permutations(target_vars, &mut perms);
-    for p in primes.iter().filter(|p| p.width == k) {
+    for p in candidates {
         for perm in &perms {
             ctx.candidates_checked += 1;
-            let mapped = remap_ops(&p.ops, perm);
-            if !ops_match_all_pairs(&mapped, ctx.pairs) {
+            // Every proposed set includes all observed changes. Defer allocation
+            // of remapped code until its local projection matches all examples.
+            if !ops_match_subset_pairs(&p.ops, perm, ctx.pairs) {
                 continue;
             }
+            let mapped = remap_ops(&p.ops, perm);
             if let Some(pid_nat) = encode_ops_exact_order(&mapped, &ctx.limits) {
                 if ctx.verify_pid_literal(&pid_nat) {
                     return Some(InversePrimeResult::success(
@@ -777,6 +788,20 @@ fn run_search_stages<O: OutputSlice>(
         for &vars in &var_sets {
             if let Some(res) = try_composition_3_mitm(primes, vars, ctx) {
                 return res;
+            }
+        }
+    }
+    // A wildcard can be either a scratch register or an untouched suffix.
+    // Keep existing witnesses first. A canonical width-k PID acts on 0..k,
+    // so only missing prefixes covering every observed change need testing.
+    if !O::is_exact() {
+        let min_width = changed_vars.last().map_or(1, |&v| v as usize + 1);
+        for k in min_width..=MAX_PERM_WIDTH.min(ctx.width - 1) {
+            let prefix = &all_vars[..k];
+            if !var_sets.contains(&prefix) {
+                if let Some(res) = try_single_prime_on_vars(primes, prefix, ctx) {
+                    return res;
+                }
             }
         }
     }

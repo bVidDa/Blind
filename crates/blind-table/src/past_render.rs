@@ -31,7 +31,10 @@ pub fn encode_past_cell(info: &PastCellInfo) -> (u8, u8) {
                 let mag = 80u32.saturating_add(16u32.saturating_mul(ilog2)).min(255) as u8;
                 (2, mag)
             }
-            None => (2, 255),
+            None if info.predecessors.len() >= 2 => (2, 255),
+            // A finiteness proof with only one witness cannot distinguish
+            // a unique input from multiple inputs after budget exhaustion.
+            None => (4, 0),
         },
         InDegreeKind::InfiniteRay => (3, 255),
         InDegreeKind::Unknown => (4, 0),

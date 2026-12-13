@@ -90,6 +90,9 @@ class NativeLib:
 
         lib.blind_pool_new.argtypes = [c_u64, c_u64]
         lib.blind_pool_new.restype = c_void_p
+        self.new_pool = getattr(lib, "blind_pool_new_managed", lib.blind_pool_new)
+        self.new_pool.argtypes = lib.blind_pool_new.argtypes
+        self.new_pool.restype = c_void_p
 
         lib.blind_pool_free.argtypes = [c_void_p]
         lib.blind_pool_free.restype = None
@@ -192,6 +195,10 @@ class NativeLib:
         if hasattr(lib, "blind_pool_release_program"):
             lib.blind_pool_release_program.argtypes = [c_void_p, c_u64]
             lib.blind_pool_release_program.restype = None
+        self.acquire_program = getattr(lib, "blind_pool_acquire_program", None)
+        self.release_program = getattr(lib, "blind_pool_release_program", None)
+        # Older libraries need an explicit acquisition after each analysis.
+        self.acquire_on_analyze = self.acquire_program if self.new_pool is lib.blind_pool_new else None
 
         lib.blind_pool_save_disk.argtypes = [c_void_p, c_char_p]
         lib.blind_pool_save_disk.restype = c_void_p
