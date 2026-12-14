@@ -649,6 +649,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(circuit::certify_gf2_circuit, m)?)?;
     m.add_function(wrap_pyfunction!(circuit::synthesize_gf2_v3, m)?)?;
     m.add_function(wrap_pyfunction!(programs::build_universal_l0, m)?)?;
+    m.add_function(wrap_pyfunction!(programs::build_universal_bct_l0, m)?)?;
+    m.add_function(wrap_pyfunction!(programs::eval_universal_bct_l0, m)?)?;
     m.add_function(wrap_pyfunction!(programs::build_universal_cts_l0, m)?)?;
     m.add_function(wrap_pyfunction!(programs::eval_universal_cts_l0, m)?)?;
     m.add_function(wrap_pyfunction!(programs::compile_tipl_source, m)?)?;

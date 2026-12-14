@@ -3,6 +3,24 @@
 All notable changes to **Blind** are documented in this file.
 Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
+## [2.6.0] - 2026-12-14
+
+Four-Wave Research & Engine Leap — **544-Bit Guarded Native BCT Universal `L0` + Lean 4 `k >= 2` Bound**, **Past Age Mutual-Exclusion & `k = 2` Euclidean `PhaseAtlas` Closure**, **General `L2` Algebraic Loop Composition (`IteratedDiv`, `IteratedMul`, `ValP`)**, and **`reduce_l1_to_l0` v2 (`90.4%`) + Native `L1` `PhaseAtlas` (`98.1%`)**:
+
+- **Wave 1 — `544`-Bit Guarded Native BCT Universal `L0` & Formal `k >= 2` Bound (`crates/blind-core/src/l0/{universal_bct.rs, universal_bct_lean4.rs}`, `blind-dispatch`, `blind-wasm`, `blind-ffi`, `blind-py`, `python/blind_tipl`):**
+  - Compiled a native Bitwise Cyclic Tag (Cook 2004 / Neary–Woods 2006) universal interpreter directly into one fixed guarded `L0` TIPL program (**`544` bits**, **`36` ops**, **`19` vars**, **`26` guards**, zero floats, `wasm32`-clean), reusing a shared 4-op zero-shadow `divmod2` engine across `(C, M, D)`, sentinel-via-`T == 0` cyclic program reload, merged `A`/`Rm` flag, and progressive-width split `Q0` preserving pass-boundary BCT steps `(q0 == 1 && F == 0)`.
+  - Added standalone zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.36.0 exporters: `export_lean4_universal_bct_soundness()` (step-by-step BCT simulation & control-token conservation on the exact 36-op compiled machine) and `export_lean4_one_op_l0_bound()` (proving `∀ w op s, stepOp op (stepOp op s) = stepOp op s`, establishing the strict `k >= 2` op lower bound for universal `L0`).
+  - Exposed `build_universal_bct_l0(lean4=False, one_op_bound_lean4=False)` and `eval_universal_bct_l0(prog_bits, init_data, max_steps=50000)` with 100% PyO3 == `ctypes` == WASM (`action: "universal_bct"`) parity.
+- **Wave 2 — Past Age Mutual-Exclusion Propagation & `PhaseAtlas` `k = 2` Euclidean Drain (`crates/blind-ir/src/past/{age.rs, age_bounds.rs}`, `crates/blind-core/src/l0/{phase_atlas*.rs}`):**
+  - Generalized prefix mutual-exclusion clauses `min_{v in C} x[v] == 0`, guarded-single-source image constraints, and `O(|ops|)` fixed-point checks in `Past Age`, reducing `1..=5,000` probe-sweep `Unknown`s from **`118 -> 3`** (`97.5%` closed, 0 false positives; closing `PID 1100, 1118, 1766, 1767, 2072, 2090, 2414, 4052` to `ExactFinite(1)` while preserving `PID 775` and `InfiniteRay` regressions).
+  - Added pure-polyhedral `PhaseCertKind::EuclideanReflect` subtraction and monotone drain in `PhaseAtlas`, closing **`41/41` (`100%`)** of polyhedrally separable `k = 2` `L0` primes (`1..=100,000`, `sv = 0`: open primes **`66/557 -> 25/557`**, `532/557 = 95.5%` closed; Wave 71 176-prime sweep improved **`571/609 -> 595/609` = `97.7%`** zero-open).
+- **Wave 3 — General `L2` Algebraic Loop Composition (`crates/blind-core/src/hierarchy/l2_alg_loops*`, `pool/mod.rs`, `hoist_eval.rs`):**
+  - Added general zero-float, `RegionIr`-level symbolic `L2` loop recognizers (`IteratedDiv`, `IteratedMul`, `ValP`) covering both 3-op ceil-div and 10-op `$divmod` idioms with full variable-frame isolation, `BitBudget`-checked exact BigInt arithmetic, and `Pool`-cached plan lookup (`$val_p(5 * 2^2000, 2)` and `$l0_digito`-style `IteratedDiv` in microseconds).
+- **Wave 4 — `reduce_l1_to_l0` v2 (`90.4%`) & Native `L1` `PhaseAtlas` (`98.1%`) (`crates/blind-core/src/hierarchy/{l1_reduce*, l1_atlas*}`, `blind-codec`, `blind-dispatch`, `blind-py`, `blind-ffi`, `blind-wasm`):**
+  - Added `L1ReduceRegime::IdempotentGuardRelay` (`extra_vars == 1`, relay `r` starts/ends at `0`, `relay_var` exposed across PyO3/`ctypes`/WASM/MCP, zero-axiom Lean 4.36.0 `theorem l1_reduce_equiv`) and closed mixed `pre_ops + CallNode` cases, lifting Canonical `1..=10,000` (`2,872` depth-1 PIDs) coverage to **`2,596/2,872` (`90.39%`)** reduced and **`2,344/2,872` (`81.62%`)** exact 1-pass.
+  - Added native `build_l1_phase_atlas` reusing `crate::l0::PhaseAtlas` (Route 1 exact 1-pass + `r == 0` projection + Route 2 Single-`CallNode` L1 Stabilization Theorem `P^2(x) = P(x)`), achieving **`98.07%`** closed on stratified samples (`97.48%` across all `19,264` `(pid, sv)` pairs in `1..=10,000`), and wired `limits="l1"` + depth-1 dispatch seamlessly through `build_phase_atlas` and `phase_atlas_classify` across PyO3, `ctypes`, and WASM.
+- **Version Bump & Suite:** Bumped workspace crates (`Cargo.toml`), `pyproject.toml`, and `blind_tipl.__version__` to **`2.6.0`**, and added `tests/test_v260.py` covering all 4 waves with 100% PyO3 == `BLIND_FORCE_CTYPES=1` parity.
+
 ## [2.5.0] - 2026-12-14
 
 Architectural Consolidation Cycle (Phases 0, 1, 2a & 3 — Zero Regressions, All 3 Offline UIs Preserved, 100% PyO3 == `ctypes` Parity & `162/162` Live Lean 4.36.0 Theorems):

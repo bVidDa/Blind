@@ -296,6 +296,8 @@ class NativeLib:
             "blind_render_macro_pyramid_json",
             "blind_query_programs_json",
             "blind_trace_genealogy_json",
+            "blind_build_universal_bct_l0_json",
+            "blind_eval_universal_bct_l0_json",
             "blind_build_universal_cts_l0_json",
             "blind_eval_universal_cts_l0_json",
             "blind_compile_tipl_source_json",

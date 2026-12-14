@@ -123,7 +123,7 @@ mod tests {
     fn dispatch_health_and_errors() {
         let rep = call(json!({ "action": "health" }));
         assert_eq!(rep["version"], WASM_VERSION);
-        assert_eq!(rep["actions"].as_array().unwrap().len(), 14);
+        assert_eq!(rep["actions"].as_array().unwrap().len(), 15);
 
         let err: Value = serde_json::from_str(&dispatch_json("{bad")).unwrap();
         assert_eq!(err["ok"], false);
@@ -328,6 +328,49 @@ mod tests {
         assert_eq!(cts["eval"]["exact_match"], true);
         assert_eq!(cts["eval"]["final_d"], "0");
         assert_eq!(cts["eval"]["final_m"], "0");
+    }
+
+    #[test]
+    fn dispatch_universal_bct_and_l1_phase_atlas() {
+        let bct = call(json!({
+            "action": "universal_bct",
+            "lean4": false,
+            "one_op_bound_lean4": true,
+            "prog_bits": "101100",
+            "init_data": "10",
+            "max_steps": 50,
+        }));
+        assert_eq!(bct["pid_bits"], 544);
+        assert_eq!(bct["width"], 19);
+        assert_eq!(bct["ops_count"], 36);
+        assert_eq!(bct["guard_count"], 26);
+        assert!(bct["lean4"].is_null());
+        assert!(bct["one_op_bound_lean4"]
+            .as_str()
+            .unwrap()
+            .contains("one_op_l0_idempotent"));
+        assert_eq!(bct["eval"]["halted"], true);
+        assert_eq!(bct["eval"]["ref_halted"], true);
+        assert_eq!(bct["eval"]["pool_agreed"], true);
+        assert_eq!(bct["eval"]["exact_match"], true);
+
+        let l1_atlas = call(json!({
+            "action": "phase_atlas",
+            "pid": "107",
+            "stop_variable": 0,
+            "limits": "canonical",
+        }));
+        assert!(l1_atlas["region_count"].as_u64().unwrap() >= 1);
+        assert_eq!(l1_atlas["open_density"]["num"], "0");
+
+        let l1_cls = call(json!({
+            "action": "phase_atlas_classify",
+            "pid": "107",
+            "state": [3, 2, 1],
+            "stop_variable": 0,
+            "limits": "canonical",
+        }));
+        assert!(l1_cls["phase"].is_string());
     }
 
     #[test]

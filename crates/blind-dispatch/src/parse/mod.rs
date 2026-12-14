@@ -265,14 +265,15 @@ pub fn parse_nat_vec(v: &Value, ctx: &str) -> Result<Vec<Nat>, String> {
     Ok(out)
 }
 
-/// Parse a canonical limits label string (`"l0"`, `"d0"`, or `"canonical"`/`"full"`/`"default"`/`"unlimited"`).
+/// Parse a canonical limits label string (`"l0"`, `"l1"`, `"d0"`, or `"canonical"`/`"full"`/`"default"`/`"unlimited"`).
 pub fn parse_limits_str(s: &str) -> Result<(Limits, &'static str), String> {
     match s.trim().to_ascii_lowercase().as_str() {
         "l0" => Ok((Limits::l0(), "l0")),
+        "l1" => Ok((Limits::l1(), "l1")),
         "d0" => Ok((Limits::d0(), "d0")),
         "canonical" | "full" | "default" | "unlimited" => Ok((Limits::default(), "canonical")),
         other => Err(format!(
-            "unknown limits {other:?}; expected 'l0', 'd0', or 'canonical'"
+            "unknown limits {other:?}; expected 'l0', 'l1', 'd0', or 'canonical'"
         )),
     }
 }
@@ -282,6 +283,8 @@ pub fn parse_limits_str(s: &str) -> Result<(Limits, &'static str), String> {
 pub fn limits_label(lim: &Limits) -> &'static str {
     if *lim == Limits::l0() {
         "l0"
+    } else if *lim == Limits::l1() {
+        "l1"
     } else if *lim == Limits::d0() {
         "d0"
     } else if *lim == Limits::default() {

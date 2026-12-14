@@ -442,8 +442,10 @@ class TestBlindV230(unittest.TestCase):
         self.assertTrue(c_div["proven_never"])
 
     def test_22_phase_atlas_unsupported_call_returns_none_and_open(self) -> None:
-        self.assertIsNone(ba.build_phase_atlas(19, stop_variable=0, limits="canonical"))
-        cls = ba.phase_atlas_classify(19, [1, 1], stop_variable=0, limits="canonical")
+        # Depth-1 L1 PIDs (e.g. PID 19) gained native PhaseAtlas support in v2.6.0;
+        # depth >= 2 nested CALL PIDs (e.g. PID 415) remain unsupported -> None / Open.
+        self.assertIsNone(ba.build_phase_atlas(415, stop_variable=0, limits="canonical"))
+        cls = ba.phase_atlas_classify(415, [1, 1, 1], stop_variable=0, limits="canonical")
         self.assertEqual(cls["phase"], "Open")
         self.assertIsNone(cls["region_index"])
         self.assertFalse(cls["proven_never"])

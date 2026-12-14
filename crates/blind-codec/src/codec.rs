@@ -35,6 +35,16 @@ impl Limits {
     }
 
     #[must_use]
+    pub const fn l1() -> Self {
+        Self {
+            max_depth: Some(1),
+            max_deltas: None,
+            max_variables: None,
+            max_children: None,
+        }
+    }
+
+    #[must_use]
     pub const fn d0() -> Self {
         Self {
             max_depth: None,

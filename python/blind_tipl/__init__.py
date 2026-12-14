@@ -7,7 +7,7 @@ from collections.abc import Iterable
 
 from ._bridge import DEFAULT_MAX_INSTRUCTIONS, FORMAT_ID, Call, _check_int
 
-__version__ = "2.5.0"
+__version__ = "2.6.0"
 
 __all__ = [
     "__version__",
@@ -34,6 +34,7 @@ __all__ = [
     "build_phase_atlas",
     "build_prime_atlas",
     "build_succinct_store",
+    "build_universal_bct_l0",
     "build_universal_cts_l0",
     "build_universal_l0",
     "census",
@@ -47,6 +48,7 @@ __all__ = [
     "decode",
     "ehrhart_hrep",
     "encode",
+    "eval_universal_bct_l0",
     "eval_universal_cts_l0",
     "export_lean4_call_infinite_ray",
     "flatten_l1_to_l0",
@@ -128,6 +130,7 @@ if _core_mod is not None:
     build_phase_atlas = _core_mod.build_phase_atlas
     build_prime_atlas = _core_mod.build_prime_atlas
     build_succinct_store = _core_mod.build_succinct_store
+    build_universal_bct_l0 = _core_mod.build_universal_bct_l0
     build_universal_cts_l0 = _core_mod.build_universal_cts_l0
     build_universal_l0 = _core_mod.build_universal_l0
     census = _core_mod.census
@@ -141,6 +144,7 @@ if _core_mod is not None:
     decode = _core_mod.decode
     ehrhart_hrep = _core_mod.ehrhart_hrep
     encode = _core_mod.encode
+    eval_universal_bct_l0 = _core_mod.eval_universal_bct_l0
     eval_universal_cts_l0 = _core_mod.eval_universal_cts_l0
     export_lean4_call_infinite_ray = _core_mod.export_lean4_call_infinite_ray
     flatten_l1_to_l0 = _core_mod.flatten_l1_to_l0
@@ -257,10 +261,12 @@ else:
         prime_decompose_level3,
     )
     from ._programs import (
+        build_universal_bct_l0,
         build_universal_cts_l0,
         build_universal_l0,
         census_depth1_frontier,
         compile_tipl_source,
+        eval_universal_bct_l0,
         eval_universal_cts_l0,
         flatten_l1_to_l0,
         fuse_relays,

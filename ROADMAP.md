@@ -83,10 +83,19 @@ An in-place 4-phase structural consolidation cycle prioritizing soundness, maint
 
 ---
 
+## Completed Milestone — `v2.6.0` Four-Wave Research & Engine Leap
+
+- **Wave 1 — `544`-Bit Guarded Native BCT Universal `L0` & Formal `k >= 2` Bound (Completed):** Shared zero-shadow `divmod2` BCT interpreter in `544` bits (`36` ops, `19` vars, `26` guards), standalone zero-`axiom` Lean 4.36.0 simulation soundness + 1-op idempotence (`k >= 2`) bound, and unified `build_universal_bct_l0` / `eval_universal_bct_l0` across PyO3, `ctypes`, and WASM (`universal_bct`).
+- **Wave 2 — Past Age Mutual-Exclusion & `k = 2` Euclidean `PhaseAtlas` (Completed):** Prefix `min(a,b) == 0` propagation closing `1..=5,000` Past Age `Unknown`s `118 -> 3` (`97.5%`, 0 FP) and polyhedral `EuclideanReflect` drain closing `41/41` (`100%`) polyhedrally separable `k = 2` `L0` primes (`532/557 = 95.5%` closed across `1..=100,000`).
+- **Wave 3 — General `L2` Algebraic Loop Composition (Completed):** General `RegionIr` recognizers for `IteratedDiv`, `IteratedMul`, and `ValP` (`1–5 µs` on `5 * 2^2000` and `10^1000 / 16^400`) cached in `Pool` with zero hardcoded PID templates.
+- **Wave 4 — `reduce_l1_to_l0` v2 & Native `L1` `PhaseAtlas` (Completed):** `IdempotentGuardRelay` (`extra_vars == 1` + Lean 4.36.0 proof) lifting `L1 -> L0` reduction to `90.39%` (`81.62%` exact 1-pass) and native `build_l1_phase_atlas` closing `98.07%` of stratified `L1` atlases seamlessly via `build_phase_atlas` / `phase_atlas_classify` (`limits="l1"` / `"canonical"`).
+
+---
+
 ## Future Research Horizons — `v3.0.0`
 
-- **L0 Universality Gap Compression:** Push the constructive guardless `L0` universality upper bound well below the current `785`-bit (`52`-op) `UniversalCTS L0` record via tighter tag/counter encodings and sub-50-op fused gadgets, backed by machine-checked Lean 4 proofs.
-- **4-Op Open Phase-Space Anatomy:** Exhaustively classify residual `Open` regions in the minimal 4-op `L0` phase space, closing mixed-fate `PhaseAtlas` holdouts with new parametric cone/modular invariants and exact rational density partitions.
-- **Formal 1–2 Op Decidability Lower Bound:** Upgrade empirical 1–2 op decidability evidence into a formal, zero-`axiom` Lean 4 proof establishing exact decidability and complete phase-atlas closure for all 1-op and 2-op flat `L0` programs.
+- **L0 Universality Gap Compression:** Push the constructive guardless `L0` (`785`-bit) and guarded `L0` (`544`-bit) universality upper bounds even lower via tighter tag/counter encodings, backed by machine-checked Lean 4 proofs.
+- **4-Op Open Phase-Space Anatomy:** Exhaustively classify residual `Open` regions in the minimal 4-op `L0` phase space (including the 25 non-polyhedral divisibility/parity `k = 2` primes), closing mixed-fate `PhaseAtlas` holdouts with modular-lattice invariants and exact rational density partitions.
+- **Formal 2-Op Decidability Lower Bound:** Extend the completed zero-`axiom` Lean 4 1-op idempotence (`k >= 2`) bound to a formal Lean 4 proof establishing exact decidability for all 2-op flat `L0` programs.
 - **Backward Busy Beaver Synthesis:** Combine backward pre-image calculus (`PastCone`, `trace_genealogy`), `CALL`-lift inverse synthesis, and prime frontier sieving to systematically synthesize maximal-age primordial states and high-step $BB_{\text{TIPL}}(b)$ champions.
 - **Optional Hardware Acceleration (`crates/blind-gpu`):** Isolated `wgpu` compute backend for $2^{32}+$ exhaustive prime-sieve and frontier sweeps.

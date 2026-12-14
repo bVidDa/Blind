@@ -21,6 +21,7 @@ use blind_core::l0::{
     query_programs_l0, BlindQuerySpec, CTS_REG_D, CTS_REG_M,
 };
 use blind_core::tipl_parse::compile_tipl_source as core_compile_tipl_source;
+use blind_dispatch::universal::{universal_bct_build_report, universal_bct_eval_report};
 use blind_ir::{analyze_hoist_plan, lower_tree, verify_hoist_soundness, CompactOp};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -102,6 +103,49 @@ pub(crate) fn build_universal_l0(py: Python<'_>, lean4: bool, preset: &str) -> P
                 }
             }
             Ok(out)
+        })
+        .map_err(PyValueError::new_err)?;
+    value_to_py(py, &val)
+}
+
+/// Build the 544-bit guarded native Bitwise Cyclic Tag (BCT) Universal L0 record.
+#[pyfunction]
+#[pyo3(signature = (*, lean4=false, one_op_bound_lean4=false))]
+pub(crate) fn build_universal_bct_l0(
+    py: Python<'_>,
+    lean4: bool,
+    one_op_bound_lean4: bool,
+) -> PyResult<Py<PyAny>> {
+    let val = py
+        .allow_threads(|| {
+            universal_bct_build_report(&json!({
+                "lean4": lean4,
+                "one_op_bound_lean4": one_op_bound_lean4,
+            }))
+        })
+        .map_err(PyValueError::new_err)?;
+    value_to_py(py, &val)
+}
+
+/// Evaluate a Bitwise Cyclic Tag program `(prog_bits, init_data)` on the Universal BCT L0 PID.
+#[pyfunction]
+#[pyo3(signature = (prog_bits, init_data, *, max_steps=StrictUsize(50000)))]
+pub(crate) fn eval_universal_bct_l0(
+    py: Python<'_>,
+    prog_bits: &str,
+    init_data: &str,
+    max_steps: StrictUsize,
+) -> PyResult<Py<PyAny>> {
+    let prog_owned = prog_bits.to_owned();
+    let init_owned = init_data.to_owned();
+    let max_bct_steps = max_steps.0;
+    let val = py
+        .allow_threads(|| {
+            universal_bct_eval_report(&json!({
+                "prog_bits": prog_owned,
+                "init_data": init_owned,
+                "max_steps": max_bct_steps,
+            }))
         })
         .map_err(PyValueError::new_err)?;
     value_to_py(py, &val)
@@ -417,6 +461,7 @@ pub(crate) fn reduce_l1_to_l0(
             "flat_width": red.flat_width,
             "orig_to_flat": red.orig_to_flat,
             "extra_vars": red.extra_vars,
+            "relay_var": red.relay_var(),
             "lean4": lean4_src,
         }))
     });

@@ -6,8 +6,9 @@ use blind_core::l0::universal_l0::{
     minsky_double_machine,
 };
 use blind_core::l0::{
-    build_universal_cts_l0, eval_universal_cts_l0, export_lean4_universal_cts_soundness, CTS_REG_D,
-    CTS_REG_M,
+    build_universal_bct_l0, build_universal_cts_l0, eval_universal_bct_l0, eval_universal_cts_l0,
+    export_lean4_one_op_l0_bound, export_lean4_universal_bct_soundness,
+    export_lean4_universal_cts_soundness, CTS_REG_D, CTS_REG_M,
 };
 use serde_json::{json, Value};
 
@@ -27,6 +28,84 @@ fn parse_productions(val: &Value) -> Result<Vec<&str>, String> {
         prods.push(s);
     }
     Ok(prods)
+}
+
+/// Build the 544-bit guarded native Bitwise Cyclic Tag (BCT) Universal L0 record.
+pub fn universal_bct_build_report(req: &Value) -> Result<Value, String> {
+    let lean4 = req.get("lean4").and_then(Value::as_bool).unwrap_or(false);
+    let one_op_bound_lean4 = req
+        .get("one_op_bound_lean4")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let univ = build_universal_bct_l0()?;
+    let lean4_src = if lean4 {
+        Some(export_lean4_universal_bct_soundness()?)
+    } else {
+        None
+    };
+    let one_op_src = if one_op_bound_lean4 {
+        Some(export_lean4_one_op_l0_bound())
+    } else {
+        None
+    };
+    Ok(json!({
+        "pid": univ.pid_dec,
+        "pid_bits": univ.pid_bits,
+        "pid_digits": univ.pid_dec.len(),
+        "width": univ.width,
+        "ops_count": univ.ops_count,
+        "guard_count": univ.guard_count,
+        "var_of": univ.var_of,
+        "lean4": lean4_src,
+        "one_op_bound_lean4": one_op_src,
+    }))
+}
+
+/// Evaluate a Bitwise Cyclic Tag program `(prog_bits, init_data)` on the Universal BCT L0 PID.
+pub fn universal_bct_eval_report(req: &Value) -> Result<Value, String> {
+    let prog_bits = req
+        .get("prog_bits")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "missing required string field 'prog_bits'".to_string())?;
+    let init_data = req
+        .get("init_data")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "missing required string field 'init_data'".to_string())?;
+    let max_steps = parse_usize_field(req.get("max_steps"), 50_000, "max_steps")?;
+    let res = eval_universal_bct_l0(prog_bits, init_data, max_steps)?;
+    Ok(json!({
+        "halted": res.halted,
+        "at_bct_boundary": res.at_bct_boundary,
+        "bct_steps_completed": res.bct_steps_completed,
+        "final_d": res.final_d.to_decimal_string(),
+        "final_m": res.final_m.to_decimal_string(),
+        "final_c": res.final_c.to_decimal_string(),
+        "final_data": res.final_data,
+        "control_token_sum": res.control_token_sum.to_decimal_string(),
+        "ref_halted": res.reference.halted,
+        "ref_steps": res.reference.steps,
+        "ref_pc": res.reference.pc,
+        "ref_data": res.reference.final_data,
+        "passes_used": res.tipl_passes,
+        "pool_agreed": res.pool_agreed,
+        "exact_match": res.exact_match,
+    }))
+}
+
+/// Combined build + optional live eval for WASM (`universal_bct` action).
+pub fn universal_bct_wasm_report(req: &Value) -> Result<Value, String> {
+    let mut out = universal_bct_build_report(req)?;
+    let has_prog = req.get("prog_bits").is_some_and(|v| !v.is_null());
+    let has_init = req.get("init_data").is_some_and(|v| !v.is_null());
+    let eval_val = if has_prog || has_init {
+        Some(universal_bct_eval_report(req)?)
+    } else {
+        None
+    };
+    if let Value::Object(ref mut map) = out {
+        map.insert("eval".to_string(), eval_val.unwrap_or(Value::Null));
+    }
+    Ok(out)
 }
 
 /// Build the 785-bit guardless Universal CTS L0 record (FFI schema, without `eval`).

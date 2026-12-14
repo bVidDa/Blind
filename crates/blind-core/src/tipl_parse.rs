@@ -22,6 +22,7 @@ pub struct TiplL1ReductionSummary {
     pub extra_vars: usize,
     pub orig_to_flat: Vec<usize>,
     pub is_exact_one_pass: bool,
+    pub relay_var: Option<usize>,
     pub phase_one_var: Option<usize>,
     pub phase_active_var: Option<usize>,
 }
@@ -553,6 +554,8 @@ fn format_limits(limits: &Limits) -> String {
         "canonical".to_string()
     } else if *limits == Limits::l0() {
         "l0".to_string()
+    } else if *limits == Limits::l1() {
+        "l1".to_string()
     } else if *limits == Limits::d0() {
         "d0".to_string()
     } else {
@@ -605,6 +608,7 @@ pub fn compile_tipl_source(
                 extra_vars: red.extra_vars,
                 orig_to_flat: red.orig_to_flat.clone(),
                 is_exact_one_pass: red.is_exact_one_pass(),
+                relay_var: red.relay_var(),
                 phase_one_var: red.phase_one_var,
                 phase_active_var: red.phase_active_var,
             }

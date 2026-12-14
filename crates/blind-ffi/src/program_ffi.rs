@@ -6,7 +6,8 @@ use blind_dispatch::hierarchy::{
 };
 use blind_dispatch::query::{query_programs_report, QueryProgramsProfile};
 use blind_dispatch::universal::{
-    universal_cts_build_report, universal_cts_eval_report, universal_l0_report,
+    universal_bct_build_report, universal_bct_eval_report, universal_cts_build_report,
+    universal_cts_eval_report, universal_l0_report,
 };
 use core::ffi::c_char;
 use serde_json::{json, Value};
@@ -41,6 +42,36 @@ pub unsafe extern "C" fn blind_build_universal_l0_json(
         });
         universal_l0_report(&req)
     })
+}
+
+/// Build the 544-bit guarded native Bitwise Cyclic Tag (BCT) Universal L0 record.
+///
+/// # Safety
+/// `query_json` must be a valid null-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn blind_build_universal_bct_l0_json(
+    query_json: *const c_char,
+) -> *mut c_char {
+    dispatch_cstr_report(
+        query_json,
+        "blind_build_universal_bct_l0_json",
+        universal_bct_build_report,
+    )
+}
+
+/// Evaluate a Bitwise Cyclic Tag program `(prog_bits, init_data)` on the Universal BCT L0 PID.
+///
+/// # Safety
+/// `query_json` must be a valid null-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn blind_eval_universal_bct_l0_json(
+    query_json: *const c_char,
+) -> *mut c_char {
+    dispatch_cstr_report(
+        query_json,
+        "blind_eval_universal_bct_l0_json",
+        universal_bct_eval_report,
+    )
 }
 
 /// Build the 785-bit guardless Universal Cyclic Tag System L0 record.
@@ -243,5 +274,26 @@ mod tests {
         );
         assert_eq!(comp["pid"], "19");
         assert_eq!(comp["l1_reduction"]["regime"], "IdempotentPreGuard");
+
+        let bct = call_ffi(
+            blind_build_universal_bct_l0_json,
+            json!({"lean4": false, "one_op_bound_lean4": true}),
+        );
+        assert_eq!(bct["pid_bits"], 544);
+        assert_eq!(bct["ops_count"], 36);
+        assert_eq!(bct["width"], 19);
+        assert_eq!(bct["guard_count"], 26);
+        assert!(bct["one_op_bound_lean4"]
+            .as_str()
+            .unwrap()
+            .contains("one_op_l0_idempotent"));
+
+        let bct_ev = call_ffi(
+            blind_eval_universal_bct_l0_json,
+            json!({"prog_bits": "101100", "init_data": "10", "max_steps": 50}),
+        );
+        assert_eq!(bct_ev["halted"], true);
+        assert_eq!(bct_ev["pool_agreed"], true);
+        assert_eq!(bct_ev["exact_match"], true);
     }
 }

@@ -129,6 +129,42 @@ def build_universal_l0(*, lean4: bool = False, preset: str = "universal") -> dic
     return nat.take_json(ptr)["report"]
 
 
+def build_universal_bct_l0(
+    *,
+    lean4: bool = False,
+    one_op_bound_lean4: bool = False,
+) -> dict[str, Any]:
+    """Build the 544-bit guarded native BCT Universal L0 record (with optional Lean 4 proofs)."""
+    return _call_json_query(
+        "blind_build_universal_bct_l0_json",
+        {
+            "lean4": bool(lean4),
+            "one_op_bound_lean4": bool(one_op_bound_lean4),
+        },
+    )
+
+
+def eval_universal_bct_l0(
+    prog_bits: str,
+    init_data: str,
+    *,
+    max_steps: int = 50000,
+) -> dict[str, Any]:
+    """Evaluate a Bitwise Cyclic Tag program `(prog_bits, init_data)` on the Universal BCT L0 PID."""
+    if not isinstance(prog_bits, str):
+        raise TypeError("prog_bits must be a string")
+    if not isinstance(init_data, str):
+        raise TypeError("init_data must be a string")
+    return _call_json_query(
+        "blind_eval_universal_bct_l0_json",
+        {
+            "prog_bits": prog_bits,
+            "init_data": init_data,
+            "max_steps": _check_int(max_steps, "max_steps", 0),
+        },
+    )
+
+
 def build_universal_cts_l0(*, lean4: bool = False) -> dict[str, Any]:
     """Build the 785-bit guardless Universal Cyclic Tag System L0 record (with optional Lean 4 proof)."""
     return _call_json_query(

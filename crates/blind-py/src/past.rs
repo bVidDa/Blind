@@ -5,8 +5,9 @@
 
 use std::sync::Arc;
 
-use blind_bigint::Nat;
+use blind_bigint::{BitBudget, Nat};
 use blind_codec::{decode as codec_decode, Limits};
+use blind_core::hierarchy::build_l1_phase_atlas;
 use blind_core::l0::{
     build_phase_atlas as core_build_phase_atlas, emit_lean4_phase_atlas_region,
     emit_smt2_phase_atlas_region, past_forest_profile as core_past_forest_profile,
@@ -545,23 +546,41 @@ pub(crate) fn build_phase_atlas(
         )));
     }
     let opt_val = py.allow_threads(|| {
-        let ops = ir.flat_ops()?;
-        let atlas = core_build_phase_atlas(ops, ir.width, stop_variable)?;
+        let ops_opt = ir.flat_ops();
+        let atlas = if let Some(ops) = ops_opt {
+            core_build_phase_atlas(ops, ir.width, stop_variable)?
+        } else if ir.depth == 1 {
+            build_l1_phase_atlas(&ir, stop_variable, &BitBudget::default())?
+        } else {
+            return None;
+        };
         let lean4_list = lean4.then(|| {
-            atlas
-                .regions
-                .iter()
-                .filter(|r| r.phase.is_never_halt())
-                .filter_map(|r| emit_lean4_phase_atlas_region(ops, ir.width, stop_variable, r))
-                .collect::<Vec<_>>()
+            ops_opt
+                .map(|ops| {
+                    atlas
+                        .regions
+                        .iter()
+                        .filter(|r| r.phase.is_never_halt())
+                        .filter_map(|r| {
+                            emit_lean4_phase_atlas_region(ops, ir.width, stop_variable, r)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
         });
         let smt2_list = smt2.then(|| {
-            atlas
-                .regions
-                .iter()
-                .filter(|r| r.phase.is_never_halt())
-                .filter_map(|r| emit_smt2_phase_atlas_region(ops, ir.width, stop_variable, r))
-                .collect::<Vec<_>>()
+            ops_opt
+                .map(|ops| {
+                    atlas
+                        .regions
+                        .iter()
+                        .filter(|r| r.phase.is_never_halt())
+                        .filter_map(|r| {
+                            emit_smt2_phase_atlas_region(ops, ir.width, stop_variable, r)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
         });
         Some(phase_atlas_to_json(&atlas, lean4_list, smt2_list))
     });
@@ -595,10 +614,14 @@ pub(crate) fn phase_atlas_classify(
         )));
     }
     let val = py.allow_threads(|| {
-        if let Some(atlas) = ir
-            .flat_ops()
-            .and_then(|ops| core_build_phase_atlas(ops, ir.width, stop_variable))
-        {
+        let atlas_opt = if let Some(ops) = ir.flat_ops() {
+            core_build_phase_atlas(ops, ir.width, stop_variable)
+        } else if ir.depth == 1 {
+            build_l1_phase_atlas(&ir, stop_variable, &BitBudget::default())
+        } else {
+            None
+        };
+        if let Some(atlas) = atlas_opt {
             let res = atlas.classify_state(&state_nat);
             json!({
                 "phase": phase_label(res.phase),

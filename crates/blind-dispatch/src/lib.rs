@@ -34,7 +34,7 @@ use crate::table::{
     genealogy_report, macro_pyramid_report, table_cell_report, table_window_report,
     GenealogyProfile, MacroPyramidProfile, TableCellProfile, TableWindowProfile,
 };
-use crate::universal::universal_cts_wasm_report;
+use crate::universal::{universal_bct_wasm_report, universal_cts_wasm_report};
 
 /// Version string exported by `blind-wasm` (`env!("CARGO_PKG_VERSION")`).
 pub const WASM_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -55,6 +55,7 @@ pub const SUPPORTED_WASM_ACTIONS: &[&str] = &[
     "query_programs",
     "genealogy",
     "universal_cts",
+    "universal_bct",
 ];
 
 fn err_str(msg: impl Into<String>) -> String {
@@ -107,6 +108,7 @@ pub fn dispatch_wasm_json(req_str: &str) -> String {
         "query_programs" => query_programs_report(&req, QueryProgramsProfile::wasm()),
         "genealogy" => genealogy_report(&req, GenealogyProfile::unbounded()),
         "universal_cts" => universal_cts_wasm_report(&req),
+        "universal_bct" => universal_bct_wasm_report(&req),
         other => Err(format!("unknown action {other:?}")),
     };
     match res {

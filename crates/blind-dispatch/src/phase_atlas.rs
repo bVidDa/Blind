@@ -1,7 +1,8 @@
 //! Global zero-float `PhaseAtlas` construction and state classification JSON dispatch.
 
-use blind_bigint::Nat;
+use blind_bigint::{BitBudget, Nat};
 use blind_codec::Limits;
+use blind_core::hierarchy::build_l1_phase_atlas;
 use blind_core::l0::{
     build_phase_atlas as core_build_phase_atlas, emit_lean4_phase_atlas_region,
     emit_smt2_phase_atlas_region, PhaseAtlas, PhaseCertKind, PhaseKind,
@@ -209,7 +210,12 @@ pub fn phase_atlas_report(req: &Value, profile: PhaseAtlasProfile) -> Result<Val
         ));
     }
 
-    let Some(ops) = ir.flat_ops() else {
+    let ops_opt = ir.flat_ops();
+    let atlas_opt = if let Some(ops) = ops_opt {
+        core_build_phase_atlas(ops, width, stop_var)
+    } else if ir.depth == 1 {
+        build_l1_phase_atlas(&ir, stop_var, &BitBudget::default())
+    } else {
         return Ok(match profile {
             PhaseAtlasProfile::CompactRaw => Value::Null,
             PhaseAtlasProfile::DetailedText => json!({
@@ -218,7 +224,7 @@ pub fn phase_atlas_report(req: &Value, profile: PhaseAtlasProfile) -> Result<Val
                 "limits": lim_label,
                 "width": width,
                 "stop_variable": stop_var,
-                "reason": "PhaseAtlas requires a flat depth-0 L0 program (no CALL nodes)",
+                "reason": "PhaseAtlas requires a depth-0 (L0) or depth-1 (L1) program",
                 "regions": [],
                 "classification": Value::Null,
                 "lean4": Value::Null,
@@ -227,7 +233,7 @@ pub fn phase_atlas_report(req: &Value, profile: PhaseAtlasProfile) -> Result<Val
         });
     };
 
-    let Some(atlas) = core_build_phase_atlas(ops, width, stop_var) else {
+    let Some(atlas) = atlas_opt else {
         return Ok(match profile {
             PhaseAtlasProfile::CompactRaw => Value::Null,
             PhaseAtlasProfile::DetailedText => json!({
@@ -248,20 +254,28 @@ pub fn phase_atlas_report(req: &Value, profile: PhaseAtlasProfile) -> Result<Val
     match profile {
         PhaseAtlasProfile::CompactRaw => {
             let lean4_list = want_lean4.then(|| {
-                atlas
-                    .regions
-                    .iter()
-                    .filter(|r| r.phase.is_never_halt())
-                    .filter_map(|r| emit_lean4_phase_atlas_region(ops, width, stop_var, r))
-                    .collect::<Vec<_>>()
+                ops_opt
+                    .map(|ops| {
+                        atlas
+                            .regions
+                            .iter()
+                            .filter(|r| r.phase.is_never_halt())
+                            .filter_map(|r| emit_lean4_phase_atlas_region(ops, width, stop_var, r))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default()
             });
             let smt2_list = want_smt2.then(|| {
-                atlas
-                    .regions
-                    .iter()
-                    .filter(|r| r.phase.is_never_halt())
-                    .filter_map(|r| emit_smt2_phase_atlas_region(ops, width, stop_var, r))
-                    .collect::<Vec<_>>()
+                ops_opt
+                    .map(|ops| {
+                        atlas
+                            .regions
+                            .iter()
+                            .filter(|r| r.phase.is_never_halt())
+                            .filter_map(|r| emit_smt2_phase_atlas_region(ops, width, stop_var, r))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default()
             });
             Ok(phase_atlas_to_compact_json(&atlas, lean4_list, smt2_list))
         }
@@ -321,16 +335,20 @@ pub fn phase_atlas_report(req: &Value, profile: PhaseAtlasProfile) -> Result<Val
                 };
                 for idx in indices {
                     let reg = &atlas.regions[idx];
-                    if want_lean4 {
-                        if let Some(code) = emit_lean4_phase_atlas_region(ops, width, stop_var, reg)
-                        {
-                            lean4_regions.push(json!({ "region_index": idx, "code": code }));
+                    if let Some(ops) = ops_opt {
+                        if want_lean4 {
+                            if let Some(code) =
+                                emit_lean4_phase_atlas_region(ops, width, stop_var, reg)
+                            {
+                                lean4_regions.push(json!({ "region_index": idx, "code": code }));
+                            }
                         }
-                    }
-                    if want_smt2 {
-                        if let Some(code) = emit_smt2_phase_atlas_region(ops, width, stop_var, reg)
-                        {
-                            smt2_regions.push(json!({ "region_index": idx, "code": code }));
+                        if want_smt2 {
+                            if let Some(code) =
+                                emit_smt2_phase_atlas_region(ops, width, stop_var, reg)
+                            {
+                                smt2_regions.push(json!({ "region_index": idx, "code": code }));
+                            }
                         }
                     }
                 }
@@ -424,10 +442,14 @@ pub fn phase_atlas_classify_report(req: &Value) -> Result<Value, String> {
             "stop_variable {stop_var} out of range for width {width}"
         ));
     }
-    if let Some(atlas) = ir
-        .flat_ops()
-        .and_then(|ops| core_build_phase_atlas(ops, width, stop_var))
-    {
+    let atlas_opt = if let Some(ops) = ir.flat_ops() {
+        core_build_phase_atlas(ops, width, stop_var)
+    } else if ir.depth == 1 {
+        build_l1_phase_atlas(&ir, stop_var, &BitBudget::default())
+    } else {
+        None
+    };
+    if let Some(atlas) = atlas_opt {
         let res = atlas.classify_state(&state);
         Ok(json!({
             "phase": phase_label(res.phase),
