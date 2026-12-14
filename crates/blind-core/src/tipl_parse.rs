@@ -595,6 +595,7 @@ pub fn compile_tipl_source(
                 regime: match red.regime {
                     L1ReduceRegime::DeadCallElim => "DeadCallElim",
                     L1ReduceRegime::IdempotentPreGuard => "IdempotentPreGuard",
+                    L1ReduceRegime::IdempotentGuardRelay => "IdempotentGuardRelay",
                     L1ReduceRegime::StutteringFlatten => "StutteringFlatten",
                 }
                 .to_string(),

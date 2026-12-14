@@ -335,7 +335,9 @@ fn wave69_canonical_1_to_1000_soundness_audit() {
             Some(red) => {
                 match red.regime {
                     L1ReduceRegime::DeadCallElim => n_dead += 1,
-                    L1ReduceRegime::IdempotentPreGuard => n_idemp += 1,
+                    L1ReduceRegime::IdempotentPreGuard | L1ReduceRegime::IdempotentGuardRelay => {
+                        n_idemp += 1
+                    }
                     L1ReduceRegime::StutteringFlatten => n_stut += 1,
                 }
                 if ir.width <= 4 {

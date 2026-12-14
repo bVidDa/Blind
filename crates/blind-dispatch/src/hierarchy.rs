@@ -21,6 +21,7 @@ fn regime_str(r: L1ReduceRegime) -> &'static str {
     match r {
         L1ReduceRegime::DeadCallElim => "DeadCallElim",
         L1ReduceRegime::IdempotentPreGuard => "IdempotentPreGuard",
+        L1ReduceRegime::IdempotentGuardRelay => "IdempotentGuardRelay",
         L1ReduceRegime::StutteringFlatten => "StutteringFlatten",
     }
 }
