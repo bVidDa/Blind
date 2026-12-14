@@ -19,6 +19,7 @@ build/
 *.pyd
 *.so
 *.dll
+*.wasm
 
 # Local databases & benchmark outputs
 *.sqlite

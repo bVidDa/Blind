@@ -149,6 +149,18 @@ class TestV260(unittest.TestCase):
         self.assertTrue(reload_res["exact_match"])
         self.assertGreater(reload_res["bct_steps_completed"], len("11000"))
 
+        # Regression: long non-halting run must not stack-overflow in periodic_block <-> phase.rs
+        for steps_arg in (5000, None):
+            long_res = (
+                bt.eval_universal_bct_l0("11010", "1011")
+                if steps_arg is None
+                else bt.eval_universal_bct_l0("11010", "1011", max_steps=steps_arg)
+            )
+            self.assertFalse(long_res["halted"])
+            self.assertTrue(long_res["pool_agreed"])
+            self.assertTrue(long_res["exact_match"])
+            self.assertEqual(long_res["final_data"], long_res["ref_data"])
+
     # ------------------------------------------------------------------
     # Wave 2A: Past Age min(a,b)==0 mutual-exclusion propagation
     # ------------------------------------------------------------------

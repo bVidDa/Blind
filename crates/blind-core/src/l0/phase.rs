@@ -51,6 +51,52 @@ pub fn eval_l0_collaborative(
     budget: &BitBudget,
     enable_dynamic: bool,
 ) -> Result<EvalResult, EvalError> {
+    eval_l0_collaborative_impl(
+        ops,
+        width,
+        initial,
+        steps,
+        stop_variable,
+        budget,
+        enable_dynamic,
+        true,
+    )
+}
+
+/// Same as [`eval_l0_collaborative`], but skips the initial Wave 18 periodic-block probe on
+/// the unshrunk `ops` (breaking mutual recursion from `try_eval_periodic_block_probe`).
+pub(crate) fn eval_l0_collaborative_no_wave18(
+    ops: &[CompactOp],
+    width: usize,
+    initial: &[Nat],
+    steps: &Nat,
+    stop_variable: Option<usize>,
+    budget: &BitBudget,
+    enable_dynamic: bool,
+) -> Result<EvalResult, EvalError> {
+    eval_l0_collaborative_impl(
+        ops,
+        width,
+        initial,
+        steps,
+        stop_variable,
+        budget,
+        enable_dynamic,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_l0_collaborative_impl(
+    ops: &[CompactOp],
+    width: usize,
+    initial: &[Nat],
+    steps: &Nat,
+    stop_variable: Option<usize>,
+    budget: &BitBudget,
+    enable_dynamic: bool,
+    allow_wave18: bool,
+) -> Result<EvalResult, EvalError> {
     if initial.len() != width {
         return Err(EvalError::InvalidInput(format!(
             "expected {width} inputs, got {}",
@@ -121,7 +167,7 @@ pub fn eval_l0_collaborative(
     let mut rem = steps.clone();
     let mut current_ops: Vec<CompactOp> = prune_dead_at_cut(ops, width);
     let mut poly_cooldown: usize = 0;
-    let mut tried_w18 = false;
+    let mut tried_w18 = !allow_wave18;
     let mut tried_param = false;
 
     while !rem.is_zero() {

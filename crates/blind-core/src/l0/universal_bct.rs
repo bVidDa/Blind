@@ -575,4 +575,14 @@ mod tests {
         assert!(decode_bct_data(&Nat::from_u64(4), &Nat::from_u64(4)).is_err());
         assert!(compile_cts_to_bct(&[]).is_err());
     }
+
+    #[test]
+    fn universal_bct_long_nonhalting_no_stack_overflow() {
+        let res = eval_universal_bct_l0("11010", "1011", 5_000).unwrap();
+        assert!(!res.halted);
+        assert_eq!(res.bct_steps_completed, 5_000);
+        assert!(res.at_bct_boundary);
+        assert!(res.pool_agreed);
+        assert!(res.exact_match);
+    }
 }

@@ -6,7 +6,7 @@ use smallvec::SmallVec;
 use crate::l0::bounds::try_prove_never_after_horizon;
 use crate::l0::dynamic::{fit_newton_strided, step_symbolic_pass};
 use crate::l0::grading::{compile_grading_plan, is_ker_face_covered, try_eval_graded, KerFaceKind};
-use crate::l0::phase::eval_l0_collaborative;
+use crate::l0::phase::{eval_l0_collaborative, eval_l0_collaborative_no_wave18};
 use crate::l0::resources::{eval_pure_d0, mk_res, offset_tail, stopped_res};
 use crate::literal::{check_state_budget, step_ops_nat};
 use crate::types::{EvalError, EvalResult, StopResult};
@@ -671,7 +671,7 @@ fn try_eval_periodic_block_probe(
     }
 
     if any_progress && !rem.is_zero() {
-        let tail = eval_l0_collaborative(
+        let tail = eval_l0_collaborative_no_wave18(
             ops,
             width,
             &state,
