@@ -1,16 +1,16 @@
-//! Wave 1 (v2.6.0): Ultra-Compact Guarded Native Bitwise Cyclic Tag (BCT) Universal `L0` Machine.
+//! Wave 4 (v2.7.0): Ultra-Compact 340-Bit Guarded Native Bitwise Cyclic Tag (BCT) Universal `L0` Machine.
 //!
 //! Compiles a native Bitwise Cyclic Tag (Cook 2004 / Neary-Woods 2006) universal interpreter
-//! directly into ONE fixed guarded `L0` TIPL program (`max_depth == 0`, `544` bits, `36` ops,
-//! `19` vars, `26` guards) using:
-//! - A single shared 4-op zero-shadow `divmod2(X -> T, rem -> B)` engine reused across
-//!   program cursor `C`, data length mask `M = 2^L`, and data register `D`.
-//! - Sentinel-via-`T == 0` cyclic program reload (`P -> X` in O(1) passes, consuming `B` inside
-//!   `(qrel, B) -> (Rc, qd0)`).
-//! - Merged `A`/`Rm` flag (disjoint by `F`), reducing total variable width to `19`.
-//! - Split `Q0` (`Q0H` at op 0, `Q0T` at ops 33..35) with progressive-width block ordering
-//!   `[Q0H, QRET, QREST, DIV, QD2, QREL, TRC, Q0T]`, achieving `544` bits while keeping every
-//!   BCT step boundary cleanly observable at `(q0 == 1 && F == 0)`.
+//! directly into ONE fixed guarded `L0` TIPL program (`max_depth == 0`, `340` bits in `L0`,
+//! `347` bits in General Canonical `Limits()`, `24` ops, `12` vars, `8` deltas, `29` guards)
+//! using:
+//! - Head-bit split `(H, D, M)` data representation (`M = 0` for empty, else `H = bit_0`,
+//!   `D = sum_{i=1}^{L-1} bit_i * 2^{i-1}`, `M = 2^{L-1}`), giving O(1) immediate fixed-point halt
+//!   when `M == 0`.
+//! - Shared 2-token (`u`, `p`) phase-interleaved `divmod2(X -> {C, M, D})` engine multiplexed by
+//!   return flags `(rc, rm, rd)`.
+//! - `P_reg = P - 1` cyclic reload trick (`[P] [p, rc] -> [X, rd]; [rd] [p] -> [P]`) that folds
+//!   the first quotient step directly into `([X, p], [], [C, u])`.
 
 use crate::literal::step_ops_nat;
 use crate::Pool;
@@ -20,38 +20,38 @@ use blind_ir::{lower_tree, CompactOp};
 use smallvec::SmallVec;
 use std::collections::HashMap;
 
-/// Raw variable indices for the 19-variable Guarded Native BCT Universal `L0` machine.
+/// Raw variable indices for the 12-variable 340-bit Guarded Native BCT Universal `L0` machine.
 pub const BCT_RAW_D: u32 = 0;
 pub const BCT_RAW_M: u32 = 1;
-pub const BCT_RAW_P: u32 = 2;
-pub const BCT_RAW_C: u32 = 3;
-pub const BCT_RAW_T: u32 = 4;
+pub const BCT_RAW_H: u32 = 2;
+pub const BCT_RAW_P: u32 = 3;
+pub const BCT_RAW_C: u32 = 4;
 pub const BCT_RAW_X: u32 = 5;
 pub const BCT_RAW_F: u32 = 6;
-pub const BCT_RAW_A: u32 = 7;
-pub const BCT_RAW_B: u32 = 8;
-pub const BCT_RAW_RC: u32 = 9;
-pub const BCT_RAW_Q0: u32 = 10;
-pub const BCT_RAW_Q1: u32 = 11;
-pub const BCT_RAW_Q2: u32 = 12;
-pub const BCT_RAW_QREL: u32 = 13;
-pub const BCT_RAW_QD0: u32 = 14;
-pub const BCT_RAW_QD1: u32 = 15;
-pub const BCT_RAW_QD2: u32 = 16;
-pub const BCT_RAW_QRET: u32 = 17;
-pub const BCT_RAW_QREST: u32 = 18;
-pub const BCT_NUM_RAW_VARS: usize = 19;
+pub const BCT_RAW_RC: u32 = 7;
+pub const BCT_RAW_RM: u32 = 8;
+pub const BCT_RAW_RD: u32 = 9;
+pub const BCT_RAW_U: u32 = 10;
+pub const BCT_RAW_P_TOK: u32 = 11;
+pub const BCT_NUM_RAW_VARS: usize = 12;
 
-/// Compiled Ultra-Compact Guarded Native BCT Universal `L0` Machine (`544` bits, `36` ops, `19` vars).
+/// Expected `L0` PID decimal for the 340-bit Universal BCT L0 champion.
+pub const UNIVERSAL_BCT_L0_PID: &str =
+    "1408056720194459493761159284197177399692697393089985652290716238455560487414236013681223495879550035923";
+
+/// Compiled 340-bit Guarded Native BCT Universal `L0` Machine (`24` ops, `12` vars, `8` deltas, `29` guards).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UniversalBctL0 {
     pub ops: Vec<CompactOp>,
     pub width: usize,
     pub pid_dec: String,
     pub pid_bits: usize,
+    pub canonical_pid_dec: String,
+    pub canonical_pid_bits: usize,
     pub ops_count: usize,
+    pub delta_count: usize,
     pub guard_count: usize,
-    /// Canonical variable index for each raw variable `0..19` (`BCT_RAW_*`).
+    /// Canonical variable index for each raw variable `0..12` (`BCT_RAW_*`).
     pub var_of: [usize; BCT_NUM_RAW_VARS],
 }
 
@@ -172,6 +172,48 @@ pub fn decode_bct_data(d: &Nat, m: &Nat) -> Result<String, String> {
     Ok(out)
 }
 
+/// Encode a binary BCT data string into `(H, D, M)` where empty -> `(0, 0, 0)` and
+/// nonempty `b_0 b_1 ... b_{L-1}` -> `(b_0, sum_{i=0}^{L-2} b_{i+1} * 2^i, 2^{L-1})`.
+pub fn encode_bct_data_hdm(data: &str) -> Result<(Nat, Nat, Nat), String> {
+    if data.is_empty() {
+        return Ok((Nat::ZERO, Nat::ZERO, Nat::ZERO));
+    }
+    let mut chars = data.chars();
+    let h = match chars.next().unwrap() {
+        '0' => Nat::ZERO,
+        '1' => Nat::ONE,
+        other => {
+            return Err(format!(
+                "BCT data contains invalid char '{other}' (expected '0' or '1')"
+            ));
+        }
+    };
+    let (d, m) = encode_bct_data(chars.as_str())?;
+    Ok((h, d, m))
+}
+
+/// Decode `(H, D, M)` back into a binary BCT data string.
+pub fn decode_bct_data_hdm(h: &Nat, d: &Nat, m: &Nat) -> Result<String, String> {
+    if m.is_zero() {
+        if !h.is_zero() || !d.is_zero() {
+            return Err("non-zero H or D when M == 0 in HDM encoding".into());
+        }
+        return Ok(String::new());
+    }
+    let head = if h.is_zero() {
+        '0'
+    } else if *h == Nat::ONE {
+        '1'
+    } else {
+        return Err("H must be 0 or 1 in HDM encoding".into());
+    };
+    let tail = decode_bct_data(d, m)?;
+    let mut out = String::with_capacity(1 + tail.len());
+    out.push(head);
+    out.push_str(&tail);
+    Ok(out)
+}
+
 /// Translate a Cyclic Tag System production list into an equivalent BCT program string:
 /// each CTS production `b_0 ... b_{r-1}` becomes `1 b_0 ... 1 b_{r-1} 0`.
 pub fn compile_cts_to_bct(productions: &[&str]) -> Result<String, String> {
@@ -235,73 +277,61 @@ pub fn eval_bct_ref(
     })
 }
 
-/// Build the 36-op, 19-var Ultra-Compact Guarded Native BCT Universal `L0` Machine (`544` bits).
-pub fn build_universal_bct_l0() -> Result<UniversalBctL0, String> {
-    let (d, m, p, c, t, x) = (
-        BCT_RAW_D, BCT_RAW_M, BCT_RAW_P, BCT_RAW_C, BCT_RAW_T, BCT_RAW_X,
+/// Build the raw 24-op AST nodes for the 340-bit Universal BCT L0 champion.
+pub(crate) fn universal_bct_l0_raw_nodes() -> Result<Vec<Node>, String> {
+    let (d, m, h, p_reg, c, x) = (
+        BCT_RAW_D, BCT_RAW_M, BCT_RAW_H, BCT_RAW_P, BCT_RAW_C, BCT_RAW_X,
     );
-    let (f, a, b, rc) = (BCT_RAW_F, BCT_RAW_A, BCT_RAW_B, BCT_RAW_RC);
-    let (q0, q1, q2, qrel) = (BCT_RAW_Q0, BCT_RAW_Q1, BCT_RAW_Q2, BCT_RAW_QREL);
-    let (qd0, qd1, qd2, qret, qrest) = (
-        BCT_RAW_QD0,
-        BCT_RAW_QD1,
-        BCT_RAW_QD2,
-        BCT_RAW_QRET,
-        BCT_RAW_QREST,
+    let (f, rc, rm, rd, u, p) = (
+        BCT_RAW_F,
+        BCT_RAW_RC,
+        BCT_RAW_RM,
+        BCT_RAW_RD,
+        BCT_RAW_U,
+        BCT_RAW_P_TOK,
     );
-
-    // Semantically optimal progressive-width block order:
-    // [Q0H(0), QRET(1..6), QREST(7..15), DIV(16..19), QD2(20..28), QREL(29..31), TRC(32), Q0T(33..35)]
     let rows = vec![
-        // 0: Q0H — decrement M; if M was 1, token halts in q1 (M == 0)
-        make_row(&[q0, m], &[], &[q1])?,
-        // 1..6: QRET — dispatch fetched program bit B with expecting-arg flag F
-        make_row(&[d], &[qret, f], &[x])?,
-        make_row(&[qret, b], &[f], &[a, qd0])?,
-        make_row(&[qret], &[f], &[qd0])?,
-        make_row(&[qret, b], &[], &[f, q0])?,
-        make_row(&[m], &[qret], &[x])?,
-        make_row(&[qret], &[], &[a, qd0])?,
-        // 7..15: QREST — O(1) restore D := 2*T + B (+ A*B*M), if B: M := 2*M
-        make_row(&[t], &[qrest], &[d, x])?,
-        make_row(&[x], &[qrest], &[d])?,
-        make_row(&[m], &[b, a], &[d, x])?,
-        make_row(&[a], &[qrest], &[])?,
-        make_row(&[m], &[b], &[x])?,
-        make_row(&[x], &[b], &[m, t])?,
-        make_row(&[t], &[b], &[m])?,
-        make_row(&[b], &[qrest], &[d])?,
-        make_row(&[qrest], &[], &[q0])?,
-        // 16..19: DIV — single shared zero-shadow divmod2(X -> T, rem -> B)
-        make_row(&[qd0, x], &[], &[qd1])?,
-        make_row(&[qd0], &[], &[qd2])?,
-        make_row(&[qd1, x], &[], &[t, qd0])?,
-        make_row(&[qd1], &[], &[b, qd2])?,
-        // 20..28: QD2 — shared return dispatcher (Rc -> F -> A(Rm) -> default D-delete)
-        make_row(&[qd2, rc], &[c], &[qret])?,
-        make_row(&[qd2, rc], &[], &[qrel])?,
-        make_row(&[qd2, f], &[], &[qrest])?,
-        make_row(&[t], &[qd2, a], &[m])?,
-        make_row(&[d], &[qd2, a], &[x])?,
-        make_row(&[qd2, a], &[], &[qd0])?,
-        make_row(&[t], &[qd2], &[d])?,
-        make_row(&[b], &[qd2], &[])?,
-        make_row(&[qd2], &[], &[q0])?,
-        // 29..31: QREL — O(1) cyclic reload P -> X (preserving P), consuming sentinel B == 1
-        make_row(&[p], &[qrel], &[x, t])?,
-        make_row(&[t], &[qrel], &[p])?,
-        make_row(&[qrel, b], &[], &[rc, qd0])?,
-        // 32: TRC — stream quotient T -> C during divmod2(C)
-        make_row(&[t], &[rc], &[c])?,
-        // 33..35: Q0T — when M > 0 (original M >= 2), restore M, set Rc := 1, load C -> X -> qd0
-        make_row(&[q1], &[m], &[rc, q2])?,
-        make_row(&[c], &[q2], &[x])?,
-        make_row(&[q2], &[], &[m, qd0])?,
+        // 0..5: APPEND (arg0 -> rd, arg1 -> (rd, rm); X temp)
+        make_row(&[m], &[rm, h], &[d, x])?,
+        make_row(&[m], &[rd, h], &[x])?,
+        make_row(&[rm], &[rd], &[])?,
+        make_row(&[x], &[rd, f], &[m, rm])?,
+        make_row(&[rm], &[rd], &[m])?,
+        make_row(&[rd, f], &[], &[p])?,
+        // 6..12: DIV_B + D/M even/odd divmod2 handlers
+        make_row(&[x, u], &[], &[p])?,
+        make_row(&[u, rd], &[], &[p])?,
+        make_row(&[x, p], &[rd], &[d, u])?,
+        make_row(&[rd], &[p], &[h])?,
+        make_row(&[d], &[u, rm], &[x])?,
+        make_row(&[rm], &[u], &[rd])?,
+        make_row(&[x, p], &[rm], &[m, u])?,
+        // 13..16: C even-exit (arg=0 / cmd=0 DELETE)
+        make_row(&[u, rc], &[f], &[rd])?,
+        make_row(&[h], &[u], &[])?,
+        make_row(&[m], &[u, rc], &[x])?,
+        make_row(&[rc], &[u], &[rm])?,
+        // 17..21: DIV_A(C) + C odd-exit + Q0
+        make_row(&[x, p], &[], &[c, u])?,
+        make_row(&[p, rc], &[c, f], &[rd, rm])?,
+        make_row(&[rc], &[p, c], &[f])?,
+        make_row(&[c], &[p, m], &[x])?,
+        make_row(&[p], &[x], &[rc, u])?,
+        // 22..23: RELOAD (P_reg = P - 1 -> X, rd; restore P)
+        make_row(&[p_reg], &[p, rc], &[x, rd])?,
+        make_row(&[rd], &[p], &[p_reg])?,
     ];
+    Ok(rows.into_iter().map(Node::Ordinary).collect())
+}
 
-    let nodes: Vec<Node> = rows.into_iter().map(Node::Ordinary).collect();
+/// Build the 24-op, 12-var Ultra-Compact Guarded Native BCT Universal `L0` Machine
+/// (`340` bits in `L0`, `347` bits in General Canonical `Limits()`).
+pub fn build_universal_bct_l0() -> Result<UniversalBctL0, String> {
+    let nodes = universal_bct_l0_raw_nodes()?;
     let lim = Limits::l0();
     let (pid, order) = encode(&nodes, &lim).map_err(|e| format!("BCT L0 encode error: {e}"))?;
+    let (canon_pid, _) =
+        encode(&nodes, &Limits::default()).map_err(|e| format!("BCT Canon encode error: {e}"))?;
     let canon_nodes = decode(&pid, &lim, None).map_err(|e| format!("BCT L0 decode error: {e}"))?;
     let ir = lower_tree(&canon_nodes).map_err(|e| format!("BCT L0 lower error: {e}"))?;
     let ops = ir
@@ -321,6 +351,7 @@ pub fn build_universal_bct_l0() -> Result<UniversalBctL0, String> {
             .ok_or_else(|| format!("missing raw var {raw} in encoded BCT program"))?;
     }
 
+    let delta_count = ops.iter().filter(|op| op.is_delta()).count();
     let guard_count: usize = ops.iter().map(|op| op.nguard as usize).sum();
     let ops_count = ops.len();
     Ok(UniversalBctL0 {
@@ -328,44 +359,68 @@ pub fn build_universal_bct_l0() -> Result<UniversalBctL0, String> {
         width: ir.width,
         pid_dec: pid.to_decimal_string(),
         pid_bits: pid.bit_len() as usize,
+        canonical_pid_dec: canon_pid.to_decimal_string(),
+        canonical_pid_bits: canon_pid.bit_len() as usize,
         ops_count,
+        delta_count,
         guard_count,
         var_of,
     })
 }
 
 impl UniversalBctL0 {
-    /// Parse the canonical decimal PID into a `Nat`.
+    /// Parse the canonical `L0` decimal PID into a `Nat`.
     pub fn pid(&self) -> Result<Nat, String> {
         Nat::from_decimal_str(&self.pid_dec).map_err(|e| format!("invalid BCT pid: {e}"))
     }
 
     /// Construct the initial TIPL state for running `prog_bits` on `init_data`.
     pub fn initial_state(&self, prog_bits: &str, init_data: &str) -> Result<Vec<Nat>, String> {
-        let p = encode_bct_program(prog_bits)?;
-        let (d, m) = encode_bct_data(init_data)?;
+        let p_val = encode_bct_program(prog_bits)?;
+        let mut p_reg = p_val.clone();
+        p_reg.sub_assign_ref(&Nat::ONE);
+        let (h, d, m) = encode_bct_data_hdm(init_data)?;
         let mut st = vec![Nat::ZERO; self.width];
         st[self.var_of[BCT_RAW_D as usize]] = d;
         st[self.var_of[BCT_RAW_M as usize]] = m;
-        st[self.var_of[BCT_RAW_P as usize]] = p.clone();
-        st[self.var_of[BCT_RAW_C as usize]] = p;
-        st[self.var_of[BCT_RAW_Q0 as usize]] = Nat::ONE;
+        st[self.var_of[BCT_RAW_H as usize]] = h;
+        st[self.var_of[BCT_RAW_P as usize]] = p_reg;
+        st[self.var_of[BCT_RAW_C as usize]] = p_val;
+        st[self.var_of[BCT_RAW_P_TOK as usize]] = Nat::ONE;
         Ok(st)
     }
 
-    /// Sum of all 9 control-state tokens (`q0..qrest`), conserved at `1` at every pass boundary.
+    /// Sum of the two phase control tokens (`u + p`), equal to `1` at every BCT step boundary
+    /// and halting fixed point.
     #[must_use]
     pub fn control_token_sum(&self, state: &[Nat]) -> Nat {
-        (BCT_RAW_Q0 as usize..=BCT_RAW_QREST as usize)
-            .map(|r| &state[self.var_of[r]])
-            .fold(Nat::ZERO, |acc, v| acc.add_ref(v))
+        state[self.var_of[BCT_RAW_U as usize]].add_ref(&state[self.var_of[BCT_RAW_P_TOK as usize]])
     }
 
-    /// Return whether the machine is in its halting fixed point (`q1 == 1 && M == 0`).
+    /// Return whether the machine is in its halting fixed point (`M == 0`, `p == 1`, idle flags).
     #[must_use]
     pub fn is_halted(&self, state: &[Nat]) -> bool {
-        state[self.var_of[BCT_RAW_Q1 as usize]] == Nat::ONE
+        state[self.var_of[BCT_RAW_P_TOK as usize]] == Nat::ONE
             && state[self.var_of[BCT_RAW_M as usize]].is_zero()
+            && state[self.var_of[BCT_RAW_RC as usize]].is_zero()
+            && state[self.var_of[BCT_RAW_RD as usize]].is_zero()
+            && state[self.var_of[BCT_RAW_U as usize]].is_zero()
+            && state[self.var_of[BCT_RAW_F as usize]].is_zero()
+            && state[self.var_of[BCT_RAW_X as usize]].is_zero()
+    }
+
+    /// Return whether the machine is at an active BCT command-fetch boundary
+    /// (`u == 1, rc == 1, F == 0, C == 0, X > 0, rm == 0, rd == 0, p == 0`).
+    #[must_use]
+    pub fn is_active_boundary(&self, state: &[Nat]) -> bool {
+        state[self.var_of[BCT_RAW_U as usize]] == Nat::ONE
+            && state[self.var_of[BCT_RAW_RC as usize]] == Nat::ONE
+            && state[self.var_of[BCT_RAW_F as usize]].is_zero()
+            && state[self.var_of[BCT_RAW_C as usize]].is_zero()
+            && !state[self.var_of[BCT_RAW_X as usize]].is_zero()
+            && state[self.var_of[BCT_RAW_RM as usize]].is_zero()
+            && state[self.var_of[BCT_RAW_RD as usize]].is_zero()
+            && state[self.var_of[BCT_RAW_P_TOK as usize]].is_zero()
     }
 
     /// Execute `(prog_bits, init_data)` for up to `max_bct_steps` BCT steps via literal
@@ -380,29 +435,36 @@ impl UniversalBctL0 {
         let init_state = self.initial_state(prog_bits, init_data)?;
         let v_d = self.var_of[BCT_RAW_D as usize];
         let v_m = self.var_of[BCT_RAW_M as usize];
+        let v_h = self.var_of[BCT_RAW_H as usize];
         let v_c = self.var_of[BCT_RAW_C as usize];
-        let v_f = self.var_of[BCT_RAW_F as usize];
-        let v_q0 = self.var_of[BCT_RAW_Q0 as usize];
+        let v_x = self.var_of[BCT_RAW_X as usize];
 
         let mut state = init_state.clone();
         let mut passes = 0usize;
         let mut bct_steps = 0usize;
+        let mut seen_step0 = self.is_halted(&state);
         let mut at_boundary = true;
 
         while passes < max_passes && !self.is_halted(&state) {
-            if at_boundary
-                && bct_steps >= max_bct_steps
-                && !(state[v_d].is_zero() && state[v_m] == Nat::ONE)
-            {
+            if bct_steps >= max_bct_steps && (seen_step0 && at_boundary || max_bct_steps == 0) {
                 break;
             }
             step_ops_nat(&self.ops, &mut state);
             passes += 1;
-            if state[v_q0] == Nat::ONE && state[v_f].is_zero() {
+            if self.is_halted(&state) {
                 bct_steps += 1;
                 at_boundary = true;
+                break;
+            }
+            if self.is_active_boundary(&state) {
+                if !seen_step0 {
+                    seen_step0 = true;
+                } else {
+                    bct_steps += 1;
+                }
+                at_boundary = true;
             } else {
-                at_boundary = self.is_halted(&state);
+                at_boundary = false;
             }
         }
 
@@ -410,13 +472,18 @@ impl UniversalBctL0 {
         let control_token_sum = self.control_token_sum(&state);
         let final_d = state[v_d].clone();
         let final_m = state[v_m].clone();
-        let final_c = state[v_c].clone();
+        let final_h = state[v_h].clone();
+        let final_c = if self.is_active_boundary(&state) {
+            state[v_x].clone()
+        } else {
+            state[v_c].clone()
+        };
         let reference = eval_bct_ref(prog_bits, init_data, bct_steps)?;
 
         let final_data = if halted {
-            (final_d.is_zero() && final_m.is_zero()).then(String::new)
+            (final_h.is_zero() && final_d.is_zero() && final_m.is_zero()).then(String::new)
         } else if at_boundary {
-            decode_bct_data(&final_d, &final_m).ok()
+            decode_bct_data_hdm(&final_h, &final_d, &final_m).ok()
         } else {
             None
         };
@@ -432,17 +499,12 @@ impl UniversalBctL0 {
         let pool_agreed = pool_res.values == state;
 
         let cursor_matches = if reference.pc == 0 && !final_c.is_zero() {
-            // Cursor at pc == 0 is either P (initial) or 1 (sentinel reloaded on next fetch).
             encode_bct_program(prog_bits).is_ok_and(|p| final_c == p) || final_c == Nat::ONE
         } else {
             encode_bct_cursor(prog_bits, reference.pc).is_ok_and(|exp_c| final_c == exp_c)
         };
-        let regs_match = if halted {
-            final_d.is_zero() && final_m.is_zero()
-        } else {
-            encode_bct_data(&reference.final_data)
-                .is_ok_and(|(exp_d, exp_m)| final_d == exp_d && final_m == exp_m)
-        };
+        let regs_match = encode_bct_data_hdm(&reference.final_data)
+            .is_ok_and(|(eh, ed, em)| final_h == eh && final_d == ed && final_m == em);
         let exact_match = pool_agreed
             && at_boundary
             && control_token_sum == Nat::ONE
@@ -476,7 +538,8 @@ pub fn eval_universal_bct_l0(
     max_bct_steps: usize,
 ) -> Result<BctEvalResult, String> {
     let univ = build_universal_bct_l0()?;
-    univ.eval_bct(prog_bits, init_data, max_bct_steps, 5_000_000)
+    let max_passes = max_bct_steps.saturating_mul(2_000).max(5_000_000);
+    univ.eval_bct(prog_bits, init_data, max_bct_steps, max_passes)
 }
 
 #[cfg(test)]
@@ -487,13 +550,13 @@ mod tests {
     #[test]
     fn universal_bct_l0_metrics_and_canonical_roundtrip() {
         let mach = build_universal_bct_l0().unwrap();
-        assert_eq!(mach.ops_count, 36);
-        assert_eq!(mach.width, 19);
-        assert_eq!(mach.guard_count, 26);
-        assert_eq!(mach.pid_bits, 544);
-        assert!(mach.pid_bits <= 560);
-        assert!(mach.width <= 20);
-        assert!(mach.ops_count <= 38);
+        assert_eq!(mach.ops_count, 24);
+        assert_eq!(mach.width, 12);
+        assert_eq!(mach.delta_count, 8);
+        assert_eq!(mach.guard_count, 29);
+        assert_eq!(mach.pid_bits, 340);
+        assert_eq!(mach.pid_dec, UNIVERSAL_BCT_L0_PID);
+        assert_eq!(mach.canonical_pid_bits, 347);
 
         let pid = mach.pid().unwrap();
         let nodes = decode(&pid, &Limits::l0(), None).unwrap();
@@ -502,29 +565,58 @@ mod tests {
     }
 
     #[test]
-    fn universal_bct_l0_exact_parity_on_15_cases() {
+    fn universal_bct_l0_exact_parity_on_26_cases() {
         let mach = build_universal_bct_l0().unwrap();
 
-        // 13 native BCT cases covering immediate halt, halting, non-halting bounded,
-        // growth+shrink, cyclic reload, and mid-command wrap-around (`cmd=1` at last bit).
-        let native_cases: &[(&str, &str, usize, bool)] = &[
+        let cts1_prods = ["10", ""];
+        let cts1_bct = compile_cts_to_bct(&cts1_prods).unwrap();
+        assert_eq!(cts1_bct, "111000");
+        assert!(eval_cts_reference(&cts1_prods, "110", 100).unwrap().halted);
+
+        let cts2_prods = ["110", "01", ""];
+        let cts2_bct = compile_cts_to_bct(&cts2_prods).unwrap();
+
+        let two_tag = TwoTagSystem {
+            productions: vec![vec![1, 1], vec![]],
+        };
+        let (tt_cts, tt_init) = compile_two_tag_to_cts(&two_tag, &[0, 0, 0, 0]).unwrap();
+        let tt_refs: Vec<&str> = tt_cts.iter().map(String::as_str).collect();
+        let tt_bct = compile_cts_to_bct(&tt_refs).unwrap();
+        assert!(eval_cts_reference(&tt_refs, &tt_init, 100).unwrap().halted);
+
+        // Full 26-case suite matching Round 1/2 reference verifier!
+        let cases: Vec<(&str, &str, usize, bool)> = vec![
             ("0", "", 10, true),
+            ("101", "", 10, true),
+            ("0", "0", 50, true),
             ("0", "1", 50, true),
             ("0", "101", 50, true),
-            ("0011", "1", 50, true),
-            ("00111", "101", 25, false),
-            ("101100", "110", 50, false),
-            ("110010", "1011", 25, false),
-            ("101100", "10", 50, true),
+            ("010", "101", 50, true),
+            ("100", "11", 50, true),
             ("11000", "101", 50, true),
-            ("10101100", "1101", 30, true),
-            ("11100", "1", 25, false),
-            ("10", "1", 20, false),
-            ("01", "11", 20, false),
+            ("0011", "1", 50, true),
+            ("101100", "10", 50, true),
+            ("10101100", "1101", 40, true),
+            ("11100", "01", 30, false),
+            ("10110", "0101", 50, false),
+            ("1", "0", 20, false),
+            ("1", "1", 12, false),
+            ("01", "11", 30, false),
+            ("10", "1", 16, false),
+            ("00111", "101", 30, false),
+            ("101100", "110", 60, false),
+            ("110010", "1011", 40, false),
+            ("10110", "1", 60, false),
+            ("11010", "1011", 100, false),
+            (cts1_bct.as_str(), "110", 100, true),
+            (cts2_bct.as_str(), "101", 80, false),
+            (tt_bct.as_str(), tt_init.as_str(), 200, true),
+            ("11010", "1011", 500, false),
         ];
+        assert_eq!(cases.len(), 26);
 
-        for &(prog, data, max_steps, expect_halt) in native_cases {
-            let res = mach.eval_bct(prog, data, max_steps, 1_000_000).unwrap();
+        for (prog, data, max_steps, expect_halt) in cases {
+            let res = mach.eval_bct(prog, data, max_steps, 5_000_000).unwrap();
             assert!(
                 res.pool_agreed && res.exact_match,
                 "parity failed on ({prog}, {data}): {res:?}"
@@ -534,38 +626,29 @@ mod tests {
                 assert_eq!(res.bct_steps_completed, max_steps);
             }
         }
-
-        // Case 14: CTS-encoded halting BCT program cross-checked against BOTH eval_bct_ref & eval_cts_reference.
-        let cts_prods = ["10", ""];
-        let bct_prog = compile_cts_to_bct(&cts_prods).unwrap();
-        assert_eq!(bct_prog, "111000");
-        let cts_ref = eval_cts_reference(&cts_prods, "110", 100).unwrap();
-        assert!(cts_ref.halted);
-        let bct_res = eval_universal_bct_l0(&bct_prog, "110", 100).unwrap();
-        assert!(bct_res.pool_agreed && bct_res.exact_match && bct_res.halted);
-
-        // Case 15: Cook 2-Tag -> CTS -> BCT end-to-end halting verification.
-        let two_tag = TwoTagSystem {
-            productions: vec![vec![1, 1], vec![]],
-        };
-        let (tt_cts, tt_init) = compile_two_tag_to_cts(&two_tag, &[0, 0, 0, 0]).unwrap();
-        let tt_refs: Vec<&str> = tt_cts.iter().map(String::as_str).collect();
-        let tt_bct = compile_cts_to_bct(&tt_refs).unwrap();
-        let tt_cts_ref = eval_cts_reference(&tt_refs, &tt_init, 100).unwrap();
-        assert!(tt_cts_ref.halted);
-        let tt_bct_res = eval_universal_bct_l0(&tt_bct, &tt_init, 200).unwrap();
-        assert!(tt_bct_res.pool_agreed && tt_bct_res.exact_match && tt_bct_res.halted);
     }
 
     #[test]
     fn universal_bct_halt_is_fixed_point_and_errors_rejected() {
         let mach = build_universal_bct_l0().unwrap();
         let mut st = mach.initial_state("0", "").unwrap();
-        step_ops_nat(&mach.ops, &mut st);
         assert!(mach.is_halted(&st));
         let halted_snapshot = st.clone();
         step_ops_nat(&mach.ops, &mut st);
         assert_eq!(st, halted_snapshot);
+
+        // Also check halting reached after deleting a single bit is a strict fixed point.
+        let mut st1 = mach.initial_state("0", "1").unwrap();
+        for _ in 0..10 {
+            if mach.is_halted(&st1) {
+                break;
+            }
+            step_ops_nat(&mach.ops, &mut st1);
+        }
+        assert!(mach.is_halted(&st1));
+        let snap1 = st1.clone();
+        step_ops_nat(&mach.ops, &mut st1);
+        assert_eq!(st1, snap1);
 
         assert!(encode_bct_program("").is_err());
         assert!(encode_bct_program("102").is_err());
@@ -577,10 +660,10 @@ mod tests {
     }
 
     #[test]
-    fn universal_bct_long_nonhalting_no_stack_overflow() {
-        let res = eval_universal_bct_l0("11010", "1011", 5_000).unwrap();
+    fn universal_bct_long_nonhalting_default_50k_no_stack_overflow() {
+        let res = eval_universal_bct_l0("11010", "1011", 50_000).unwrap();
         assert!(!res.halted);
-        assert_eq!(res.bct_steps_completed, 5_000);
+        assert_eq!(res.bct_steps_completed, 50_000);
         assert!(res.at_bct_boundary);
         assert!(res.pool_agreed);
         assert!(res.exact_match);
