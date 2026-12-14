@@ -8,12 +8,12 @@
 //!
 //! Algorithm:
 //! 1. Canonicalize every non-zero target `t` to its positive odd fundamental `|t| >> tz(|t|)`.
-//! 2. Fast pure-integer `Hcub`-style cumulative-benefit heuristic with CSD fallback for a
-//!    guaranteed valid strictly-left-shift upper bound `ub`.
-//! 3. Exact iterative-deepening branch-and-bound with optimality-preserving target absorption,
-//!    exact Meet-In-The-Middle backward-1 intersection when `budget == rem.len() + 1`, and an
-//!    uncapped `A`-op relaxation lower-bound proof so `proved_optimal = true` is only set when
-//!    mathematically certified.
+//! 2. Fast pure-integer upper-bound portfolio: Hcub cumulative-benefit heuristic + backward
+//!    `2^k ± 1` factorization / periodic bit-block decomposition beam search with CSD fallback.
+//! 3. Strictly admissible lower bounds (`uncovered_odd_targets`, CSD non-zero digit growth bound
+//!    `w_CSD(u ± v) <= w_CSD(u) + w_CSD(v)`, and exact `(2^s ± 1)` divisor lookahead) plus
+//!    canonical transposition table and deterministic root-parallel IDA* with uncapped A-op
+//!    relaxation impossibility proofs so `proved_optimal = true` is NEVER falsely claimed.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -58,11 +58,10 @@ struct SearchCfg {
 }
 
 const MAX_SAFE_SHIFT: u32 = 61;
-const EXACT_NODE_BUDGET: usize = 60_000;
 
 #[inline]
 fn search_value_cap(max_target: i64, max_shift: u32) -> i64 {
-    let shift_cap = max_shift.min(20);
+    let shift_cap = max_shift.min(28);
     let base = max_target.max(1) as i128;
     let by_target = base.saturating_mul(16).max(1i128 << (shift_cap + 2));
     by_target.min((i64::MAX / 4) as i128) as i64
@@ -95,6 +94,40 @@ fn checked_shl_pos(val: i128, shift: u32) -> Option<i128> {
     } else {
         None
     }
+}
+
+/// Exact number of non-zero digits in the Canonical Signed Digit (CSD / NAF) representation of `n`.
+///
+/// By Reitwiesner's theorem, `csd_weight(n)` is the minimum number of signed powers of 2 summing
+/// to `n`, hence strictly subadditive under shift-add/sub:
+/// `csd_weight(odd((u << sa) ± (v << sb))) <= csd_weight(u) + csd_weight(v)`.
+#[inline]
+pub(crate) fn csd_weight(mut n: u64) -> u32 {
+    let mut w = 0u32;
+    while n > 0 {
+        if (n & 1) == 1 {
+            w += 1;
+            n = if (n & 3) == 3 { (n >> 1) + 1 } else { n >> 1 };
+        } else {
+            n >>= 1;
+        }
+    }
+    w
+}
+
+/// Strictly admissible lower bound `ceil(log2(max_rem_csd / max_basis_csd))` in pure integers.
+#[inline]
+fn csd_ops_lb(max_basis_csd: u32, max_rem_csd: u32) -> usize {
+    if max_rem_csd <= max_basis_csd {
+        return 0;
+    }
+    let mut cap = max_basis_csd.max(1);
+    let mut k = 0usize;
+    while cap < max_rem_csd {
+        cap = cap.saturating_mul(2);
+        k += 1;
+    }
+    k
 }
 
 /// Attempts to form odd `target > 0` in 1 strictly-left-shift op from `basis`.
@@ -307,24 +340,28 @@ fn gen_a_op_succs(basis: &[i64], basis_set: &FxHashSet<i64>, cfg: SearchCfg) -> 
     out
 }
 
-/// Computes ALL positive odd `w` such that `target` can be formed in 1 op using `w` and
-/// either an element of `basis` or `w` itself.
+/// Computes positive odd `w` such that `target` can be formed in 1 op using `w` and
+/// either an element of `basis` or `w` itself, with optional `(max_w_csd, target_csd)` filter.
 fn backward_1_candidates(
     basis: &[i64],
     basis_set: &FxHashSet<i64>,
     target: i64,
     cfg: SearchCfg,
     allow_rshift: bool,
+    csd_filter: Option<(u32, u32)>,
     out: &mut FxHashSet<i64>,
 ) {
     let t = target as i128;
     let s_max = cfg.max_shift.min(MAX_SAFE_SHIFT);
     let cap = cfg.val_cap as i128;
+    let max_w_csd = csd_filter.map_or(u32::MAX, |(m, _)| m);
 
     let mut add = |w: i128| {
         if w > 1 && w <= cap && (w & 1) == 1 {
             let wi = w as i64;
-            if !basis_set.contains(&wi) {
+            if !basis_set.contains(&wi)
+                && (max_w_csd == u32::MAX || csd_weight(wi as u64) <= max_w_csd)
+            {
                 out.insert(wi);
             }
         }
@@ -344,16 +381,21 @@ fn backward_1_candidates(
     }
 
     for &a_val in basis {
+        if let Some((mw, tc)) = csd_filter {
+            if mw.saturating_add(csd_weight(a_val as u64)) < tc {
+                continue;
+            }
+        }
         let a = a_val as i128;
         let sum = t + a;
         let tz_sum = sum.trailing_zeros();
-        if tz_sum >= 1 && tz_sum <= s_max {
+        if tz_sum >= 1 && (allow_rshift || tz_sum <= s_max) {
             add(sum >> tz_sum);
         }
         let diff = (t - a).abs();
         if diff > 0 {
             let tz_diff = diff.trailing_zeros();
-            if tz_diff >= 1 && tz_diff <= s_max {
+            if tz_diff >= 1 && (allow_rshift || tz_diff <= s_max) {
                 add(diff >> tz_diff);
             }
         }
@@ -454,178 +496,13 @@ fn absorb_a_op_targets(
     }
 }
 
-/// Exact IDFS for strictly-left-shift circuits of length `<= budget`.
-fn idfs_lshift(
-    basis: &[i64],
-    basis_set: &FxHashSet<i64>,
-    rem: &[i64],
-    ops: &[RawOp],
-    budget: usize,
-    cfg: SearchCfg,
-    nodes_left: &mut usize,
-) -> Option<Vec<RawOp>> {
-    if *nodes_left == 0 {
-        return None;
-    }
-    *nodes_left -= 1;
-
-    let mut cur_basis = basis.to_vec();
-    let mut cur_set = basis_set.clone();
-    let mut cur_rem = rem.to_vec();
-    let mut cur_ops = ops.to_vec();
-
-    let ops_before = cur_ops.len();
-    absorb_lshift_targets(
-        &mut cur_basis,
-        &mut cur_set,
-        &mut cur_rem,
-        &mut cur_ops,
-        cfg.max_shift,
-    );
-    let used = cur_ops.len() - ops_before;
-    if used > budget {
-        return None;
-    }
-    let rem_budget = budget - used;
-
-    if cur_rem.is_empty() {
-        return Some(cur_ops);
-    }
-    if rem_budget <= cur_rem.len() {
-        return None;
-    }
-
-    if rem_budget == cur_rem.len() + 1 {
-        let mut cands: FxHashSet<i64> = FxHashSet::default();
-        for &t in &cur_rem {
-            backward_1_candidates(&cur_basis, &cur_set, t, cfg, false, &mut cands);
-        }
-        for w in cands {
-            if let Some(op_w) = find_lshift_op_for_target(&cur_basis, w, cfg.max_shift) {
-                let mut nb = cur_basis.clone();
-                let mut ns = cur_set.clone();
-                let mut nr = cur_rem.clone();
-                let mut no = cur_ops.clone();
-                nb.push(w);
-                ns.insert(w);
-                no.push(op_w);
-                absorb_lshift_targets(&mut nb, &mut ns, &mut nr, &mut no, cfg.max_shift);
-                if nr.is_empty() && no.len() <= cur_ops.len() + rem_budget {
-                    return Some(no);
-                }
-            }
-        }
-        return None;
-    }
-
-    let mut bwd: FxHashSet<i64> = FxHashSet::default();
-    for &t in &cur_rem {
-        backward_1_candidates(&cur_basis, &cur_set, t, cfg, false, &mut bwd);
-    }
-    let mut succs = gen_lshift_succs(&cur_basis, &cur_set, cfg);
-    succs.sort_unstable_by_key(|(v, _)| (!bwd.contains(v), *v));
-
-    for (w, op_w) in succs {
-        if *nodes_left == 0 {
-            return None;
-        }
-        cur_basis.push(w);
-        cur_set.insert(w);
-        cur_ops.push(op_w);
-        if let Some(sol) = idfs_lshift(
-            &cur_basis,
-            &cur_set,
-            &cur_rem,
-            &cur_ops,
-            rem_budget - 1,
-            cfg,
-            nodes_left,
-        ) {
-            return Some(sol);
-        }
-        cur_ops.pop();
-        cur_set.remove(&w);
-        cur_basis.pop();
-    }
-    None
-}
-
-/// Exact impossibility check in the A-op relaxation (with free right-shift).
-fn exists_a_op_within(
-    basis: &[i64],
-    basis_set: &FxHashSet<i64>,
-    rem: &[i64],
-    budget: usize,
-    cfg: SearchCfg,
-    nodes_left: &mut usize,
-) -> Result<bool, ()> {
-    if *nodes_left == 0 {
-        return Err(());
-    }
-    *nodes_left -= 1;
-
-    let mut cur_basis = basis.to_vec();
-    let mut cur_set = basis_set.clone();
-    let mut cur_rem = rem.to_vec();
-
-    let len_before = cur_basis.len();
-    absorb_a_op_targets(&mut cur_basis, &mut cur_set, &mut cur_rem, cfg.max_shift);
-    let used = cur_basis.len() - len_before;
-    if used > budget {
-        return Ok(false);
-    }
-    let rem_budget = budget - used;
-
-    if cur_rem.is_empty() {
-        return Ok(true);
-    }
-    if rem_budget <= cur_rem.len() {
-        return Ok(false);
-    }
-
-    if rem_budget == cur_rem.len() + 1 {
-        let mut cands: FxHashSet<i64> = FxHashSet::default();
-        for &t in &cur_rem {
-            backward_1_candidates(&cur_basis, &cur_set, t, cfg, true, &mut cands);
-        }
-        for w in cands {
-            if can_make_a_op(&cur_basis, w, cfg.max_shift) {
-                let mut nb = cur_basis.clone();
-                let mut ns = cur_set.clone();
-                let mut nr = cur_rem.clone();
-                nb.push(w);
-                ns.insert(w);
-                absorb_a_op_targets(&mut nb, &mut ns, &mut nr, cfg.max_shift);
-                if nr.is_empty() {
-                    return Ok(true);
-                }
-            }
-        }
-        return Ok(false);
-    }
-
-    for w in gen_a_op_succs(&cur_basis, &cur_set, cfg) {
-        cur_basis.push(w);
-        cur_set.insert(w);
-        let res = exists_a_op_within(
-            &cur_basis,
-            &cur_set,
-            &cur_rem,
-            rem_budget - 1,
-            cfg,
-            nodes_left,
-        )?;
-        cur_set.remove(&w);
-        cur_basis.pop();
-        if res {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 mod heuristics;
-use heuristics::synthesize_hcub;
+mod search;
+
+use heuristics::synthesize_upper_bound;
+use search::{
+    admissible_root_lb, build_target_metas, prove_no_a_op_within, search_exact_lshift, SearchCtx,
+};
 
 fn finalize_circuit(
     targets: &[i64],
@@ -687,9 +564,14 @@ fn finalize_circuit(
     }
 }
 
-/// Synthesizes a Multiple Constant Multiplication (MCM) circuit with free left shifts
-/// (`0 <= shift <= max_shift`) and 1-cost signed add/sub gates.
-pub fn synthesize_mcm_shl(targets: &[i64], max_shift: u32, max_ops: Option<usize>) -> McmCircuit {
+/// Synthesizes an MCM circuit with explicit control over root-level parallelism
+/// (guaranteed bit-for-bit identical between `parallel = true` and `parallel = false`).
+pub fn synthesize_mcm_shl_with_parallel(
+    targets: &[i64],
+    max_shift: u32,
+    max_ops: Option<usize>,
+    parallel: bool,
+) -> McmCircuit {
     let mut odd_set: FxHashSet<i64> = FxHashSet::default();
     for &t in targets {
         let (odd, _, _) = canonicalize_target(t);
@@ -704,9 +586,11 @@ pub fn synthesize_mcm_shl(targets: &[i64], max_shift: u32, max_ops: Option<usize
         return finalize_circuit(targets, max_shift, &[], true);
     }
 
-    let mut best_ops = synthesize_hcub(&req_odds, max_shift);
-    let lb = req_odds.len();
-    if best_ops.len() == lb {
+    let (metas, meta_map) = build_target_metas(&req_odds);
+    let lb = admissible_root_lb(&req_odds, &metas);
+
+    let mut best_ops = synthesize_upper_bound(&req_odds, max_shift);
+    if best_ops.len() <= lb {
         return finalize_circuit(targets, max_shift, &best_ops, true);
     }
 
@@ -715,56 +599,245 @@ pub fn synthesize_mcm_shl(targets: &[i64], max_shift: u32, max_ops: Option<usize
         max_shift,
         val_cap: search_value_cap(max_target, max_shift),
     };
-    let default_exact_cap = (lb + 3).min(7);
+    let default_exact_cap = (req_odds.len() + 3).max(lb).min(7);
     let search_cap = max_ops
         .map(|m| m.min(best_ops.len().saturating_sub(1)))
         .unwrap_or_else(|| default_exact_cap.min(best_ops.len().saturating_sub(1)));
 
     let mut proved_below = lb;
-    let can_exact = (1..=20).contains(&max_shift) && max_target <= (1i64 << 24) && lb <= 6;
+    let can_exact =
+        (1..=28).contains(&max_shift) && max_target <= (1i64 << 28) && req_odds.len() <= 6;
 
     if can_exact && search_cap >= lb {
-        let init_basis = vec![1i64];
-        let mut init_set = FxHashSet::default();
-        init_set.insert(1i64);
+        let target_bits = 64 - (max_target as u64).leading_zeros();
+        let a_shift = max_shift.max(target_bits + 2).min(28);
+        let a_cfg = SearchCfg {
+            max_shift: a_shift,
+            val_cap: i64::MAX / 4,
+        };
+
+        let l_ctx = SearchCtx {
+            cfg,
+            metas: &metas,
+            meta_map: &meta_map,
+        };
+        let a_ctx = SearchCtx {
+            cfg: a_cfg,
+            metas: &metas,
+            meta_map: &meta_map,
+        };
 
         for budget in lb..=search_cap {
-            let mut nodes = EXACT_NODE_BUDGET;
-            if let Some(sol) = idfs_lshift(
-                &init_basis,
-                &init_set,
-                &req_odds,
-                &[],
-                budget,
-                cfg,
-                &mut nodes,
-            ) {
-                best_ops = sol;
+            let (sol, completed) = search_exact_lshift(&req_odds, budget, l_ctx, parallel);
+            if let Some(ops) = sol {
+                best_ops = ops;
                 break;
             }
-            if nodes > 0 {
-                let mut a_nodes = EXACT_NODE_BUDGET;
-                let a_shift = max_shift
-                    .max((64 - (max_target as u64).leading_zeros()) + 2)
-                    .min(20);
-                let a_cfg = SearchCfg {
-                    max_shift: a_shift,
-                    val_cap: i64::MAX / 4,
-                };
-                if let Ok(false) = exists_a_op_within(
-                    &init_basis,
-                    &init_set,
-                    &req_odds,
-                    budget,
-                    a_cfg,
-                    &mut a_nodes,
-                ) {
-                    proved_below = budget + 1;
-                }
+            if completed && prove_no_a_op_within(&req_odds, budget, a_ctx, parallel) {
+                proved_below = budget + 1;
             }
         }
     }
 
     let proved_optimal = best_ops.len() <= proved_below;
     finalize_circuit(targets, max_shift, &best_ops, proved_optimal)
+}
+
+/// Synthesizes a Multiple Constant Multiplication (MCM) circuit with free left shifts
+/// (`0 <= shift <= max_shift`) and 1-cost signed add/sub gates.
+pub fn synthesize_mcm_shl(targets: &[i64], max_shift: u32, max_ops: Option<usize>) -> McmCircuit {
+    synthesize_mcm_shl_with_parallel(targets, max_shift, max_ops, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+    use crate::verify_mcm_circuit;
+
+    const HEVC_8: [i64; 4] = [89, 75, 50, 18];
+    const HEVC_16: [i64; 8] = [90, 87, 80, 70, 57, 43, 25, 9];
+    const HEVC_32: [i64; 16] = [
+        90, 90, 88, 85, 82, 78, 73, 67, 61, 54, 46, 38, 31, 22, 13, 4,
+    ];
+
+    #[test]
+    fn mcm_699051_and_periodic_constants_exact_optimal() {
+        let t0 = Instant::now();
+        let c = synthesize_mcm_shl(&[699051], 24, None);
+        let ms = t0.elapsed().as_millis();
+        verify_mcm_circuit(&c).unwrap();
+        let c_seq = synthesize_mcm_shl_with_parallel(&[699051], 24, None, false);
+        assert_eq!(c, c_seq, "699051 parallel != sequential");
+        println!(
+            "[mcm] 699051 (0xAAAAB): ops={}, proved_optimal={}, time={}ms",
+            c.op_count, c.proved_optimal, ms
+        );
+        assert_eq!(c.op_count, 5, "699051 optimal is 5 ops");
+        assert!(c.proved_optimal, "699051 must be proved_optimal");
+        assert!(ms < 100, "699051 must synthesize in < 100ms, took {ms}ms");
+
+        let cases: &[(&str, i64, u32, usize)] = &[
+            ("0x55555", 349_525, 24, 4),
+            ("0x155555", 1_398_101, 24, 5),
+            ("0xAAAAAB", 11_184_811, 24, 5),
+            ("12509", 12_509, 24, 4),
+        ];
+        for &(name, val, sh, expected_max_ops) in cases {
+            let s0 = Instant::now();
+            let par = synthesize_mcm_shl_with_parallel(&[val], sh, None, true);
+            let elapsed = s0.elapsed().as_millis();
+            let seq = synthesize_mcm_shl_with_parallel(&[val], sh, None, false);
+            verify_mcm_circuit(&par).unwrap();
+            assert_eq!(par, seq, "{name} parallel != sequential");
+            println!(
+                "[mcm] {name} ({val}): ops={}, proved_optimal={}, time={}ms",
+                par.op_count, par.proved_optimal, elapsed
+            );
+            assert!(
+                par.op_count <= expected_max_ops,
+                "{name} expected <= {expected_max_ops} ops, got {}",
+                par.op_count
+            );
+            assert!(par.proved_optimal, "{name} must be proved_optimal");
+        }
+    }
+
+    #[test]
+    fn mcm_hevc_8_16_32_exact_optimal() {
+        let cases: &[(&str, &[i64], usize)] = &[
+            ("HEVC 8-pt", &HEVC_8, 4),
+            ("HEVC 16-pt", &HEVC_16, 8),
+            ("HEVC 32-pt", &HEVC_32, 13),
+        ];
+        for &(name, targets, expected_ops) in cases {
+            let t0 = Instant::now();
+            let par = synthesize_mcm_shl_with_parallel(targets, 12, None, true);
+            let ms = t0.elapsed().as_millis();
+            let seq = synthesize_mcm_shl_with_parallel(targets, 12, None, false);
+            verify_mcm_circuit(&par).unwrap();
+            assert_eq!(par, seq, "{name} parallel != sequential");
+            println!(
+                "[mcm] {name}: ops={}, proved_optimal={}, time={}ms",
+                par.op_count, par.proved_optimal, ms
+            );
+            assert_eq!(par.op_count, expected_ops, "{name} op count mismatch");
+            assert!(par.proved_optimal, "{name} must be proved_optimal");
+        }
+    }
+
+    /// Unpruned exact BFS oracle over the A-op graph (free right-shift, `max_shift = 12`,
+    /// intermediate cap `4096`) for all odd targets in `1..=511`.
+    fn unpruned_bfs_lower_bounds_511(max_shift: u32) -> [usize; 512] {
+        let mut opt = [usize::MAX; 512];
+        opt[1] = 0;
+        let cfg = SearchCfg {
+            max_shift,
+            val_cap: 4096,
+        };
+
+        // Depth 1: all 1-op reachable odd values from [1].
+        let mut b1_set = FxHashSet::default();
+        b1_set.insert(1i64);
+        let d1 = gen_a_op_succs(&[1], &b1_set, cfg);
+        for &w1 in &d1 {
+            if w1 <= 511 {
+                opt[w1 as usize] = opt[w1 as usize].min(1);
+            }
+        }
+
+        // Depth 2: all 2-op reachable odd values from [1, w1].
+        let mut d2_bases: Vec<(i64, i64)> = Vec::new();
+        let mut d2_seen: FxHashSet<(i64, i64)> = FxHashSet::default();
+        for &w1 in &d1 {
+            let b = [1i64, w1];
+            let mut bs = FxHashSet::default();
+            bs.insert(1);
+            bs.insert(w1);
+            for w2 in gen_a_op_succs(&b, &bs, cfg) {
+                if w2 <= 511 {
+                    opt[w2 as usize] = opt[w2 as usize].min(2);
+                }
+                if w2 <= 1024 && w1 <= 1024 {
+                    let pair = if w1 < w2 { (w1, w2) } else { (w2, w1) };
+                    if d2_seen.insert(pair) {
+                        d2_bases.push(pair);
+                    }
+                }
+            }
+        }
+
+        // Depth 3: mark every odd t <= 511 reachable in 1 op from any 2-op basis [1, w1, w2].
+        for (w1, w2) in d2_bases {
+            let b = [1i64, w1, w2];
+            for t in (3..=511usize).step_by(2) {
+                if opt[t] > 3 && can_make_a_op(&b, t as i64, max_shift) {
+                    opt[t] = 3;
+                }
+            }
+        }
+        // Any odd t <= 511 still MAX requires >= 4 ops (and max for 9-bit is 4).
+        for t in (3..=511usize).step_by(2) {
+            if opt[t] == usize::MAX {
+                opt[t] = 4;
+            }
+        }
+        opt
+    }
+
+    #[test]
+    fn exhaustive_admissibility_1_to_511() {
+        let oracle = unpruned_bfs_lower_bounds_511(12);
+        let mut verified_count = 0usize;
+        let mut proved_count = 0usize;
+        let mut false_proved = 0usize;
+
+        for n in 1..=511i64 {
+            let c = synthesize_mcm_shl_with_parallel(&[n], 12, None, false);
+            verify_mcm_circuit(&c).unwrap_or_else(|e| panic!("verify failed on {n}: {e}"));
+            verified_count += 1;
+
+            let (odd, _, _) = canonicalize_target(n);
+            let true_lb = oracle[odd as usize];
+            assert!(
+                c.op_count >= true_lb,
+                "n={n} (odd={odd}): synthesized {} ops < A-op oracle lb {true_lb}",
+                c.op_count
+            );
+            if c.proved_optimal {
+                proved_count += 1;
+                if c.op_count > true_lb {
+                    false_proved += 1;
+                }
+            }
+        }
+
+        println!(
+            "[mcm] exhaustive 1..=511: verified={verified_count}/511, proved_optimal={proved_count}/511, false_proved={false_proved}"
+        );
+        assert_eq!(verified_count, 511);
+        assert_eq!(
+            false_proved, 0,
+            "MUST have 0 false proved_optimal on 1..=511"
+        );
+        assert_eq!(proved_count, 511, "all 1..=511 should be proved optimal");
+    }
+
+    #[test]
+    fn parallel_matches_sequential_multi_target() {
+        let suites: &[(&[i64], u32)] = &[
+            (&[713, 1245, 2039], 12),
+            (&[713, 1435, 2039], 12),
+            (&[699_051], 24),
+            (&[12_509], 24),
+            (&HEVC_32, 12),
+        ];
+        for &(targets, sh) in suites {
+            let par = synthesize_mcm_shl_with_parallel(targets, sh, None, true);
+            let seq = synthesize_mcm_shl_with_parallel(targets, sh, None, false);
+            verify_mcm_circuit(&par).unwrap();
+            assert_eq!(par, seq, "parallel != sequential for {targets:?}");
+        }
+    }
 }

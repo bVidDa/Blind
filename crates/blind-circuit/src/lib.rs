@@ -27,6 +27,7 @@ mod gf2_wide_lns;
 pub mod gf2_xor;
 mod gf2_xzl;
 pub mod lean4_circuit;
+pub mod lean4_mcm;
 pub mod mcm_shl;
 
 use serde::{Deserialize, Serialize};
