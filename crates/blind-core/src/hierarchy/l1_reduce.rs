@@ -2,10 +2,11 @@
 //! (Wave 69).
 //!
 //! NEVER uses `behavioral_hash` as equivalence (which has spurious collisions on `timer == 0` /
-//! `guard == 0` states). Provides 3 provably sound symbolic regimes:
+//! `guard == 0` states). Provides 4 provably sound symbolic regimes:
 //! 1. [`L1ReduceRegime::DeadCallElim`]: 0 extra vars, exact 1-pass equivalence via prefix `must_zero`.
 //! 2. [`L1ReduceRegime::IdempotentPreGuard`]: 0 extra vars, exact 1-pass equivalence over all `N^W`.
-//! 3. [`L1ReduceRegime::StutteringFlatten`]: +2 vars `(one, active)`, exact `1 L1 == k + 1` L0 passes.
+//! 3. [`L1ReduceRegime::IdempotentGuardRelay`]: +1 relay var `r` (initially/finally `0`), exact 1-pass equivalence.
+//! 4. [`L1ReduceRegime::StutteringFlatten`]: +2 vars `(one, active)`, exact `1 L1 == k + 1` L0 passes.
 //!
 //! Zero floating-point arithmetic, `wasm32`-clean.
 
@@ -16,7 +17,7 @@ use serde::{ser::SerializeSeq, Serialize, Serializer};
 use smallvec::SmallVec;
 
 use crate::hierarchy::compositional_prove::{
-    body_is_noop_under_zeros, compute_body_must_zero, extract_flat_call_ops,
+    body_is_noop_under_zeros, compute_body_must_zero, extract_flat_call_ops, ops_write_var,
 };
 use crate::hierarchy::l1_flatten::flatten_l1_to_l0;
 
@@ -51,6 +52,8 @@ pub enum L1ReduceRegime {
     DeadCallElim,
     /// 0 extra vars, exact 1-pass equivalence over all `N^W` (idempotent body pre-guarded by `{timer} U guard`).
     IdempotentPreGuard,
+    /// +1 temporary relay var `r` (starts and ends at `0` on every pass), exact 1-pass equivalence.
+    IdempotentGuardRelay,
     /// +2 phase vars `(one, active)`, exact `1 L1 pass == k + 1` flat `L0` passes.
     StutteringFlatten,
 }
@@ -70,13 +73,28 @@ pub struct L1Reduction {
 }
 
 impl L1Reduction {
-    /// Returns `true` iff this reduction has 0 extra vars and exact 1-pass equivalence on all `N^W`.
+    /// Returns `true` iff this reduction has exact 1-pass equivalence on all `N^W`
+    /// (`DeadCallElim`, `IdempotentPreGuard`, or `IdempotentGuardRelay` with relay var `r = 0`).
     #[must_use]
     pub fn is_exact_one_pass(&self) -> bool {
         matches!(
             self.regime,
-            L1ReduceRegime::DeadCallElim | L1ReduceRegime::IdempotentPreGuard
+            L1ReduceRegime::DeadCallElim
+                | L1ReduceRegime::IdempotentPreGuard
+                | L1ReduceRegime::IdempotentGuardRelay
         )
+    }
+
+    /// Flat coordinate index of the temporary relay variable `r` (initially/finally `0`) when
+    /// `self.regime == L1ReduceRegime::IdempotentGuardRelay`.
+    #[must_use]
+    pub fn relay_var(&self) -> Option<usize> {
+        if self.regime != L1ReduceRegime::IdempotentGuardRelay
+            || self.flat_width != self.orig_to_flat.len() + 1
+        {
+            return None;
+        }
+        (0..self.flat_width).find(|fv| !self.orig_to_flat.contains(fv))
     }
 
     /// Lift an `L1` state `init[0..orig_width]` into the reduced `L0` state space.
@@ -154,14 +172,6 @@ fn is_valid_tipl_op(op: &CompactOp, width: usize) -> bool {
     true
 }
 
-fn ops_mention_var(ops: &[CompactOp], var: u32) -> bool {
-    ops.iter().any(|op| {
-        op.src_slice().contains(&var)
-            || op.guard_slice().contains(&var)
-            || op.target_slice().contains(&var)
-    })
-}
-
 fn no_target_feeds_read(ops: &[CompactOp]) -> bool {
     let mut reads: SmallVec<[u32; 16]> = SmallVec::new();
     for op in ops {
@@ -204,19 +214,21 @@ fn op_to_node(op: &CompactOp) -> Node {
     ))
 }
 
-fn finalize_zero_extra(
+fn finalize_exact_one_pass(
     raw_ops: Vec<CompactOp>,
     orig_w: usize,
+    extra_vars: usize,
     regime: L1ReduceRegime,
 ) -> Option<L1Reduction> {
+    let flat_w = orig_w + extra_vars;
     if raw_ops.is_empty() {
         return None;
     }
     let nodes: Vec<Node> = raw_ops.iter().map(op_to_node).collect();
     if let Ok((pid, order)) = encode(&nodes, &Limits::l0()) {
-        if order.len() <= orig_w && order.iter().all(|&v| (v as usize) < orig_w) {
-            let mut full_order: Vec<u32> = Vec::with_capacity(orig_w);
-            let mut seen = vec![false; orig_w];
+        if order.len() <= flat_w && order.iter().all(|&v| (v as usize) < flat_w) {
+            let mut full_order: Vec<u32> = Vec::with_capacity(flat_w);
+            let mut seen = vec![false; flat_w];
             for &v in &order {
                 if seen[v as usize] {
                     return None;
@@ -229,16 +241,16 @@ fn finalize_zero_extra(
                     full_order.push(v as u32);
                 }
             }
-            let mut inv = vec![0u32; orig_w];
+            let mut inv = vec![0u32; flat_w];
             for (fi, &ov) in full_order.iter().enumerate() {
                 inv[ov as usize] = fi as u32;
             }
             return Some(L1Reduction {
                 regime,
                 flat_ops: raw_ops.iter().map(|op| op.remap(&inv)).collect(),
-                flat_width: orig_w,
-                orig_to_flat: inv.iter().map(|&v| v as usize).collect(),
-                extra_vars: 0,
+                flat_width: flat_w,
+                orig_to_flat: inv[..orig_w].iter().map(|&v| v as usize).collect(),
+                extra_vars,
                 phase_one_var: None,
                 phase_active_var: None,
                 pid_dec: Some(pid.to_decimal_string()),
@@ -248,9 +260,9 @@ fn finalize_zero_extra(
     Some(L1Reduction {
         regime,
         flat_ops: raw_ops,
-        flat_width: orig_w,
+        flat_width: flat_w,
         orig_to_flat: (0..orig_w).collect(),
-        extra_vars: 0,
+        extra_vars,
         phase_one_var: None,
         phase_active_var: None,
         pid_dec: None,
@@ -300,7 +312,7 @@ fn try_dead_call_elim(region: &RegionIr) -> Option<L1Reduction> {
     if eliminated == 0 || raw_ops.is_empty() {
         return None;
     }
-    finalize_zero_extra(raw_ops, region.width, L1ReduceRegime::DeadCallElim)
+    finalize_exact_one_pass(raw_ops, region.width, 0, L1ReduceRegime::DeadCallElim)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -381,14 +393,9 @@ pub(super) fn split_single_call(region: &RegionIr) -> Option<SingleCallSplit> {
 
 fn try_idempotent_pre_guard(region: &RegionIr) -> Option<L1Reduction> {
     let sp = split_single_call(region)?;
-    if sp.guard.is_some_and(|g| ops_mention_var(&sp.body_ops, g)) {
-        return None;
-    }
-    let extra_g = 1 + usize::from(sp.guard.is_some());
     if sp
-        .body_ops
-        .iter()
-        .any(|op| (op.nguard as usize) + extra_g > 2)
+        .guard
+        .is_some_and(|g| ops_write_var(&sp.body_ops, g as usize))
     {
         return None;
     }
@@ -399,9 +406,19 @@ fn try_idempotent_pre_guard(region: &RegionIr) -> Option<L1Reduction> {
     raw_ops.extend_from_slice(&sp.pre_ops);
     for op in &sp.body_ops {
         let mut g: SmallVec<[u32; 2]> = op.guard_slice().iter().copied().collect();
-        g.push(sp.timer);
+        if !g.contains(&sp.timer) {
+            if g.len() >= 2 {
+                return None;
+            }
+            g.push(sp.timer);
+        }
         if let Some(gv) = sp.guard {
-            g.push(gv);
+            if !g.contains(&gv) {
+                if g.len() >= 2 {
+                    return None;
+                }
+                g.push(gv);
+            }
         }
         raw_ops.push(sorted_compact_op(op.src_slice(), &g, op.target_slice()));
     }
@@ -410,11 +427,132 @@ fn try_idempotent_pre_guard(region: &RegionIr) -> Option<L1Reduction> {
     raw_ops.push(sorted_compact_op(&[sp.timer], &hdr_g, &hdr_c));
     raw_ops.extend_from_slice(&sp.post_ops);
 
-    finalize_zero_extra(raw_ops, region.width, L1ReduceRegime::IdempotentPreGuard)
+    finalize_exact_one_pass(raw_ops, region.width, 0, L1ReduceRegime::IdempotentPreGuard)
 }
 
-/// Reduce a depth-1 `L1` [`RegionIr`] to an exact flat `L0` program via one of 3 provably sound
-/// regimes (`DeadCallElim`, `IdempotentPreGuard`, or `StutteringFlatten`).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct RelayPlan {
+    pub(super) relay_src: u32,
+    pub(super) relay_is_call_guard: bool,
+}
+
+pub(super) fn choose_relay_plan(sp: &SingleCallSplit) -> Option<RelayPlan> {
+    if sp
+        .guard
+        .is_some_and(|g| ops_write_var(&sp.body_ops, g as usize))
+    {
+        return None;
+    }
+    // Candidate 1: relay a body guard `g1` not written by `body_ops` (`g1 != timer, cg, counter`).
+    let mut cands: SmallVec<[u32; 8]> = SmallVec::new();
+    for op in &sp.body_ops {
+        for &g in op.guard_slice() {
+            if g != sp.timer
+                && sp.guard != Some(g)
+                && sp.counter != Some(g)
+                && !ops_write_var(&sp.body_ops, g as usize)
+                && !cands.contains(&g)
+            {
+                cands.push(g);
+            }
+        }
+    }
+    cands.sort_unstable();
+    for g1 in cands {
+        let fits = sp.body_ops.iter().all(|op| {
+            if op.guard_slice().contains(&g1) {
+                true
+            } else {
+                let extra =
+                    1 + usize::from(sp.guard.is_some_and(|cg| !op.guard_slice().contains(&cg)));
+                (op.nguard as usize) + extra <= 2
+            }
+        });
+        if fits {
+            return Some(RelayPlan {
+                relay_src: g1,
+                relay_is_call_guard: false,
+            });
+        }
+    }
+    // Candidate 2: relay `call_guard` itself via `((cg,), (timer,), (r,))`.
+    if let Some(cg) = sp.guard {
+        let fits = sp
+            .body_ops
+            .iter()
+            .all(|op| op.guard_slice().contains(&cg) || op.nguard <= 1);
+        if fits {
+            return Some(RelayPlan {
+                relay_src: cg,
+                relay_is_call_guard: true,
+            });
+        }
+    }
+    None
+}
+
+fn try_idempotent_guard_relay(region: &RegionIr) -> Option<L1Reduction> {
+    let sp = split_single_call(region)?;
+    classify_idempotent_body(&sp.body_ops, region.width)?;
+    let plan = choose_relay_plan(&sp)?;
+    let r = region.width as u32;
+
+    let mut raw_ops =
+        Vec::with_capacity(sp.pre_ops.len() + sp.body_ops.len() + 3 + sp.post_ops.len());
+    raw_ops.extend_from_slice(&sp.pre_ops);
+
+    // 1) Relay load: `((relay_src,), (timer, [cg?]), (r,))`.
+    let mut load_g: SmallVec<[u32; 2]> = SmallVec::new();
+    load_g.push(sp.timer);
+    if !plan.relay_is_call_guard {
+        if let Some(cg) = sp.guard {
+            load_g.push(cg);
+        }
+    }
+    raw_ops.push(sorted_compact_op(&[plan.relay_src], &load_g, &[r]));
+
+    // 2) Body with `r` substituting `relay_src` (or pre-guarding remaining ops).
+    for op in &sp.body_ops {
+        let mut g: SmallVec<[u32; 2]> = SmallVec::new();
+        if op.guard_slice().contains(&plan.relay_src) {
+            for &gv in op.guard_slice() {
+                g.push(if gv == plan.relay_src { r } else { gv });
+            }
+        } else if plan.relay_is_call_guard {
+            g.extend_from_slice(op.guard_slice());
+            g.push(r);
+        } else {
+            g.extend_from_slice(op.guard_slice());
+            g.push(sp.timer);
+            if let Some(cg) = sp.guard {
+                if !g.contains(&cg) {
+                    g.push(cg);
+                }
+            }
+        }
+        raw_ops.push(sorted_compact_op(op.src_slice(), &g, op.target_slice()));
+    }
+
+    // 3) Relay restore: `((r,), (), (relay_src,))` (restores `relay_src`, resets `r = 0`).
+    raw_ops.push(sorted_compact_op(&[r], &[], &[plan.relay_src]));
+
+    // 4) Header drain: `((timer,), (cg?,), (counter?,))`.
+    let hdr_g: SmallVec<[u32; 1]> = sp.guard.into_iter().collect();
+    let hdr_c: SmallVec<[u32; 1]> = sp.counter.into_iter().collect();
+    raw_ops.push(sorted_compact_op(&[sp.timer], &hdr_g, &hdr_c));
+
+    raw_ops.extend_from_slice(&sp.post_ops);
+
+    finalize_exact_one_pass(
+        raw_ops,
+        region.width,
+        1,
+        L1ReduceRegime::IdempotentGuardRelay,
+    )
+}
+
+/// Reduce a depth-1 `L1` [`RegionIr`] to an exact flat `L0` program via one of 4 provably sound
+/// regimes (`DeadCallElim`, `IdempotentPreGuard`, `IdempotentGuardRelay`, or `StutteringFlatten`).
 #[must_use]
 pub fn reduce_l1_to_l0(region: &RegionIr) -> Option<L1Reduction> {
     if !region.has_calls || region.depth != 1 || region.width == 0 {
@@ -424,6 +562,9 @@ pub fn reduce_l1_to_l0(region: &RegionIr) -> Option<L1Reduction> {
         return Some(red);
     }
     if let Some(red) = try_idempotent_pre_guard(region) {
+        return Some(red);
+    }
+    if let Some(red) = try_idempotent_guard_relay(region) {
         return Some(red);
     }
     let fl = flatten_l1_to_l0(region)?;

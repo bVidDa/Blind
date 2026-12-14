@@ -1,5 +1,5 @@
 //! Zero-axiom, zero-sorry, zero-Mathlib Lean 4.36.0 equivalence certifier for
-//! `DeadCallElim` and `IdempotentPreGuard` (and dispatcher for `StutteringFlatten`).
+//! `DeadCallElim`, `IdempotentPreGuard`, `IdempotentGuardRelay` (and dispatcher for `StutteringFlatten`).
 
 use blind_ir::{CompactOp, RegionIr, RegionItem};
 use core::fmt::Write;
@@ -9,8 +9,8 @@ use crate::lean4_export::common::{emit_struct_decl, target_mults};
 
 use super::lean4_stutter::emit_lean4_stuttering;
 use super::{
-    classify_idempotent_body, propagate_must_zero, split_single_call, IdempKind, L1ReduceRegime,
-    L1Reduction,
+    choose_relay_plan, classify_idempotent_body, propagate_must_zero, split_single_call, IdempKind,
+    L1ReduceRegime, L1Reduction, RelayPlan,
 };
 
 const MAX_LEAN_WIDTH: usize = 32;
@@ -422,7 +422,62 @@ fn emit_lean4_dead_call(region: &RegionIr, red: &L1Reduction) -> Option<String> 
     Some(out)
 }
 
-fn emit_lean4_idempotent(region: &RegionIr, red: &L1Reduction) -> Option<String> {
+fn emit_lift_proj_relay(
+    out: &mut String,
+    w: usize,
+    r_flat: usize,
+    g1: usize,
+    orig_to_flat: &[usize],
+) -> Option<()> {
+    let fw = w + 1;
+    if r_flat >= fw || g1 >= w {
+        return None;
+    }
+    let mut role: Vec<Option<usize>> = vec![None; fw];
+    for (ov, &fv) in orig_to_flat.iter().enumerate() {
+        if fv >= fw || fv == r_flat || role[fv].is_some() {
+            return None;
+        }
+        role[fv] = Some(ov);
+    }
+    let lwr: Vec<String> = (0..fw)
+        .map(|fv| {
+            if fv == r_flat {
+                "r".into()
+            } else {
+                format!("s.v{}", role[fv].unwrap())
+            }
+        })
+        .collect();
+    let pf: Vec<String> = orig_to_flat.iter().map(|&fv| format!("f.f{fv}")).collect();
+    let zg: Vec<String> = (0..w)
+        .map(|v| {
+            if v == g1 {
+                "0".into()
+            } else {
+                format!("s.v{v}")
+            }
+        })
+        .collect();
+    let _ = writeln!(
+        out,
+        "def liftWithR (s : State) (r : Nat) : FlatState := {}\n\
+         def lift (s : State) : FlatState := liftWithR s 0\n\
+         def project (f : FlatState) : State := {}\n\
+         theorem project_lift (s : State) : project (lift s) = s := by cases s; rfl\n\
+         def zeroG (s : State) : State := {}\n",
+        mk_tup(&lwr),
+        mk_tup(&pf),
+        mk_tup(&zg)
+    );
+    Some(())
+}
+
+fn emit_lean4_idempotent(
+    region: &RegionIr,
+    red: &L1Reduction,
+    relay: Option<RelayPlan>,
+) -> Option<String> {
     let w = region.width;
     let sp = split_single_call(region)?;
     let kind = classify_idempotent_body(&sp.body_ops, w)?;
@@ -432,18 +487,37 @@ fn emit_lean4_idempotent(region: &RegionIr, red: &L1Reduction) -> Option<String>
         sp.counter.map(|c| c as usize),
     );
     let (n_pre, n_body, n_post) = (sp.pre_ops.len(), sp.body_ops.len(), sp.post_ops.len());
-    if red.flat_ops.len() != n_pre + n_body + 1 + n_post {
+    let extra = usize::from(relay.is_some());
+    let (fw, body_base, hdr_i, post_base) = (
+        w + extra,
+        n_pre + extra,
+        n_pre + n_body + 2 * extra,
+        n_pre + n_body + 1 + 2 * extra,
+    );
+    if red.flat_width != fw || red.flat_ops.len() != post_base + n_post {
         return None;
     }
 
     let mut out = String::with_capacity(6144);
-    let _ = writeln!(
-        out,
-        "-- Blind Wave 69: IdempotentPreGuard (zero-axiom Lean 4.36.0)\n"
-    );
+    let label = if relay.is_some() {
+        "IdempotentGuardRelay"
+    } else {
+        "IdempotentPreGuard"
+    };
+    let _ = writeln!(out, "-- Blind: {label} (zero-axiom Lean 4.36.0)\n");
     emit_struct(&mut out, "State", "v", w);
-    emit_struct(&mut out, "FlatState", "f", w);
-    emit_lift_proj_zero(&mut out, w, &red.orig_to_flat)?;
+    emit_struct(&mut out, "FlatState", "f", fw);
+    if let Some(plan) = relay {
+        emit_lift_proj_relay(
+            &mut out,
+            w,
+            red.relay_var()?,
+            plan.relay_src as usize,
+            &red.orig_to_flat,
+        )?;
+    } else {
+        emit_lift_proj_zero(&mut out, w, &red.orig_to_flat)?;
+    }
 
     for (i, op) in sp.pre_ops.iter().enumerate() {
         emit_op(&mut out, &format!("evalPre{i}"), "State", "v", w, op);
@@ -462,7 +536,7 @@ fn emit_lean4_idempotent(region: &RegionIr, red: &L1Reduction) -> Option<String>
     let _ = writeln!(out, "def stepL1 (s : State) : State :=\n  {l1_full}\n");
 
     for (i, op) in red.flat_ops.iter().enumerate() {
-        emit_op(&mut out, &format!("evalL0Op{i}"), "FlatState", "f", w, op);
+        emit_op(&mut out, &format!("evalL0Op{i}"), "FlatState", "f", fw, op);
     }
     let l0_full =
         (0..red.flat_ops.len()).fold("f".to_string(), |a, i| format!("evalL0Op{i} ({a})"));
@@ -625,11 +699,16 @@ fn emit_lean4_idempotent(region: &RegionIr, red: &L1Reduction) -> Option<String>
         );
     }
 
+    let lift_simp = if relay.is_some() {
+        "lift, liftWithR"
+    } else {
+        "lift"
+    };
     for i in 0..n_pre {
         let _ = writeln!(
             out,
             "theorem pre{i}_comm (s : State) : evalL0Op{i} (lift s) = lift (evalPre{i} s) := by\n\
-             \x20 cases s; simp only [evalL0Op{i}, evalPre{i}, lift] <;> {CLOSE_BRANCHES}\n"
+             \x20 cases s; simp only [evalL0Op{i}, evalPre{i}, {lift_simp}] <;> {CLOSE_BRANCHES}\n"
         );
     }
     let act_c = match g_opt {
@@ -640,17 +719,43 @@ fn emit_lean4_idempotent(region: &RegionIr, red: &L1Reduction) -> Option<String>
         Some(g) => format!("(h : s.v{t} = 0 ∨ s.v{g} = 0)"),
         None => format!("(h : s.v{t} = 0)"),
     };
-    for i in 0..n_body {
-        let li = n_pre + i;
+    if let Some(plan) = relay {
+        let g1 = plan.relay_src as usize;
+        let (load_i, rest_i) = (n_pre, body_base + n_body);
         let _ = writeln!(
             out,
-            "theorem gbody{i}_act (s : State) {act_c} : evalL0Op{li} (lift s) = lift (evalBodyOp{i} s) := by\n\
-             \x20 cases s; simp only [evalL0Op{li}, evalBodyOp{i}, lift] at * <;> {CLOSE_BRANCHES}\n\
-             theorem gbody{i}_inact (s : State) {inact_c} : evalL0Op{li} (lift s) = lift s := by\n\
-             \x20 cases s; simp only [evalL0Op{li}, lift] at * <;> {CLOSE_BRANCHES}\n"
+            "theorem load_act (s : State) {act_c} : evalL0Op{load_i} (lift s) = liftWithR (zeroG s) s.v{g1} := by\n\
+             \x20 cases s; simp only [evalL0Op{load_i}, lift, liftWithR, zeroG] at * <;> {CLOSE_BRANCHES}\n\
+             theorem load_inact (s : State) {inact_c} : evalL0Op{load_i} (lift s) = lift s := by\n\
+             \x20 cases s; simp only [evalL0Op{load_i}, lift, liftWithR] at * <;> {CLOSE_BRANCHES}\n\
+             theorem restore_act (s : State) : evalL0Op{rest_i} (liftWithR (zeroG s) s.v{g1}) = lift s := by\n\
+             \x20 cases s; simp only [evalL0Op{rest_i}, lift, liftWithR, zeroG] <;> {CLOSE_BRANCHES}\n\
+             theorem restore_inact (s : State) : evalL0Op{rest_i} (lift s) = lift s := by\n\
+             \x20 cases s; simp only [evalL0Op{rest_i}, lift, liftWithR] <;> {CLOSE_BRANCHES}\n"
         );
     }
-    let hdr_i = n_pre + n_body;
+    for i in 0..n_body {
+        let li = body_base + i;
+        if let Some(plan) = relay {
+            let g1 = plan.relay_src as usize;
+            let _ = writeln!(
+                out,
+                "theorem gbody{i}_act (s : State) {act_c} : evalL0Op{li} (liftWithR (zeroG s) s.v{g1}) = liftWithR (zeroG (evalBodyOp{i} s)) (evalBodyOp{i} s).v{g1} := by\n\
+                 \x20 cases s; simp only [evalL0Op{li}, evalBodyOp{i}, liftWithR, zeroG] at * <;> {CLOSE_BRANCHES}"
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "theorem gbody{i}_act (s : State) {act_c} : evalL0Op{li} (lift s) = lift (evalBodyOp{i} s) := by\n\
+                 \x20 cases s; simp only [evalL0Op{li}, evalBodyOp{i}, lift] at * <;> {CLOSE_BRANCHES}"
+            );
+        }
+        let _ = writeln!(
+            out,
+            "theorem gbody{i}_inact (s : State) {inact_c} : evalL0Op{li} (lift s) = lift s := by\n\
+             \x20 cases s; simp only [evalL0Op{li}, {lift_simp}] at * <;> {CLOSE_BRANCHES}\n"
+        );
+    }
     let hdr_fs: Vec<String> = (0..w)
         .map(|v| {
             if v == t {
@@ -666,26 +771,24 @@ fn emit_lean4_idempotent(region: &RegionIr, red: &L1Reduction) -> Option<String>
         out,
         "def applyHdr (s : State) : State := {}\n\
          theorem hdr_act (s : State) {act_c} : evalL0Op{hdr_i} (lift s) = lift (applyHdr s) := by\n\
-         \x20 cases s; simp only [evalL0Op{hdr_i}, applyHdr, lift] at * <;> {CLOSE_BRANCHES}\n\
+         \x20 cases s; simp only [evalL0Op{hdr_i}, applyHdr, {lift_simp}] at * <;> {CLOSE_BRANCHES}\n\
          theorem hdr_inact (s : State) {inact_c} : evalL0Op{hdr_i} (lift s) = lift s := by\n\
-         \x20 cases s; simp only [evalL0Op{hdr_i}, lift] at * <;> {CLOSE_BRANCHES}\n",
+         \x20 cases s; simp only [evalL0Op{hdr_i}, {lift_simp}] at * <;> {CLOSE_BRANCHES}\n",
         mk_tup(&hdr_fs)
     );
     for i in 0..n_post {
-        let li = n_pre + n_body + 1 + i;
+        let li = post_base + i;
         let _ = writeln!(
             out,
             "theorem post{i}_comm (s : State) : evalL0Op{li} (lift s) = lift (evalPost{i} s) := by\n\
-             \x20 cases s; simp only [evalL0Op{li}, evalPost{i}, lift] <;> {CLOSE_BRANCHES}\n"
+             \x20 cases s; simp only [evalL0Op{li}, evalPost{i}, {lift_simp}] <;> {CLOSE_BRANCHES}\n"
         );
     }
 
-    let gb_l0 = (0..n_body).fold("lift s".to_string(), |a, i| {
-        format!("evalL0Op{} ({a})", n_pre + i)
-    });
+    let call_l0 = (n_pre..=hdr_i).fold("lift s".to_string(), |a, i| format!("evalL0Op{i} ({a})"));
     let _ = writeln!(
         out,
-        "theorem call_equiv (s : State) : evalL0Op{hdr_i} ({gb_l0}) = lift (evalCall s) := by"
+        "theorem call_equiv (s : State) : {call_l0} = lift (evalCall s) := by"
     );
     if let Some(g) = g_opt {
         let _ = writeln!(
@@ -701,6 +804,9 @@ fn emit_lean4_idempotent(region: &RegionIr, red: &L1Reduction) -> Option<String>
     if let Some(g) = g_opt {
         let _ = writeln!(out, "    have hg_c : s.v{g} > 0 := hg");
     }
+    if relay.is_some() {
+        let _ = writeln!(out, "    rw [load_act s {args}]");
+    }
     for i in 0..n_body {
         let _ = writeln!(out, "    rw [gbody{i}_act ({expr}) {args}]");
         let next = format!("evalBodyOp{i} ({expr})");
@@ -715,6 +821,9 @@ fn emit_lean4_idempotent(region: &RegionIr, red: &L1Reduction) -> Option<String>
             );
         }
         expr = next;
+    }
+    if relay.is_some() {
+        let _ = writeln!(out, "    rw [restore_act ({expr})]");
     }
     let hpc = c_opt.map_or_else(String::new, |c| {
         format!("have hpc := stepBody_pres_v{c} s\n    ")
@@ -746,8 +855,14 @@ fn emit_lean4_idempotent(region: &RegionIr, red: &L1Reduction) -> Option<String>
              \x20 · have hz : s.v{t} = 0 := by omega"
         );
     }
+    if relay.is_some() {
+        let _ = writeln!(out, "    rw [load_inact s hz]");
+    }
     for i in 0..n_body {
         let _ = writeln!(out, "    rw [gbody{i}_inact s hz]");
+    }
+    if relay.is_some() {
+        let _ = writeln!(out, "    rw [restore_inact s]");
     }
     let _ = writeln!(
         out,
@@ -785,7 +900,12 @@ pub fn emit_lean4_l1_reduce(region: &RegionIr, red: &L1Reduction) -> Option<Stri
     }
     match red.regime {
         L1ReduceRegime::DeadCallElim => emit_lean4_dead_call(region, red),
-        L1ReduceRegime::IdempotentPreGuard => emit_lean4_idempotent(region, red),
+        L1ReduceRegime::IdempotentPreGuard => emit_lean4_idempotent(region, red, None),
+        L1ReduceRegime::IdempotentGuardRelay => {
+            let sp = split_single_call(region)?;
+            let plan = choose_relay_plan(&sp)?;
+            emit_lean4_idempotent(region, red, Some(plan))
+        }
         L1ReduceRegime::StutteringFlatten => emit_lean4_stuttering(region, red),
     }
 }

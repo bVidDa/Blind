@@ -16,6 +16,7 @@ mod l0_res_fast;
 mod l0_wave15_bounds;
 mod l0_wave17;
 mod l0_wave18;
+mod l1_atlas_wave4;
 mod l2_alg_loops;
 mod lean4_axiom_free;
 mod phase3_l0_convergence;
