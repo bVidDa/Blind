@@ -26,11 +26,11 @@ Blind (`v2.5.0`) is a zero-float `MIT OR Apache-2.0` Rust + Python (`blind-tipl`
 - **Readable TIPL Compiler & Zero-Dependency `blind-wasm` (`v2.4.0`, Wave 75):** Pure-Rust `compile_tipl_source` (arrow, `x`-prefixed, tuple, and nested `CALL` syntax with live `L1 -> L0` reduction) and standalone `crates/blind-wasm` (`[profile.wasm-release]`, 5-symbol linear-memory ABI, zero `wasm-bindgen`) powering the offline browser explorer in [`web/blind-wasm-demo/`](web/blind-wasm-demo/).
 - **Global Zero-Float `PhaseAtlas`, $10^{18}+$ Backward Age & Exact `L1 -> L0` Reduction (`v2.3.0`, Waves 69–72):** `build_phase_atlas` + parametric Lean 4 / `QF_LIA` proofs (`609/609` atlases across all 176 L0 primes in `1..=10,000`), `compute_past_age` + `TableMode::Age` + depth `2..4` `CALL` past inversion + Hierarchical Axiom 18, exact symbolic `reduce_l1_to_l0` + `CALL`-lift `inverse_search_hier`, and `DiskStore v5` slots `110..114` (`SCHEMA_VERSION = 5` unchanged).
 - **Hierarchical Past-Forest, Wildcard MITM Synthesis & `14.8M PIDs/s` Prime Frontier (`v2.2.0`–`v2.2.1`, Waves 65–68):** Sound `InDegreeKind::Unknown` for `CALL` past queries, `41x–52x` zero-churn `box_goe_permille`, partial `None`-wildcard depth-3 MITM synthesis (`inverse_search_primes_partial`), accurate `Pool` RAM accounting + `shrink_to_fit()`, zero-alloc stack `PathCone` (`blind-cone`), zero-copy `as_bytes=True` `512x512` Grand Table, and parallel `hunt_prime_frontier`.
-- **Three Offline UIs, 44 MCP Tools & `>= 155/155` Live Lean 4.36.0:**
+- **Three Offline UIs, 44 MCP Tools & `162/162` Live Lean 4.36.0:**
   - **Blind Studio v5** (`blind ui`): 6 offline loopback tabs — Prime PID Explorer, Proof & Verification Lab, Circuit & Polytope Studio, Universal Discover, Grand Table Atlas (Fate / Past / Age + Macro-Zoom + Blind Query), and Lab & Specimens (1-Click Gallery, `L0`/`L1` Inverse Synthesis, TIPL Compiler, Canvas 2D Genealogy).
   - **Observatory v2.1** (`python -m blind_tipl.observatory`): Modular loopback scientific workbench with Phase Portraits, Molecular Chemistry, Active Scientist, and `.xd`/Lean 4/SMT2 export.
   - **Offline WASM Explorer** (`web/blind-wasm-demo/`): Client-side browser explorer compiled directly from `blind-wasm` (verified via `scripts/package_v240.py`).
-  - **Stdio MCP v2 (`blind mcp`):** **44 tools + 5 resources** over zero-extra-dep JSON-RPC 2.0, plus **`>= 155/155` live Lean 4.36.0** theorems (`scripts/lean4_v240_corpus.py`), **`seq_synth` deg `<= 10`** (Hankel `F_p`, quasi-polynomials, rational P-recursive & Stern diatomic `CALL`), and 100% PyO3 == `BLIND_FORCE_CTYPES=1` parity.
+  - **Stdio MCP v2 (`blind mcp`):** **44 tools + 5 resources** over zero-extra-dep JSON-RPC 2.0, plus **`162/162` live Lean 4.36.0** theorems (`scripts/lean4_v240_corpus.py`), **`seq_synth` deg `<= 10`** (Hankel `F_p`, quasi-polynomials, rational P-recursive & Stern diatomic `CALL`), and 100% PyO3 == `BLIND_FORCE_CTYPES=1` parity.
 
 ---
 
@@ -74,7 +74,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full dependency graph
 # Build Rust workspace, C ABI cdylib, and CLI
 cargo build --release
 
-# Fast parallel verification (Quick, Release, or Full incl. wasm32 + >=155 Lean 4 theorems)
+# Fast parallel verification (Quick, Release, or Full incl. wasm32 + 162/162 Lean 4 theorems)
 .\scripts\fast_check.ps1 -Mode Quick
 .\scripts\fast_check.ps1 -Mode Full
 
@@ -123,7 +123,7 @@ python scripts/lean4_v240_corpus.py --quick
 python benchmarks/run.py --mode quick --save benchmarks/results/latest.json
 ```
 
-In Python (`import blind_tipl as blind`), core surfaces include `Pool` (`analyze`, `evaluate`, `first_zero_until`, `inspect`, `attach_disk`, `load_selected_disk`, `flush_disk`, `prune_disk`, `shrink_to_fit`), `compile_tipl_source`, `build_phase_atlas`, `compute_past_age`, `trace_genealogy`, `render_table_window` (`as_bytes=True`), `render_macro_pyramid`, `query_programs_l0`, `build_universal_cts_l0`, `prove_never` (`lean4=True`, `smt2=True`, `parametric=True`), `reduce_l1_to_l0`, `inverse_search_primes` / `inverse_search_primes_partial` / `inverse_search_hier`, `SequenceAtlas` / `synthesize_sequence` / `synthesize_sequences` (deg `<= 10`), `SuccinctStore`, `simd_census_l0` / `hunt_prime_frontier`, and satellite modules (`verify_its`, `verify_multiloc_its`, `decide_bb_tm`, `synthesize_gf2_v3`, `certify_gf2_circuit`, `synthesize_mcm_shl`, `ehrhart_hrep`, `verify_qdq_int8`, `decide_skolem_lrs`, `blind_discover`, `blind_tipl.chemistry`).
+In Python (`import blind_tipl as blind`), core surfaces include `Pool` (`analyze`, `evaluate`, `first_zero_until`, `inspect`, `attach_disk`, `load_selected_disk`, `flush_disk`, `prune_disk`, `shrink_to_fit`), `compile_tipl_source`, `build_phase_atlas`, `past_age`, `trace_genealogy`, `render_table_window` (`as_bytes=True`), `render_macro_pyramid`, `query_programs`, `build_universal_cts_l0`, `prove_never` (`lean4=True`, `smt2=True`, `parametric=True`), `export_lean4_call_infinite_ray`, `reduce_l1_to_l0`, `inverse_search_primes` (including `None` wildcards) / `inverse_search_primes_batch` / `inverse_search_hier`, `SequenceAtlas` / `synthesize_sequence` / `synthesize_sequences` (deg `<= 10`), `SuccinctStore`, `simd_census_l0` / `hunt_prime_frontier`, and satellite modules (`verify_its`, `verify_multiloc_its`, `decide_bb_tm`, `synthesize_gf2_v3`, `certify_gf2_circuit`, `synthesize_mcm_shl`, `ehrhart_hrep`, `verify_qdq_int8`, `decide_skolem_lrs`, `blind_discover`, `blind_tipl.chemistry`).
 
 ### Related Sequences and Repeated Searches (RC2 Batch API)
 

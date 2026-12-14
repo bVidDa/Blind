@@ -96,7 +96,7 @@ No cyclic crate dependencies exist. All Core TIPL mathematical crates and all 4 
 
 ## 4. `wasm32-unknown-unknown` Coverage Matrix
 
-CI (`.github/workflows/ci.yml`) and `scripts/fast_check.ps1 -Mode Full` continuously enforce `wasm32-unknown-unknown` compilation across **all pure crates** (12 of 16 workspace crates directly or transitively):
+CI (`.github/workflows/ci.yml`) and `scripts/fast_check.ps1 -Mode Full` continuously enforce `wasm32-unknown-unknown` compilation across **all pure/dual crates** (13 of 16 workspace crates directly or transitively, with `blind-store` dual-mode via `--no-default-features`):
 - **Direct check:** `blind-cone`, `blind-table`, `blind-core`, `blind-its`, `blind-circuit`, `blind-bb`, `blind-ehrhart`, `blind-dispatch` (default & `--features extended`), `blind-wasm`, and `blind-store --no-default-features`.
 - **Transitive pure foundations:** `blind-bigint`, `blind-codec`, `blind-ir`.
 - **Native-only host crates (4):** `blind-store` (`sqlite` default feature), `blind-ffi` (C ABI `cdylib`), `blind-py` (PyO3 extension), and `blind-cli` (CLI/HTTP/stdio binary).
