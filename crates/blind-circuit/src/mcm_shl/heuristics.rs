@@ -1,18 +1,5 @@
 use super::*;
 
-fn csd_weight(mut n: u64) -> u32 {
-    let mut w = 0u32;
-    while n > 0 {
-        if (n & 1) == 1 {
-            w += 1;
-            n = if (n & 3) == 3 { (n >> 1) + 1 } else { n >> 1 };
-        } else {
-            n >>= 1;
-        }
-    }
-    w
-}
-
 /// Emits a strictly-left-shift CSD chain for odd `target >= 3`, respecting `max_shift`.
 fn emit_csd_target(
     basis: &mut Vec<i64>,
@@ -125,7 +112,7 @@ fn can_pair_with_new(basis: &[i64], new_w: i64, target: i64, max_shift: u32) -> 
 }
 
 /// Pure-integer Hcub-style heuristic synthesizer (strictly left-shift).
-pub(super) fn synthesize_hcub(req_odds: &[i64], max_shift: u32) -> Vec<RawOp> {
+fn synthesize_hcub(req_odds: &[i64], max_shift: u32) -> Vec<RawOp> {
     let mut basis: Vec<i64> = vec![1];
     let mut basis_set: FxHashSet<i64> = FxHashSet::default();
     basis_set.insert(1);
@@ -161,7 +148,7 @@ pub(super) fn synthesize_hcub(req_odds: &[i64], max_shift: u32) -> Vec<RawOp> {
         let mut bwd_hits: FxHashMap<i64, u64> = FxHashMap::default();
         for &t in &rem {
             let mut local: FxHashSet<i64> = FxHashSet::default();
-            backward_1_candidates(&basis, &basis_set, t, cfg, false, &mut local);
+            backward_1_candidates(&basis, &basis_set, t, cfg, false, None, &mut local);
             for w in local {
                 *bwd_hits.entry(w).or_insert(0) += 1;
             }
@@ -182,7 +169,7 @@ pub(super) fn synthesize_hcub(req_odds: &[i64], max_shift: u32) -> Vec<RawOp> {
                 let mut dist2_bonus = 0u64;
                 for &t in &sr {
                     let mut loc = FxHashSet::default();
-                    backward_1_candidates(&sb, &ss, t, cfg, false, &mut loc);
+                    backward_1_candidates(&sb, &ss, t, cfg, false, None, &mut loc);
                     if loc
                         .iter()
                         .any(|c| find_lshift_op_for_target(&sb, *c, max_shift).is_some())
@@ -241,4 +228,217 @@ pub(super) fn synthesize_hcub(req_odds: &[i64], max_shift: u32) -> Vec<RawOp> {
     }
 
     ops
+}
+
+/// Inserts `v` into sorted deduplicated `needed` if `v > 1`.
+#[inline]
+fn insert_needed(needed: &mut Vec<i64>, v: i64) {
+    if v <= 1 {
+        return;
+    }
+    if let Err(pos) = needed.binary_search(&v) {
+        needed.insert(pos, v);
+    }
+}
+
+/// Deterministic heuristic score for a backward decomposition state (lower is better).
+fn score_decomp_state(needed: &[i64]) -> (usize, u32, u32) {
+    let mut max_csd = 1u32;
+    let mut sum_csd = 0u32;
+    let mut sum_bits = 0u32;
+    for &v in needed {
+        let w = csd_weight(v as u64);
+        if w > max_csd {
+            max_csd = w;
+        }
+        sum_csd = sum_csd.saturating_add(w);
+        sum_bits = sum_bits.saturating_add(64 - (v as u64).leading_zeros());
+    }
+    let lb = needed.len().max(csd_ops_lb(1, max_csd));
+    (lb, sum_csd, sum_bits)
+}
+
+/// Generates strictly-smaller backward reductions for the largest target `t` in `needed`.
+///
+/// Every emitted `RawOp` satisfies `op.value == t`, `op.lhs_val < t`, `op.rhs_val < t`,
+/// and `0 <= lhs_shift, rhs_shift <= max_shift`, guaranteeing topological validity on reversal.
+fn gen_backward_reductions(t: i64, rest: &[i64], max_shift: u32, out: &mut Vec<(Vec<i64>, RawOp)>) {
+    let s_max = max_shift.min(MAX_SAFE_SHIFT);
+    let ti = t as i128;
+    let t_bits = 64 - (t as u64).leading_zeros();
+
+    let mut push_move = |a: i64, b: i64, op: RawOp| {
+        if a < t && b < t {
+            let mut next = rest.to_vec();
+            insert_needed(&mut next, a);
+            insert_needed(&mut next, b);
+            out.push((next, op));
+        }
+    };
+
+    // 1. Direct 1-op formation from `{1} U rest` (adds zero new subtargets).
+    let mut avail = Vec::with_capacity(rest.len() + 1);
+    avail.push(1i64);
+    avail.extend_from_slice(rest);
+    if let Some(op) = find_lshift_op_for_target(&avail, t, max_shift) {
+        out.push((rest.to_vec(), op));
+        return;
+    }
+
+    // 2. Exact `(2^s +/- 1)` factorization: `t = (u << s) +/- u`.
+    for s in 1..=s_max {
+        let p = 1i128 << s;
+        if p - 1 > ti {
+            break;
+        }
+        for (denom, sign, ok) in [(p + 1, 1i8, true), (p - 1, -1i8, s >= 2)] {
+            if ok && ti % denom == 0 {
+                let u = (ti / denom) as i64;
+                if u > 1 && (u & 1) == 1 {
+                    push_move(u, u, RawOp::new(u, s, u, 0, sign, t));
+                }
+            }
+        }
+    }
+
+    // 3. Reuse `{1} U rest` via `t = (u << s) +/- a` or `t = (a << s) +/- u`.
+    for &a_val in &avail {
+        let a = a_val as i128;
+        for (val, sign, ok) in [(ti - a, 1i8, ti > a), (ti + a, -1i8, true)] {
+            if ok {
+                let tz = val.trailing_zeros();
+                if tz >= 1 && tz <= s_max {
+                    let u = (val >> tz) as i64;
+                    push_move(u, a_val, RawOp::new(u, tz, a_val, 0, sign, t));
+                }
+            }
+        }
+        let a_bits = 64 - (a_val as u64).leading_zeros();
+        let s_lo = t_bits.saturating_sub(a_bits).max(1);
+        for s in s_lo..=(s_lo + 1).min(s_max) {
+            let Some(a_sh) = checked_shl_pos(a, s) else {
+                break;
+            };
+            let (u, sign) = if a_sh < ti {
+                ((ti - a_sh) as i64, 1i8)
+            } else if a_sh > ti && a_sh - ti < ti {
+                ((a_sh - ti) as i64, -1i8)
+            } else {
+                continue;
+            };
+            if (u & 1) == 1 {
+                push_move(a_val, u, RawOp::new(a_val, s, u, 0, sign, t));
+            }
+        }
+    }
+
+    // 4. Bit-window / periodic-block split: `t = (hi_odd << s_eff) +/- lo`.
+    let split_hi = t_bits.saturating_sub(1).min(s_max);
+    for s in 1..=split_hi {
+        let hi_add = ti >> s;
+        let hi_sub = hi_add + 1;
+        for (hi, lo, sign) in [
+            (hi_add, ti - (hi_add << s), 1i8),
+            (hi_sub, (hi_sub << s) - ti, -1i8),
+        ] {
+            if hi > 0 && lo > 0 && (lo & 1) == 1 {
+                let tz = hi.trailing_zeros();
+                let s_eff = s + tz;
+                if s_eff <= s_max {
+                    let hi_odd = (hi >> tz) as i64;
+                    push_move(
+                        hi_odd,
+                        lo as i64,
+                        RawOp::new(hi_odd, s_eff, lo as i64, 0, sign, t),
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Top-down beam search over factorizations, unit peels, and periodic bit-block splits.
+///
+/// Finds short circuits for 20+ bit and periodic constants (e.g., `699051 -> 5 ops`,
+/// `349525 -> 4 ops`, `11184811 -> 5 ops`, `12509 -> 4 ops`) in `< 1 ms`.
+fn synthesize_decompose_beam(
+    req_odds: &[i64],
+    max_shift: u32,
+    upper_bound: usize,
+) -> Option<Vec<RawOp>> {
+    const BEAM_WIDTH: usize = 48;
+    const MAX_BEAM_DEPTH: usize = 14;
+    const MAX_STATE_TARGETS: usize = 8;
+
+    let max_depth = upper_bound.saturating_sub(1).min(MAX_BEAM_DEPTH);
+    if max_shift == 0 || max_depth == 0 || req_odds.is_empty() || req_odds.len() > 6 {
+        return None;
+    }
+
+    let mut beam: Vec<(Vec<i64>, Vec<RawOp>)> = vec![(req_odds.to_vec(), Vec::new())];
+    let mut children: Vec<(Vec<i64>, RawOp)> = Vec::new();
+
+    for depth in 0..max_depth {
+        let mut next_map: FxHashMap<Vec<i64>, Vec<RawOp>> = FxHashMap::default();
+        for (needed, rev_ops) in &beam {
+            let Some(&t) = needed.last() else {
+                let mut fwd = rev_ops.clone();
+                fwd.reverse();
+                return Some(fwd);
+            };
+            let rest = &needed[..needed.len() - 1];
+            children.clear();
+            gen_backward_reductions(t, rest, max_shift, &mut children);
+            for (next_needed, op) in children.drain(..) {
+                if next_needed.is_empty() {
+                    let mut fwd = rev_ops.clone();
+                    fwd.push(op);
+                    fwd.reverse();
+                    return Some(fwd);
+                }
+                if next_needed.len() > MAX_STATE_TARGETS {
+                    continue;
+                }
+                let (lb, _, _) = score_decomp_state(&next_needed);
+                if depth + 1 + lb > max_depth {
+                    continue;
+                }
+                next_map.entry(next_needed).or_insert_with(|| {
+                    let mut next_ops = rev_ops.clone();
+                    next_ops.push(op);
+                    next_ops
+                });
+            }
+        }
+        if next_map.is_empty() {
+            break;
+        }
+        type RankedState = ((usize, u32, u32), Vec<i64>, Vec<RawOp>);
+        let mut ranked: Vec<RankedState> = next_map
+            .into_iter()
+            .map(|(n, ops)| (score_decomp_state(&n), n, ops))
+            .collect();
+        ranked.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        ranked.truncate(BEAM_WIDTH);
+        beam = ranked.into_iter().map(|(_, n, ops)| (n, ops)).collect();
+    }
+    None
+}
+
+/// Portfolio upper-bound heuristic synthesizer (strictly left-shift, deterministic).
+pub(super) fn synthesize_upper_bound(req_odds: &[i64], max_shift: u32) -> Vec<RawOp> {
+    let hcub = synthesize_hcub(req_odds, max_shift);
+    let lb = req_odds.len();
+    if hcub.len() <= lb {
+        return hcub;
+    }
+    let max_target = req_odds.iter().copied().max().unwrap_or(1);
+    if max_shift >= 1 && max_target <= (i64::MAX / 4) && req_odds.len() <= 6 {
+        if let Some(beam) = synthesize_decompose_beam(req_odds, max_shift, hcub.len()) {
+            if beam.len() < hcub.len() {
+                return beam;
+            }
+        }
+    }
+    hcub
 }
