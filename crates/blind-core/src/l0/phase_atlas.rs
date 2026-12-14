@@ -29,7 +29,8 @@ use crate::proof_cert::{
 };
 
 #[path = "phase_atlas_classify.rs"]
-mod classify;
+pub(super) mod classify;
+use super::phase_atlas_euclid::refine_open_leaf_euclid;
 use classify::{classify_leaf, AtlasCtx};
 
 fn serialize_nat<S: Serializer>(v: &Nat, s: S) -> Result<S::Ok, S::Error> {
@@ -375,44 +376,56 @@ pub fn build_phase_atlas(ops: &[CompactOp], width: usize, stop_var: usize) -> Op
     );
 
     for leaf in &part.leaves {
-        let (mut cone, mut phase, mut cert_kind) = classify_leaf(&ctx, leaf);
-        if phase == PhaseKind::Open {
-            if let Some((ref bcones, layers)) = basin_cones {
-                if bcones.iter().any(|b| cone_subsumes(b, &cone)) {
-                    phase = PhaseKind::Halts {
-                        exact_bound: Some(layers as u64),
-                    };
-                    cert_kind = PhaseCertKind::BackwardBasin;
-                } else if bcones.iter().all(|b| past_cones_disjoint(&cone, b)) {
-                    phase = PhaseKind::NeverHalt;
-                    cert_kind = PhaseCertKind::BackwardBasin;
+        let (cone, phase, cert_kind) = classify_leaf(&ctx, leaf);
+        let entries: SmallVec<[(PastCone, PhaseKind, PhaseCertKind, Rat); 4]> =
+            if phase == PhaseKind::Open {
+                if let Some(refined) = refine_open_leaf_euclid(&ctx, leaf) {
+                    refined.into_iter().collect()
+                } else {
+                    SmallVec::from_iter([(cone, phase, cert_kind, leaf.density.clone())])
+                }
+            } else {
+                SmallVec::from_iter([(cone, phase, cert_kind, leaf.density.clone())])
+            };
+        for (mut cone, mut phase, mut cert_kind, dens) in entries {
+            if phase == PhaseKind::Open {
+                if let Some((ref bcones, layers)) = basin_cones {
+                    if bcones.iter().any(|b| cone_subsumes(b, &cone)) {
+                        phase = PhaseKind::Halts {
+                            exact_bound: Some(layers as u64),
+                        };
+                        cert_kind = PhaseCertKind::BackwardBasin;
+                    } else if bcones.iter().all(|b| past_cones_disjoint(&cone, b)) {
+                        phase = PhaseKind::NeverHalt;
+                        cert_kind = PhaseCertKind::BackwardBasin;
+                    }
                 }
             }
-        }
-        if phase.is_never_halt() {
-            if (cone.zero_mask >> stop_var) & 1 != 0 {
-                phase = PhaseKind::Halts {
-                    exact_bound: Some(0),
-                };
-            } else {
-                cone.pos_mask |= 1u16 << stop_var;
+            if phase.is_never_halt() {
+                if (cone.zero_mask >> stop_var) & 1 != 0 {
+                    phase = PhaseKind::Halts {
+                        exact_bound: Some(0),
+                    };
+                } else {
+                    cone.pos_mask |= 1u16 << stop_var;
+                }
             }
+            match phase {
+                PhaseKind::Halts { .. } => halt_d = halt_d.add(&dens),
+                PhaseKind::Periodic { .. } => cycle_d = cycle_d.add(&dens),
+                PhaseKind::Diverges { .. } => div_d = div_d.add(&dens),
+                PhaseKind::NeverHalt => never_d = never_d.add(&dens),
+                PhaseKind::Open => open_d = open_d.add(&dens),
+            }
+            let (density_num, density_den) = rat_to_nat_pair(&dens);
+            regions.push(PhaseRegion {
+                cone,
+                phase,
+                density_num,
+                density_den,
+                cert_kind,
+            });
         }
-        match phase {
-            PhaseKind::Halts { .. } => halt_d = halt_d.add(&leaf.density),
-            PhaseKind::Periodic { .. } => cycle_d = cycle_d.add(&leaf.density),
-            PhaseKind::Diverges { .. } => div_d = div_d.add(&leaf.density),
-            PhaseKind::NeverHalt => never_d = never_d.add(&leaf.density),
-            PhaseKind::Open => open_d = open_d.add(&leaf.density),
-        }
-        let (density_num, density_den) = rat_to_nat_pair(&leaf.density);
-        regions.push(PhaseRegion {
-            cone,
-            phase,
-            density_num,
-            density_den,
-            cert_kind,
-        });
     }
 
     let rem = Rat::one().sub(&part.total_density);

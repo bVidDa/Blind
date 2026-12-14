@@ -3,11 +3,15 @@
 //! Zero floating-point arithmetic, zero `blind-core` dependency, `wasm32`-clean.
 
 use blind_bigint::Nat;
+use smallvec::SmallVec;
 
 use crate::ir::CompactOp;
 use crate::past::age::{add_vec, ImageConstraints};
 
 const ALL_GOE_BOX_BUDGET: usize = 32;
+
+type MinZeroClause = SmallVec<[u32; 4]>;
+type MinZeroClauses = SmallVec<[MinZeroClause; 4]>;
 
 fn opt_nat_min(a: Option<Nat>, b: &Option<Nat>) -> Option<Nat> {
     match (a, b) {
@@ -25,6 +29,94 @@ fn opt_nat_add(a: &Option<Nat>, b: &Option<Nat>) -> Option<Nat> {
     }
 }
 
+/// Exact prefix mutual-exclusion invariants: clauses `C` (of 2..=4 variables) guaranteed
+/// to satisfy `min_{v in C} x[v] == 0` after executing `ops[0..=idx]` on any input `x_0 ∈ N^W`.
+fn compute_must_min_zero_after(
+    ops: &[CompactOp],
+    constraints: &ImageConstraints,
+) -> Vec<MinZeroClauses> {
+    let mut out = Vec::with_capacity(ops.len());
+    let mut clauses: MinZeroClauses = SmallVec::new();
+    for (idx, op) in ops.iter().enumerate() {
+        if op.nsrc > 0 {
+            let prev_mz = idx.checked_sub(1).map(|p| &constraints.must_zero_after[p]);
+            let noop = prev_mz.is_some_and(|mz| {
+                op.guard_slice().iter().any(|&g| mz[g as usize])
+                    || op.src_slice().iter().any(|&s| mz[s as usize])
+            }) || clauses.iter().any(|cl| {
+                cl.iter()
+                    .all(|v| op.src_slice().contains(v) || op.guard_slice().contains(v))
+            });
+            if !noop {
+                for &t in op.target_slice() {
+                    clauses.retain(|cl| !cl.contains(&t));
+                }
+                let mut cl: MinZeroClause = SmallVec::new();
+                for &v in op.src_slice().iter().chain(op.guard_slice()) {
+                    if !cl.contains(&v) {
+                        cl.push(v);
+                    }
+                }
+                if cl.len() >= 2 && cl.iter().all(|v| !op.target_slice().contains(v)) {
+                    cl.sort_unstable();
+                    if !clauses.contains(&cl) {
+                        clauses.push(cl);
+                    }
+                }
+            }
+        }
+        out.push(clauses.clone());
+    }
+    out
+}
+
+/// Soundly tighten box `[x_lo, x_hi]` against the image invariants of `ops[0..=prev_idx]`.
+/// Returns `false` if the intersection is provably empty (vacuously GoE).
+fn tighten_post_prefix(
+    constraints: &ImageConstraints,
+    min_zero_after: &[MinZeroClauses],
+    prev_idx: usize,
+    x_lo: &mut [Nat],
+    x_hi: &mut [Option<Nat>],
+) -> bool {
+    for (v, &z) in constraints.must_zero_after[prev_idx].iter().enumerate() {
+        if z {
+            if !x_lo[v].is_zero() {
+                return false;
+            }
+            x_hi[v] = Some(Nat::ZERO);
+        }
+    }
+    for cl in &min_zero_after[prev_idx] {
+        let mut non_pos_var: Option<usize> = None;
+        let mut non_pos_count = 0usize;
+        for &v in cl {
+            let vi = v as usize;
+            if x_lo[vi].is_zero() {
+                non_pos_var = Some(vi);
+                non_pos_count += 1;
+            }
+        }
+        if non_pos_count == 0 {
+            return false;
+        }
+        if non_pos_count == 1 {
+            x_hi[non_pos_var.unwrap()] = Some(Nat::ZERO);
+        }
+    }
+    for (lo, hi) in x_lo.iter().zip(x_hi.iter()) {
+        if hi.as_ref().is_some_and(|h| h < lo) {
+            return false;
+        }
+    }
+    true
+}
+
+#[inline]
+fn target_is_simple(op: &CompactOp, t: u32) -> bool {
+    !op.src_slice().contains(&t) && op.target_slice().iter().filter(|&&x| x == t).count() == 1
+}
+
 /// Sound over-approximating backward interval propagator proving `P^{-1}(u) ⊆ GoE`.
 ///
 /// Returns `true` ONLY when every concrete predecessor `x ∈ P^{-1}(u)` is provably
@@ -37,15 +129,25 @@ pub(super) fn all_predecessors_guaranteed_goe(
     if ops.is_empty() {
         return false;
     }
+    let min_zero_after = compute_must_min_zero_after(ops, constraints);
     let lo = u.to_vec();
     let hi: Vec<Option<Nat>> = u.iter().cloned().map(Some).collect();
     let mut budget = ALL_GOE_BOX_BUDGET;
-    walk_box_all_goe(ops, constraints, ops.len() - 1, &lo, &hi, &mut budget)
+    walk_box_all_goe(
+        ops,
+        constraints,
+        &min_zero_after,
+        ops.len() - 1,
+        &lo,
+        &hi,
+        &mut budget,
+    )
 }
 
 fn walk_box_all_goe(
     ops: &[CompactOp],
     constraints: &ImageConstraints,
+    min_zero_after: &[MinZeroClauses],
     idx: usize,
     lo: &[Nat],
     hi: &[Option<Nat>],
@@ -60,7 +162,11 @@ fn walk_box_all_goe(
         if idx == 0 {
             constraints.is_lower_bound_guaranteed_goe(ops, x_lo)
         } else {
-            walk_box_all_goe(ops, constraints, idx - 1, x_lo, x_hi, b)
+            let (mut n_lo, mut n_hi) = (x_lo.to_vec(), x_hi.to_vec());
+            if !tighten_post_prefix(constraints, min_zero_after, idx - 1, &mut n_lo, &mut n_hi) {
+                return true;
+            }
+            walk_box_all_goe(ops, constraints, min_zero_after, idx - 1, &n_lo, &n_hi, b)
         }
     };
 
@@ -98,40 +204,98 @@ fn walk_box_all_goe(
         }
     }
 
-    let transfer_bounds = |t_lo: &[Nat], t_hi: &[Option<Nat>]| -> Option<(Nat, Option<Nat>)> {
+    let transfer_bounds = |t_lo: &[Nat], t_hi: &[Option<Nat>]| -> Option<(Nat, Option<Nat>, u8)> {
         let mut d_lo = Nat::ZERO;
         let mut d_hi: Option<Nat> = None;
+        let mut forced_mask = 0u8;
         for &t in op.target_slice() {
-            let ti = t as usize;
-            d_hi = opt_nat_min(d_hi, &t_hi[ti]);
-            if idx > 0 && constraints.must_zero_after[idx - 1][ti] && t_lo[ti] > d_lo {
-                d_lo = t_lo[ti].clone();
+            d_hi = opt_nat_min(d_hi, &t_hi[t as usize]);
+        }
+        if idx > 0 {
+            let prev_mz = &constraints.must_zero_after[idx - 1];
+            let prev_clauses = &min_zero_after[idx - 1];
+            for _ in 0..2 {
+                let mut changed = false;
+                for (slot, &t) in op.target_slice().iter().enumerate() {
+                    if (forced_mask >> slot) & 1 != 0 || !target_is_simple(op, t) {
+                        continue;
+                    }
+                    let ti = t as usize;
+                    let mut forced = prev_mz[ti];
+                    if !forced {
+                        for cl in prev_clauses {
+                            if !cl.contains(&t) {
+                                continue;
+                            }
+                            let all_others_pos = cl.iter().all(|&other| {
+                                if other == t {
+                                    return true;
+                                }
+                                let oi = other as usize;
+                                if !op.target_slice().contains(&other) {
+                                    !t_lo[oi].is_zero()
+                                        || (op.src_slice().contains(&other) && !d_lo.is_zero())
+                                } else {
+                                    target_is_simple(op, other)
+                                        && d_hi.as_ref().is_some_and(|h| t_lo[oi] > *h)
+                                }
+                            });
+                            if all_others_pos {
+                                forced = true;
+                                break;
+                            }
+                        }
+                    }
+                    if forced {
+                        forced_mask |= 1u8 << slot;
+                        if t_lo[ti] > d_lo {
+                            d_lo = t_lo[ti].clone();
+                            changed = true;
+                        }
+                    }
+                }
+                for cl in prev_clauses {
+                    if cl.iter().all(|&v| target_is_simple(op, v)) {
+                        if let Some(min_lo) = cl.iter().map(|&v| &t_lo[v as usize]).min() {
+                            if *min_lo > d_lo {
+                                d_lo = min_lo.clone();
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                if !changed {
+                    break;
+                }
             }
         }
         if d_hi.as_ref().is_some_and(|h| d_lo > *h) {
             return None;
         }
-        Some((d_lo, d_hi))
+        Some((d_lo, d_hi, forced_mask))
     };
 
-    let apply_targets =
-        |x_lo: &mut [Nat], x_hi: &mut [Option<Nat>], d_lo: &Nat, d_hi: &Option<Nat>| {
-            for &t in op.target_slice() {
-                let ti = t as usize;
-                if idx > 0 && constraints.must_zero_after[idx - 1][ti] {
-                    x_lo[ti] = Nat::ZERO;
-                    x_hi[ti] = Some(Nat::ZERO);
-                } else {
-                    x_lo[ti] = d_hi
-                        .as_ref()
-                        .and_then(|h| x_lo[ti].sub_checked(h))
-                        .unwrap_or(Nat::ZERO);
-                    x_hi[ti] = x_hi[ti]
-                        .as_ref()
-                        .map(|h| h.sub_checked(d_lo).unwrap_or(Nat::ZERO));
-                }
+    let apply_targets = |x_lo: &mut [Nat],
+                         x_hi: &mut [Option<Nat>],
+                         d_lo: &Nat,
+                         d_hi: &Option<Nat>,
+                         forced_mask: u8| {
+        for (slot, &t) in op.target_slice().iter().enumerate() {
+            let ti = t as usize;
+            if (forced_mask >> slot) & 1 != 0 {
+                x_lo[ti] = Nat::ZERO;
+                x_hi[ti] = Some(Nat::ZERO);
+            } else {
+                x_lo[ti] = d_hi
+                    .as_ref()
+                    .and_then(|h| x_lo[ti].sub_checked(h))
+                    .unwrap_or(Nat::ZERO);
+                x_hi[ti] = x_hi[ti]
+                    .as_ref()
+                    .map(|h| h.sub_checked(d_lo).unwrap_or(Nat::ZERO));
             }
-        };
+        }
+    };
 
     if !op.is_delta() {
         let s = op.sources[0] as usize;
@@ -139,10 +303,10 @@ fn walk_box_all_goe(
             return true;
         }
         act_hi[s] = Some(Nat::ZERO);
-        let Some((d_lo, d_hi)) = transfer_bounds(&act_lo, &act_hi) else {
+        let Some((d_lo, d_hi, forced_mask)) = transfer_bounds(&act_lo, &act_hi) else {
             return true;
         };
-        apply_targets(&mut act_lo, &mut act_hi, &d_lo, &d_hi);
+        apply_targets(&mut act_lo, &mut act_hi, &d_lo, &d_hi, forced_mask);
         act_lo[s] = d_lo;
         act_hi[s] = d_hi;
         step_down(&act_lo, &act_hi, budget)
@@ -154,10 +318,10 @@ fn walk_box_all_goe(
             }
             let (mut x_lo, mut x_hi) = (act_lo.clone(), act_hi.clone());
             x_hi[sm] = Some(Nat::ZERO);
-            let Some((d_lo, d_hi)) = transfer_bounds(&x_lo, &x_hi) else {
+            let Some((d_lo, d_hi, forced_mask)) = transfer_bounds(&x_lo, &x_hi) else {
                 continue;
             };
-            apply_targets(&mut x_lo, &mut x_hi, &d_lo, &d_hi);
+            apply_targets(&mut x_lo, &mut x_hi, &d_lo, &d_hi, forced_mask);
             x_lo[sm] = d_lo.clone();
             x_hi[sm] = d_hi.clone();
             x_lo[bg] = x_lo[bg].add_ref(&d_lo);
