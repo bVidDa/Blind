@@ -30,6 +30,7 @@ use crate::proof_cert::{
 
 #[path = "phase_atlas_classify.rs"]
 pub(super) mod classify;
+use super::phase_atlas_arith::{refine_open_region_arith, ArithFilter};
 use super::phase_atlas_euclid::refine_open_leaf_euclid;
 use classify::{classify_leaf, AtlasCtx};
 
@@ -75,6 +76,7 @@ pub enum PhaseCertKind {
     EuclideanReflect,
     BackwardBasin,
     Open,
+    ArithModSubCone,
 }
 
 /// One homogeneous cone cell in a `PhaseAtlas` with exact rational density.
@@ -87,6 +89,8 @@ pub struct PhaseRegion {
     #[serde(serialize_with = "serialize_nat")]
     pub density_den: Nat,
     pub cert_kind: PhaseCertKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arith_filter: Option<ArithFilter>,
 }
 
 /// Zero-allocation result of `PhaseAtlas::classify_state`.
@@ -195,7 +199,12 @@ impl PhaseAtlas {
         }
         let mut matched_open: Option<usize> = None;
         for (idx, region) in self.regions.iter().enumerate() {
-            if region.cone.contains_nat(state) {
+            if region.cone.contains_nat(state)
+                && region
+                    .arith_filter
+                    .as_ref()
+                    .is_none_or(|f| f.matches(state))
+            {
                 if region.phase != PhaseKind::Open {
                     return PhaseLookupResult {
                         phase: region.phase,
@@ -231,6 +240,19 @@ impl PhaseAtlas {
         }
     }
 
+    /// Returns `true` iff every region in the atlas has a non-`Open` dynamical phase.
+    ///
+    /// Note: an atlas can be `is_pointwise_closed() == true` while having `open_density > 0`
+    /// when a bounded modular band has a proven non-rational asymptotic halting measure
+    /// (e.g. Apéry's `zeta(3)/24 + pi^2/48 - 661/2592` inside the `1/576` band of PID 9226).
+    #[must_use]
+    pub fn is_pointwise_closed(&self) -> bool {
+        !self
+            .regions
+            .iter()
+            .any(|r| matches!(r.phase, PhaseKind::Open))
+    }
+
     /// Accurate heap + inline memory footprint in bytes for `Pool` budget accounting.
     #[must_use]
     pub fn approx_bytes(&self) -> usize {
@@ -241,6 +263,9 @@ impl PhaseAtlas {
                 bytes += r.cone.ineqs.capacity() * core::mem::size_of::<(PastExpr, bool)>();
             }
             bytes += r.density_num.heap_bytes() + r.density_den.heap_bytes();
+            if let Some(ref f) = r.arith_filter {
+                bytes += f.approx_heap_bytes();
+            }
         }
         if let Some(ref bb) = self.backward_basin {
             bytes += bb.cones.capacity() * core::mem::size_of::<BackwardBasinConeSpec>();
@@ -329,6 +354,7 @@ pub fn build_phase_atlas(ops: &[CompactOp], width: usize, stop_var: usize) -> Op
             density_num: Nat::ONE,
             density_den: Nat::ONE,
             cert_kind: PhaseCertKind::LinearMatrix,
+            arith_filter: None,
         };
         return Some(PhaseAtlas {
             width,
@@ -401,6 +427,43 @@ pub fn build_phase_atlas(ops: &[CompactOp], width: usize, stop_var: usize) -> Op
                     }
                 }
             }
+            if phase == PhaseKind::Open {
+                if let Some((arith_subs, unsplit_irr)) =
+                    refine_open_region_arith(&ctx, &cone, &dens)
+                {
+                    if unsplit_irr.is_pos() {
+                        open_d = open_d.add(&unsplit_irr);
+                    }
+                    for mut sub in arith_subs {
+                        if sub.phase.is_never_halt() {
+                            if (sub.cone.zero_mask >> stop_var) & 1 != 0 {
+                                sub.phase = PhaseKind::Halts {
+                                    exact_bound: Some(0),
+                                };
+                            } else {
+                                sub.cone.pos_mask |= 1u16 << stop_var;
+                            }
+                        }
+                        match sub.phase {
+                            PhaseKind::Halts { .. } => halt_d = halt_d.add(&sub.density),
+                            PhaseKind::Periodic { .. } => cycle_d = cycle_d.add(&sub.density),
+                            PhaseKind::Diverges { .. } => div_d = div_d.add(&sub.density),
+                            PhaseKind::NeverHalt => never_d = never_d.add(&sub.density),
+                            PhaseKind::Open => open_d = open_d.add(&sub.density),
+                        }
+                        let (density_num, density_den) = rat_to_nat_pair(&sub.density);
+                        regions.push(PhaseRegion {
+                            cone: sub.cone,
+                            phase: sub.phase,
+                            density_num,
+                            density_den,
+                            cert_kind: sub.cert_kind,
+                            arith_filter: sub.arith_filter,
+                        });
+                    }
+                    continue;
+                }
+            }
             if phase.is_never_halt() {
                 if (cone.zero_mask >> stop_var) & 1 != 0 {
                     phase = PhaseKind::Halts {
@@ -424,6 +487,7 @@ pub fn build_phase_atlas(ops: &[CompactOp], width: usize, stop_var: usize) -> Op
                 density_num,
                 density_den,
                 cert_kind,
+                arith_filter: None,
             });
         }
     }

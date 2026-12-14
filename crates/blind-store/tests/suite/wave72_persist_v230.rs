@@ -107,6 +107,7 @@ fn preexisting_v5_db_roundtrips_all_slots_110_through_114_without_breaking_pool_
                 cert_tag: 2,
                 density_num: Nat::from_u64(1),
                 density_den: Nat::from_u64(4),
+                arith_filter: None,
             },
             PhaseRegionRecord {
                 zero_mask: 0b000,
@@ -120,6 +121,7 @@ fn preexisting_v5_db_roundtrips_all_slots_110_through_114_without_breaking_pool_
                 cert_tag: 5,
                 density_num: Nat::from_u64(3),
                 density_den: Nat::from_u64(4),
+                arith_filter: None,
             },
         ],
         aggregate_densities: vec![

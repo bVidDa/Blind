@@ -12,6 +12,7 @@
 //!   `(SENTINEL_GLOBAL_HASH, 114, limits_key(36) || p0_bytes_len(4) || p0_bytes || count(8))`.
 
 use blind_bigint::Nat;
+use blind_core::l0::phase_atlas_arith::ArithFilter;
 use blind_core::pool::Limits;
 use blind_ir::past::{PastCone, PastExpr, MAX_PAST_INEQS, MAX_PAST_VARS};
 use blind_ir::IrHash;
@@ -44,6 +45,7 @@ const KEY_PAST_FOREST_V1: &[u8] = b"forest_v1";
 const KEY_QUOTIENT_FWD: &[u8] = b"q";
 
 const CODEC_VERSION_V1: u8 = 1;
+const CODEC_VERSION_V2: u8 = 2;
 
 /// Exact homogeneous linear inequality `sum_i coeffs[i] * x_i >= 0` (or `> 0` if `strict`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +139,7 @@ pub struct PhaseRegionRecord {
     pub cert_tag: u8,
     pub density_num: Nat,
     pub density_den: Nat,
+    pub arith_filter: Option<ArithFilter>,
 }
 
 /// Exact zero-float rational aggregate density for a single phase tag (`num / den`).
@@ -308,11 +311,118 @@ pub fn decode_past_forest(data: &[u8]) -> Result<PastForestRecord, String> {
     })
 }
 
-/// Encode [`PhaseAtlasRecord`] into compact deterministic v1 binary form.
+fn write_i64_slice(w: &mut BinWriter, vals: &[i64]) {
+    w.write_uleb(vals.len() as u64);
+    for &c in vals {
+        w.write_uleb(zigzag_encode(c));
+    }
+}
+
+fn read_i64_sv(r: &mut BinReader<'_>) -> Result<SmallVec<[i64; 8]>, String> {
+    let n = read_usize_uleb(r)?;
+    let mut out = SmallVec::with_capacity(n.min(256));
+    for _ in 0..n {
+        out.push(zigzag_decode(r.read_uleb()?));
+    }
+    Ok(out)
+}
+
+fn write_arith_filter(w: &mut BinWriter, f: &ArithFilter) {
+    match f {
+        ArithFilter::LinearCongruence {
+            coeffs,
+            modulus,
+            remainder,
+            negated,
+        } => {
+            w.write_u8(0);
+            write_i64_slice(w, coeffs);
+            w.write_uleb(*modulus);
+            w.write_uleb(*remainder);
+            w.write_u8(u8::from(*negated));
+        }
+        ArithFilter::LinearDivisibility {
+            dividend,
+            divisor,
+            negated,
+        } => {
+            w.write_u8(1);
+            write_i64_slice(w, dividend);
+            write_i64_slice(w, divisor);
+            w.write_u8(u8::from(*negated));
+        }
+        ArithFilter::ModBound {
+            dividend,
+            divisor,
+            bound,
+            strict_lo,
+            negated,
+        } => {
+            w.write_u8(2);
+            write_i64_slice(w, dividend);
+            write_i64_slice(w, divisor);
+            write_i64_slice(w, bound);
+            w.write_u8(u8::from(*strict_lo));
+            w.write_u8(u8::from(*negated));
+        }
+        ArithFilter::And(parts) => {
+            w.write_u8(3);
+            w.write_uleb(parts.len() as u64);
+            for p in parts {
+                write_arith_filter(w, p);
+            }
+        }
+    }
+}
+
+fn read_arith_filter(r: &mut BinReader<'_>, depth: u8) -> Result<ArithFilter, String> {
+    if depth > 16 {
+        return Err("ArithFilter nesting depth exceeded".into());
+    }
+    match r.read_u8()? {
+        0 => Ok(ArithFilter::LinearCongruence {
+            coeffs: read_i64_sv(r)?,
+            modulus: r.read_uleb()?,
+            remainder: r.read_uleb()?,
+            negated: read_bool(r)?,
+        }),
+        1 => Ok(ArithFilter::LinearDivisibility {
+            dividend: read_i64_sv(r)?,
+            divisor: read_i64_sv(r)?,
+            negated: read_bool(r)?,
+        }),
+        2 => Ok(ArithFilter::ModBound {
+            dividend: read_i64_sv(r)?,
+            divisor: read_i64_sv(r)?,
+            bound: read_i64_sv(r)?,
+            strict_lo: read_bool(r)?,
+            negated: read_bool(r)?,
+        }),
+        3 => {
+            let n = read_usize_uleb(r)?;
+            let mut ps = Vec::with_capacity(n.min(256));
+            for _ in 0..n {
+                ps.push(read_arith_filter(r, depth + 1)?);
+            }
+            Ok(ArithFilter::And(ps))
+        }
+        t => Err(format!("unknown ArithFilter tag {t}")),
+    }
+}
+
+/// Encode [`PhaseAtlasRecord`] into compact deterministic v1/v2 binary form (`SCHEMA_VERSION == 5`).
 #[must_use]
 pub fn encode_phase_atlas(rec: &PhaseAtlasRecord) -> Vec<u8> {
+    let use_v2 = rec
+        .regions
+        .iter()
+        .any(|reg| reg.arith_filter.is_some() || reg.cert_tag == 6);
     let mut w = BinWriter::new();
-    w.write_u8(CODEC_VERSION_V1);
+    w.write_u8(if use_v2 {
+        CODEC_VERSION_V2
+    } else {
+        CODEC_VERSION_V1
+    });
     w.write_uleb(u64::from(rec.width));
     w.write_uleb(u64::from(rec.stop_var));
     w.write_uleb(rec.regions.len() as u64);
@@ -325,6 +435,15 @@ pub fn encode_phase_atlas(rec: &PhaseAtlasRecord) -> Vec<u8> {
         w.write_u8(reg.cert_tag);
         w.write_nat(&reg.density_num);
         w.write_nat(&reg.density_den);
+        if use_v2 {
+            match &reg.arith_filter {
+                None => w.write_u8(0),
+                Some(f) => {
+                    w.write_u8(1);
+                    write_arith_filter(&mut w, f);
+                }
+            }
+        }
     }
     w.write_uleb(rec.aggregate_densities.len() as u64);
     for agg in &rec.aggregate_densities {
@@ -336,11 +455,11 @@ pub fn encode_phase_atlas(rec: &PhaseAtlasRecord) -> Vec<u8> {
     w.buf
 }
 
-/// Decode [`PhaseAtlasRecord`] from compact deterministic v1 binary form.
+/// Decode [`PhaseAtlasRecord`] from compact deterministic v1 or v2 binary form.
 pub fn decode_phase_atlas(data: &[u8]) -> Result<PhaseAtlasRecord, String> {
     let mut r = BinReader::new(data);
     let ver = r.read_u8()?;
-    if ver != CODEC_VERSION_V1 {
+    if ver != CODEC_VERSION_V1 && ver != CODEC_VERSION_V2 {
         return Err(format!("unsupported PhaseAtlasRecord version {ver}"));
     }
     let width = read_u32_uleb(&mut r)?;
@@ -356,6 +475,15 @@ pub fn decode_phase_atlas(data: &[u8]) -> Result<PhaseAtlasRecord, String> {
         let cert_tag = r.read_u8()?;
         let density_num = r.read_nat()?;
         let density_den = r.read_nat()?;
+        let arith_filter = if ver == CODEC_VERSION_V2 {
+            match r.read_u8()? {
+                0 => None,
+                1 => Some(read_arith_filter(&mut r, 0)?),
+                t => return Err(format!("invalid optional ArithFilter tag {t}")),
+            }
+        } else {
+            None
+        };
         regions.push(PhaseRegionRecord {
             zero_mask,
             pos_mask,
@@ -365,6 +493,7 @@ pub fn decode_phase_atlas(data: &[u8]) -> Result<PhaseAtlasRecord, String> {
             cert_tag,
             density_num,
             density_den,
+            arith_filter,
         });
     }
     let n_agg = read_usize_uleb(&mut r)?;

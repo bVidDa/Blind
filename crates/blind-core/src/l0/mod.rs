@@ -30,6 +30,7 @@ pub mod periodic_stride;
 pub mod petri_lowering;
 pub mod phase;
 pub mod phase_atlas;
+pub mod phase_atlas_arith;
 mod phase_atlas_euclid;
 pub mod phase_atlas_export;
 pub mod plan;
@@ -53,6 +54,7 @@ pub mod simd_census;
 pub mod sink_slice;
 pub mod skolem_signed;
 pub mod tropical_octagon;
+pub mod two_op_decidable_lean4;
 pub mod universal_bct;
 pub mod universal_bct_lean4;
 pub mod universal_cts;
@@ -154,6 +156,7 @@ pub use phase_atlas::{
     build_phase_atlas, try_certify_never_from_atlas, PhaseAtlas, PhaseCertKind, PhaseKind,
     PhaseLookupResult, PhaseRegion,
 };
+pub use phase_atlas_arith::ArithFilter;
 pub use phase_atlas_export::{emit_lean4_phase_atlas_region, emit_smt2_phase_atlas_region};
 pub use plan::{DeltaPlan, DormantPlan, L0Plan, L0PlanExt, L0PlanKind, PostPass1};
 pub use positive_fir::{try_shortcut_reservoir_step, PositiveFirClock};
@@ -204,6 +207,10 @@ pub use sink_slice::{
 pub use tropical_octagon::{
     find_inductive_dominant_deltas, step_pass_octagon, try_prove_never_octagon,
     verify_octagon_never_cert, DominantDelta, OctagonBound, OctagonDbm, OctagonNeverCert,
+};
+pub use two_op_decidable_lean4::{
+    enumerate_all_771_k2_primes_with_witnesses, export_two_op_decidable_lean4, TwoOpCensusSummary,
+    TwoOpPrimeWitness, TwoOpWitness,
 };
 pub use universal_bct::{
     build_universal_bct_l0, compile_cts_to_bct, decode_bct_data, encode_bct_cursor,

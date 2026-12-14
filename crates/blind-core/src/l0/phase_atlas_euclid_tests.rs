@@ -140,7 +140,17 @@ fn phase_atlas_euclid_12_named_k2_pids_and_pool_parity() {
         // sv=0: all closed cones 100% sound against Pool::evaluate (divisibility locus stays Open!).
         let atlas0 = build_phase_atlas(ops, ir.width, 0).expect("atlas sv=0");
         assert_eq!(sum_densities(&atlas0), Rat::one());
-        // Verify exact congruence witnesses (k = 1..=6) never trigger false NeverHalt!
+        assert!(
+            atlas0.is_pointwise_closed(),
+            "PID {pid} sv=0 must be pointwise closed via ArithFilter"
+        );
+        assert!(
+            atlas0.open_density.0.is_zero(),
+            "PID {pid} sv=0 must close to exact rational open_density == 0/1, got {}/{}",
+            atlas0.open_density.0.to_decimal_string(),
+            atlas0.open_density.1.to_decimal_string()
+        );
+        // Verify exact congruence witnesses (k = 1..=6) classify directly as Halts!
         for k in 1u64..=6 {
             let pt: Vec<Nat> = match pid {
                 4688 => vec![Nat::ONE, Nat::from_u64(1 + 4 * k), Nat::ONE],
@@ -154,7 +164,7 @@ fn phase_atlas_euclid_12_named_k2_pids_and_pool_parity() {
             };
             let lk = atlas0.classify_state(&pt);
             assert!(
-                !lk.phase.is_never_halt(),
+                matches!(lk.phase, PhaseKind::Halts { .. }),
                 "PID {pid} k={k} halting witness {pt:?} misclassified as {lk:?}"
             );
         }
@@ -188,12 +198,16 @@ fn phase_atlas_euclid_12_named_k2_pids_and_pool_parity() {
         );
     }
 
-    // Verify parity-band non-polyhedral witness on PID 9226 (575/576 closed; 1/576 open band):
-    // (2k, 1, 2k, 1) never halts while (2k+1, 1, 2k+1, 1) halts!
+    // Verify Apéry-zeta(3) modular-band witness on PID 9226:
+    // 100% pointwise closed (`is_pointwise_closed() == true`) via `ModBound`, while preserving
+    // exact rational unsplit band measure `1/576` in `open_density` (true halting density inside
+    // the band is irrational: `zeta(3)/24 + pi^2/48 - 661/2592`).
+    // `(2k, 1, 2k, 1)` classifies as Periodic(1) while `(2k+1, 1, 2k+1, 1)` classifies as Halts!
     let ir9226 = decode_l0_ir(9226);
     let ops9226 = ir9226.flat_ops().unwrap();
     let atlas9226 = build_phase_atlas(ops9226, ir9226.width, 0).expect("9226 atlas");
     assert_eq!(sum_densities(&atlas9226), Rat::one());
+    assert!(atlas9226.is_pointwise_closed());
     assert_eq!(atlas9226.open_density, (Nat::ONE, Nat::from_u64(576)));
     for k in 2u64..=6 {
         let even: Vec<Nat> = [2 * k, 1, 2 * k, 1]
@@ -212,11 +226,11 @@ fn phase_atlas_euclid_12_named_k2_pids_and_pool_parity() {
             .unwrap();
         assert!(!matches!(ev_e.first_zero, StopResult::Found(_)));
         assert!(matches!(ev_o.first_zero, StopResult::Found(_)));
-        assert!(!matches!(
-            atlas9226.classify_state(&even).phase,
+        assert!(atlas9226.classify_state(&even).phase.is_never_halt());
+        assert!(matches!(
+            atlas9226.classify_state(&odd).phase,
             PhaseKind::Halts { .. }
         ));
-        assert!(!atlas9226.classify_state(&odd).phase.is_never_halt());
     }
     assert!(total_checked >= 600);
 }
@@ -302,11 +316,110 @@ fn phase_atlas_euclid_k2_prime_sweep_1_to_100000() {
         rem_open_sv0.len()
     );
     assert_eq!(total_k2, 557);
-    // Exact polyhedral ceiling: 41/41 polyhedrally separable k=2 primes closed (66 -> 25/557 open;
-    // 532/557 = 95.5% closed). All 25 remaining open primes are proven non-polyhedral:
-    // 18 exact divisibility hyperplanes (M | Y) + 7 modular parity bands (1/576 open density).
-    assert!(
-        open_sv0 <= 25,
-        "expected <= 25/557 open k=2 primes on sv=0 (41/41 polyhedral closed), got {open_sv0}/557: {rem_open_sv0:?}"
+    assert_eq!(
+        open_sv0, 7,
+        "expected only the 7 Apéry-zeta(3) 1/576 modular-band primes to keep non-zero open_density in 1..=100,000, got {open_sv0}/557: {rem_open_sv0:?}"
     );
+}
+
+#[test]
+fn phase_atlas_arith_closes_all_771_k2_primes_pointwise_and_pool_parity() {
+    use crate::l0::prime_frontier::decode_l0_u64_to_compact;
+    use blind_ir::region_from_flat_ops;
+
+    const EMPTY_OP: CompactOp = CompactOp {
+        sources: [0; 2],
+        guards: [0; 2],
+        targets: [0; 2],
+        nsrc: 0,
+        nguard: 0,
+        ntarget: 0,
+    };
+    let mut pool = Pool::default();
+    let mut buf = [EMPTY_OP; 32];
+    let (mut total_k2, mut total_primes) = (0usize, 0usize);
+    let (mut pointwise_closed, mut exact_zero_open, mut apery_1_576) = (0usize, 0usize, 0usize);
+    let mut not_closed = Vec::new();
+    let mut non_zero_open = Vec::new();
+    let mut pts_verified = 0usize;
+
+    for pid in 19u64..=6_546_114 {
+        let Some((len, w)) = decode_l0_u64_to_compact(pid, &mut buf) else {
+            continue;
+        };
+        if len != 2 {
+            continue;
+        }
+        total_k2 += 1;
+        let ops = &buf[..2];
+        if !prime_decompose(ops, w).is_irreducible_prime {
+            continue;
+        }
+        total_primes += 1;
+        let atlas = build_phase_atlas(ops, w, 0).expect("k2 atlas");
+        assert_eq!(sum_densities(&atlas), Rat::one(), "PID {pid} density sum");
+        if atlas.is_pointwise_closed() {
+            pointwise_closed += 1;
+        } else {
+            not_closed.push(pid);
+        }
+        if atlas.open_density.0.is_zero() {
+            exact_zero_open += 1;
+        } else if atlas.open_density == (Nat::ONE, Nat::from_u64(576))
+            || atlas.open_density == (Nat::from_u64(5), Nat::from_u64(576))
+        {
+            apery_1_576 += 1;
+        } else {
+            non_zero_open.push((
+                pid,
+                atlas.open_density.0.to_decimal_string(),
+                atlas.open_density.1.to_decimal_string(),
+            ));
+        }
+        let ir = region_from_flat_ops(ops.to_vec(), w);
+        let mut s = pid ^ 0x517C_C1B7_2722_0A95;
+        let horizon = Nat::from_u64(400);
+        for _ in 0..16 {
+            let mut st = Vec::with_capacity(w);
+            for d in 0..w {
+                s = s
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407 ^ (d as u64));
+                st.push(Nat::from_u64((s >> 33) % 9));
+            }
+            let lk = atlas.classify_state(&st);
+            if lk.phase == PhaseKind::Open {
+                continue;
+            }
+            let ev = pool.evaluate(&ir, &st, &horizon, Some(0)).unwrap();
+            match lk.phase {
+                PhaseKind::Halts { exact_bound } => match ev.first_zero {
+                    StopResult::Found(t) => {
+                        if let Some(b) = exact_bound {
+                            assert!(t <= Nat::from_u64(b), "PID {pid} st={st:?}");
+                        }
+                    }
+                    other => panic!("PID {pid} st={st:?} atlas={lk:?} pool={other:?}"),
+                },
+                PhaseKind::Periodic { .. } | PhaseKind::Diverges { .. } | PhaseKind::NeverHalt => {
+                    assert!(
+                        !matches!(ev.first_zero, StopResult::Found(_)),
+                        "PID {pid} st={st:?} atlas={lk:?} pool={:?}",
+                        ev.first_zero
+                    );
+                }
+                PhaseKind::Open => unreachable!(),
+            }
+            pts_verified += 1;
+        }
+    }
+    eprintln!(
+        "[ALL k=2 primes] total_k2={total_k2} primes={total_primes} pointwise_closed={pointwise_closed}/{total_primes} exact_zero_open={exact_zero_open}/{total_primes} apery_1_576={apery_1_576}/{total_primes} pts_verified={pts_verified} not_closed={not_closed:?} other_open={non_zero_open:?}"
+    );
+    assert_eq!(total_k2, 30_105);
+    assert_eq!(total_primes, 771);
+    assert_eq!(pointwise_closed, 771, "not_closed={not_closed:?}");
+    assert_eq!(exact_zero_open, 753, "other_open={non_zero_open:?}");
+    assert_eq!(apery_1_576, 18, "other_open={non_zero_open:?}");
+    assert!(pts_verified >= 10_000);
 }

@@ -52,6 +52,7 @@ const fn encode_cert_kind(kind: PhaseCertKind) -> u8 {
         PhaseCertKind::EuclideanReflect => 3,
         PhaseCertKind::BackwardBasin => 4,
         PhaseCertKind::Open => 5,
+        PhaseCertKind::ArithModSubCone => 6,
     }
 }
 
@@ -63,6 +64,7 @@ fn decode_cert_kind(tag: u8) -> Result<PhaseCertKind, String> {
         3 => Ok(PhaseCertKind::EuclideanReflect),
         4 => Ok(PhaseCertKind::BackwardBasin),
         5 => Ok(PhaseCertKind::Open),
+        6 => Ok(PhaseCertKind::ArithModSubCone),
         other => Err(format!("unknown PhaseCertKind tag {other}")),
     }
 }
@@ -84,6 +86,7 @@ impl From<&PhaseAtlas> for PhaseAtlasRecord {
                     cert_tag: encode_cert_kind(r.cert_kind),
                     density_num: r.density_num.clone(),
                     density_den: r.density_den.clone(),
+                    arith_filter: r.arith_filter.clone(),
                 }
             })
             .collect();
@@ -167,6 +170,7 @@ impl TryFrom<&PhaseAtlasRecord> for PhaseAtlas {
                 density_num: r.density_num.clone(),
                 density_den: r.density_den.clone(),
                 cert_kind: decode_cert_kind(r.cert_tag)?,
+                arith_filter: r.arith_filter.clone(),
             });
         }
         let z = || (Nat::ZERO, Nat::ONE);
@@ -260,11 +264,18 @@ mod tests {
         assert_eq!(store.schema_version().unwrap(), crate::SCHEMA_VERSION);
         assert_eq!(crate::SCHEMA_VERSION, 5);
 
-        for pid in [7u64, 1771, 6399] {
+        for pid in [7u64, 1771, 4688, 6399, 7622, 9226] {
             let ir = pool
                 .analyze(&Nat::from_u64(pid), &Limits::l0(), None)
                 .unwrap();
             let atlas = build_phase_atlas(ir.flat_ops().unwrap(), ir.width, 0).unwrap();
+            let rec = PhaseAtlasRecord::from(&atlas);
+            let blob = super::super::encode_phase_atlas(&rec);
+            if matches!(pid, 4688 | 7622 | 9226) {
+                assert_eq!(blob[0], 2, "PID {pid} must encode as CODEC_VERSION_V2");
+            } else {
+                assert_eq!(blob[0], 1, "PID {pid} without ArithFilter stays V1");
+            }
             let written = store.save_phase_atlas_typed(&ir.ir_hash, &atlas).unwrap();
             assert!(written > 0);
             let loaded = store
@@ -273,6 +284,57 @@ mod tests {
                 .unwrap();
             assert_eq!(loaded, atlas, "lossless roundtrip mismatch on PID {pid}");
         }
+
+        use blind_core::l0::phase_atlas_arith::ArithFilter;
+        use smallvec::smallvec;
+        let synth_filter = ArithFilter::And(vec![
+            ArithFilter::LinearCongruence {
+                coeffs: smallvec![1, -2, 3],
+                modulus: 6,
+                remainder: 5,
+                negated: false,
+            },
+            ArithFilter::LinearDivisibility {
+                dividend: smallvec![-1, 1, 0],
+                divisor: smallvec![2, 0, 2],
+                negated: true,
+            },
+            ArithFilter::ModBound {
+                dividend: smallvec![0, -1, 1, -1],
+                divisor: smallvec![0, 1, 0, 1],
+                bound: smallvec![-1, 1, 1, 0],
+                strict_lo: true,
+                negated: false,
+            },
+        ]);
+        let mk_rec = |w, tag, af| PhaseAtlasRecord {
+            width: w,
+            stop_var: 0,
+            regions: vec![PhaseRegionRecord {
+                zero_mask: 0,
+                pos_mask: (1u16 << w) - 1,
+                ineqs: vec![],
+                phase_tag: 0,
+                phase_param: 0,
+                cert_tag: tag,
+                density_num: Nat::ONE,
+                density_den: Nat::ONE,
+                arith_filter: af,
+            }],
+            aggregate_densities: vec![],
+            backward_basin_cones: None,
+        };
+        let rec_v2 = mk_rec(4, 6, Some(synth_filter));
+        let blob_v2 = super::super::encode_phase_atlas(&rec_v2);
+        assert_eq!(blob_v2[0], 2);
+        assert_eq!(super::super::decode_phase_atlas(&blob_v2).unwrap(), rec_v2);
+
+        let rec_v1 = mk_rec(3, 0, None);
+        let blob_v1 = super::super::encode_phase_atlas(&rec_v1);
+        assert_eq!(blob_v1[0], 1);
+        let dec_v1 = super::super::decode_phase_atlas(&blob_v1).unwrap();
+        assert_eq!(dec_v1, rec_v1);
+        assert!(dec_v1.regions[0].arith_filter.is_none());
 
         drop(store);
         for ext in ["", "-wal", "-shm"] {

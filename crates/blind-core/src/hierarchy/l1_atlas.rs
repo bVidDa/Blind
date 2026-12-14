@@ -89,6 +89,7 @@ pub(super) fn push_region(
         density_num,
         density_den,
         cert_kind,
+        arith_filter: None,
     });
 }
 
@@ -385,6 +386,10 @@ fn try_route1_zero_extra(red: &L1Reduction, orig_w: usize, stop_var: usize) -> O
             density_num: reg.density_num.clone(),
             density_den: reg.density_den.clone(),
             cert_kind: reg.cert_kind,
+            arith_filter: reg
+                .arith_filter
+                .as_ref()
+                .map(|f| f.project_from_flat(orig_w, &red.orig_to_flat)),
         });
     }
     let bb = flat
