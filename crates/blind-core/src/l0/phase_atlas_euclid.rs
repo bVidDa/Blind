@@ -25,7 +25,7 @@ const MAX_REFINE_DEPTH: usize = 5;
 const MAX_REFINE_SUBCONES: usize = 24;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ExitFate {
+pub(super) enum ExitFate {
     Halts,
     Periodic(u64),
     NeverHalt,
@@ -34,7 +34,7 @@ enum ExitFate {
 }
 
 impl ExitFate {
-    fn combine(self, o: Self) -> Self {
+    pub(super) fn combine(self, o: Self) -> Self {
         match (self, o) {
             (Self::Unknown, _) | (_, Self::Unknown) => Self::Unknown,
             (Self::Mixed, _) | (_, Self::Mixed) => Self::Mixed,
@@ -45,7 +45,7 @@ impl ExitFate {
         }
     }
 
-    fn to_phase(self) -> Option<PhaseKind> {
+    pub(super) fn to_phase(self) -> Option<PhaseKind> {
         match self {
             Self::Halts => Some(PhaseKind::Halts { exact_bound: None }),
             Self::Periodic(p) => Some(PhaseKind::Periodic { period: p }),
@@ -55,7 +55,7 @@ impl ExitFate {
     }
 }
 
-fn id_core_masked(k: usize, zm: u8) -> SmallVec<[LinExpr; MAX_CORE_VARS]> {
+pub(super) fn id_core_masked(k: usize, zm: u8) -> SmallVec<[LinExpr; MAX_CORE_VARS]> {
     (0..k)
         .map(|i| {
             if (zm >> i) & 1 != 0 {
@@ -67,7 +67,7 @@ fn id_core_masked(k: usize, zm: u8) -> SmallVec<[LinExpr; MAX_CORE_VARS]> {
         .collect()
 }
 
-fn step_one_pass(
+pub(super) fn step_one_pass(
     ctx: &AtlasCtx<'_>,
     cone: Cone,
     core: SmallVec<[LinExpr; MAX_CORE_VARS]>,
@@ -97,7 +97,7 @@ fn cone_open_interior(cone: &Cone) -> Cone {
     c
 }
 
-fn cone_with_ineq(cone: &Cone, raw_e: LinExpr, strict: bool) -> Option<Cone> {
+pub(super) fn cone_with_ineq(cone: &Cone, raw_e: LinExpr, strict: bool) -> Option<Cone> {
     let e = raw_e.mask_zeros(cone.zero_mask, cone.k).normalize(cone.k);
     if e.is_zero(cone.k) {
         return (!strict).then(|| cone.clone());
@@ -134,7 +134,7 @@ fn cone_with_ineq(cone: &Cone, raw_e: LinExpr, strict: bool) -> Option<Cone> {
     (next.is_feasible() != Feas::Unsat).then_some(next)
 }
 
-fn image_enters_cone_exact(src: &Cone, y_expr: &[LinExpr], dst: &Cone) -> bool {
+pub(super) fn image_enters_cone_exact(src: &Cone, y_expr: &[LinExpr], dst: &Cone) -> bool {
     let k = src.k;
     (0..k).all(|i| {
         ((dst.zero_mask >> i) & 1 == 0 || matches!(src.classify_sign(&y_expr[i]), Sign::Zero))
@@ -149,7 +149,7 @@ fn image_enters_cone_exact(src: &Cone, y_expr: &[LinExpr], dst: &Cone) -> bool {
     })
 }
 
-fn eval_exit_cone(ctx: &AtlasCtx<'_>, exit_cone: &Cone) -> ExitFate {
+pub(super) fn eval_exit_cone(ctx: &AtlasCtx<'_>, exit_cone: &Cone) -> ExitFate {
     let Some(sv_c) = ctx.core_idx[ctx.stop_var] else {
         return ExitFate::NeverHalt;
     };
@@ -518,7 +518,11 @@ fn refine_cone_rec(
             cone_with_ineq(cone, neg_c, true),
         ) {
             if c_gt.is_feasible() == Feas::Sat && c_lt.is_feasible() == Feas::Sat {
-                *dropped_eq = true;
+                if let Some(c_eq) = cone.with_eq_zero(*cand) {
+                    refine_cone_rec(ctx, &c_eq, depth + 1, out, dropped_eq);
+                } else {
+                    *dropped_eq = true;
+                }
                 refine_cone_rec(ctx, &c_gt, depth + 1, out, dropped_eq);
                 refine_cone_rec(ctx, &c_lt, depth + 1, out, dropped_eq);
                 return;

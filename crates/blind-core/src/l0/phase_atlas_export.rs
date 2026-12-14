@@ -130,6 +130,7 @@ pub(super) fn synthesize_region_proof_plan(
         || sv >= width
         || region.cone.k != width
         || !region.phase.is_never_halt()
+        || region.arith_filter.is_some()
         || !valid_proof_ops(ops, width)
         || (region.cone.zero_mask >> sv) & 1 != 0
         || !region.cone.is_feasible()
