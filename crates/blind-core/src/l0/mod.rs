@@ -2,6 +2,7 @@ pub mod algebraic_ring;
 pub mod blind_query;
 pub mod bounds;
 pub mod cfinite_positivity;
+pub mod champion_catalog;
 mod cone_algebra;
 mod cone_eval;
 pub mod cone_router;
@@ -58,6 +59,8 @@ pub mod universal_bct_lean4;
 pub mod universal_cts;
 pub mod universal_cts_lean4;
 pub mod universal_l0;
+pub mod universal_rc2cm;
+pub mod universal_rc2cm_lean4;
 
 pub use blind_query::{
     atlas_is_phase_mixed, atlas_total_never_density, probe_age_tube_l0, query_programs_l0,
@@ -72,6 +75,7 @@ pub use cfinite_positivity::{
     count_real_roots_in, isolate_real_roots, poly_eval_dyadic_sign, CFiniteRecurrence, Dyadic,
     DyadicInterval,
 };
+pub use champion_catalog::{champion_catalog, ChampionEntry};
 pub use cone_router::{
     try_prove_never_cone_router, verify_cone_router_cert, ConeRouterCert, RouterConeNode,
     RouterTransition,
@@ -220,3 +224,10 @@ pub use universal_cts::{
     CTS_REG_M, CTS_REG_P, CTS_REG_T,
 };
 pub use universal_cts_lean4::{export_lean4_fused_soundness, export_lean4_universal_cts_soundness};
+pub use universal_rc2cm::{
+    build_universal_rc2cm, compile_minsky_to_rc2cm, eval_minsky_ref, eval_universal_rc2cm,
+    MinskyInstr, MinskyRefResult, Rc2cmEvalResult, Rc2cmVariant, UniversalRc2cmL1,
+};
+pub use universal_rc2cm_lean4::{
+    export_lean4_universal_rc2cm_canon_soundness, export_lean4_universal_rc2cm_d0_soundness,
+};

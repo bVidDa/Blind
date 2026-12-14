@@ -1,29 +1,35 @@
-//! Wave 1 (v2.6.0): Standalone Zero-`axiom`, Zero-`sorry`, Zero-Mathlib Lean 4.36.0 Proof
+//! Wave 4 (v2.7.0): Standalone Zero-`axiom`, Zero-`sorry`, Zero-Mathlib Lean 4.36.0 Proof
 //! Exporters for:
-//! 1. `export_lean4_universal_bct_soundness()`: Step-by-step Bitwise Cyclic Tag (BCT) simulation
-//!    soundness proof for the 544-bit, 36-op, 19-var Guarded Native BCT Universal `L0` Machine.
+//! 1. `export_lean4_universal_bct_soundness()`: Exact inductive step-by-step Bitwise Cyclic Tag
+//!    (BCT) simulation soundness proof for the 340-bit `L0` (`347`-bit Canonical), 24-op, 12-var,
+//!    8-delta, 29-guard Universal BCT `L0` Machine.
 //! 2. `export_lean4_one_op_l0_bound()`: Exact theorem proving every 1-op `L0` program is
 //!    idempotent (`stepOp op (stepOp op s) = stepOp op s`) and stabilizes in `<= 1` pass,
 //!    establishing the strict `k >= 2` op lower bound for universal `L0`.
 
 use crate::l0::universal_bct::{
-    build_universal_bct_l0, UniversalBctL0, BCT_RAW_B, BCT_RAW_Q0, BCT_RAW_Q1, BCT_RAW_Q2,
-    BCT_RAW_QD0, BCT_RAW_QD1, BCT_RAW_QD2, BCT_RAW_QREL, BCT_RAW_QREST, BCT_RAW_QRET, BCT_RAW_RC,
+    build_universal_bct_l0, UniversalBctL0, BCT_RAW_P_TOK, BCT_RAW_RD, BCT_RAW_RM, BCT_RAW_U,
 };
 use crate::lean4_export::common::{dedup_guards, emit_state_struct, emit_step_op_def};
 use blind_ir::CompactOp;
 use core::fmt::Write;
 
-const RAW_PARAM_NAMES: [&str; 19] = [
-    "d", "m", "p", "c", "t", "x", "f", "a", "b", "rc", "q0", "q1", "q2", "qrel", "qd0", "qd1",
-    "qd2", "qret", "qrest",
+const RAW_PARAM_NAMES: [&str; 12] = [
+    "d", "m", "h", "pr", "c", "x", "f", "rc", "rm", "rd", "u", "p",
 ];
 
-fn emit_op_zero_lemma(s: &mut String, idx: usize, op: &CompactOp, cv: usize, pat: &str) {
+fn emit_op_zero_lemma(
+    s: &mut String,
+    name: &str,
+    idx: usize,
+    op: &CompactOp,
+    cv: usize,
+    pat: &str,
+) {
     let guards = dedup_guards(op);
     let _ = writeln!(
         s,
-        "theorem stepOp{idx}_zero (st : State) (h : st.x{cv} = 0) : stepOp{idx} st = st := by\n  \
+        "theorem {name} (st : State) (h : st.x{cv} = 0) : stepOp{idx} st = st := by\n  \
          cases st with | mk {pat} =>\n    dsimp only [stepOp{idx}] at *; subst h"
     );
     if guards.contains(&cv) {
@@ -46,23 +52,27 @@ fn emit_op_zero_lemma(s: &mut String, idx: usize, op: &CompactOp, cv: usize, pat
     if guards.is_empty() {
         let _ = writeln!(s, "    {body}\n");
     } else {
+        let mut ind = 4usize;
         for _ in 0..guards.len() {
-            let _ = writeln!(s, "    split");
+            let _ = writeln!(s, "{}split", " ".repeat(ind));
+            let _ = writeln!(s, "{}·", " ".repeat(ind));
+            ind += 2;
         }
-        let _ = writeln!(s, "    · {body}\n    · rfl\n");
+        let _ = writeln!(s, "{}{body}", " ".repeat(ind));
+        for g in (0..guards.len()).rev() {
+            let _ = writeln!(s, "{}· rfl", " ".repeat(4 + 2 * g));
+        }
+        let _ = writeln!(s);
     }
 }
 
 fn emit_block_defs_and_inactive(s: &mut String, mach: &UniversalBctL0) {
     for (name, range) in [
-        ("stepQ0H", 0..1),
-        ("stepQRET", 1..7),
-        ("stepQREST", 7..16),
-        ("stepDIV", 16..20),
-        ("stepQD2", 20..29),
-        ("stepQREL", 29..32),
-        ("stepTRC", 32..33),
-        ("stepQ0T", 33..36),
+        ("stepAPP", 0..6),
+        ("stepDIVB", 6..13),
+        ("stepCEVEN", 13..17),
+        ("stepDIVA", 17..22),
+        ("stepREL", 22..24),
     ] {
         let expr = range.fold("st".to_string(), |acc, i| format!("stepOp{i} ({acc})"));
         let _ = writeln!(s, "def {name} (st : State) : State := {expr}");
@@ -70,7 +80,7 @@ fn emit_block_defs_and_inactive(s: &mut String, mach: &UniversalBctL0) {
     let flat = (0..mach.ops_count).fold("st".to_string(), |acc, i| format!("stepOp{i} ({acc})"));
     let _ = writeln!(
         s,
-        "def stepPass (st : State) : State := stepQ0T (stepTRC (stepQREL (stepQD2 (stepDIV (stepQREST (stepQRET (stepQ0H st)))))))\n\
+        "def stepPass (st : State) : State := stepREL (stepDIVA (stepCEVEN (stepDIVB (stepAPP st))))\n\
          def stepPassFlat (st : State) : State := {flat}\n\
          theorem stepPass_eq_flat (st : State) : stepPass st = stepPassFlat st := rfl\n\
          def runSteps : Nat -> State -> State | 0, st => st | n + 1, st => runSteps n (stepPass st)\n\
@@ -84,25 +94,20 @@ fn emit_block_defs_and_inactive(s: &mut String, mach: &UniversalBctL0) {
     let mk_f: Vec<String> = (0..mach.width)
         .map(|v| format!("x{v} := {}", field_for_canon[v]))
         .collect();
-    let ctrl: Vec<String> = (BCT_RAW_Q0 as usize..=BCT_RAW_QREST as usize)
-        .map(|r| format!("st.x{}", mach.var_of[r]))
-        .collect();
+    let v_u = mach.var_of[BCT_RAW_U as usize];
+    let v_p = mach.var_of[BCT_RAW_P_TOK as usize];
     let _ = writeln!(
         s,
-        "def mkState (d m p c t x f a b rc q0 q1 q2 qrel qd0 qd1 qd2 qret qrest : Nat) : State := {{ {} }}\n\
-         def controlTokenSum (st : State) : Nat := {}",
-        mk_f.join(", "),
-        ctrl.join(" + ")
+        "def mkState (d m h pr c x f rc rm rd u p : Nat) : State := {{ {} }}\n\
+         def controlTokenSum (st : State) : Nat := st.x{v_u} + st.x{v_p}",
+        mk_f.join(", ")
     );
-    let inactive_blocks: [(&str, &[usize], std::ops::Range<usize>); 8] = [
-        ("stepQ0H", &[10], 0..1),
-        ("stepQRET", &[17], 1..7),
-        ("stepQREST", &[8, 18], 7..16),
-        ("stepDIV", &[14, 15], 16..20),
-        ("stepQD2", &[16], 20..29),
-        ("stepQREL", &[13], 29..32),
-        ("stepTRC", &[9], 32..33),
-        ("stepQ0T", &[11, 12], 33..36),
+    let inactive_blocks: [(&str, &[usize], std::ops::Range<usize>); 5] = [
+        ("stepAPP", &[8, 9], 0..6),
+        ("stepDIVB", &[8, 9, 10], 6..13),
+        ("stepCEVEN", &[10], 13..17),
+        ("stepDIVA", &[11], 17..22),
+        ("stepREL", &[11], 22..24),
     ];
     for (bfn, zeros, range) in inactive_blocks {
         let vars: Vec<&str> = RAW_PARAM_NAMES
@@ -142,249 +147,398 @@ local macro "simp_op " id:ident : tactic =>
     not_succ_succ_le_one, add_two_sub_one, Nat.add_sub_cancel, Nat.sub_self, Nat.sub_zero,
     Nat.zero_add, Nat.add_zero, ite_true, ite_false, ite_self])
 
-theorem stepDIV_ge2 (d m p c t x f a rc : Nat) : stepDIV (mkState d m p c t (x + 2) f a 0 rc 0 0 0 0 1 0 0 0 0) = mkState d m p c (t + 1) x f a 0 rc 0 0 0 0 1 0 0 0 0 := by
-  simp only [stepDIV]
-  rw [show stepOp16 (mkState d m p c t (x + 2) f a 0 rc 0 0 0 0 1 0 0 0 0) = mkState d m p c t (x + 1) f a 0 rc 0 0 0 0 0 1 0 0 0 by simp_op stepOp16, stepOp17_zero _ rfl]
-  cases x with
-  | zero => rw [show stepOp18 (mkState d m p c t 1 f a 0 rc 0 0 0 0 0 1 0 0 0) = mkState d m p c (t + 1) 0 f a 0 rc 0 0 0 0 1 0 0 0 0 by simp_op stepOp18, stepOp19_zero _ rfl]
-  | succ x' => rw [show stepOp18 (mkState d m p c t (x' + 1 + 1) f a 0 rc 0 0 0 0 0 1 0 0 0) = mkState d m p c (t + 1) (x' + 1) f a 0 rc 0 0 0 0 1 0 0 0 0 by simp_op stepOp18, stepOp19_zero _ rfl]
-theorem stepDIV_small (d m p c t r f a rc : Nat) (hr : r = 0 ∨ r = 1) : stepDIV (mkState d m p c t r f a 0 rc 0 0 0 0 1 0 0 0 0) = mkState d m p c t 0 f a r rc 0 0 0 0 0 0 1 0 0 := by
-  rcases hr with rfl | rfl <;> simp only [stepDIV]
-  · rw [show stepOp16 (mkState d m p c t 0 f a 0 rc 0 0 0 0 1 0 0 0 0) = mkState d m p c t 0 f a 0 rc 0 0 0 0 1 0 0 0 0 by simp_op stepOp16,
-      show stepOp17 (mkState d m p c t 0 f a 0 rc 0 0 0 0 1 0 0 0 0) = mkState d m p c t 0 f a 0 rc 0 0 0 0 0 0 1 0 0 by simp_op stepOp17, stepOp18_zero _ rfl, stepOp19_zero _ rfl]
-  · rw [show stepOp16 (mkState d m p c t 1 f a 0 rc 0 0 0 0 1 0 0 0 0) = mkState d m p c t 0 f a 0 rc 0 0 0 0 0 1 0 0 0 by simp_op stepOp16, stepOp17_zero _ rfl,
-      show stepOp18 (mkState d m p c t 0 f a 0 rc 0 0 0 0 0 1 0 0 0) = mkState d m p c t 0 f a 0 rc 0 0 0 0 0 1 0 0 0 by simp_op stepOp18,
-      show stepOp19 (mkState d m p c t 0 f a 0 rc 0 0 0 0 0 1 0 0 0) = mkState d m p c t 0 f a 1 rc 0 0 0 0 0 0 1 0 0 by simp_op stepOp19]
-theorem stepQD2_no_rc (d m p c t f a r : Nat) : stepOp21 (stepOp20 (mkState d m p c t 0 f a r 0 0 0 0 0 0 0 1 0 0)) = mkState d m p c t 0 f a r 0 0 0 0 0 0 0 1 0 0 := by
-  rw [show stepOp20 (mkState d m p c t 0 f a r 0 0 0 0 0 0 0 1 0 0) = mkState d m p c t 0 f a r 0 0 0 0 0 0 0 1 0 0 by cases c <;> simp_op stepOp20,
-    show stepOp21 (mkState d m p c t 0 f a r 0 0 0 0 0 0 0 1 0 0) = mkState d m p c t 0 f a r 0 0 0 0 0 0 0 1 0 0 by simp_op stepOp21]
-theorem stepQRET_f0 (d m p c b : Nat) : stepOp3 (stepOp2 (stepOp1 (mkState d m p c 0 0 0 0 b 0 0 0 0 0 0 0 0 1 0))) = mkState d m p c 0 0 0 0 b 0 0 0 0 0 0 0 0 1 0 := by
-  rw [show stepOp1 (mkState d m p c 0 0 0 0 b 0 0 0 0 0 0 0 0 1 0) = mkState d m p c 0 0 0 0 b 0 0 0 0 0 0 0 0 1 0 by simp_op stepOp1,
-    show stepOp2 (mkState d m p c 0 0 0 0 b 0 0 0 0 0 0 0 0 1 0) = mkState d m p c 0 0 0 0 b 0 0 0 0 0 0 0 0 1 0 by simp_op stepOp2,
-    show stepOp3 (mkState d m p c 0 0 0 0 b 0 0 0 0 0 0 0 0 1 0) = mkState d m p c 0 0 0 0 b 0 0 0 0 0 0 0 0 1 0 by simp_op stepOp3]
-theorem pass_q0_halt (p c : Nat) : stepPass (mkState 0 1 p c 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0) = mkState 0 0 p c 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 := by
-  unfold stepPass; rw [show stepQ0H (mkState 0 1 p c 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0) = mkState 0 0 p c 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 by simp only [stepQ0H]; simp_op stepOp0,
-    stepQRET_inactive, stepQREST_inactive, stepDIV_inactive, stepQD2_inactive, stepQREL_inactive, stepTRC_inactive]; simp only [stepQ0T]
-  rw [show stepOp33 (mkState 0 0 p c 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0) = mkState 0 0 p c 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 by simp_op stepOp33, stepOp34_zero _ rfl, stepOp35_zero _ rfl]
-theorem pass_halt_fixed (p c : Nat) : stepPass (mkState 0 0 p c 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0) = mkState 0 0 p c 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 := by
-  unfold stepPass; rw [stepQ0H_inactive, stepQRET_inactive, stepQREST_inactive, stepDIV_inactive, stepQD2_inactive, stepQREL_inactive, stepTRC_inactive]; simp only [stepQ0T]
-  rw [show stepOp33 (mkState 0 0 p c 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0) = mkState 0 0 p c 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 by simp_op stepOp33, stepOp34_zero _ rfl, stepOp35_zero _ rfl]
-theorem pass_q0_start (d m' p c f : Nat) : stepPass (mkState d (m' + 2) p c 0 0 f 0 0 0 1 0 0 0 0 0 0 0 0) = mkState d (m' + 2) p 0 0 c f 0 0 1 0 0 0 0 1 0 0 0 0 := by
-  unfold stepPass; rw [show stepQ0H (mkState d (m' + 2) p c 0 0 f 0 0 0 1 0 0 0 0 0 0 0 0) = mkState d (m' + 1) p c 0 0 f 0 0 0 0 1 0 0 0 0 0 0 0 by simp only [stepQ0H]; simp_op stepOp0,
-    stepQRET_inactive, stepQREST_inactive, stepDIV_inactive, stepQD2_inactive, stepQREL_inactive, stepTRC_inactive]; simp only [stepQ0T]
-  rw [show stepOp33 (mkState d (m' + 1) p c 0 0 f 0 0 0 0 1 0 0 0 0 0 0 0) = mkState d (m' + 1) p c 0 0 f 0 0 1 0 0 1 0 0 0 0 0 0 by simp_op stepOp33,
-    show stepOp34 (mkState d (m' + 1) p c 0 0 f 0 0 1 0 0 1 0 0 0 0 0 0) = mkState d (m' + 1) p 0 0 c f 0 0 1 0 0 1 0 0 0 0 0 0 by simp_op stepOp34,
-    show stepOp35 (mkState d (m' + 1) p 0 0 c f 0 0 1 0 0 1 0 0 0 0 0 0) = mkState d (m' + 2) p 0 0 c f 0 0 1 0 0 0 0 1 0 0 0 0 by simp_op stepOp35]
-theorem div_rc_loop (q : Nat) (d m p c x f : Nat) : runSteps q (mkState d m p c 0 (2 * q + x) f 0 0 1 0 0 0 0 1 0 0 0 0) = mkState d m p (c + q) 0 x f 0 0 1 0 0 0 0 1 0 0 0 0 := by
+theorem stepOp6_ge2 (d m h pr c x f rc rm rd : Nat) : stepOp6 (mkState d m h pr c (x + 2) f rc rm rd 1 0) = mkState d m h pr c (x + 1) f rc rm rd 0 1 := by simp_op stepOp6
+theorem stepOp6_one (d m h pr c f rc rm rd : Nat) : stepOp6 (mkState d m h pr c 1 f rc rm rd 1 0) = mkState d m h pr c 0 f rc rm rd 0 1 := by simp_op stepOp6
+theorem stepOp6_zero_x (d m h pr c f rc rm rd u p : Nat) : stepOp6 (mkState d m h pr c 0 f rc rm rd u p) = mkState d m h pr c 0 f rc rm rd u p := by simp_op stepOp6
+theorem stepOp17_succ (d m h pr c x f rc rm rd : Nat) : stepOp17 (mkState d m h pr c (x + 1) f rc rm rd 0 1) = mkState d m h pr (c + 1) x f rc rm rd 1 0 := by cases x <;> simp_op stepOp17
+theorem stepOp17_zero_x (d m h pr c f rc rm rd u p : Nat) : stepOp17 (mkState d m h pr c 0 f rc rm rd u p) = mkState d m h pr c 0 f rc rm rd u p := by simp_op stepOp17
+theorem stepDIVA_load (d m' h pr c' : Nat) : stepDIVA (mkState d (m' + 1) h pr (c' + 1) 0 0 0 0 0 0 1) = mkState d (m' + 1) h pr 0 (c' + 1) 0 1 0 0 1 0 := by
+  simp only [stepDIVA]
+  rw [stepOp17_zero_x,
+    show stepOp18 (mkState d (m' + 1) h pr (c' + 1) 0 0 0 0 0 0 1) = mkState d (m' + 1) h pr (c' + 1) 0 0 0 0 0 0 1 by simp_op stepOp18,
+    show stepOp19 (mkState d (m' + 1) h pr (c' + 1) 0 0 0 0 0 0 1) = mkState d (m' + 1) h pr (c' + 1) 0 0 0 0 0 0 1 by simp_op stepOp19,
+    show stepOp20 (mkState d (m' + 1) h pr (c' + 1) 0 0 0 0 0 0 1) = mkState d (m' + 1) h pr 0 (c' + 1) 0 0 0 0 0 1 by simp_op stepOp20,
+    show stepOp21 (mkState d (m' + 1) h pr 0 (c' + 1) 0 0 0 0 0 1) = mkState d (m' + 1) h pr 0 (c' + 1) 0 1 0 0 1 0 by simp_op stepOp21]
+theorem pass_halt_fixed (pr c rm : Nat) : stepPass (mkState 0 0 0 pr c 0 0 0 rm 0 0 1) = mkState 0 0 0 pr c 0 0 0 rm 0 0 1 := by
+  unfold stepPass
+  rw [show stepAPP (mkState 0 0 0 pr c 0 0 0 rm 0 0 1) = mkState 0 0 0 pr c 0 0 0 rm 0 0 1 by
+        simp only [stepAPP]; rw [show stepOp0 (mkState 0 0 0 pr c 0 0 0 rm 0 0 1) = mkState 0 0 0 pr c 0 0 0 rm 0 0 1 by cases rm <;> simp_op stepOp0,
+        stepOp1_zero _ rfl, stepOp2_zero _ rfl, stepOp3_zero _ rfl, stepOp4_zero _ rfl, stepOp5_zero _ rfl],
+      show stepDIVB (mkState 0 0 0 pr c 0 0 0 rm 0 0 1) = mkState 0 0 0 pr c 0 0 0 rm 0 0 1 by
+        simp only [stepDIVB]; rw [stepOp6_zero _ rfl, stepOp7_zero _ rfl, stepOp8_zero _ rfl, stepOp9_zero _ rfl,
+        show stepOp10 (mkState 0 0 0 pr c 0 0 0 rm 0 0 1) = mkState 0 0 0 pr c 0 0 0 rm 0 0 1 by simp_op stepOp10,
+        show stepOp11 (mkState 0 0 0 pr c 0 0 0 rm 0 0 1) = mkState 0 0 0 pr c 0 0 0 rm 0 0 1 by simp_op stepOp11,
+        show stepOp12 (mkState 0 0 0 pr c 0 0 0 rm 0 0 1) = mkState 0 0 0 pr c 0 0 0 rm 0 0 1 by cases rm <;> simp_op stepOp12],
+      stepCEVEN_inactive,
+      show stepDIVA (mkState 0 0 0 pr c 0 0 0 rm 0 0 1) = mkState 0 0 0 pr c 0 0 0 rm 0 0 1 by
+        simp only [stepDIVA]; rw [stepOp17_zero_x,
+        show stepOp18 (mkState 0 0 0 pr c 0 0 0 rm 0 0 1) = mkState 0 0 0 pr c 0 0 0 rm 0 0 1 by cases c <;> simp_op stepOp18,
+        show stepOp19 (mkState 0 0 0 pr c 0 0 0 rm 0 0 1) = mkState 0 0 0 pr c 0 0 0 rm 0 0 1 by cases c <;> simp_op stepOp19,
+        show stepOp20 (mkState 0 0 0 pr c 0 0 0 rm 0 0 1) = mkState 0 0 0 pr c 0 0 0 rm 0 0 1 by simp_op stepOp20,
+        show stepOp21 (mkState 0 0 0 pr c 0 0 0 rm 0 0 1) = mkState 0 0 0 pr c 0 0 0 rm 0 0 1 by simp_op stepOp21],
+      show stepREL (mkState 0 0 0 pr c 0 0 0 rm 0 0 1) = mkState 0 0 0 pr c 0 0 0 rm 0 0 1 by
+        simp only [stepREL]; rw [show stepOp22 (mkState 0 0 0 pr c 0 0 0 rm 0 0 1) = mkState 0 0 0 pr c 0 0 0 rm 0 0 1 by simp_op stepOp22,
+        show stepOp23 (mkState 0 0 0 pr c 0 0 0 rm 0 0 1) = mkState 0 0 0 pr c 0 0 0 rm 0 0 1 by simp_op stepOp23]]
+theorem pass_init_active (d m' h pr c' : Nat) : stepPass (mkState d (m' + 1) h pr (c' + 1) 0 0 0 0 0 0 1) = mkState d (m' + 1) h pr 0 (c' + 1) 0 1 0 0 1 0 := by
+  unfold stepPass; rw [stepAPP_inactive, stepDIVB_inactive, stepCEVEN_inactive, stepDIVA_load, stepREL_inactive]
+theorem div_c_loop (q : Nat) (d m h pr c x f : Nat) : runSteps q (mkState d m h pr c (2 * q + x) f 1 0 0 1 0) = mkState d m h pr (c + q) x f 1 0 0 1 0 := by
   induction q generalizing c with
   | zero => simp [runSteps]
   | succ k ih =>
     have h1 : 2 * (k + 1) + x = (2 * k + x) + 2 := by omega
     have h2 : c + (k + 1) = (c + 1) + k := by omega
-    rw [h1, runSteps]; unfold stepPass; rw [stepQ0H_inactive, stepQRET_inactive, stepQREST_inactive, stepDIV_ge2, stepQD2_inactive, stepQREL_inactive,
-      show stepTRC (mkState d m p c 1 (2 * k + x) f 0 0 1 0 0 0 0 1 0 0 0 0) = mkState d m p (c + 1) 0 (2 * k + x) f 0 0 1 0 0 0 0 1 0 0 0 0 by simp only [stepTRC]; simp_op stepOp32,
-      stepQ0T_inactive, h2]; exact ih (c + 1)
-theorem div_t_loop (q : Nat) (d m p c t x f a : Nat) : runSteps q (mkState d m p c t (2 * q + x) f a 0 0 0 0 0 0 1 0 0 0 0) = mkState d m p c (t + q) x f a 0 0 0 0 0 0 1 0 0 0 0 := by
-  induction q generalizing t with
+    rw [h1, runSteps]; unfold stepPass
+    rw [stepAPP_inactive,
+      show stepDIVB (mkState d m h pr c ((2 * k + x) + 2) f 1 0 0 1 0) = mkState d m h pr c ((2 * k + x) + 1) f 1 0 0 0 1 by
+        simp only [stepDIVB]; rw [stepOp6_ge2, stepOp7_zero _ rfl, stepOp8_zero _ rfl, stepOp9_zero _ rfl, stepOp10_zero _ rfl, stepOp11_zero _ rfl, stepOp12_zero _ rfl],
+      stepCEVEN_inactive,
+      show stepDIVA (mkState d m h pr c ((2 * k + x) + 1) f 1 0 0 0 1) = mkState d m h pr (c + 1) (2 * k + x) f 1 0 0 1 0 by
+        simp only [stepDIVA]; rw [stepOp17_succ, stepOp18_zero _ rfl, stepOp19_zero _ rfl, stepOp20_zero _ rfl, stepOp21_zero _ rfl],
+      stepREL_inactive, h2]
+    exact ih (c + 1)
+theorem pass_reload_1 (d m h pr' f : Nat) : stepPass (mkState d m h (pr' + 1) 0 1 f 1 0 0 1 0) = mkState d m h (pr' + 1) 0 (pr' + 1) f 1 0 0 0 1 := by
+  unfold stepPass
+  rw [stepAPP_inactive,
+    show stepDIVB (mkState d m h (pr' + 1) 0 1 f 1 0 0 1 0) = mkState d m h (pr' + 1) 0 0 f 1 0 0 0 1 by
+      simp only [stepDIVB]; rw [stepOp6_one, stepOp7_zero _ rfl, stepOp8_zero _ rfl, stepOp9_zero _ rfl, stepOp10_zero _ rfl, stepOp11_zero _ rfl, stepOp12_zero _ rfl],
+    stepCEVEN_inactive,
+    show stepDIVA (mkState d m h (pr' + 1) 0 0 f 1 0 0 0 1) = mkState d m h (pr' + 1) 0 0 f 1 0 0 0 1 by
+      simp only [stepDIVA]; rw [stepOp17_zero_x,
+      show stepOp18 (mkState d m h (pr' + 1) 0 0 f 1 0 0 0 1) = mkState d m h (pr' + 1) 0 0 f 1 0 0 0 1 by simp_op stepOp18,
+      show stepOp19 (mkState d m h (pr' + 1) 0 0 f 1 0 0 0 1) = mkState d m h (pr' + 1) 0 0 f 1 0 0 0 1 by simp_op stepOp19,
+      show stepOp20 (mkState d m h (pr' + 1) 0 0 f 1 0 0 0 1) = mkState d m h (pr' + 1) 0 0 f 1 0 0 0 1 by cases m <;> simp_op stepOp20,
+      show stepOp21 (mkState d m h (pr' + 1) 0 0 f 1 0 0 0 1) = mkState d m h (pr' + 1) 0 0 f 1 0 0 0 1 by simp_op stepOp21],
+    show stepREL (mkState d m h (pr' + 1) 0 0 f 1 0 0 0 1) = mkState d m h (pr' + 1) 0 (pr' + 1) f 1 0 0 0 1 by
+      simp only [stepREL]; rw [show stepOp22 (mkState d m h (pr' + 1) 0 0 f 1 0 0 0 1) = mkState d m h 0 0 (pr' + 1) f 1 0 (pr' + 1) 0 1 by simp_op stepOp22,
+      show stepOp23 (mkState d m h 0 0 (pr' + 1) f 1 0 (pr' + 1) 0 1) = mkState d m h (pr' + 1) 0 (pr' + 1) f 1 0 0 0 1 by simp_op stepOp23]]
+theorem pass_reload_2 (d m h pr' f : Nat) : stepPass (mkState d m h (pr' + 1) 0 (pr' + 1) f 1 0 0 0 1) = mkState d m h (pr' + 1) 1 pr' f 1 0 0 1 0 := by
+  unfold stepPass
+  rw [stepAPP_inactive, stepDIVB_inactive, stepCEVEN_inactive,
+    show stepDIVA (mkState d m h (pr' + 1) 0 (pr' + 1) f 1 0 0 0 1) = mkState d m h (pr' + 1) 1 pr' f 1 0 0 1 0 by
+      simp only [stepDIVA]; rw [stepOp17_succ, stepOp18_zero _ rfl, stepOp19_zero _ rfl, stepOp20_zero _ rfl, stepOp21_zero _ rfl],
+    stepREL_inactive]
+theorem pass_cmd1 (d m' h pr c' : Nat) : stepPass (mkState d (m' + 1) h pr (c' + 1) 1 0 1 0 0 1 0) = mkState d (m' + 1) h pr 0 (c' + 1) 1 1 0 0 1 0 := by
+  unfold stepPass
+  rw [stepAPP_inactive,
+    show stepDIVB (mkState d (m' + 1) h pr (c' + 1) 1 0 1 0 0 1 0) = mkState d (m' + 1) h pr (c' + 1) 0 0 1 0 0 0 1 by
+      simp only [stepDIVB]; rw [stepOp6_one, stepOp7_zero _ rfl, stepOp8_zero _ rfl, stepOp9_zero _ rfl, stepOp10_zero _ rfl, stepOp11_zero _ rfl, stepOp12_zero _ rfl],
+    stepCEVEN_inactive,
+    show stepDIVA (mkState d (m' + 1) h pr (c' + 1) 0 0 1 0 0 0 1) = mkState d (m' + 1) h pr 0 (c' + 1) 1 1 0 0 1 0 by
+      simp only [stepDIVA]; rw [stepOp17_zero_x,
+      show stepOp18 (mkState d (m' + 1) h pr (c' + 1) 0 0 1 0 0 0 1) = mkState d (m' + 1) h pr (c' + 1) 0 0 1 0 0 0 1 by simp_op stepOp18,
+      show stepOp19 (mkState d (m' + 1) h pr (c' + 1) 0 0 1 0 0 0 1) = mkState d (m' + 1) h pr (c' + 1) 0 1 0 0 0 0 1 by simp_op stepOp19,
+      show stepOp20 (mkState d (m' + 1) h pr (c' + 1) 0 1 0 0 0 0 1) = mkState d (m' + 1) h pr 0 (c' + 1) 1 0 0 0 0 1 by simp_op stepOp20,
+      show stepOp21 (mkState d (m' + 1) h pr 0 (c' + 1) 1 0 0 0 0 1) = mkState d (m' + 1) h pr 0 (c' + 1) 1 1 0 0 1 0 by simp_op stepOp21],
+    stepREL_inactive]
+theorem pass_arg0 (d m' h pr c' : Nat) : stepPass (mkState d (m' + 1) h pr (c' + 1) 0 1 1 0 0 1 0) = mkState d (m' + 1) h pr (c' + 1) 0 1 0 0 1 0 0 := by
+  unfold stepPass
+  rw [stepAPP_inactive,
+    show stepDIVB (mkState d (m' + 1) h pr (c' + 1) 0 1 1 0 0 1 0) = mkState d (m' + 1) h pr (c' + 1) 0 1 1 0 0 1 0 by
+      simp only [stepDIVB]; rw [stepOp6_zero_x,
+      show stepOp7 (mkState d (m' + 1) h pr (c' + 1) 0 1 1 0 0 1 0) = mkState d (m' + 1) h pr (c' + 1) 0 1 1 0 0 1 0 by simp_op stepOp7,
+      stepOp8_zero _ rfl, stepOp9_zero _ rfl, stepOp10_zero _ rfl, stepOp11_zero _ rfl, stepOp12_zero _ rfl],
+    show stepCEVEN (mkState d (m' + 1) h pr (c' + 1) 0 1 1 0 0 1 0) = mkState d (m' + 1) h pr (c' + 1) 0 1 0 0 1 0 0 by
+      simp only [stepCEVEN]; rw [show stepOp13 (mkState d (m' + 1) h pr (c' + 1) 0 1 1 0 0 1 0) = mkState d (m' + 1) h pr (c' + 1) 0 1 0 0 1 0 0 by simp_op stepOp13,
+      stepOp14_zero _ rfl, stepOp15_zero _ rfl, stepOp16_zero _ rfl],
+    stepDIVA_inactive, stepREL_inactive]
+theorem pass_arg1 (d m' h pr c' : Nat) : stepPass (mkState d (m' + 1) h pr (c' + 1) 1 1 1 0 0 1 0) = mkState d (m' + 1) h pr (c' + 1) 0 1 0 1 1 0 0 := by
+  unfold stepPass
+  rw [stepAPP_inactive,
+    show stepDIVB (mkState d (m' + 1) h pr (c' + 1) 1 1 1 0 0 1 0) = mkState d (m' + 1) h pr (c' + 1) 0 1 1 0 0 0 1 by
+      simp only [stepDIVB]; rw [stepOp6_one, stepOp7_zero _ rfl, stepOp8_zero _ rfl, stepOp9_zero _ rfl, stepOp10_zero _ rfl, stepOp11_zero _ rfl, stepOp12_zero _ rfl],
+    stepCEVEN_inactive,
+    show stepDIVA (mkState d (m' + 1) h pr (c' + 1) 0 1 1 0 0 0 1) = mkState d (m' + 1) h pr (c' + 1) 0 1 0 1 1 0 0 by
+      simp only [stepDIVA]; rw [stepOp17_zero_x,
+      show stepOp18 (mkState d (m' + 1) h pr (c' + 1) 0 1 1 0 0 0 1) = mkState d (m' + 1) h pr (c' + 1) 0 1 0 1 1 0 0 by simp_op stepOp18,
+      stepOp19_zero _ rfl, stepOp20_zero _ rfl, stepOp21_zero _ rfl],
+    stepREL_inactive]
+
+theorem pass_append (d m' h pr c' arg : Nat) (hh : h = 0 ∨ h = 1) (ha : arg = 0 ∨ arg = 1) :
+    stepPass (mkState d (m' + 1) h pr (c' + 1) 0 1 0 arg 1 0 0) =
+      (if h = 1 then mkState (d + arg * (m' + 1)) (2 * (m' + 1)) 1 pr 0 (c' + 1) 0 1 0 0 1 0
+       else mkState d (m' + 1) 0 pr 0 (c' + 1) 0 1 0 0 1 0) := by
+  rcases hh with rfl | rfl <;> rcases ha with rfl | rfl <;> unfold stepPass
+  · rw [show stepAPP (mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 0 1 0 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 0 0 1 by
+          simp only [stepAPP]; rw [stepOp0_zero _ rfl,
+          show stepOp1 (mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 0 1 0 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 0 1 0 0 by simp_op stepOp1,
+          show stepOp2 (mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 0 1 0 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 0 1 0 0 by simp_op stepOp2,
+          show stepOp3 (mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 0 1 0 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 0 1 0 0 by simp_op stepOp3,
+          show stepOp4 (mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 0 1 0 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 0 1 0 0 by simp_op stepOp4,
+          show stepOp5 (mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 0 1 0 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 0 0 1 by simp_op stepOp5],
+        stepDIVB_inactive, stepCEVEN_inactive, stepDIVA_load, stepREL_inactive]; simp
+  · rw [show stepAPP (mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 1 1 0 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 0 0 1 by
+          simp only [stepAPP]; rw [show stepOp0 (mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 1 1 0 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 1 1 0 0 by simp_op stepOp0,
+          show stepOp1 (mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 1 1 0 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 1 1 0 0 by simp_op stepOp1,
+          show stepOp2 (mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 1 1 0 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 0 1 0 0 by simp_op stepOp2,
+          show stepOp3 (mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 0 1 0 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 0 1 0 0 by simp_op stepOp3,
+          show stepOp4 (mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 0 1 0 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 0 1 0 0 by simp_op stepOp4,
+          show stepOp5 (mkState d (m' + 1) 0 pr (c' + 1) 0 1 0 0 1 0 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 0 0 1 by simp_op stepOp5],
+        stepDIVB_inactive, stepCEVEN_inactive, stepDIVA_load, stepREL_inactive]; simp
+  · have hm2 : (m' + 1) + (m' + 1) = (2 * m' + 1) + 1 := by omega
+    rw [show stepAPP (mkState d (m' + 1) 1 pr (c' + 1) 0 1 0 0 1 0 0) = mkState d ((2 * m' + 1) + 1) 1 pr (c' + 1) 0 0 0 0 0 0 1 by
+          simp only [stepAPP]; rw [stepOp0_zero _ rfl,
+          show stepOp1 (mkState d (m' + 1) 1 pr (c' + 1) 0 1 0 0 1 0 0) = mkState d 0 1 pr (c' + 1) (m' + 1) 1 0 0 1 0 0 by simp_op stepOp1,
+          show stepOp2 (mkState d 0 1 pr (c' + 1) (m' + 1) 1 0 0 1 0 0) = mkState d 0 1 pr (c' + 1) (m' + 1) 1 0 0 1 0 0 by simp_op stepOp2,
+          show stepOp3 (mkState d 0 1 pr (c' + 1) (m' + 1) 1 0 0 1 0 0) = mkState d (m' + 1) 1 pr (c' + 1) 0 1 0 (m' + 1) 1 0 0 by simp_op stepOp3,
+          show stepOp4 (mkState d (m' + 1) 1 pr (c' + 1) 0 1 0 (m' + 1) 1 0 0) = mkState d ((m' + 1) + (m' + 1)) 1 pr (c' + 1) 0 1 0 0 1 0 0 by simp_op stepOp4,
+          show stepOp5 (mkState d ((m' + 1) + (m' + 1)) 1 pr (c' + 1) 0 1 0 0 1 0 0) = mkState d ((m' + 1) + (m' + 1)) 1 pr (c' + 1) 0 0 0 0 0 0 1 by simp_op stepOp5, hm2],
+        stepDIVB_inactive, stepCEVEN_inactive, stepDIVA_load, stepREL_inactive]
+    simp only [ite_true]; congr 1 <;> omega
+  · have hm2 : (m' + 1) + (m' + 1) = (2 * m' + 1) + 1 := by omega
+    rw [show stepAPP (mkState d (m' + 1) 1 pr (c' + 1) 0 1 0 1 1 0 0) = mkState (d + (m' + 1)) ((2 * m' + 1) + 1) 1 pr (c' + 1) 0 0 0 0 0 0 1 by
+          simp only [stepAPP]; rw [show stepOp0 (mkState d (m' + 1) 1 pr (c' + 1) 0 1 0 1 1 0 0) = mkState (d + (m' + 1)) 0 1 pr (c' + 1) (m' + 1) 1 0 1 1 0 0 by simp_op stepOp0,
+          show stepOp1 (mkState (d + (m' + 1)) 0 1 pr (c' + 1) (m' + 1) 1 0 1 1 0 0) = mkState (d + (m' + 1)) 0 1 pr (c' + 1) (m' + 1) 1 0 1 1 0 0 by simp_op stepOp1,
+          show stepOp2 (mkState (d + (m' + 1)) 0 1 pr (c' + 1) (m' + 1) 1 0 1 1 0 0) = mkState (d + (m' + 1)) 0 1 pr (c' + 1) (m' + 1) 1 0 0 1 0 0 by simp_op stepOp2,
+          show stepOp3 (mkState (d + (m' + 1)) 0 1 pr (c' + 1) (m' + 1) 1 0 0 1 0 0) = mkState (d + (m' + 1)) (m' + 1) 1 pr (c' + 1) 0 1 0 (m' + 1) 1 0 0 by simp_op stepOp3,
+          show stepOp4 (mkState (d + (m' + 1)) (m' + 1) 1 pr (c' + 1) 0 1 0 (m' + 1) 1 0 0) = mkState (d + (m' + 1)) ((m' + 1) + (m' + 1)) 1 pr (c' + 1) 0 1 0 0 1 0 0 by simp_op stepOp4,
+          show stepOp5 (mkState (d + (m' + 1)) ((m' + 1) + (m' + 1)) 1 pr (c' + 1) 0 1 0 0 1 0 0) = mkState (d + (m' + 1)) ((m' + 1) + (m' + 1)) 1 pr (c' + 1) 0 0 0 0 0 0 1 by simp_op stepOp5, hm2],
+        stepDIVB_inactive, stepCEVEN_inactive, stepDIVA_load, stepREL_inactive]
+    simp only [ite_true]; congr 1 <;> omega
+
+theorem pass_cmd0_start (d m h pr c' : Nat) : stepPass (mkState d m h pr (c' + 1) 0 0 1 0 0 1 0) = mkState d 0 0 pr (c' + 1) m 0 0 1 0 1 0 := by
+  unfold stepPass
+  rw [stepAPP_inactive,
+    show stepDIVB (mkState d m h pr (c' + 1) 0 0 1 0 0 1 0) = mkState d m h pr (c' + 1) 0 0 1 0 0 1 0 by
+      simp only [stepDIVB]; rw [stepOp6_zero_x,
+      show stepOp7 (mkState d m h pr (c' + 1) 0 0 1 0 0 1 0) = mkState d m h pr (c' + 1) 0 0 1 0 0 1 0 by simp_op stepOp7,
+      stepOp8_zero _ rfl, stepOp9_zero _ rfl, stepOp10_zero _ rfl, stepOp11_zero _ rfl, stepOp12_zero _ rfl],
+    show stepCEVEN (mkState d m h pr (c' + 1) 0 0 1 0 0 1 0) = mkState d 0 0 pr (c' + 1) m 0 0 1 0 1 0 by
+      simp only [stepCEVEN]; rw [show stepOp13 (mkState d m h pr (c' + 1) 0 0 1 0 0 1 0) = mkState d m h pr (c' + 1) 0 0 1 0 0 1 0 by simp_op stepOp13,
+      show stepOp14 (mkState d m h pr (c' + 1) 0 0 1 0 0 1 0) = mkState d m 0 pr (c' + 1) 0 0 1 0 0 1 0 by simp_op stepOp14,
+      show stepOp15 (mkState d m 0 pr (c' + 1) 0 0 1 0 0 1 0) = mkState d 0 0 pr (c' + 1) m 0 1 0 0 1 0 by simp_op stepOp15,
+      show stepOp16 (mkState d 0 0 pr (c' + 1) m 0 1 0 0 1 0) = mkState d 0 0 pr (c' + 1) m 0 0 1 0 1 0 by simp_op stepOp16],
+    stepDIVA_inactive, stepREL_inactive]
+theorem pass_del_halt (pr c' : Nat) : stepPass (mkState 0 0 0 pr (c' + 1) 1 0 0 1 0 1 0) = mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1 := by
+  unfold stepPass
+  rw [show stepAPP (mkState 0 0 0 pr (c' + 1) 1 0 0 1 0 1 0) = mkState 0 0 0 pr (c' + 1) 1 0 0 1 0 1 0 by
+        simp only [stepAPP]; rw [show stepOp0 (mkState 0 0 0 pr (c' + 1) 1 0 0 1 0 1 0) = mkState 0 0 0 pr (c' + 1) 1 0 0 1 0 1 0 by simp_op stepOp0,
+        stepOp1_zero _ rfl, stepOp2_zero _ rfl, stepOp3_zero _ rfl, stepOp4_zero _ rfl, stepOp5_zero _ rfl],
+      show stepDIVB (mkState 0 0 0 pr (c' + 1) 1 0 0 1 0 1 0) = mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1 by
+        simp only [stepDIVB]; rw [stepOp6_one, stepOp7_zero _ rfl, stepOp8_zero _ rfl, stepOp9_zero _ rfl,
+        show stepOp10 (mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1) = mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1 by simp_op stepOp10,
+        show stepOp11 (mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1) = mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1 by simp_op stepOp11,
+        show stepOp12 (mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1) = mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1 by simp_op stepOp12],
+      stepCEVEN_inactive,
+      show stepDIVA (mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1) = mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1 by
+        simp only [stepDIVA]; rw [stepOp17_zero_x,
+        show stepOp18 (mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1) = mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1 by simp_op stepOp18,
+        show stepOp19 (mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1) = mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1 by simp_op stepOp19,
+        show stepOp20 (mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1) = mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1 by simp_op stepOp20,
+        show stepOp21 (mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1) = mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1 by simp_op stepOp21],
+      show stepREL (mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1) = mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1 by
+        simp only [stepREL]; rw [show stepOp22 (mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1) = mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1 by simp_op stepOp22,
+        show stepOp23 (mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1) = mkState 0 0 0 pr (c' + 1) 0 0 0 1 0 0 1 by simp_op stepOp23]]
+theorem div_m_loop (q : Nat) (d m pr c x : Nat) : runSteps q (mkState d m 0 pr c (2 * q + x) 0 0 1 0 1 0) = mkState d (m + q) 0 pr c x 0 0 1 0 1 0 := by
+  induction q generalizing m with
   | zero => simp [runSteps]
   | succ k ih =>
     have h1 : 2 * (k + 1) + x = (2 * k + x) + 2 := by omega
-    have h2 : t + (k + 1) = (t + 1) + k := by omega
-    rw [h1, runSteps]; unfold stepPass; rw [stepQ0H_inactive, stepQRET_inactive, stepQREST_inactive, stepDIV_ge2, stepQD2_inactive, stepQREL_inactive, stepTRC_inactive, stepQ0T_inactive, h2]; exact ih (t + 1)
-theorem pass_div_rc_done_nz (d m p c' r f : Nat) (hr : r = 0 ∨ r = 1) : stepPass (mkState d m p (c' + 1) 0 r f 0 0 1 0 0 0 0 1 0 0 0 0) = mkState d m p (c' + 1) 0 0 f 0 r 0 0 0 0 0 0 0 0 1 0 := by
-  unfold stepPass; rw [stepQ0H_inactive, stepQRET_inactive, stepQREST_inactive, stepDIV_small _ _ _ _ _ _ _ _ _ hr]
-  rw [show stepQD2 (mkState d m p (c' + 1) 0 0 f 0 r 1 0 0 0 0 0 0 1 0 0) = mkState d m p (c' + 1) 0 0 f 0 r 0 0 0 0 0 0 0 0 1 0 by
-    simp only [stepQD2]; rw [show stepOp20 (mkState d m p (c' + 1) 0 0 f 0 r 1 0 0 0 0 0 0 1 0 0) = mkState d m p (c' + 1) 0 0 f 0 r 0 0 0 0 0 0 0 0 1 0 by simp_op stepOp20,
-      stepOp21_zero _ rfl, stepOp22_zero _ rfl, stepOp23_zero _ rfl, stepOp24_zero _ rfl, stepOp25_zero _ rfl, stepOp26_zero _ rfl, stepOp27_zero _ rfl, stepOp28_zero _ rfl],
-    stepQREL_inactive, stepTRC_inactive, stepQ0T_inactive]
-theorem pass_div_rc_sentinel_reload (d m p f : Nat) : stepPass (mkState d m p 0 0 1 f 0 0 1 0 0 0 0 1 0 0 0 0) = mkState d m p 0 0 p f 0 0 1 0 0 0 0 1 0 0 0 0 := by
-  unfold stepPass; rw [stepQ0H_inactive, stepQRET_inactive, stepQREST_inactive, stepDIV_small _ _ _ _ _ _ _ _ _ (Or.inr rfl)]
-  rw [show stepQD2 (mkState d m p 0 0 0 f 0 1 1 0 0 0 0 0 0 1 0 0) = mkState d m p 0 0 0 f 0 1 0 0 0 0 1 0 0 0 0 0 by
-    simp only [stepQD2]; rw [show stepOp20 (mkState d m p 0 0 0 f 0 1 1 0 0 0 0 0 0 1 0 0) = mkState d m p 0 0 0 f 0 1 1 0 0 0 0 0 0 1 0 0 by simp_op stepOp20,
-      show stepOp21 (mkState d m p 0 0 0 f 0 1 1 0 0 0 0 0 0 1 0 0) = mkState d m p 0 0 0 f 0 1 0 0 0 0 1 0 0 0 0 0 by simp_op stepOp21,
-      stepOp22_zero _ rfl, stepOp23_zero _ rfl, stepOp24_zero _ rfl, stepOp25_zero _ rfl, stepOp26_zero _ rfl, stepOp27_zero _ rfl, stepOp28_zero _ rfl],
-    show stepQREL (mkState d m p 0 0 0 f 0 1 0 0 0 0 1 0 0 0 0 0) = mkState d m p 0 0 p f 0 0 1 0 0 0 0 1 0 0 0 0 by
-    simp only [stepQREL]; rw [show stepOp29 (mkState d m p 0 0 0 f 0 1 0 0 0 0 1 0 0 0 0 0) = mkState d m 0 0 p p f 0 1 0 0 0 0 1 0 0 0 0 0 by simp_op stepOp29,
-      show stepOp30 (mkState d m 0 0 p p f 0 1 0 0 0 0 1 0 0 0 0 0) = mkState d m p 0 0 p f 0 1 0 0 0 0 1 0 0 0 0 0 by simp_op stepOp30,
-      show stepOp31 (mkState d m p 0 0 p f 0 1 0 0 0 0 1 0 0 0 0 0) = mkState d m p 0 0 p f 0 0 1 0 0 0 0 1 0 0 0 0 by simp_op stepOp31],
-    show stepTRC (mkState d m p 0 0 p f 0 0 1 0 0 0 0 1 0 0 0 0) = mkState d m p 0 0 p f 0 0 1 0 0 0 0 1 0 0 0 0 by simp only [stepTRC]; simp_op stepOp32,
-    stepQ0T_inactive]
-theorem pass_div_m_done (d p c m' : Nat) : stepPass (mkState d 0 p c m' 0 0 1 0 0 0 0 0 0 1 0 0 0 0) = mkState 0 m' p c 0 d 0 0 0 0 0 0 0 0 1 0 0 0 0 := by
-  unfold stepPass; rw [stepQ0H_inactive, stepQRET_inactive, stepQREST_inactive, stepDIV_small _ _ _ _ _ _ _ _ _ (Or.inl rfl)]
-  rw [show stepQD2 (mkState d 0 p c m' 0 0 1 0 0 0 0 0 0 0 0 1 0 0) = mkState 0 m' p c 0 d 0 0 0 0 0 0 0 0 1 0 0 0 0 by
-    simp only [stepQD2]; rw [stepQD2_no_rc,
-      show stepOp22 (mkState d 0 p c m' 0 0 1 0 0 0 0 0 0 0 0 1 0 0) = mkState d 0 p c m' 0 0 1 0 0 0 0 0 0 0 0 1 0 0 by simp_op stepOp22,
-      show stepOp23 (mkState d 0 p c m' 0 0 1 0 0 0 0 0 0 0 0 1 0 0) = mkState d m' p c 0 0 0 1 0 0 0 0 0 0 0 0 1 0 0 by simp_op stepOp23,
-      show stepOp24 (mkState d m' p c 0 0 0 1 0 0 0 0 0 0 0 0 1 0 0) = mkState 0 m' p c 0 d 0 1 0 0 0 0 0 0 0 0 1 0 0 by simp_op stepOp24,
-      show stepOp25 (mkState 0 m' p c 0 d 0 1 0 0 0 0 0 0 0 0 1 0 0) = mkState 0 m' p c 0 d 0 0 0 0 0 0 0 0 1 0 0 0 0 by simp_op stepOp25,
-      stepOp26_zero _ rfl, stepOp27_zero _ rfl, stepOp28_zero _ rfl], stepQREL_inactive, stepTRC_inactive, stepQ0T_inactive]
-theorem pass_div_d_del_done (m p c q r : Nat) (hr : r = 0 ∨ r = 1) : stepPass (mkState 0 m p c q r 0 0 0 0 0 0 0 0 1 0 0 0 0) = mkState q m p c 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 := by
-  unfold stepPass; rw [stepQ0H_inactive, stepQRET_inactive, stepQREST_inactive, stepDIV_small _ _ _ _ _ _ _ _ _ hr]
-  rw [show stepQD2 (mkState 0 m p c q 0 0 0 r 0 0 0 0 0 0 0 1 0 0) = mkState q m p c 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 by
-    simp only [stepQD2]; rw [stepQD2_no_rc,
-      show stepOp22 (mkState 0 m p c q 0 0 0 r 0 0 0 0 0 0 0 1 0 0) = mkState 0 m p c q 0 0 0 r 0 0 0 0 0 0 0 1 0 0 by simp_op stepOp22,
-      show stepOp23 (mkState 0 m p c q 0 0 0 r 0 0 0 0 0 0 0 1 0 0) = mkState 0 m p c q 0 0 0 r 0 0 0 0 0 0 0 1 0 0 by simp_op stepOp23,
-      show stepOp24 (mkState 0 m p c q 0 0 0 r 0 0 0 0 0 0 0 1 0 0) = mkState 0 m p c q 0 0 0 r 0 0 0 0 0 0 0 1 0 0 by simp_op stepOp24,
-      show stepOp25 (mkState 0 m p c q 0 0 0 r 0 0 0 0 0 0 0 1 0 0) = mkState 0 m p c q 0 0 0 r 0 0 0 0 0 0 0 1 0 0 by simp_op stepOp25,
-      show stepOp26 (mkState 0 m p c q 0 0 0 r 0 0 0 0 0 0 0 1 0 0) = mkState q m p c 0 0 0 0 r 0 0 0 0 0 0 0 1 0 0 by simp_op stepOp26,
-      show stepOp27 (mkState q m p c 0 0 0 0 r 0 0 0 0 0 0 0 1 0 0) = mkState q m p c 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 by simp_op stepOp27,
-      show stepOp28 (mkState q m p c 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0) = mkState q m p c 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 by simp_op stepOp28],
-    stepQREL_inactive, stepTRC_inactive, stepQ0T_inactive]
-theorem stepQD2_f1 (m p c q a r : Nat) : stepQD2 (mkState 0 m p c q 0 1 a r 0 0 0 0 0 0 0 1 0 0) = mkState 0 m p c q 0 0 a r 0 0 0 0 0 0 0 0 0 1 := by
-  simp only [stepQD2]; rw [stepQD2_no_rc,
-    show stepOp22 (mkState 0 m p c q 0 1 a r 0 0 0 0 0 0 0 1 0 0) = mkState 0 m p c q 0 0 a r 0 0 0 0 0 0 0 0 0 1 by simp_op stepOp22,
-    stepOp23_zero _ rfl, stepOp24_zero _ rfl, stepOp25_zero _ rfl, stepOp26_zero _ rfl, stepOp27_zero _ rfl, stepOp28_zero _ rfl]
-theorem pass_div_d_app_done (m p c q r a : Nat) (hr : r = 0 ∨ r = 1) : stepPass (mkState 0 m p c q r 1 a 0 0 0 0 0 0 1 0 0 0 0) = mkState 0 m p c q 0 0 a r 0 0 0 0 0 0 0 0 0 1 := by
-  unfold stepPass; rw [stepQ0H_inactive, stepQRET_inactive, stepQREST_inactive, stepDIV_small _ _ _ _ _ _ _ _ _ hr, stepQD2_f1, stepQREL_inactive, stepTRC_inactive, stepQ0T_inactive]
-theorem pass_qret_cmd1 (d m p c : Nat) : stepPass (mkState d m p c 0 0 0 0 1 0 0 0 0 0 0 0 0 1 0) = mkState d m p c 0 0 1 0 0 0 1 0 0 0 0 0 0 0 0 := by
-  unfold stepPass; rw [stepQ0H_inactive, show stepQRET (mkState d m p c 0 0 0 0 1 0 0 0 0 0 0 0 0 1 0) = mkState d m p c 0 0 1 0 0 0 1 0 0 0 0 0 0 0 0 by
-    simp only [stepQRET]; rw [stepQRET_f0, show stepOp4 (mkState d m p c 0 0 0 0 1 0 0 0 0 0 0 0 0 1 0) = mkState d m p c 0 0 1 0 0 0 1 0 0 0 0 0 0 0 0 by simp_op stepOp4, stepOp5_zero _ rfl, stepOp6_zero _ rfl],
-    stepQREST_inactive, stepDIV_inactive, stepQD2_inactive, stepQREL_inactive, stepTRC_inactive, stepQ0T_inactive]
-theorem pass_qret_cmd0 (d k p c : Nat) : stepPass (mkState d (2 * (k + 1)) p c 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0) = mkState d 0 p c 1 (2 * k) 0 1 0 0 0 0 0 0 1 0 0 0 0 := by
-  unfold stepPass; rw [stepQ0H_inactive, show stepQRET (mkState d (2 * (k + 1)) p c 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0) = mkState d 0 p c 0 (2 * (k + 1)) 0 1 0 0 0 0 0 0 1 0 0 0 0 by
-    simp only [stepQRET]; rw [stepQRET_f0,
-      show stepOp4 (mkState d (2 * (k + 1)) p c 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0) = mkState d (2 * (k + 1)) p c 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 by simp_op stepOp4,
-      show stepOp5 (mkState d (2 * (k + 1)) p c 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0) = mkState d 0 p c 0 (2 * (k + 1)) 0 0 0 0 0 0 0 0 0 0 0 1 0 by simp_op stepOp5,
-      show stepOp6 (mkState d 0 p c 0 (2 * (k + 1)) 0 0 0 0 0 0 0 0 0 0 0 1 0) = mkState d 0 p c 0 (2 * (k + 1)) 0 1 0 0 0 0 0 0 1 0 0 0 0 by simp_op stepOp6]]
-  have h2 : 2 * (k + 1) = (2 * k) + 2 := by omega
-  rw [stepQREST_inactive, h2, stepDIV_ge2, stepQD2_inactive, stepQREL_inactive, stepTRC_inactive, stepQ0T_inactive]
-theorem stepQRET_app (d m p c arg : Nat) (harg : arg = 0 ∨ arg = 1) : stepQRET (mkState d m p c 0 0 1 0 arg 0 0 0 0 0 0 0 0 1 0) = mkState 0 m p c 0 d 1 arg 0 0 0 0 0 0 1 0 0 0 0 := by
-  rcases harg with rfl | rfl <;> simp only [stepQRET]
-  · rw [show stepOp1 (mkState d m p c 0 0 1 0 0 0 0 0 0 0 0 0 0 1 0) = mkState 0 m p c 0 d 1 0 0 0 0 0 0 0 0 0 0 1 0 by simp_op stepOp1,
-      show stepOp2 (mkState 0 m p c 0 d 1 0 0 0 0 0 0 0 0 0 0 1 0) = mkState 0 m p c 0 d 1 0 0 0 0 0 0 0 0 0 0 1 0 by simp_op stepOp2,
-      show stepOp3 (mkState 0 m p c 0 d 1 0 0 0 0 0 0 0 0 0 0 1 0) = mkState 0 m p c 0 d 1 0 0 0 0 0 0 0 1 0 0 0 0 by simp_op stepOp3, stepOp4_zero _ rfl, stepOp5_zero _ rfl, stepOp6_zero _ rfl]
-  · rw [show stepOp1 (mkState d m p c 0 0 1 0 1 0 0 0 0 0 0 0 0 1 0) = mkState 0 m p c 0 d 1 0 1 0 0 0 0 0 0 0 0 1 0 by simp_op stepOp1,
-      show stepOp2 (mkState 0 m p c 0 d 1 0 1 0 0 0 0 0 0 0 0 1 0) = mkState 0 m p c 0 d 1 1 0 0 0 0 0 0 1 0 0 0 0 by simp_op stepOp2, stepOp3_zero _ rfl, stepOp4_zero _ rfl, stepOp5_zero _ rfl, stepOp6_zero _ rfl]
-theorem pass_qret_app_small (d m p c arg : Nat) (hd : d = 0 ∨ d = 1) (harg : arg = 0 ∨ arg = 1) : stepPass (mkState d m p c 0 0 1 0 arg 0 0 0 0 0 0 0 0 1 0) = mkState 0 m p c 0 0 0 arg d 0 0 0 0 0 0 0 0 0 1 := by
-  unfold stepPass; rw [stepQ0H_inactive, stepQRET_app _ _ _ _ _ harg, stepQREST_inactive, stepDIV_small _ _ _ _ _ _ _ _ _ hd, stepQD2_f1, stepQREL_inactive, stepTRC_inactive, stepQ0T_inactive]
-theorem pass_qret_app_ge2 (d' m p c arg : Nat) (harg : arg = 0 ∨ arg = 1) : stepPass (mkState (d' + 2) m p c 0 0 1 0 arg 0 0 0 0 0 0 0 0 1 0) = mkState 0 m p c 1 d' 1 arg 0 0 0 0 0 0 1 0 0 0 0 := by
-  unfold stepPass; rw [stepQ0H_inactive, stepQRET_app _ _ _ _ _ harg, stepQREST_inactive, stepDIV_ge2, stepQD2_inactive, stepQREL_inactive, stepTRC_inactive, stepQ0T_inactive]
+    have h2 : m + (k + 1) = (m + 1) + k := by omega
+    rw [h1, runSteps]; unfold stepPass
+    rw [show stepAPP (mkState d m 0 pr c ((2 * k + x) + 2) 0 0 1 0 1 0) = mkState d m 0 pr c ((2 * k + x) + 2) 0 0 1 0 1 0 by
+          simp only [stepAPP]; rw [show stepOp0 (mkState d m 0 pr c ((2 * k + x) + 2) 0 0 1 0 1 0) = mkState d m 0 pr c ((2 * k + x) + 2) 0 0 1 0 1 0 by simp_op stepOp0,
+          stepOp1_zero _ rfl, stepOp2_zero _ rfl, stepOp3_zero _ rfl, stepOp4_zero _ rfl, stepOp5_zero _ rfl],
+        show stepDIVB (mkState d m 0 pr c ((2 * k + x) + 2) 0 0 1 0 1 0) = mkState d (m + 1) 0 pr c (2 * k + x) 0 0 1 0 1 0 by
+          simp only [stepDIVB]; rw [stepOp6_ge2, stepOp7_zero _ rfl, stepOp8_zero _ rfl, stepOp9_zero _ rfl,
+          show stepOp10 (mkState d m 0 pr c ((2 * k + x) + 1) 0 0 1 0 0 1) = mkState d m 0 pr c ((2 * k + x) + 1) 0 0 1 0 0 1 by simp_op stepOp10,
+          show stepOp11 (mkState d m 0 pr c ((2 * k + x) + 1) 0 0 1 0 0 1) = mkState d m 0 pr c ((2 * k + x) + 1) 0 0 1 0 0 1 by simp_op stepOp11,
+          show stepOp12 (mkState d m 0 pr c ((2 * k + x) + 1) 0 0 1 0 0 1) = mkState d (m + 1) 0 pr c (2 * k + x) 0 0 1 0 1 0 by cases (2 * k + x) <;> simp_op stepOp12],
+        show stepCEVEN (mkState d (m + 1) 0 pr c (2 * k + x) 0 0 1 0 1 0) = mkState d (m + 1) 0 pr c (2 * k + x) 0 0 1 0 1 0 by
+          simp only [stepCEVEN]; rw [show stepOp13 (mkState d (m + 1) 0 pr c (2 * k + x) 0 0 1 0 1 0) = mkState d (m + 1) 0 pr c (2 * k + x) 0 0 1 0 1 0 by simp_op stepOp13,
+          show stepOp14 (mkState d (m + 1) 0 pr c (2 * k + x) 0 0 1 0 1 0) = mkState d (m + 1) 0 pr c (2 * k + x) 0 0 1 0 1 0 by simp_op stepOp14,
+          show stepOp15 (mkState d (m + 1) 0 pr c (2 * k + x) 0 0 1 0 1 0) = mkState d (m + 1) 0 pr c (2 * k + x) 0 0 1 0 1 0 by simp_op stepOp15,
+          show stepOp16 (mkState d (m + 1) 0 pr c (2 * k + x) 0 0 1 0 1 0) = mkState d (m + 1) 0 pr c (2 * k + x) 0 0 1 0 1 0 by simp_op stepOp16],
+        stepDIVA_inactive, stepREL_inactive, h2]
+    exact ih (m + 1)
+theorem pass_del_m_done (d m pr c : Nat) : stepPass (mkState d m 0 pr c 0 0 0 1 0 1 0) = mkState 0 m 0 pr c d 0 0 0 1 1 0 := by
+  unfold stepPass
+  rw [show stepAPP (mkState d m 0 pr c 0 0 0 1 0 1 0) = mkState d m 0 pr c 0 0 0 1 0 1 0 by
+        simp only [stepAPP]; rw [show stepOp0 (mkState d m 0 pr c 0 0 0 1 0 1 0) = mkState d m 0 pr c 0 0 0 1 0 1 0 by simp_op stepOp0,
+        stepOp1_zero _ rfl, stepOp2_zero _ rfl, stepOp3_zero _ rfl, stepOp4_zero _ rfl, stepOp5_zero _ rfl],
+      show stepDIVB (mkState d m 0 pr c 0 0 0 1 0 1 0) = mkState 0 m 0 pr c d 0 0 0 1 1 0 by
+        simp only [stepDIVB]; rw [stepOp6_zero_x,
+        show stepOp7 (mkState d m 0 pr c 0 0 0 1 0 1 0) = mkState d m 0 pr c 0 0 0 1 0 1 0 by simp_op stepOp7,
+        stepOp8_zero _ rfl, stepOp9_zero _ rfl,
+        show stepOp10 (mkState d m 0 pr c 0 0 0 1 0 1 0) = mkState 0 m 0 pr c d 0 0 1 0 1 0 by simp_op stepOp10,
+        show stepOp11 (mkState 0 m 0 pr c d 0 0 1 0 1 0) = mkState 0 m 0 pr c d 0 0 0 1 1 0 by simp_op stepOp11,
+        stepOp12_zero _ rfl],
+      show stepCEVEN (mkState 0 m 0 pr c d 0 0 0 1 1 0) = mkState 0 m 0 pr c d 0 0 0 1 1 0 by
+        simp only [stepCEVEN]; rw [show stepOp13 (mkState 0 m 0 pr c d 0 0 0 1 1 0) = mkState 0 m 0 pr c d 0 0 0 1 1 0 by simp_op stepOp13,
+        show stepOp14 (mkState 0 m 0 pr c d 0 0 0 1 1 0) = mkState 0 m 0 pr c d 0 0 0 1 1 0 by simp_op stepOp14,
+        show stepOp15 (mkState 0 m 0 pr c d 0 0 0 1 1 0) = mkState 0 m 0 pr c d 0 0 0 1 1 0 by simp_op stepOp15,
+        show stepOp16 (mkState 0 m 0 pr c d 0 0 0 1 1 0) = mkState 0 m 0 pr c d 0 0 0 1 1 0 by simp_op stepOp16],
+      stepDIVA_inactive, stepREL_inactive]
+theorem div_d_loop (q : Nat) (d m pr c x : Nat) : runSteps q (mkState d m 0 pr c (2 * q + x) 0 0 0 1 1 0) = mkState (d + q) m 0 pr c x 0 0 0 1 1 0 := by
+  induction q generalizing d with
+  | zero => simp [runSteps]
+  | succ k ih =>
+    have h1 : 2 * (k + 1) + x = (2 * k + x) + 2 := by omega
+    have h2 : d + (k + 1) = (d + 1) + k := by omega
+    rw [h1, runSteps]; unfold stepPass
+    rw [show stepAPP (mkState d m 0 pr c ((2 * k + x) + 2) 0 0 0 1 1 0) = mkState d m 0 pr c ((2 * k + x) + 2) 0 0 0 1 1 0 by
+          simp only [stepAPP]; rw [stepOp0_zero _ rfl,
+          show stepOp1 (mkState d m 0 pr c ((2 * k + x) + 2) 0 0 0 1 1 0) = mkState d m 0 pr c ((2 * k + x) + 2) 0 0 0 1 1 0 by simp_op stepOp1,
+          show stepOp2 (mkState d m 0 pr c ((2 * k + x) + 2) 0 0 0 1 1 0) = mkState d m 0 pr c ((2 * k + x) + 2) 0 0 0 1 1 0 by simp_op stepOp2,
+          show stepOp3 (mkState d m 0 pr c ((2 * k + x) + 2) 0 0 0 1 1 0) = mkState d m 0 pr c ((2 * k + x) + 2) 0 0 0 1 1 0 by simp_op stepOp3,
+          show stepOp4 (mkState d m 0 pr c ((2 * k + x) + 2) 0 0 0 1 1 0) = mkState d m 0 pr c ((2 * k + x) + 2) 0 0 0 1 1 0 by simp_op stepOp4,
+          show stepOp5 (mkState d m 0 pr c ((2 * k + x) + 2) 0 0 0 1 1 0) = mkState d m 0 pr c ((2 * k + x) + 2) 0 0 0 1 1 0 by simp_op stepOp5],
+        show stepDIVB (mkState d m 0 pr c ((2 * k + x) + 2) 0 0 0 1 1 0) = mkState (d + 1) m 0 pr c (2 * k + x) 0 0 0 1 1 0 by
+          simp only [stepDIVB]; rw [stepOp6_ge2, stepOp7_zero _ rfl,
+          show stepOp8 (mkState d m 0 pr c ((2 * k + x) + 1) 0 0 0 1 0 1) = mkState (d + 1) m 0 pr c (2 * k + x) 0 0 0 1 1 0 by cases (2 * k + x) <;> simp_op stepOp8,
+          show stepOp9 (mkState (d + 1) m 0 pr c (2 * k + x) 0 0 0 1 1 0) = mkState (d + 1) m 0 pr c (2 * k + x) 0 0 0 1 1 0 by simp_op stepOp9,
+          stepOp10_zero _ rfl, stepOp11_zero _ rfl, stepOp12_zero _ rfl],
+        show stepCEVEN (mkState (d + 1) m 0 pr c (2 * k + x) 0 0 0 1 1 0) = mkState (d + 1) m 0 pr c (2 * k + x) 0 0 0 1 1 0 by
+          simp only [stepCEVEN]; rw [show stepOp13 (mkState (d + 1) m 0 pr c (2 * k + x) 0 0 0 1 1 0) = mkState (d + 1) m 0 pr c (2 * k + x) 0 0 0 1 1 0 by simp_op stepOp13,
+          show stepOp14 (mkState (d + 1) m 0 pr c (2 * k + x) 0 0 0 1 1 0) = mkState (d + 1) m 0 pr c (2 * k + x) 0 0 0 1 1 0 by simp_op stepOp14,
+          show stepOp15 (mkState (d + 1) m 0 pr c (2 * k + x) 0 0 0 1 1 0) = mkState (d + 1) m 0 pr c (2 * k + x) 0 0 0 1 1 0 by simp_op stepOp15,
+          show stepOp16 (mkState (d + 1) m 0 pr c (2 * k + x) 0 0 0 1 1 0) = mkState (d + 1) m 0 pr c (2 * k + x) 0 0 0 1 1 0 by simp_op stepOp16],
+        stepDIVA_inactive, stepREL_inactive, h2]
+    exact ih (d + 1)
 
-theorem pass_qrest (m p c q a r : Nat) (ha : a = 0 ∨ a = 1) (hr : r = 0 ∨ r = 1) :
-    stepPass (mkState 0 m p c q 0 0 a r 0 0 0 0 0 0 0 0 0 1) =
-      (if r = 1 then mkState (2 * q + 1 + a * m) (2 * m) p c 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0
-       else mkState (2 * q) m p c 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0) := by
-  unfold stepPass; rw [stepQ0H_inactive, stepQRET_inactive]; simp only [stepQREST]
-  rw [show stepOp7 (mkState 0 m p c q 0 0 a r 0 0 0 0 0 0 0 0 0 1) = mkState q m p c 0 q 0 a r 0 0 0 0 0 0 0 0 0 1 by simp_op stepOp7,
-    show stepOp8 (mkState q m p c 0 q 0 a r 0 0 0 0 0 0 0 0 0 1) = mkState (q + q) m p c 0 0 0 a r 0 0 0 0 0 0 0 0 0 1 by simp_op stepOp8]
-  rcases hr with rfl | rfl
-  · rw [stepOp9_zero _ rfl,
-      show stepOp10 (mkState (q + q) m p c 0 0 0 a 0 0 0 0 0 0 0 0 0 0 1) = mkState (q + q) m p c 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 by simp_op stepOp10,
-      stepOp11_zero _ rfl, stepOp12_zero _ rfl, stepOp13_zero _ rfl,
-      show stepOp14 (mkState (q + q) m p c 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1) = mkState (q + q) m p c 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 by simp_op stepOp14,
-      show stepOp15 (mkState (q + q) m p c 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1) = mkState (q + q) m p c 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 by simp_op stepOp15,
-      stepDIV_inactive, stepQD2_inactive, stepQREL_inactive, stepTRC_inactive, stepQ0T_inactive]
-    simp only [show (0 = 1) = False from by decide, ite_false]; congr 1 <;> omega
-  · have h911 : stepOp11 (stepOp10 (stepOp9 (mkState (q + q) m p c 0 0 0 a 1 0 0 0 0 0 0 0 0 0 1))) = mkState (q + q + a * m) 0 p c 0 m 0 0 1 0 0 0 0 0 0 0 0 0 1 := by
-      rcases ha with rfl | rfl
-      · rw [show stepOp9 (mkState (q + q) m p c 0 0 0 0 1 0 0 0 0 0 0 0 0 0 1) = mkState (q + q) m p c 0 0 0 0 1 0 0 0 0 0 0 0 0 0 1 by simp_op stepOp9,
-          show stepOp10 (mkState (q + q) m p c 0 0 0 0 1 0 0 0 0 0 0 0 0 0 1) = mkState (q + q) m p c 0 0 0 0 1 0 0 0 0 0 0 0 0 0 1 by simp_op stepOp10,
-          show stepOp11 (mkState (q + q) m p c 0 0 0 0 1 0 0 0 0 0 0 0 0 0 1) = mkState (q + q) 0 p c 0 m 0 0 1 0 0 0 0 0 0 0 0 0 1 by simp_op stepOp11]; simp
-      · rw [show stepOp9 (mkState (q + q) m p c 0 0 0 1 1 0 0 0 0 0 0 0 0 0 1) = mkState (q + q + m) 0 p c 0 m 0 1 1 0 0 0 0 0 0 0 0 0 1 by simp_op stepOp9,
-          show stepOp10 (mkState (q + q + m) 0 p c 0 m 0 1 1 0 0 0 0 0 0 0 0 0 1) = mkState (q + q + m) 0 p c 0 m 0 0 1 0 0 0 0 0 0 0 0 0 1 by simp_op stepOp10,
-          show stepOp11 (mkState (q + q + m) 0 p c 0 m 0 0 1 0 0 0 0 0 0 0 0 0 1) = mkState (q + q + m) 0 p c 0 m 0 0 1 0 0 0 0 0 0 0 0 0 1 by simp_op stepOp11]; simp
-    rw [h911,
-      show stepOp12 (mkState (q + q + a * m) 0 p c 0 m 0 0 1 0 0 0 0 0 0 0 0 0 1) = mkState (q + q + a * m) m p c m 0 0 0 1 0 0 0 0 0 0 0 0 0 1 by simp_op stepOp12,
-      show stepOp13 (mkState (q + q + a * m) m p c m 0 0 0 1 0 0 0 0 0 0 0 0 0 1) = mkState (q + q + a * m) (m + m) p c 0 0 0 0 1 0 0 0 0 0 0 0 0 0 1 by simp_op stepOp13,
-      show stepOp14 (mkState (q + q + a * m) (m + m) p c 0 0 0 0 1 0 0 0 0 0 0 0 0 0 1) = mkState (q + q + a * m + 1) (m + m) p c 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 by simp_op stepOp14,
-      show stepOp15 (mkState (q + q + a * m + 1) (m + m) p c 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1) = mkState (q + q + a * m + 1) (m + m) p c 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 by simp_op stepOp15,
-      stepDIV_inactive, stepQD2_inactive, stepQREL_inactive, stepTRC_inactive, stepQ0T_inactive]
-    simp only [ite_true]; congr 1 <;> omega
+theorem pass_del_d_done (d m' pr c' r : Nat) (hr : r = 0 ∨ r = 1) :
+    stepPass (mkState d (m' + 1) 0 pr (c' + 1) r 0 0 0 1 1 0) = mkState d (m' + 1) r pr 0 (c' + 1) 0 1 0 0 1 0 := by
+  rcases hr with rfl | rfl <;> unfold stepPass
+  · rw [show stepAPP (mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 1 1 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 1 1 0 by
+          simp only [stepAPP]; rw [stepOp0_zero _ rfl,
+          show stepOp1 (mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 1 1 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 1 1 0 by simp_op stepOp1,
+          show stepOp2 (mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 1 1 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 1 1 0 by simp_op stepOp2,
+          show stepOp3 (mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 1 1 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 1 1 0 by simp_op stepOp3,
+          show stepOp4 (mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 1 1 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 1 1 0 by simp_op stepOp4,
+          show stepOp5 (mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 1 1 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 1 1 0 by simp_op stepOp5],
+        show stepDIVB (mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 1 1 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 0 0 1 by
+          simp only [stepDIVB]; rw [stepOp6_zero_x,
+          show stepOp7 (mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 1 1 0) = mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 0 0 1 by simp_op stepOp7,
+          stepOp8_zero _ rfl, stepOp9_zero _ rfl, stepOp10_zero _ rfl, stepOp11_zero _ rfl, stepOp12_zero _ rfl],
+        stepCEVEN_inactive, stepDIVA_load, stepREL_inactive]
+  · rw [show stepAPP (mkState d (m' + 1) 0 pr (c' + 1) 1 0 0 0 1 1 0) = mkState d (m' + 1) 0 pr (c' + 1) 1 0 0 0 1 1 0 by
+          simp only [stepAPP]; rw [stepOp0_zero _ rfl,
+          show stepOp1 (mkState d (m' + 1) 0 pr (c' + 1) 1 0 0 0 1 1 0) = mkState d (m' + 1) 0 pr (c' + 1) 1 0 0 0 1 1 0 by simp_op stepOp1,
+          show stepOp2 (mkState d (m' + 1) 0 pr (c' + 1) 1 0 0 0 1 1 0) = mkState d (m' + 1) 0 pr (c' + 1) 1 0 0 0 1 1 0 by simp_op stepOp2,
+          show stepOp3 (mkState d (m' + 1) 0 pr (c' + 1) 1 0 0 0 1 1 0) = mkState d (m' + 1) 0 pr (c' + 1) 1 0 0 0 1 1 0 by simp_op stepOp3,
+          show stepOp4 (mkState d (m' + 1) 0 pr (c' + 1) 1 0 0 0 1 1 0) = mkState d (m' + 1) 0 pr (c' + 1) 1 0 0 0 1 1 0 by simp_op stepOp4,
+          show stepOp5 (mkState d (m' + 1) 0 pr (c' + 1) 1 0 0 0 1 1 0) = mkState d (m' + 1) 0 pr (c' + 1) 1 0 0 0 1 1 0 by simp_op stepOp5],
+        show stepDIVB (mkState d (m' + 1) 0 pr (c' + 1) 1 0 0 0 1 1 0) = mkState d (m' + 1) 1 pr (c' + 1) 0 0 0 0 0 0 1 by
+          simp only [stepDIVB]; rw [stepOp6_one, stepOp7_zero _ rfl,
+          show stepOp8 (mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 1 0 1) = mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 1 0 1 by simp_op stepOp8,
+          show stepOp9 (mkState d (m' + 1) 0 pr (c' + 1) 0 0 0 0 1 0 1) = mkState d (m' + 1) 1 pr (c' + 1) 0 0 0 0 0 0 1 by simp_op stepOp9,
+          stepOp10_zero _ rfl, stepOp11_zero _ rfl, stepOp12_zero _ rfl],
+        stepCEVEN_inactive, stepDIVA_load, stepREL_inactive]
 
 -- Abstract Bitwise Cyclic Tag (BCT) specification & end-to-end simulation theorems
 structure BctConfig where
+  h : Nat
   d : Nat
   m : Nat
   p : Nat
   c : Nat
   deriving DecidableEq, Repr
 
-def encodeBct (cfg : BctConfig) : State := mkState cfg.d cfg.m cfg.p cfg.c 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0
-def encodeHalt (p c : Nat) : State := mkState 0 0 p c 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0
+def encodeBct (cfg : BctConfig) : State := mkState cfg.d cfg.m cfg.h (cfg.p - 1) 0 cfg.c 0 1 0 0 1 0
+def encodeInit (cfg : BctConfig) : State := mkState cfg.d cfg.m cfg.h (cfg.p - 1) cfg.c 0 0 0 0 0 0 1
+def encodeHalt (p c rm : Nat) : State := mkState 0 0 0 (p - 1) c 0 0 0 rm 0 0 1
 def fetchBit (p c : Nat) : Nat × Nat := if c / 2 > 0 then (c % 2, c / 2) else (p % 2, p / 2)
 def bctStep (cfg : BctConfig) : BctConfig :=
   let (cmd, c1) := fetchBit cfg.p cfg.c
-  if cmd = 0 then { cfg with d := cfg.d / 2, m := cfg.m / 2, c := c1 }
+  if cmd = 0 then { cfg with h := cfg.d % 2, d := cfg.d / 2, m := cfg.m / 2, c := c1 }
   else
     let (arg, c2) := fetchBit cfg.p c1
-    if cfg.d % 2 = 1 then { cfg with d := cfg.d + arg * cfg.m, m := 2 * cfg.m, c := c2 } else { cfg with c := c2 }
+    if cfg.h = 1 then { cfg with d := cfg.d + arg * cfg.m, m := 2 * cfg.m, c := c2 } else { cfg with c := c2 }
 
 theorem control_token_conserved_bct (cfg : BctConfig) : controlTokenSum (encodeBct cfg) = 1 := rfl
-theorem halt_step_sound (p c : Nat) : stepPass (encodeBct ⟨0, 1, p, c⟩) = encodeHalt p c := pass_q0_halt p c
-theorem halt_fixed_point (p c : Nat) : stepPass (encodeHalt p c) = encodeHalt p c := pass_halt_fixed p c
-
-theorem fetchBit_simulates (d m' p c f : Nat) (hp : p >= 2) (hc : c >= 1) :
-    ∃ t, t >= 1 ∧ runSteps t (mkState d (m' + 2) p c 0 0 f 0 0 0 1 0 0 0 0 0 0 0 0) =
-      mkState d (m' + 2) p (fetchBit p c).2 0 0 f 0 (fetchBit p c).1 0 0 0 0 0 0 0 0 1 0 := by
-  by_cases hcz : c / 2 > 0
-  · obtain ⟨q', hq'⟩ : ∃ q', c / 2 = q' + 1 := ⟨c / 2 - 1, by omega⟩
-    refine ⟨1 + (c / 2) + 1, by omega, ?_⟩; rw [runSteps_add, runSteps_add]
-    have hsplit : 2 * (c / 2) + c % 2 = c := by omega
-    rw [show runSteps 1 (mkState d (m' + 2) p c 0 0 f 0 0 0 1 0 0 0 0 0 0 0 0) = mkState d (m' + 2) p 0 0 (2 * (c / 2) + c % 2) f 0 0 1 0 0 0 0 1 0 0 0 0 by simp only [runSteps, pass_q0_start, hsplit],
-      div_rc_loop, Nat.zero_add, hq']
-    have hrem : c % 2 = 0 ∨ c % 2 = 1 := by omega
-    simp only [runSteps, pass_div_rc_done_nz d (m' + 2) p q' (c % 2) f hrem, fetchBit, hcz, ite_true]; rw [hq']
-  · have hc1 : c = 1 := by omega
-    subst hc1
-    obtain ⟨pq', hpq'⟩ : ∃ pq', p / 2 = pq' + 1 := ⟨p / 2 - 1, by omega⟩
-    refine ⟨1 + 1 + (p / 2) + 1, by omega, ?_⟩; rw [runSteps_add, runSteps_add, runSteps_add]
-    have hsplit : 2 * (p / 2) + p % 2 = p := by omega
-    rw [show runSteps 1 (mkState d (m' + 2) p 1 0 0 f 0 0 0 1 0 0 0 0 0 0 0 0) = mkState d (m' + 2) p 0 0 1 f 0 0 1 0 0 0 0 1 0 0 0 0 by simp only [runSteps, pass_q0_start],
-      show runSteps 1 (mkState d (m' + 2) p 0 0 1 f 0 0 1 0 0 0 0 1 0 0 0 0) = mkState d (m' + 2) p 0 0 (2 * (p / 2) + p % 2) f 0 0 1 0 0 0 0 1 0 0 0 0 by simp only [runSteps, pass_div_rc_sentinel_reload, hsplit],
-      div_rc_loop, Nat.zero_add, hpq']
-    have hrem : p % 2 = 0 ∨ p % 2 = 1 := by omega
-    simp only [runSteps, pass_div_rc_done_nz d (m' + 2) p pq' (p % 2) f hrem, fetchBit, hcz, ite_false]; rw [hpq']
+theorem control_token_conserved_init (cfg : BctConfig) : controlTokenSum (encodeInit cfg) = 1 := rfl
+theorem control_token_conserved_halt (p c rm : Nat) : controlTokenSum (encodeHalt p c rm) = 1 := rfl
+theorem halt_fixed_point (p c rm : Nat) : stepPass (encodeHalt p c rm) = encodeHalt p c rm := pass_halt_fixed (p - 1) c rm
+theorem init_to_active (cfg : BctConfig) (hm : cfg.m >= 1) (hc : cfg.c >= 1) :
+    stepPass (encodeInit cfg) = encodeBct cfg := by
+  cases cfg with | mk h d m p c =>
+  simp only [] at hm hc
+  obtain ⟨m', rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
+  obtain ⟨c', rfl⟩ : ∃ c', c = c' + 1 := ⟨c - 1, by omega⟩
+  exact pass_init_active d m' h (p - 1) c'
 
 theorem fetchBit_snd_pos (p c : Nat) (hp : p >= 2) : (fetchBit p c).2 >= 1 := by unfold fetchBit; split <;> omega
 theorem fetchBit_fst_bit (p c : Nat) : (fetchBit p c).1 = 0 ∨ (fetchBit p c).1 = 1 := by unfold fetchBit; split <;> omega
 
-theorem bct_step_simulates (cfg : BctConfig) (k : Nat)
-    (hm : cfg.m = 2 * (k + 1)) (hp : cfg.p >= 2) (hc : cfg.c >= 1) :
+theorem fetch_to_rem (d m h p c f : Nat) (hp : p >= 2) (hc : c >= 1) :
+    ∃ t, runSteps t (mkState d m h (p - 1) 0 c f 1 0 0 1 0) =
+      mkState d m h (p - 1) (fetchBit p c).2 (fetchBit p c).1 f 1 0 0 1 0 := by
+  by_cases hcz : c / 2 > 0
+  · refine ⟨c / 2, ?_⟩
+    have hsp : 2 * (c / 2) + c % 2 = c := by omega
+    have hdiv := div_c_loop (c / 2) d m h (p - 1) 0 (c % 2) f
+    rw [hsp, Nat.zero_add] at hdiv
+    rw [hdiv]; simp only [fetchBit, hcz, ite_true]
+  · have hc1 : c = 1 := by omega
+    subst hc1
+    obtain ⟨pr', hpr'⟩ : ∃ pr', p - 1 = pr' + 1 := ⟨p - 2, by omega⟩
+    have hsp : 2 * (pr' / 2) + pr' % 2 = pr' := by omega
+    have hq : 1 + pr' / 2 = p / 2 := by omega
+    have hr : pr' % 2 = p % 2 := by omega
+    refine ⟨1 + 1 + (pr' / 2), ?_⟩
+    rw [runSteps_add (1 + 1) (pr' / 2), runSteps_add 1 1, hpr']
+    rw [show runSteps 1 (mkState d m h (pr' + 1) 0 1 f 1 0 0 1 0) = mkState d m h (pr' + 1) 0 (pr' + 1) f 1 0 0 0 1 by simp only [runSteps, pass_reload_1],
+      show runSteps 1 (mkState d m h (pr' + 1) 0 (pr' + 1) f 1 0 0 0 1) = mkState d m h (pr' + 1) 1 (2 * (pr' / 2) + pr' % 2) f 1 0 0 1 0 by simp only [runSteps, pass_reload_2, hsp],
+      div_c_loop, hq, hr]
+    simp only [fetchBit, hcz, ite_false]
+
+theorem bct_step_halts (h p c : Nat) (hp : p >= 2) (hc : c >= 1) (hcmd : (fetchBit p c).1 = 0) :
+    ∃ t, t >= 1 ∧ runSteps t (encodeBct ⟨h, 0, 1, p, c⟩) = encodeHalt p (fetchBit p c).2 1 := by
+  obtain ⟨t1, hf1⟩ := fetch_to_rem 0 1 h p c 0 hp hc
+  have hc1 := fetchBit_snd_pos p c hp
+  obtain ⟨c1', hc1'⟩ : ∃ c1', (fetchBit p c).2 = c1' + 1 := ⟨(fetchBit p c).2 - 1, by omega⟩
+  refine ⟨t1 + 1 + 1, by omega, ?_⟩
+  rw [runSteps_add (t1 + 1) 1, runSteps_add t1 1]; dsimp only [encodeBct]; rw [hf1, hcmd, hc1']
+  rw [show runSteps 1 (mkState 0 1 h (p - 1) (c1' + 1) 0 0 1 0 0 1 0) = mkState 0 0 0 (p - 1) (c1' + 1) 1 0 0 1 0 1 0 by simp only [runSteps, pass_cmd0_start]]
+  simp only [runSteps, pass_del_halt, encodeHalt]
+
+theorem bct_step_simulates (cfg : BctConfig) (hh : cfg.h = 0 ∨ cfg.h = 1)
+    (hp : cfg.p >= 2) (hc : cfg.c >= 1) (hm : cfg.m >= 1)
+    (hdel : (fetchBit cfg.p cfg.c).1 = 0 -> ∃ k, cfg.m = 2 * (k + 1)) :
     ∃ t, t >= 1 ∧ runSteps t (encodeBct cfg) = encodeBct (bctStep cfg) := by
-  cases cfg with | mk d m p c =>
-  simp only [] at hm hp hc; subst hm
-  have hm2 : 2 * (k + 1) = (2 * k) + 2 := by omega
-  obtain ⟨t1, ht1, hfetch1⟩ := fetchBit_simulates d (2 * k) p c 0 hp hc
+  cases cfg with | mk h d m p c =>
+  simp only [] at hh hp hc hm hdel
+  obtain ⟨t1, hf1⟩ := fetch_to_rem d m h p c 0 hp hc
+  have hc1 := fetchBit_snd_pos p c hp
+  obtain ⟨c1', hc1'⟩ : ∃ c1', (fetchBit p c).2 = c1' + 1 := ⟨(fetchBit p c).2 - 1, by omega⟩
   rcases fetchBit_fst_bit p c with hcmd0 | hcmd1
-  · refine ⟨t1 + 1 + k + 1 + (d / 2) + 1, by omega, ?_⟩
-    rw [runSteps_add, runSteps_add, runSteps_add, runSteps_add, runSteps_add]; unfold encodeBct; rw [hm2, hfetch1, hcmd0, ← hm2]
-    have hdsplit : 2 * (d / 2) + d % 2 = d := by omega
-    have hrem : d % 2 = 0 ∨ d % 2 = 1 := by omega
-    have hmhalf : 2 * (k + 1) / 2 = 1 + k := by omega
-    rw [show runSteps 1 (mkState d (2 * (k + 1)) p (fetchBit p c).2 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0) = mkState d 0 p (fetchBit p c).2 1 (2 * k + 0) 0 1 0 0 0 0 0 0 1 0 0 0 0 by simp only [runSteps, pass_qret_cmd0, Nat.add_zero],
-      div_t_loop,
-      show runSteps 1 (mkState d 0 p (fetchBit p c).2 (1 + k) 0 0 1 0 0 0 0 0 0 1 0 0 0 0) = mkState 0 (1 + k) p (fetchBit p c).2 0 (2 * (d / 2) + d % 2) 0 0 0 0 0 0 0 0 1 0 0 0 0 by simp only [runSteps, pass_div_m_done, hdsplit],
-      div_t_loop, Nat.zero_add]
-    simp only [runSteps, pass_div_d_del_done (1 + k) p (fetchBit p c).2 (d / 2) (d % 2) hrem, bctStep, hcmd0, ite_true, encodeBct, hmhalf]
-  · have hc1 : (fetchBit p c).2 >= 1 := fetchBit_snd_pos p c hp
-    obtain ⟨t2, ht2, hfetch2⟩ := fetchBit_simulates d (2 * k) p (fetchBit p c).2 1 hp hc1
-    have harg := fetchBit_fst_bit p (fetchBit p c).2
-    by_cases hd2 : d < 2
-    · have hds : d = 0 ∨ d = 1 := by omega
-      refine ⟨t1 + 1 + t2 + 1 + 1, by omega, ?_⟩
-      rw [runSteps_add, runSteps_add, runSteps_add, runSteps_add]; unfold encodeBct; rw [hm2, hfetch1, hcmd1]
-      rw [show runSteps 1 (mkState d (2 * k + 2) p (fetchBit p c).2 0 0 0 0 1 0 0 0 0 0 0 0 0 1 0) = mkState d (2 * k + 2) p (fetchBit p c).2 0 0 1 0 0 0 1 0 0 0 0 0 0 0 0 by simp only [runSteps, pass_qret_cmd1],
-        hfetch2,
-        show runSteps 1 (mkState d (2 * k + 2) p (fetchBit p (fetchBit p c).2).2 0 0 1 0 (fetchBit p (fetchBit p c).2).1 0 0 0 0 0 0 0 0 1 0) = mkState 0 (2 * k + 2) p (fetchBit p (fetchBit p c).2).2 0 0 0 (fetchBit p (fetchBit p c).2).1 d 0 0 0 0 0 0 0 0 0 1 by simp only [runSteps, pass_qret_app_small d (2 * k + 2) p (fetchBit p (fetchBit p c).2).2 (fetchBit p (fetchBit p c).2).1 hds harg]]
-      simp only [runSteps, pass_qrest (2 * k + 2) p (fetchBit p (fetchBit p c).2).2 0 (fetchBit p (fetchBit p c).2).1 d harg hds, bctStep, hcmd1, show (1 = 0) = False from by decide, ite_false, encodeBct]
-      rcases hds with rfl | rfl
-      · simp only [show (0 = 1) = False from by decide, Nat.zero_mod, ite_false]
-      · simp only [Nat.one_mod, ite_true]
-    · obtain ⟨d', hd'⟩ : ∃ d', d = d' + 2 := ⟨d - 2, by omega⟩
-      refine ⟨t1 + 1 + t2 + 1 + (d' / 2) + 1 + 1, by omega, ?_⟩
-      rw [runSteps_add, runSteps_add, runSteps_add, runSteps_add, runSteps_add, runSteps_add]; unfold encodeBct; rw [hm2, hfetch1, hcmd1]
-      have hdsplit : 2 * (d' / 2) + d' % 2 = d' := by omega
-      have hrem : d' % 2 = 0 ∨ d' % 2 = 1 := by omega
-      rw [show runSteps 1 (mkState d (2 * k + 2) p (fetchBit p c).2 0 0 0 0 1 0 0 0 0 0 0 0 0 1 0) = mkState d (2 * k + 2) p (fetchBit p c).2 0 0 1 0 0 0 1 0 0 0 0 0 0 0 0 by simp only [runSteps, pass_qret_cmd1],
-        hfetch2, hd',
-        show runSteps 1 (mkState (d' + 2) (2 * k + 2) p (fetchBit p (fetchBit p c).2).2 0 0 1 0 (fetchBit p (fetchBit p c).2).1 0 0 0 0 0 0 0 0 1 0) = mkState 0 (2 * k + 2) p (fetchBit p (fetchBit p c).2).2 1 (2 * (d' / 2) + d' % 2) 1 (fetchBit p (fetchBit p c).2).1 0 0 0 0 0 0 1 0 0 0 0 by simp only [runSteps, pass_qret_app_ge2 d' (2 * k + 2) p (fetchBit p (fetchBit p c).2).2 (fetchBit p (fetchBit p c).2).1 harg, hdsplit],
-        div_t_loop,
-        show runSteps 1 (mkState 0 (2 * k + 2) p (fetchBit p (fetchBit p c).2).2 (1 + d' / 2) (d' % 2) 1 (fetchBit p (fetchBit p c).2).1 0 0 0 0 0 0 1 0 0 0 0) = mkState 0 (2 * k + 2) p (fetchBit p (fetchBit p c).2).2 (1 + d' / 2) 0 0 (fetchBit p (fetchBit p c).2).1 (d' % 2) 0 0 0 0 0 0 0 0 0 1 by simp only [runSteps, pass_div_d_app_done (2 * k + 2) p (fetchBit p (fetchBit p c).2).2 (1 + d' / 2) (d' % 2) (fetchBit p (fetchBit p c).2).1 hrem]]
-      have hmod : (d' + 2) % 2 = d' % 2 := by omega
-      simp only [runSteps, pass_qrest (2 * k + 2) p (fetchBit p (fetchBit p c).2).2 (1 + d' / 2) (fetchBit p (fetchBit p c).2).1 (d' % 2) harg hrem, bctStep, hcmd1, show (1 = 0) = False from by decide, ite_false, hmod]
-      rcases hrem with hr0 | hr1
-      · rw [hr0]; simp only [show (0 = 1) = False from by decide, ite_false, encodeBct]; congr 1 <;> omega
-      · rw [hr1]; simp only [ite_true, encodeBct]; congr 1 <;> omega
+  · obtain ⟨k, rfl⟩ := hdel hcmd0
+    have hmsp : 2 * (k + 1) + 0 = 2 * (k + 1) := by omega
+    have hdsp : 2 * (d / 2) + d % 2 = d := by omega
+    have hdr : d % 2 = 0 ∨ d % 2 = 1 := by omega
+    have hmhalf : 2 * (k + 1) / 2 = k + 1 := by omega
+    refine ⟨t1 + 1 + (k + 1) + 1 + (d / 2) + 1, by omega, ?_⟩
+    rw [runSteps_add (t1 + 1 + (k + 1) + 1 + (d / 2)) 1,
+      runSteps_add (t1 + 1 + (k + 1) + 1) (d / 2),
+      runSteps_add (t1 + 1 + (k + 1)) 1,
+      runSteps_add (t1 + 1) (k + 1),
+      runSteps_add t1 1]
+    dsimp only [encodeBct]; rw [hf1, hcmd0, hc1']
+    rw [show runSteps 1 (mkState d (2 * (k + 1)) h (p - 1) (c1' + 1) 0 0 1 0 0 1 0) = mkState d 0 0 (p - 1) (c1' + 1) (2 * (k + 1) + 0) 0 0 1 0 1 0 by simp only [runSteps, pass_cmd0_start, hmsp],
+      div_m_loop, Nat.zero_add,
+      show runSteps 1 (mkState d (k + 1) 0 (p - 1) (c1' + 1) 0 0 0 1 0 1 0) = mkState 0 (k + 1) 0 (p - 1) (c1' + 1) (2 * (d / 2) + d % 2) 0 0 0 1 1 0 by simp only [runSteps, pass_del_m_done, hdsp],
+      div_d_loop, Nat.zero_add]
+    simp only [runSteps, pass_del_d_done (d / 2) k (p - 1) c1' (d % 2) hdr, bctStep, hcmd0, ite_true, encodeBct, hmhalf, hc1']
+  · obtain ⟨m', rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
+    obtain ⟨t2, hf2⟩ := fetch_to_rem d (m' + 1) h p (c1' + 1) 1 hp (by omega)
+    have hc2 := fetchBit_snd_pos p (c1' + 1) hp
+    obtain ⟨c2', hc2'⟩ : ∃ c2', (fetchBit p (c1' + 1)).2 = c2' + 1 := ⟨(fetchBit p (c1' + 1)).2 - 1, by omega⟩
+    rcases fetchBit_fst_bit p (c1' + 1) with harg0 | harg1
+    · refine ⟨t1 + 1 + t2 + 1 + 1, by omega, ?_⟩
+      rw [runSteps_add (t1 + 1 + t2 + 1) 1, runSteps_add (t1 + 1 + t2) 1, runSteps_add (t1 + 1) t2, runSteps_add t1 1]
+      dsimp only [encodeBct]; rw [hf1, hcmd1, hc1']
+      rw [show runSteps 1 (mkState d (m' + 1) h (p - 1) (c1' + 1) 1 0 1 0 0 1 0) = mkState d (m' + 1) h (p - 1) 0 (c1' + 1) 1 1 0 0 1 0 by simp only [runSteps, pass_cmd1],
+        hf2, harg0, hc2',
+        show runSteps 1 (mkState d (m' + 1) h (p - 1) (c2' + 1) 0 1 1 0 0 1 0) = mkState d (m' + 1) h (p - 1) (c2' + 1) 0 1 0 0 1 0 0 by simp only [runSteps, pass_arg0]]
+      simp only [runSteps, pass_append d m' h (p - 1) c2' 0 hh (Or.inl rfl), bctStep, hcmd1, hc1', harg0, hc2', show (1 = 0) = False from by decide, ite_false, encodeBct]
+      rcases hh with rfl | rfl <;> simp
+    · refine ⟨t1 + 1 + t2 + 1 + 1, by omega, ?_⟩
+      rw [runSteps_add (t1 + 1 + t2 + 1) 1, runSteps_add (t1 + 1 + t2) 1, runSteps_add (t1 + 1) t2, runSteps_add t1 1]
+      dsimp only [encodeBct]; rw [hf1, hcmd1, hc1']
+      rw [show runSteps 1 (mkState d (m' + 1) h (p - 1) (c1' + 1) 1 0 1 0 0 1 0) = mkState d (m' + 1) h (p - 1) 0 (c1' + 1) 1 1 0 0 1 0 by simp only [runSteps, pass_cmd1],
+        hf2, harg1, hc2',
+        show runSteps 1 (mkState d (m' + 1) h (p - 1) (c2' + 1) 1 1 1 0 0 1 0) = mkState d (m' + 1) h (p - 1) (c2' + 1) 0 1 0 1 1 0 0 by simp only [runSteps, pass_arg1]]
+      simp only [runSteps, pass_append d m' h (p - 1) c2' 1 hh (Or.inr rfl), bctStep, hcmd1, hc1', harg1, hc2', show (1 = 0) = False from by decide, ite_false, encodeBct]
+      rcases hh with rfl | rfl <;> simp
 
 end BlindUniversalBCT
 "#,
@@ -392,37 +546,30 @@ end BlindUniversalBCT
 }
 
 /// Export a standalone, zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.36.0 soundness proof
-/// verifying step-by-step Bitwise Cyclic Tag (BCT) simulation by the 544-bit, 36-op, 19-var
+/// verifying step-by-step Bitwise Cyclic Tag (BCT) simulation by the 340-bit, 24-op, 12-var
 /// Guarded Native BCT Universal `L0` Machine.
 pub fn export_lean4_universal_bct_soundness() -> Result<String, String> {
     let mach = build_universal_bct_l0()?;
     let (w, m) = (mach.width, mach.ops_count);
     let raw_ctrl = |idx: usize| -> u32 {
         match idx {
-            0 => BCT_RAW_Q0,
-            1..=6 => BCT_RAW_QRET,
-            9 | 11..=13 => BCT_RAW_B,
-            7..=15 => BCT_RAW_QREST,
-            16 | 17 => BCT_RAW_QD0,
-            18 | 19 => BCT_RAW_QD1,
-            20..=28 => BCT_RAW_QD2,
-            29..=31 => BCT_RAW_QREL,
-            32 => BCT_RAW_RC,
-            33 => BCT_RAW_Q1,
-            _ => BCT_RAW_Q2,
+            0 | 10..=12 => BCT_RAW_RM,
+            1..=5 | 8 | 9 => BCT_RAW_RD,
+            6 | 7 | 13..=16 => BCT_RAW_U,
+            _ => BCT_RAW_P_TOK,
         }
     };
     let mut s = String::with_capacity(48_000);
     let _ = writeln!(
         s,
-        "-- Auto-generated by Blind v2.6.0 Wave 1 Universal BCT Guarded L0 Proof Exporter\n\
+        "-- Auto-generated by Blind v2.7.0 Wave 4 Universal BCT 340-bit L0 Proof Exporter\n\
          -- Standalone Lean 4.36.0 core soundness proof (kernel-checked, no external imports)\n\
-         -- Compiled L0 PID: {} ({} bits, {} ops, {} vars, {} guards)\n\
+         -- Compiled L0 PID: {} ({} bits L0 / {} bits Canonical, {} ops, {} vars, {} deltas, {} guards)\n\
          namespace BlindUniversalBCT\n\n\
          set_option linter.unusedSimpArgs false\n\
          set_option linter.unusedVariables false\n\n\
          private theorem not_add_one_le_zero (k : Nat) : ¬(k + 1 <= 0) := by omega\n",
-        mach.pid_dec, mach.pid_bits, m, w, mach.guard_count
+        mach.pid_dec, mach.pid_bits, mach.canonical_pid_bits, m, w, mach.delta_count, mach.guard_count
     );
     emit_state_struct(&mut s, w);
     for (idx, op) in mach.ops.iter().enumerate() {
@@ -434,7 +581,14 @@ pub fn export_lean4_universal_bct_soundness() -> Result<String, String> {
         .collect::<Vec<_>>()
         .join(" ");
     for (idx, op) in mach.ops.iter().enumerate() {
-        emit_op_zero_lemma(&mut s, idx, op, mach.var_of[raw_ctrl(idx) as usize], &pat);
+        emit_op_zero_lemma(
+            &mut s,
+            &format!("stepOp{idx}_zero"),
+            idx,
+            op,
+            mach.var_of[raw_ctrl(idx) as usize],
+            &pat,
+        );
     }
     emit_block_defs_and_inactive(&mut s, &mach);
     emit_simulation_theorems(&mut s);
@@ -447,7 +601,7 @@ pub fn export_lean4_universal_bct_soundness() -> Result<String, String> {
 /// stabilizes in `<= 1` pass, proving universal `L0` strictly requires `k >= 2` instructions.
 #[must_use]
 pub fn export_lean4_one_op_l0_bound() -> String {
-    r#"-- Auto-generated by Blind v2.6.0 Wave 1 One-Op L0 Lower Bound Exporter
+    r#"-- Auto-generated by Blind v2.7.0 One-Op L0 Lower Bound Exporter
 -- Standalone Lean 4.36.0 proof (kernel-checked, no external imports)
 -- Proves universal L0 strictly requires k >= 2 instructions.
 namespace BlindOneOpL0Bound
@@ -561,14 +715,17 @@ mod tests {
         let bct_lean = export_lean4_universal_bct_soundness().unwrap();
         assert!(!bct_lean.contains("axiom "));
         assert!(!bct_lean.contains("sorry"));
+        assert!(!bct_lean.contains("native_decide"));
         assert!(bct_lean.contains("theorem stepPass_eq_flat"));
         assert!(bct_lean.contains("theorem halt_fixed_point"));
+        assert!(bct_lean.contains("theorem bct_step_halts"));
         assert!(bct_lean.contains("theorem bct_step_simulates"));
         assert!(bct_lean.contains("theorem control_token_conserved_bct"));
 
         let bound_lean = export_lean4_one_op_l0_bound();
         assert!(!bound_lean.contains("axiom "));
         assert!(!bound_lean.contains("sorry"));
+        assert!(!bound_lean.contains("native_decide"));
         assert!(bound_lean.contains(
             "∀ (w : Nat) (op : L0Op w) (s : State w), stepOp op (stepOp op s) = stepOp op s"
         ));
@@ -578,7 +735,7 @@ mod tests {
         #[cfg(not(target_arch = "wasm32"))]
         if std::env::var_os("BLIND_DUMP_BCT_LEAN").is_some() {
             let tmp = std::env::temp_dir();
-            std::fs::write(tmp.join("bct_sound.lean"), &bct_lean).unwrap();
+            std::fs::write(tmp.join("bct_340_sound.lean"), &bct_lean).unwrap();
             std::fs::write(tmp.join("one_op_bound.lean"), &bound_lean).unwrap();
         }
     }

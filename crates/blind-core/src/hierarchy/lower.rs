@@ -707,7 +707,18 @@ fn compile_lowered(
         let mut idx = 0;
         let nodes = events_to_nodes(&remapped, &mut idx);
         let ir = lower_tree(&nodes).ok()?;
-        (ir.width == used_vars.len()).then_some((ir, used_vars, false))
+        let (mut seen_vars, mut order) = (FxHashSet::default(), Vec::new());
+        crate::hierarchy::stop::collect_node_order(
+            &nodes,
+            &std::collections::BTreeSet::new(),
+            &mut seen_vars,
+            &mut order,
+        );
+        if ir.width != order.len() {
+            return None;
+        }
+        let final_vars: Vec<u32> = order.into_iter().map(|i| used_vars[i as usize]).collect();
+        Some((ir, final_vars, false))
     }
 }
 
