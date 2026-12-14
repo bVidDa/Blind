@@ -7,6 +7,7 @@ pub mod hoist_eval;
 pub mod inductive;
 pub mod l1_flatten;
 pub mod l1_reduce;
+pub mod l2_alg_loops;
 pub mod lift;
 pub mod macro_lower;
 pub mod multiloc_prove;
@@ -27,6 +28,9 @@ pub use hier_prove::{
 };
 pub use l1_flatten::{flatten_l1_to_l0, FlattenedL1};
 pub use l1_reduce::{emit_lean4_l1_reduce, reduce_l1_to_l0, L1ReduceRegime, L1Reduction};
+pub use l2_alg_loops::{
+    analyze_l2_alg_plan, try_eval_l2_alg_loop, try_step_l2_call_item, L2AlgKind, L2AlgPlan,
+};
 pub use multiloc_prove::{
     lower_l1_to_multiloc_its, try_prove_hier_multiloc, verify_hier_multiloc_cert, HierMultiLocCert,
     LoweredHierMultiLoc,
@@ -316,6 +320,13 @@ fn eval_single_component(
     if let Some(ops) = region.flat_ops() {
         return eval_flat_cached(pool, region, ops, initial, steps, stop_variable);
     }
+    if region.has_calls && !steps.is_zero() {
+        if let Some(res) =
+            l2_alg_loops::try_eval_l2_alg_loop(pool, region, initial, steps, stop_variable)?
+        {
+            return Ok(res);
+        }
+    }
     if region.has_calls && steps.to_u64().is_none_or(|t| t >= 4) {
         if pool.has_flat_lower_plan(region.ir_hash) {
             if let Some(res) = macro_lower::try_eval_macro_lowered(
@@ -461,6 +472,10 @@ pub(crate) fn eval_call_fast(
         }
         return eval_flat_cached(pool, child, ops, sub_in, passes, guard_local);
     }
+    if let Some(res) = l2_alg_loops::try_eval_l2_alg_loop(pool, child, sub_in, passes, guard_local)?
+    {
+        return Ok(res);
+    }
     if let Some(res) =
         partial_auto::try_eval_idempotent_call(pool, child, sub_in, passes, guard_local)?
     {
@@ -495,6 +510,19 @@ pub fn step_region_with_pool(
                 child,
                 local_to_parent,
             } => {
+                if child.has_calls
+                    && l2_alg_loops::try_step_l2_call_item(
+                        pool,
+                        *timer,
+                        *guard,
+                        *counter,
+                        child,
+                        local_to_parent,
+                        state,
+                    )?
+                {
+                    continue;
+                }
                 let b = state[*timer as usize].clone();
                 if b.is_zero() {
                     continue;
