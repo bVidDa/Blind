@@ -41,7 +41,7 @@ fn single_pos_var(e: &LinExpr, k: usize) -> Option<usize> {
     found
 }
 
-pub(super) struct AtlasCtx<'a> {
+pub(in crate::l0) struct AtlasCtx<'a> {
     pub ops: &'a [CompactOp],
     pub width: usize,
     pub stop_var: usize,
@@ -315,7 +315,7 @@ impl<'a> AtlasCtx<'a> {
         }
     }
 
-    fn detect_orbit_or_halt(
+    pub(in crate::l0) fn detect_orbit_or_halt(
         &self,
         cone: &Cone,
         ch: &mut Vec<SmallVec<[LinExpr; MAX_CORE_VARS]>>,

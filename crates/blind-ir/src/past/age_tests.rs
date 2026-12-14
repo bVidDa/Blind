@@ -142,3 +142,155 @@ fn l0_pid_775_infinite_indegree_finite_age_one() {
     assert_eq!(rg.kind, AgeKind::GardenOfEden);
     assert_eq!(rg.age, Some(Nat::ZERO));
 }
+
+#[test]
+fn delta_mutual_exclusion_closes_age_one_with_zero_false_positives() {
+    let exact_one_pids: &[(u64, &[u64])] = &[
+        (1100, &[2, 1, 0]),
+        (1118, &[2, 1, 0, 0]),
+        (1766, &[2, 1, 0]),
+        (1767, &[2, 1, 0]),
+        (2072, &[1, 2, 0]),
+        (2090, &[1, 2, 0, 0]),
+        (2414, &[1, 2, 0]),
+        (4052, &[1, 2, 0]),
+        (1426, &[2, 1, 1, 0]),
+        (1427, &[2, 1, 1, 0]),
+        (4142, &[1, 1, 1, 0]),
+    ];
+
+    for &(pid, witness) in exact_one_pids {
+        let (ops, w) = decode_l0(pid);
+        let y = nats(witness);
+        let r = compute_past_age(&ops, w, &y, 64);
+        assert_eq!(
+            r.kind,
+            AgeKind::ExactFinite,
+            "PID {pid} on {witness:?} must resolve to ExactFinite(1), got {r:?}"
+        );
+        assert_eq!(r.age, Some(Nat::ONE), "PID {pid} age mismatch");
+        let prim = r.primordial.as_ref().expect("primordial witness");
+        assert_eq!(step_ops_nat(&ops, prim), y);
+        assert_eq!(
+            inv_prog_concrete(&ops, w, prim, 1).kind,
+            InDegreeKind::GardenOfEden
+        );
+
+        // Exhaustive small-box oracle: zero Unknowns and zero false-positive ExactFinite(1).
+        let max_v: u64 = if w <= 3 { 4 } else { 2 };
+        let total = (max_v + 1).pow(w as u32);
+        let mut two_step_images: FxHashSet<Vec<Nat>> = FxHashSet::default();
+        for idx in 0..total {
+            let mut rem = idx;
+            let mut st = Vec::with_capacity(w);
+            for _ in 0..w {
+                st.push(Nat::from_u64(rem % (max_v + 1)));
+                rem /= max_v + 1;
+            }
+            let s1 = step_ops_nat(&ops, &st);
+            let s2 = step_ops_nat(&ops, &s1);
+            two_step_images.insert(s2);
+        }
+        for idx in 0..total {
+            let mut rem = idx;
+            let mut st = Vec::with_capacity(w);
+            for _ in 0..w {
+                st.push(Nat::from_u64(rem % (max_v + 1)));
+                rem /= max_v + 1;
+            }
+            let res = compute_past_age(&ops, w, &st, 64);
+            assert_ne!(
+                res.kind,
+                AgeKind::Unknown,
+                "PID {pid} state {st:?} should not be Unknown"
+            );
+            if res.kind == AgeKind::ExactFinite && res.age == Some(Nat::ONE) {
+                assert!(
+                    !two_step_images.contains(&st),
+                    "FALSE POSITIVE on PID {pid} state {st:?}: marked ExactFinite(1) but reachable in 2 steps!"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn infinite_ray_regression_checks_and_sweep_closure() {
+    let ray_cases: &[(u64, &[u64])] = &[
+        (1771, &[1, 0, 0]),
+        (2402, &[1, 1, 0]),
+        (2420, &[1, 1, 0, 0]),
+        (3698, &[1, 1, 0]),
+        (3716, &[1, 1, 0, 0]),
+    ];
+    for &(pid, st) in ray_cases {
+        let (ops, w) = decode_l0(pid);
+        let r = compute_past_age(&ops, w, &nats(st), 64);
+        assert_eq!(
+            r.kind,
+            AgeKind::InfiniteRay,
+            "PID {pid} on {st:?} must remain InfiniteRay, got {r:?}"
+        );
+    }
+
+    // Fixed-point check on interacting-sink PID 350.
+    let (ops_350, w_350) = decode_l0(350);
+    let r350 = compute_past_age(&ops_350, w_350, &nats(&[0, 2, 1]), 64);
+    assert_eq!(r350.kind, AgeKind::InfiniteCycle);
+    assert_eq!(r350.cycle_period, Some(1));
+
+    // Sweep 1..=5000 on representative states: baseline was 118 Unknowns; must close >95% (<=5).
+    let probes: &[[u64; 4]] = &[
+        [2, 1, 0, 0],
+        [1, 2, 0, 0],
+        [0, 2, 1, 0],
+        [2, 0, 1, 0],
+        [1, 1, 1, 0],
+        [2, 1, 1, 0],
+        [1, 2, 1, 0],
+        [0, 1, 2, 0],
+    ];
+    let mut unk_total = 0usize;
+    let mut exact_fin_checked = 0usize;
+    for pid in 1u64..=5000 {
+        let Ok(nodes) = decode(&Nat::from_u64(pid), &Limits::l0(), None) else {
+            continue;
+        };
+        let Ok(ir) = lower_tree(&nodes) else {
+            continue;
+        };
+        let Some(ops) = ir.flat_ops() else {
+            continue;
+        };
+        let w = ir.width;
+        if w == 0 || w > 4 {
+            continue;
+        }
+        for pr in probes {
+            let y = nats(&pr[..w]);
+            let r = compute_past_age(ops, w, &y, 64);
+            match r.kind {
+                AgeKind::Unknown => unk_total += 1,
+                AgeKind::ExactFinite if r.age == Some(Nat::ONE) => {
+                    let prim = r.primordial.as_ref().expect("primordial");
+                    assert_eq!(step_ops_nat(ops, prim), y, "PID {pid} prim forward");
+                    assert_eq!(
+                        inv_prog_concrete(ops, w, prim, 1).kind,
+                        InDegreeKind::GardenOfEden,
+                        "PID {pid} prim must be GoE"
+                    );
+                    exact_fin_checked += 1;
+                }
+                AgeKind::InfiniteCycle if r.cycle_period == Some(1) => {
+                    assert_eq!(step_ops_nat(ops, &y), y, "PID {pid} fixed point");
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(
+        unk_total <= 5,
+        "expected <= 5 Unknowns across 1..=5000 sweep (down from 118), got {unk_total}"
+    );
+    assert!(exact_fin_checked > 0);
+}

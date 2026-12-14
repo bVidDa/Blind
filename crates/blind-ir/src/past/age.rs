@@ -120,6 +120,12 @@ impl ImageConstraints {
                         && !op.target_slice().contains(&op.sources[1])
                     {
                         pairs.push((op.sources[0] as usize, op.sources[1] as usize));
+                    } else if op.nguard == 1
+                        && op.nsrc == 1
+                        && !op.target_slice().contains(&op.sources[0])
+                        && !op.target_slice().contains(&op.guards[0])
+                    {
+                        pairs.push((op.sources[0] as usize, op.guards[0] as usize));
                     }
                 }
             }
@@ -604,11 +610,14 @@ fn partition_spine_step(
     if constraints.is_guaranteed_goe_state(ops, u) {
         return SpineStep::Goe;
     }
+    if step_ops_nat(ops, u) == u {
+        return SpineStep::FixedCycle;
+    }
     let info = inv_prog_concrete(ops, width, u, SPINE_INV_MAX_PREDS);
     match info.kind {
         InDegreeKind::GardenOfEden => SpineStep::Goe,
         InDegreeKind::InfiniteRay => {
-            if step_ops_nat(ops, u) == u || info.predecessors.iter().any(|p| p.as_slice() == u) {
+            if info.predecessors.iter().any(|p| p.as_slice() == u) {
                 return SpineStep::FixedCycle;
             }
             if all_predecessors_guaranteed_goe(ops, constraints, u) {

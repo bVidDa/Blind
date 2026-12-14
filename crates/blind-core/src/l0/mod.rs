@@ -30,6 +30,7 @@ pub mod periodic_stride;
 pub mod petri_lowering;
 pub mod phase;
 pub mod phase_atlas;
+mod phase_atlas_euclid;
 pub mod phase_atlas_export;
 pub mod plan;
 pub mod poly_roots;
