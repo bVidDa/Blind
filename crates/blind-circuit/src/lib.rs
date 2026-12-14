@@ -18,10 +18,12 @@
 
 pub mod certify_external;
 mod gf2_depth;
+mod gf2_depth_opt;
 pub mod gf2_lns_par;
 pub mod gf2_opt;
 pub mod gf2_rewrite_v3;
 pub mod gf2_wide;
+mod gf2_wide_lns;
 pub mod gf2_xor;
 mod gf2_xzl;
 pub mod lean4_circuit;

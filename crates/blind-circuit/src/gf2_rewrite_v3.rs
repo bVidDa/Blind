@@ -17,14 +17,16 @@ mod mitm;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
-use super::gf2_lns_par::{
-    accept_circuit, accept_wide, is_better_circuit, is_better_wide, par_eval_indexed,
+use super::gf2_depth_opt::{
+    boost_unconstrained_u64, optimize_gf2_depth_u64, synthesize_depth_bounded_u64,
 };
+use super::gf2_lns_par::{accept_circuit, is_better_circuit, is_better_wide, par_eval_indexed};
 use super::gf2_opt::{compact_gf2_circuit, synthesize_gf2_xor_opt, Gf2SynthOptions};
 use super::gf2_wide::{
     compact_gf2_circuit_wide, local_rewrite_gf2_circuit_wide, synthesize_gf2_wide, Gf2CircuitWide,
     Gf2OutputWide, Gf2XorOpWide,
 };
+use super::gf2_wide_lns::{multi_cone_lns_wide, synthesize_wide_v3_boost};
 use super::gf2_xor::{parse_matrix, SplitMix64};
 use super::Gf2Circuit;
 
@@ -451,7 +453,7 @@ fn transpose_gf2_guided_u64(circuit: &Gf2Circuit, seed: u64) -> Gf2Circuit {
 
 /// Applies up to `num_swaps` zero-cost neutral basis-swaps (rewiring gates to alternate
 /// non-descendant pairs) to escape local minima.
-fn neutral_basis_kick_wide(
+pub(crate) fn neutral_basis_kick_wide(
     circuit: &Gf2CircuitWide,
     seed: u64,
     num_swaps: usize,
@@ -529,6 +531,9 @@ fn neutral_basis_kick_wide(
 pub fn optimize_gf2_circuit_v3(circuit: &Gf2Circuit, opts: Gf2RewriteV3Options) -> Gf2Circuit {
     if circuit.cols == 0 || circuit.xor_count <= 2 {
         return compact_gf2_circuit(circuit);
+    }
+    if let Some(md) = opts.max_depth {
+        return optimize_gf2_depth_u64(circuit, md, opts);
     }
     let mut best = window_mitm_pass_u64(circuit, opts.max_depth, opts.parallel);
     let can_transpose = best.rows <= 64 && best.cols <= 64 && best.rows > 0;
@@ -658,6 +663,18 @@ pub fn optimize_gf2_wide_v3(circuit: &Gf2CircuitWide, opts: Gf2RewriteV3Options)
                 {
                     best = c;
                 }
+            }
+        }
+        if opts.ripup_probes > 0 && best.cols >= 16 {
+            let c1 = multi_cone_lns_wide(
+                &best,
+                opts.max_depth,
+                rseed ^ 0x1234_ABCD,
+                opts.ripup_probes,
+                opts.parallel,
+            );
+            if opts.max_depth.is_none_or(|md| c1.max_depth() <= md) && is_better_wide(&c1, &best) {
+                best = window_mitm_pass_wide(&c1, opts.max_depth, opts.parallel);
             }
         }
         if best.xor_count == before {
@@ -860,6 +877,15 @@ pub fn synthesize_gf2_v3(matrix: &[Vec<u8>], opts: Gf2SynthOptions) -> Gf2Circui
                 bseed,
                 opts.parallel,
             );
+            if let Some(c_xzl) = xzl_commute_search_u64(
+                cols,
+                &row_masks,
+                opts.num_trials.clamp(16, 48),
+                opts.seed,
+                opts.parallel,
+            ) {
+                pool.push(c_xzl);
+            }
             if pool.is_empty() || cols < 24 {
                 let base_fast = synthesize_gf2_xor_opt(
                     matrix,
@@ -873,15 +899,6 @@ pub fn synthesize_gf2_v3(matrix: &[Vec<u8>], opts: Gf2SynthOptions) -> Gf2Circui
                     return Gf2CircuitWide::from_gf2_circuit(&base_fast);
                 }
                 pool.push(base_fast);
-                if let Some(c_xzl) = xzl_commute_search_u64(
-                    cols,
-                    &row_masks,
-                    opts.num_trials.clamp(16, 48),
-                    opts.seed,
-                    opts.parallel,
-                ) {
-                    pool.push(c_xzl);
-                }
             }
 
             let opt_pool = par_eval_indexed(pool.len(), opts.parallel && pool.len() >= 2, |pi| {
@@ -902,7 +919,40 @@ pub fn synthesize_gf2_v3(matrix: &[Vec<u8>], opts: Gf2SynthOptions) -> Gf2Circui
                 accept_circuit(c, None, &mut best_opt, &mut best_n);
             }
             if let Some(best) = best_opt {
-                return Gf2CircuitWide::from_gf2_circuit(&best);
+                let boosted =
+                    boost_unconstrained_u64(&best, opts.seed ^ 0x59A0_B005, opts.parallel);
+                return Gf2CircuitWide::from_gf2_circuit(&boosted);
+            }
+        }
+
+        if let Some(md) = opts.max_depth {
+            if opts.local_opt && cols >= 12 {
+                let (_, row_masks) = parse_matrix(matrix);
+                let mut seeds = if rows == cols {
+                    let (bw, tk) = if md >= 5 { (128, 16) } else { (64, 8) };
+                    twosided_peel_bp_pool_u64(
+                        cols,
+                        &row_masks,
+                        bw,
+                        4,
+                        56,
+                        tk,
+                        opts.seed ^ 0x1234_5678_9ABC_8987,
+                        opts.parallel,
+                    )
+                } else {
+                    Vec::new()
+                };
+                if rows == cols {
+                    if let Some(cx) =
+                        xzl_commute_search_u64(cols, &row_masks, 24, opts.seed, opts.parallel)
+                    {
+                        seeds.push(cx);
+                    }
+                }
+                if let Some(best_d) = synthesize_depth_bounded_u64(matrix, opts, md, &seeds) {
+                    return Gf2CircuitWide::from_gf2_circuit(&best_d);
+                }
             }
         }
 
@@ -924,33 +974,10 @@ pub fn synthesize_gf2_v3(matrix: &[Vec<u8>], opts: Gf2SynthOptions) -> Gf2Circui
         return Gf2CircuitWide::from_gf2_circuit(&best);
     }
 
-    // 3. Wide u128 path (49 <= cols <= 128, e.g. Whirlpool 64x64).
+    // 3. Wide u128 path (49 <= cols <= 128, e.g. Whirlpool 64x64, Khazad 64x64, ARIA 128x128).
     let base_wide = synthesize_gf2_wide(matrix, opts);
     if !opts.local_opt {
         return base_wide;
     }
-    let mut best_w = optimize_gf2_wide_v3(
-        &base_wide,
-        Gf2RewriteV3Options {
-            max_depth: opts.max_depth,
-            seed: opts.seed ^ 0x59A0_6464_1280_0001,
-            parallel: opts.parallel,
-            max_rounds: 3,
-            ripup_probes: 24,
-        },
-    );
-    let mut best_wn = best_w.xor_count;
-    if opts.try_transpose && rows <= 128 && cols <= 128 && opts.max_depth.is_none() {
-        let dual = transpose_gf2_guided_wide(&best_w, 0);
-        let dual_opt = window_mitm_pass_wide(&dual, None, opts.parallel);
-        let back = window_mitm_pass_wide(
-            &transpose_gf2_guided_wide(&dual_opt, 0),
-            None,
-            opts.parallel,
-        );
-        let mut opt_w = Some(best_w);
-        accept_wide(back, opts.max_depth, &mut opt_w, &mut best_wn);
-        best_w = opt_w.expect("wide best exists");
-    }
-    best_w
+    synthesize_wide_v3_boost(matrix, base_wide, opts)
 }

@@ -124,27 +124,38 @@ pub(crate) fn emit_gf2_lean4_from_masks(
         outs.len()
     );
 
-    let mut out = String::with_capacity(GF2_LEAN4_PRELUDE.len() + ops.len() * 96 + outs.len() * 64);
+    let rec_depth = 2048usize.max(8 * (cols + ops.len() + outs.len()));
+    let mut out =
+        String::with_capacity(GF2_LEAN4_PRELUDE.len() + ops.len() * 140 + outs.len() * 64);
     out.push_str(GF2_LEAN4_PRELUDE);
     out.push('\n');
+    let _ = writeln!(out, "set_option maxRecDepth {rec_depth}\n");
 
-    // Emit `evalCircuit` as a direct SSA straight-line program.
-    let _ = writeln!(out, "def evalCircuit (x : BitVec {cols}) : List Bool :=");
+    // Emit each wire as an O(1) top-level definition so elaboration and kernel checking
+    // stay strictly O(k) without deep nested `let` chains or exponential depth blowup.
     for j in 0..cols {
-        let _ = writeln!(out, "  let r{j} : Bool := x.getLsbD {j}");
+        let _ = writeln!(
+            out,
+            "private def w{j} (x : BitVec {cols}) : Bool := x.getLsbD {j}"
+        );
     }
     for &(dst, lhs, rhs, _) in ops {
-        let _ = writeln!(out, "  let r{dst} : Bool := xor r{lhs} r{rhs}");
+        let _ = writeln!(
+            out,
+            "private def w{dst} (x : BitVec {cols}) : Bool := xor (w{lhs} x) (w{rhs} x)"
+        );
     }
-    out.push_str("  [");
+    out.push('\n');
+
+    let _ = writeln!(out, "def evalCircuit (x : BitVec {cols}) : List Bool := [");
     for (idx, &o) in outs.iter().enumerate() {
-        if idx > 0 {
-            out.push_str(", ");
-        }
+        let sep = if idx + 1 == outs.len() { "" } else { "," };
         match o {
-            None => out.push_str("false"),
+            None => {
+                let _ = writeln!(out, "  false{sep}");
+            }
             Some(r) => {
-                let _ = write!(out, "r{r}");
+                let _ = writeln!(out, "  w{r} x{sep}");
             }
         }
     }
@@ -162,31 +173,38 @@ pub(crate) fn emit_gf2_lean4_from_masks(
     }
     out.push_str("]\n\n");
 
-    // Emit pure O(k) term-mode proof of universal equivalence `∀ x : BitVec cols`.
-    let _ = writeln!(
-        out,
-        "theorem circuit_equiv (x : BitVec {cols}) : evalCircuit x = mulMatrix x :="
-    );
+    // Emit strictly O(1)-per-gate term-mode wire certificates and O(rows) output assembly.
     for j in 0..cols {
         let unit = 1u128 << j;
         let _ = writeln!(
             out,
-            "  let h{j} := unit_dot_eq x {j} (BitVec.ofNat {cols} 0x{unit:x}) (of_decide_eq_true rfl) rfl"
+            "private theorem h{j} (x : BitVec {cols}) : w{j} x = dot (BitVec.ofNat {cols} 0x{unit:x}) x :="
+        );
+        let _ = writeln!(
+            out,
+            "  unit_dot_eq x {j} (BitVec.ofNat {cols} 0x{unit:x}) (of_decide_eq_true rfl) rfl"
         );
     }
     for &(dst, lhs, rhs, mask) in ops {
         let _ = writeln!(
             out,
-            "  let h{dst} : xor _ _ = dot (BitVec.ofNat {cols} 0x{mask:x}) x := xor_dot_eq h{lhs} h{rhs} rfl"
+            "private theorem h{dst} (x : BitVec {cols}) : w{dst} x = dot (BitVec.ofNat {cols} 0x{mask:x}) x :="
         );
+        let _ = writeln!(out, "  xor_dot_eq (h{lhs} x) (h{rhs} x) rfl");
     }
+    out.push('\n');
+
+    let _ = writeln!(
+        out,
+        "theorem circuit_equiv (x : BitVec {cols}) : evalCircuit x = mulMatrix x :="
+    );
     // Assemble output list equality purely via `list_cons_eq`.
     out.push_str("  ");
     for &o in outs {
         match o {
             None => out.push_str("list_cons_eq (dot_zero x).symm ("),
             Some(r) => {
-                let _ = write!(out, "list_cons_eq h{r} (");
+                let _ = write!(out, "list_cons_eq (h{r} x) (");
             }
         }
     }
@@ -330,4 +348,165 @@ pub fn export_mcm_circuit_lean4(circuit: &McmCircuit) -> String {
 
     out.push_str("\nend BlindCircuit\n");
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{synthesize_gf2_v3, verify_gf2_circuit_wide, Gf2SynthOptions};
+    use std::io::Write;
+    use std::path::PathBuf;
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    fn gf256_mul(mut a: u8, mut b: u8, poly: u16) -> u8 {
+        let mut acc = 0u8;
+        let red = (poly & 0xff) as u8;
+        for _ in 0..8 {
+            if (b & 1) != 0 {
+                acc ^= a;
+            }
+            let hi = (a & 0x80) != 0;
+            a <<= 1;
+            if hi {
+                a ^= red;
+            }
+            b >>= 1;
+        }
+        acc
+    }
+
+    fn whirlpool_64x64() -> Vec<Vec<u8>> {
+        let c = [0x01u8, 0x01, 0x04, 0x01, 0x08, 0x05, 0x02, 0x09];
+        let mut mat = vec![vec![0u8; 64]; 64];
+        for br in 0..8 {
+            for bc in 0..8 {
+                let coeff = c[(bc + 8 - br) % 8];
+                for col in 0..8 {
+                    let prod = gf256_mul(coeff, 1u8 << col, 0x11d);
+                    for row in 0..8 {
+                        mat[br * 8 + row][bc * 8 + col] = (prod >> row) & 1;
+                    }
+                }
+            }
+        }
+        mat
+    }
+
+    fn aria_128x128() -> Vec<Vec<u8>> {
+        let rows_idx: [&[usize]; 16] = [
+            &[3, 4, 6, 8, 9, 13, 14],
+            &[2, 5, 7, 8, 9, 12, 15],
+            &[1, 4, 6, 10, 11, 12, 15],
+            &[0, 5, 7, 10, 11, 13, 14],
+            &[0, 2, 5, 8, 11, 14, 15],
+            &[1, 3, 4, 9, 10, 14, 15],
+            &[0, 2, 7, 9, 10, 12, 13],
+            &[1, 3, 6, 8, 11, 12, 13],
+            &[0, 1, 4, 7, 10, 13, 15],
+            &[0, 1, 5, 6, 11, 12, 14],
+            &[2, 3, 5, 6, 8, 13, 15],
+            &[2, 3, 4, 7, 9, 12, 14],
+            &[1, 2, 6, 7, 9, 11, 12],
+            &[0, 3, 6, 7, 8, 10, 13],
+            &[0, 3, 4, 5, 9, 11, 14],
+            &[1, 2, 4, 5, 8, 10, 15],
+        ];
+        let mut mat = vec![vec![0u8; 128]; 128];
+        for (br, cols) in rows_idx.iter().enumerate() {
+            for &bc in *cols {
+                for b in 0..8 {
+                    mat[br * 8 + b][bc * 8 + b] = 1;
+                }
+            }
+        }
+        mat
+    }
+
+    fn lean_bin() -> PathBuf {
+        let name = if cfg!(windows) { "lean.exe" } else { "lean" };
+        if let Some(paths) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&paths) {
+                let cand = dir.join(name);
+                if cand.is_file() {
+                    return cand;
+                }
+            }
+        }
+        PathBuf::from("lean")
+    }
+
+    fn run_lean4_with_axioms(label: &str, src: &str) -> (u128, String) {
+        for forbidden in ["axiom", "sorry", "admit", "import Mathlib", "native_decide"] {
+            assert!(
+                !src.contains(forbidden),
+                "{label}: Lean 4 source must not contain `{forbidden}`"
+            );
+        }
+        let with_axioms = format!("{src}\n#print axioms BlindCircuit.circuit_equiv\n");
+        let t0 = Instant::now();
+        let mut child = Command::new(lean_bin())
+            .arg("--stdin")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn lean 4.36.0");
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(with_axioms.as_bytes())
+            .expect("write lean src");
+        let out = child.wait_with_output().expect("wait lean");
+        let ms = t0.elapsed().as_millis();
+        let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(
+            out.status.success(),
+            "Lean 4.36.0 failed on {label}:\nstdout: {stdout}\nstderr: {stderr}"
+        );
+        assert!(
+            !stdout.contains("sorryAx") && !stdout.contains("ofReduceBool"),
+            "{label}: unexpected axiom in stdout: {stdout}"
+        );
+        (ms, stdout.trim().to_string())
+    }
+
+    #[test]
+    fn lean4_live_aria_128x128_and_whirlpool_64x64() {
+        let aria = aria_128x128();
+        let c_aria = synthesize_gf2_v3(
+            &aria,
+            Gf2SynthOptions {
+                num_trials: 8,
+                ..Default::default()
+            },
+        );
+        verify_gf2_circuit_wide(&aria, &c_aria).unwrap();
+        let lean_aria = export_gf2_wide_circuit_lean4(&aria, &c_aria);
+        let (ms_aria, ax_aria) = run_lean4_with_axioms("ARIA 128x128", &lean_aria);
+        println!(
+            "[lean4] ARIA 128x128 ({} XORs, depth={}): exit 0 in {ms_aria}ms | {ax_aria}",
+            c_aria.xor_count,
+            c_aria.max_depth()
+        );
+
+        let wp = whirlpool_64x64();
+        let c_wp = synthesize_gf2_v3(
+            &wp,
+            Gf2SynthOptions {
+                num_trials: 4,
+                ..Default::default()
+            },
+        );
+        verify_gf2_circuit_wide(&wp, &c_wp).unwrap();
+        let lean_wp = export_gf2_wide_circuit_lean4(&wp, &c_wp);
+        let (ms_wp, ax_wp) = run_lean4_with_axioms("Whirlpool 64x64", &lean_wp);
+        println!(
+            "[lean4] Whirlpool 64x64 ({} XORs, depth={}): exit 0 in {ms_wp}ms | {ax_wp}",
+            c_wp.xor_count,
+            c_wp.max_depth()
+        );
+    }
 }
