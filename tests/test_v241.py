@@ -157,8 +157,10 @@ class TestV241Soundness(unittest.TestCase):
             proj = tuple(out_flat[fv] for fv in rd2["orig_to_flat"])
             self.assertEqual(proj, orig.apply(x))
 
-    def test_query_programs_require_phase_mixed_pid_7622(self) -> None:
-        atlas = b.build_phase_atlas(7622, limits="l0")
+    def test_query_programs_require_phase_mixed_pid_9226(self) -> None:
+        # PID 7622 was closed to cycle_density == 1/1 in v2.7.0 via ArithFilter::LinearDivisibility;
+        # PID 9226 remains genuinely 3-way mixed (Halts 1525/2592 + Periodic 2125/5184 + Open 1/576).
+        atlas = b.build_phase_atlas(9226, limits="l0")
         non_zero_phases = sum(
             1
             for k in (
@@ -171,9 +173,9 @@ class TestV241Soundness(unittest.TestCase):
             if int(atlas[k]["num"]) > 0
         )
         self.assertGreaterEqual(non_zero_phases, 2)
-        q = b.query_programs(7622, 1, require_phase_mixed=True)
+        q = b.query_programs(9226, 1, require_phase_mixed=True)
         self.assertEqual(q["matched_total"], 1)
-        self.assertEqual(q["hits"][0]["pid"], 7622)
+        self.assertEqual(q["hits"][0]["pid"], 9226)
 
 
 if __name__ == "__main__":

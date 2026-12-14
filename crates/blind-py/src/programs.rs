@@ -21,11 +21,15 @@ use blind_core::l0::{
     query_programs_l0, BlindQuerySpec, CTS_REG_D, CTS_REG_M,
 };
 use blind_core::tipl_parse::compile_tipl_source as core_compile_tipl_source;
-use blind_dispatch::universal::{universal_bct_build_report, universal_bct_eval_report};
+use blind_dispatch::universal::{
+    champion_catalog_report, two_op_decidable_lean4_report, universal_bct_build_report,
+    universal_bct_eval_report, universal_rc2cm_build_report, universal_rc2cm_eval_report,
+    universal_rc2cm_lean4_report,
+};
 use blind_ir::{analyze_hoist_plan, lower_tree, verify_hoist_soundness, CompactOp};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyAny, PyBool, PyString};
+use pyo3::types::{PyAny, PyBool, PyDict, PyString};
 use serde_json::{json, Value};
 use smallvec::SmallVec;
 
@@ -108,7 +112,7 @@ pub(crate) fn build_universal_l0(py: Python<'_>, lean4: bool, preset: &str) -> P
     value_to_py(py, &val)
 }
 
-/// Build the 544-bit guarded native Bitwise Cyclic Tag (BCT) Universal L0 record.
+/// Build the 340-bit guarded native Bitwise Cyclic Tag (BCT) Universal L0 record.
 #[pyfunction]
 #[pyo3(signature = (*, lean4=false, one_op_bound_lean4=false))]
 pub(crate) fn build_universal_bct_l0(
@@ -534,4 +538,128 @@ pub(crate) fn query_programs(
         })
         .map_err(PyValueError::new_err)?;
     value_to_py(py, &val)
+}
+
+fn py_minsky_instr_to_json(obj: &Bound<'_, PyAny>, idx: usize) -> PyResult<Value> {
+    if obj.is_instance_of::<PyString>() {
+        return Ok(Value::String(obj.extract::<String>()?));
+    }
+    if let Ok(dict) = obj.downcast::<PyDict>() {
+        let mut map = serde_json::Map::new();
+        for (k, v) in dict.iter() {
+            let key: String = k.extract().map_err(|_| {
+                PyTypeError::new_err(format!("program[{idx}] keys must be strings"))
+            })?;
+            let jv = if v.is_instance_of::<PyString>() {
+                Value::String(v.extract::<String>()?)
+            } else {
+                let u = crate::py_to_nonneg_u64(&v, &format!("program[{idx}].{key}"))?;
+                json!(u)
+            };
+            map.insert(key, jv);
+        }
+        return Ok(Value::Object(map));
+    }
+    let mut arr: Vec<Value> = Vec::new();
+    for (j, item_res) in obj.try_iter()?.enumerate() {
+        let el = item_res?;
+        if j == 0 && el.is_instance_of::<PyString>() {
+            arr.push(Value::String(el.extract::<String>()?));
+        } else {
+            let u = crate::py_to_nonneg_u64(&el, &format!("program[{idx}][{j}]"))?;
+            arr.push(json!(u));
+        }
+    }
+    Ok(Value::Array(arr))
+}
+
+/// Build a verified `U-RC2CM` `L1` universal machine (`"canon"`, `"tight"`, or `"d0"`).
+#[pyfunction]
+#[pyo3(signature = (variant="canon", *, lean4=false))]
+pub(crate) fn build_universal_rc2cm(
+    py: Python<'_>,
+    variant: &str,
+    lean4: bool,
+) -> PyResult<Py<PyAny>> {
+    let variant_owned = variant.to_owned();
+    let val = py
+        .allow_threads(|| {
+            universal_rc2cm_build_report(&json!({
+                "variant": variant_owned,
+                "lean4": lean4,
+            }))
+        })
+        .map_err(PyValueError::new_err)?;
+    value_to_py(py, &val)
+}
+
+/// Evaluate a 2-counter Minsky machine program on `U-RC2CM` (`"canon"`, `"tight"`, or `"d0"`).
+#[pyfunction]
+#[pyo3(signature = (program, init_c1=0, init_c2=0, *, variant="canon", max_steps=StrictUsize(1000)))]
+pub(crate) fn eval_universal_rc2cm(
+    py: Python<'_>,
+    program: &Bound<'_, PyAny>,
+    init_c1: u64,
+    init_c2: u64,
+    variant: &str,
+    max_steps: StrictUsize,
+) -> PyResult<Py<PyAny>> {
+    if program.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(
+            "program must be an iterable of Minsky instructions",
+        ));
+    }
+    let mut prog_json = Vec::new();
+    for (idx, item_res) in program.try_iter()?.enumerate() {
+        prog_json.push(py_minsky_instr_to_json(&item_res?, idx)?);
+    }
+    let variant_owned = variant.to_owned();
+    let max_s = max_steps.0;
+    let val = py
+        .allow_threads(|| {
+            universal_rc2cm_eval_report(&json!({
+                "variant": variant_owned,
+                "program": prog_json,
+                "init_c1": init_c1,
+                "init_c2": init_c2,
+                "max_steps": max_s,
+            }))
+        })
+        .map_err(PyValueError::new_err)?;
+    value_to_py(py, &val)
+}
+
+/// Export standalone Lean 4.36.0 soundness proof for `U-RC2CM` (`"canon"` or `"d0"`).
+#[pyfunction]
+#[pyo3(signature = (variant="canon"))]
+pub(crate) fn export_universal_rc2cm_lean4(py: Python<'_>, variant: &str) -> PyResult<String> {
+    let variant_owned = variant.to_owned();
+    let rep = py
+        .allow_threads(|| universal_rc2cm_lean4_report(&json!({ "variant": variant_owned })))
+        .map_err(PyValueError::new_err)?;
+    rep.get("lean4")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| PyRuntimeError::new_err("missing 'lean4' field in report"))
+}
+
+/// Return the verified catalog of 13 minimal Blind TIPL champion programs.
+#[pyfunction]
+pub(crate) fn champion_catalog(py: Python<'_>) -> PyResult<Py<PyAny>> {
+    let val = py
+        .allow_threads(champion_catalog_report)
+        .map_err(PyRuntimeError::new_err)?;
+    value_to_py(py, &val)
+}
+
+/// Export the standalone Lean 4.36.0 `k >= 3` theorem discharging all 771 `k = 2` L0 primes.
+#[pyfunction]
+pub(crate) fn export_two_op_decidable_lean4(py: Python<'_>) -> PyResult<String> {
+    let rep = py
+        .allow_threads(two_op_decidable_lean4_report)
+        .map_err(PyRuntimeError::new_err)?;
+    rep.get("lean4")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| PyRuntimeError::new_err("missing 'lean4' field in report"))
 }

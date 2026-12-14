@@ -7,7 +7,7 @@ from collections.abc import Iterable
 
 from ._bridge import DEFAULT_MAX_INSTRUCTIONS, FORMAT_ID, Call, _check_int
 
-__version__ = "2.6.0"
+__version__ = "2.7.0"
 
 __all__ = [
     "__version__",
@@ -37,9 +37,11 @@ __all__ = [
     "build_universal_bct_l0",
     "build_universal_cts_l0",
     "build_universal_l0",
+    "build_universal_rc2cm",
     "census",
     "census_depth1_frontier",
     "certify_gf2_circuit",
+    "champion_catalog",
     "compile_tipl_source",
     "cone_densities",
     "cone_router_prove",
@@ -50,7 +52,10 @@ __all__ = [
     "encode",
     "eval_universal_bct_l0",
     "eval_universal_cts_l0",
+    "eval_universal_rc2cm",
     "export_lean4_call_infinite_ray",
+    "export_two_op_decidable_lean4",
+    "export_universal_rc2cm_lean4",
     "flatten_l1_to_l0",
     "fuse_relays",
     "hier_backward_basin_prove",
@@ -133,9 +138,11 @@ if _core_mod is not None:
     build_universal_bct_l0 = _core_mod.build_universal_bct_l0
     build_universal_cts_l0 = _core_mod.build_universal_cts_l0
     build_universal_l0 = _core_mod.build_universal_l0
+    build_universal_rc2cm = _core_mod.build_universal_rc2cm
     census = _core_mod.census
     census_depth1_frontier = _core_mod.census_depth1_frontier
     certify_gf2_circuit = _core_mod.certify_gf2_circuit
+    champion_catalog = _core_mod.champion_catalog
     compile_tipl_source = _core_mod.compile_tipl_source
     cone_densities = _core_mod.cone_densities
     cone_router_prove = _core_mod.cone_router_prove
@@ -146,7 +153,10 @@ if _core_mod is not None:
     encode = _core_mod.encode
     eval_universal_bct_l0 = _core_mod.eval_universal_bct_l0
     eval_universal_cts_l0 = _core_mod.eval_universal_cts_l0
+    eval_universal_rc2cm = _core_mod.eval_universal_rc2cm
     export_lean4_call_infinite_ray = _core_mod.export_lean4_call_infinite_ray
+    export_two_op_decidable_lean4 = _core_mod.export_two_op_decidable_lean4
+    export_universal_rc2cm_lean4 = _core_mod.export_universal_rc2cm_lean4
     flatten_l1_to_l0 = _core_mod.flatten_l1_to_l0
     fuse_relays = _core_mod.fuse_relays
     hier_backward_basin_prove = _core_mod.hier_backward_basin_prove
@@ -264,10 +274,15 @@ else:
         build_universal_bct_l0,
         build_universal_cts_l0,
         build_universal_l0,
+        build_universal_rc2cm,
         census_depth1_frontier,
+        champion_catalog,
         compile_tipl_source,
         eval_universal_bct_l0,
         eval_universal_cts_l0,
+        eval_universal_rc2cm,
+        export_two_op_decidable_lean4,
+        export_universal_rc2cm_lean4,
         flatten_l1_to_l0,
         fuse_relays,
         hoist_hierarchy_info,

@@ -6,8 +6,10 @@ use blind_dispatch::hierarchy::{
 };
 use blind_dispatch::query::{query_programs_report, QueryProgramsProfile};
 use blind_dispatch::universal::{
-    universal_bct_build_report, universal_bct_eval_report, universal_cts_build_report,
-    universal_cts_eval_report, universal_l0_report,
+    champion_catalog_report, two_op_decidable_lean4_report, universal_bct_build_report,
+    universal_bct_eval_report, universal_cts_build_report, universal_cts_eval_report,
+    universal_l0_report, universal_rc2cm_build_report, universal_rc2cm_eval_report,
+    universal_rc2cm_lean4_report,
 };
 use core::ffi::c_char;
 use serde_json::{json, Value};
@@ -44,7 +46,7 @@ pub unsafe extern "C" fn blind_build_universal_l0_json(
     })
 }
 
-/// Build the 544-bit guarded native Bitwise Cyclic Tag (BCT) Universal L0 record.
+/// Build the 340-bit guarded native Bitwise Cyclic Tag (BCT) Universal L0 record.
 ///
 /// # Safety
 /// `query_json` must be a valid null-terminated UTF-8 C string.
@@ -213,6 +215,75 @@ pub unsafe extern "C" fn blind_query_programs_json(query_json: *const c_char) ->
     })
 }
 
+/// Build a verified `U-RC2CM` `L1` universal machine (`"canon"`, `"tight"`, or `"d0"`).
+///
+/// # Safety
+/// `query_json` must be a valid null-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn blind_build_universal_rc2cm_json(
+    query_json: *const c_char,
+) -> *mut c_char {
+    dispatch_cstr_report(
+        query_json,
+        "blind_build_universal_rc2cm_json",
+        universal_rc2cm_build_report,
+    )
+}
+
+/// Evaluate a 2-counter Minsky machine on `U-RC2CM` (`"canon"`, `"tight"`, or `"d0"`).
+///
+/// # Safety
+/// `query_json` must be a valid null-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn blind_eval_universal_rc2cm_json(query_json: *const c_char) -> *mut c_char {
+    dispatch_cstr_report(
+        query_json,
+        "blind_eval_universal_rc2cm_json",
+        universal_rc2cm_eval_report,
+    )
+}
+
+/// Export standalone Lean 4.36.0 soundness proof for `U-RC2CM` (`"canon"` or `"d0"`).
+///
+/// # Safety
+/// `query_json` must be a valid null-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn blind_export_universal_rc2cm_lean4_json(
+    query_json: *const c_char,
+) -> *mut c_char {
+    dispatch_cstr_report(
+        query_json,
+        "blind_export_universal_rc2cm_lean4_json",
+        universal_rc2cm_lean4_report,
+    )
+}
+
+/// Return the verified catalog of 13 minimal Blind TIPL champion programs.
+///
+/// # Safety
+/// `query_json` must be a valid null-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn blind_champion_catalog_json(query_json: *const c_char) -> *mut c_char {
+    dispatch_cstr_report(query_json, "blind_champion_catalog_json", |_| {
+        champion_catalog_report()
+    })
+}
+
+/// Export the standalone Lean 4.36.0 `k >= 3` theorem discharging all 771 `k = 2` L0 primes.
+///
+/// # Safety
+/// `query_json` must be a valid null-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn blind_export_two_op_decidable_lean4_json(
+    query_json: *const c_char,
+) -> *mut c_char {
+    dispatch_cstr_report(
+        query_json,
+        "blind_export_two_op_decidable_lean4_json",
+        |_| two_op_decidable_lean4_report(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,10 +350,10 @@ mod tests {
             blind_build_universal_bct_l0_json,
             json!({"lean4": false, "one_op_bound_lean4": true}),
         );
-        assert_eq!(bct["pid_bits"], 544);
-        assert_eq!(bct["ops_count"], 36);
-        assert_eq!(bct["width"], 19);
-        assert_eq!(bct["guard_count"], 26);
+        assert_eq!(bct["pid_bits"], 340);
+        assert_eq!(bct["ops_count"], 24);
+        assert_eq!(bct["width"], 12);
+        assert_eq!(bct["guard_count"], 29);
         assert!(bct["one_op_bound_lean4"]
             .as_str()
             .unwrap()
@@ -295,5 +366,46 @@ mod tests {
         assert_eq!(bct_ev["halted"], true);
         assert_eq!(bct_ev["pool_agreed"], true);
         assert_eq!(bct_ev["exact_match"], true);
+
+        let rc = call_ffi(
+            blind_build_universal_rc2cm_json,
+            json!({"variant": "canon"}),
+        );
+        assert_eq!(rc["pid_bits"], 222);
+        assert_eq!(rc["ops_count"], 19);
+
+        let rc_ev = call_ffi(
+            blind_eval_universal_rc2cm_json,
+            json!({
+                "variant": "d0",
+                "program": [["jzdec", 1, 2, 1], ["inc", 0, 0], "halt"],
+                "init_c1": 4,
+                "init_c2": 6,
+                "max_steps": 100,
+            }),
+        );
+        assert_eq!(rc_ev["halted"], true);
+        assert_eq!(rc_ev["batch_agreed"], true);
+        assert_eq!(rc_ev["exact_match"], true);
+        assert_eq!(rc_ev["final_c1"], "10");
+
+        let rc_lean = call_ffi(
+            blind_export_universal_rc2cm_lean4_json,
+            json!({"variant": "canon"}),
+        );
+        assert!(rc_lean["lean4"]
+            .as_str()
+            .unwrap()
+            .contains("rc2cm_canon_step_simulates"));
+
+        let cat = call_ffi(blind_champion_catalog_json, json!({}));
+        assert_eq!(cat.as_array().unwrap().len(), 13);
+
+        let k2 = call_ffi(blind_export_two_op_decidable_lean4_json, json!({}));
+        assert_eq!(k2["total_primes"], 771);
+        assert!(k2["lean4"]
+            .as_str()
+            .unwrap()
+            .contains("all_771_k2_primes_decidable"));
     }
 }

@@ -34,7 +34,10 @@ use crate::table::{
     genealogy_report, macro_pyramid_report, table_cell_report, table_window_report,
     GenealogyProfile, MacroPyramidProfile, TableCellProfile, TableWindowProfile,
 };
-use crate::universal::{universal_bct_wasm_report, universal_cts_wasm_report};
+use crate::universal::{
+    champion_catalog_report, two_op_decidable_lean4_report, universal_bct_wasm_report,
+    universal_cts_wasm_report, universal_rc2cm_lean4_report, universal_rc2cm_wasm_report,
+};
 
 /// Version string exported by `blind-wasm` (`env!("CARGO_PKG_VERSION")`).
 pub const WASM_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -56,6 +59,10 @@ pub const SUPPORTED_WASM_ACTIONS: &[&str] = &[
     "genealogy",
     "universal_cts",
     "universal_bct",
+    "universal_rc2cm",
+    "universal_rc2cm_lean4",
+    "champion_catalog",
+    "two_op_decidable_lean4",
 ];
 
 fn err_str(msg: impl Into<String>) -> String {
@@ -109,6 +116,10 @@ pub fn dispatch_wasm_json(req_str: &str) -> String {
         "genealogy" => genealogy_report(&req, GenealogyProfile::unbounded()),
         "universal_cts" => universal_cts_wasm_report(&req),
         "universal_bct" => universal_bct_wasm_report(&req),
+        "universal_rc2cm" => universal_rc2cm_wasm_report(&req),
+        "universal_rc2cm_lean4" => universal_rc2cm_lean4_report(&req),
+        "champion_catalog" => champion_catalog_report(),
+        "two_op_decidable_lean4" => two_op_decidable_lean4_report(),
         other => Err(format!("unknown action {other:?}")),
     };
     match res {

@@ -24,6 +24,7 @@ use blind_dispatch::past::{
     age_kind_str, compute_region_past_tree, count_region_ops,
     export_lean4_call_infinite_ray as dispatch_export_lean4_call_infinite_ray, in_degree_kind_str,
 };
+use blind_dispatch::phase_atlas::phase_atlas_to_compact_json;
 use blind_ir::lower_tree;
 use blind_ir::past::{compute_past_age_region, inv_prog_concrete, inv_region_concrete};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
@@ -46,15 +47,6 @@ fn phase_label(phase: PhaseKind) -> &'static str {
     }
 }
 
-fn phase_param_json(phase: PhaseKind) -> Value {
-    match phase {
-        PhaseKind::Halts { exact_bound } => json!(exact_bound),
-        PhaseKind::Periodic { period } => json!(period),
-        PhaseKind::Diverges { growth_degree } => json!(growth_degree),
-        PhaseKind::NeverHalt | PhaseKind::Open => Value::Null,
-    }
-}
-
 fn cert_kind_label(kind: PhaseCertKind) -> &'static str {
     match kind {
         PhaseCertKind::LinearMatrix => "LinearMatrix",
@@ -63,14 +55,8 @@ fn cert_kind_label(kind: PhaseCertKind) -> &'static str {
         PhaseCertKind::EuclideanReflect => "EuclideanReflect",
         PhaseCertKind::BackwardBasin => "BackwardBasin",
         PhaseCertKind::Open => "Open",
+        PhaseCertKind::ArithModSubCone => "ArithModSubCone",
     }
-}
-
-fn rat_json(pair: &(Nat, Nat)) -> Value {
-    json!({
-        "num": pair.0.to_decimal_string(),
-        "den": pair.1.to_decimal_string(),
-    })
 }
 
 pub(crate) fn phase_atlas_to_json(
@@ -78,49 +64,7 @@ pub(crate) fn phase_atlas_to_json(
     lean4: Option<Vec<String>>,
     smt2: Option<Vec<String>>,
 ) -> Value {
-    let regions: Vec<Value> = atlas
-        .regions
-        .iter()
-        .map(|r| {
-            let ineqs: Vec<Value> = r
-                .cone
-                .ineqs
-                .iter()
-                .map(|(expr, strict)| {
-                    json!({
-                        "coeffs": &expr.c[..r.cone.k],
-                        "strict": *strict,
-                    })
-                })
-                .collect();
-            json!({
-                "phase": phase_label(r.phase),
-                "phase_param": phase_param_json(r.phase),
-                "cert_kind": cert_kind_label(r.cert_kind),
-                "zero_mask": r.cone.zero_mask,
-                "pos_mask": r.cone.pos_mask,
-                "ineqs": ineqs,
-                "density": {
-                    "num": r.density_num.to_decimal_string(),
-                    "den": r.density_den.to_decimal_string(),
-                },
-            })
-        })
-        .collect();
-    json!({
-        "width": atlas.width,
-        "stop_variable": atlas.stop_var,
-        "region_count": atlas.regions.len(),
-        "regions": regions,
-        "halt_density": rat_json(&atlas.halt_density),
-        "cycle_density": rat_json(&atlas.cycle_density),
-        "div_density": rat_json(&atlas.div_density),
-        "never_density": rat_json(&atlas.never_density),
-        "open_density": rat_json(&atlas.open_density),
-        "has_backward_basin": atlas.backward_basin.is_some(),
-        "lean4": lean4,
-        "smt2": smt2,
-    })
+    phase_atlas_to_compact_json(atlas, lean4, smt2)
 }
 
 /// Exact 1-step concrete backward pre-image `P^{-1}(state)` for flat L0 or hierarchical `CALL` regions.

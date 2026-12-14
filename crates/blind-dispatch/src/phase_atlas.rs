@@ -65,6 +65,7 @@ fn cert_kind_label(kind: PhaseCertKind) -> &'static str {
         PhaseCertKind::EuclideanReflect => "EuclideanReflect",
         PhaseCertKind::BackwardBasin => "BackwardBasin",
         PhaseCertKind::Open => "Open",
+        PhaseCertKind::ArithModSubCone => "ArithModSubCone",
     }
 }
 
@@ -153,7 +154,7 @@ pub fn phase_atlas_to_compact_json(
                     })
                 })
                 .collect();
-            json!({
+            let mut entry = json!({
                 "phase": phase_label(r.phase),
                 "phase_param": phase_param_json(r.phase),
                 "cert_kind": cert_kind_label(r.cert_kind),
@@ -164,7 +165,16 @@ pub fn phase_atlas_to_compact_json(
                     "num": r.density_num.to_decimal_string(),
                     "den": r.density_den.to_decimal_string(),
                 },
-            })
+            });
+            if let Some(ref af) = r.arith_filter {
+                if let Value::Object(ref mut map) = entry {
+                    map.insert(
+                        "arith_filter".to_string(),
+                        serde_json::to_value(af).unwrap_or(Value::Null),
+                    );
+                }
+            }
+            entry
         })
         .collect();
     json!({
@@ -177,6 +187,7 @@ pub fn phase_atlas_to_compact_json(
         "div_density": rat_json(&atlas.div_density),
         "never_density": rat_json(&atlas.never_density),
         "open_density": rat_json(&atlas.open_density),
+        "is_pointwise_closed": atlas.is_pointwise_closed(),
         "has_backward_basin": atlas.backward_basin.is_some(),
         "lean4": lean4,
         "smt2": smt2,
@@ -361,7 +372,7 @@ pub fn phase_atlas_report(req: &Value, profile: PhaseAtlasProfile) -> Result<Val
                 .map(|(idx, r)| {
                     let (pname, pdet) = phase_kind_parts(r.phase);
                     let cone_s = format_cone_summary(&r.cone);
-                    json!({
+                    let mut entry = json!({
                         "index": idx,
                         "phase": pname,
                         "phase_detail": pdet,
@@ -372,7 +383,16 @@ pub fn phase_atlas_report(req: &Value, profile: PhaseAtlasProfile) -> Result<Val
                             "den": r.density_den.to_decimal_string(),
                         },
                         "cone": cone_s,
-                    })
+                    });
+                    if let Some(ref af) = r.arith_filter {
+                        if let Value::Object(ref mut map) = entry {
+                            map.insert(
+                                "arith_filter".to_string(),
+                                serde_json::to_value(af).unwrap_or(Value::Null),
+                            );
+                        }
+                    }
+                    entry
                 })
                 .collect();
 
@@ -401,6 +421,7 @@ pub fn phase_atlas_report(req: &Value, profile: PhaseAtlasProfile) -> Result<Val
                 "div_density": rat_json(&atlas.div_density),
                 "never_density": rat_json(&atlas.never_density),
                 "open_density": rat_json(&atlas.open_density),
+                "is_pointwise_closed": atlas.is_pointwise_closed(),
                 "regions": regions_json,
                 "classification": classification,
                 "lean4": first_lean4,

@@ -89,16 +89,16 @@ print(json.dumps(out, sort_keys=True))
 
 class TestV260(unittest.TestCase):
     # ------------------------------------------------------------------
-    # Wave 1: 544-bit Guarded Native BCT Universal L0 + Lean 4 proofs
+    # Wave 1: 340-bit Guarded Native BCT Universal L0 + Lean 4 proofs (upgraded from 544b in v2.7.0)
     # ------------------------------------------------------------------
 
     def test_01_universal_bct_build_metrics_and_lean4(self) -> None:
         rec = bt.build_universal_bct_l0(lean4=True, one_op_bound_lean4=True)
-        self.assertEqual(rec["pid_bits"], 544)
-        self.assertEqual(rec["ops_count"], 36)
-        self.assertEqual(rec["width"], 19)
-        self.assertEqual(rec["guard_count"], 26)
-        self.assertEqual(len(rec["var_of"]), 19)
+        self.assertEqual(rec["pid_bits"], 340)
+        self.assertEqual(rec["ops_count"], 24)
+        self.assertEqual(rec["width"], 12)
+        self.assertEqual(rec["guard_count"], 29)
+        self.assertEqual(len(rec["var_of"]), 12)
         self.assertEqual(rec["pid_digits"], len(rec["pid"]))
 
         lean_bct = rec["lean4"]
@@ -320,7 +320,7 @@ $l0_digito({big_x}, 16, 400)
         d_pyo3 = json.loads(r_pyo3.stdout)
         d_ct = json.loads(r_ct.stdout)
         self.assertEqual(d_pyo3, d_ct)
-        self.assertEqual(d_pyo3["version"], "2.6.0")
+        self.assertEqual(d_pyo3["version"], bt.__version__)
 
 
 if __name__ == "__main__":

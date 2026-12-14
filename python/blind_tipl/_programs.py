@@ -134,7 +134,7 @@ def build_universal_bct_l0(
     lean4: bool = False,
     one_op_bound_lean4: bool = False,
 ) -> dict[str, Any]:
-    """Build the 544-bit guarded native BCT Universal L0 record (with optional Lean 4 proofs)."""
+    """Build the 340-bit guarded native BCT Universal L0 record (with optional Lean 4 proofs)."""
     return _call_json_query(
         "blind_build_universal_bct_l0_json",
         {
@@ -362,3 +362,86 @@ def query_programs(
             "limit": _check_int(limit, "limit", 0),
         },
     )
+
+
+def _norm_minsky_instr(item: Any, idx: int) -> Any:
+    if isinstance(item, str):
+        return item
+    if isinstance(item, dict):
+        out: dict[str, Any] = {}
+        for k, v in item.items():
+            if not isinstance(k, str):
+                raise TypeError(f"program[{idx}] keys must be strings")
+            out[k] = v if isinstance(v, str) else _check_int(v, f"program[{idx}].{k}", 0)
+        return out
+    arr: list[Any] = []
+    for j, el in enumerate(item):
+        if j == 0 and isinstance(el, str):
+            arr.append(el)
+        else:
+            arr.append(_check_int(el, f"program[{idx}][{j}]", 0))
+    return arr
+
+
+def build_universal_rc2cm(variant: str = "canon", *, lean4: bool = False) -> dict[str, Any]:
+    """Build a verified U-RC2CM L1 universal machine ('canon', 'tight', or 'd0')."""
+    if not isinstance(variant, str):
+        raise TypeError("variant must be a string")
+    return _call_json_query(
+        "blind_build_universal_rc2cm_json",
+        {
+            "variant": variant,
+            "lean4": bool(lean4),
+        },
+    )
+
+
+def eval_universal_rc2cm(
+    program: Iterable[Any],
+    init_c1: int = 0,
+    init_c2: int = 0,
+    *,
+    variant: str = "canon",
+    max_steps: int = 1000,
+) -> dict[str, Any]:
+    """Evaluate a 2-counter Minsky machine program on U-RC2CM ('canon', 'tight', or 'd0')."""
+    if isinstance(program, str):
+        raise TypeError("program must be an iterable of Minsky instructions")
+    if not isinstance(variant, str):
+        raise TypeError("variant must be a string")
+    c1 = _check_int(init_c1, "init_c1", 0)
+    c2 = _check_int(init_c2, "init_c2", 0)
+    if c1 > _U64_MAX:
+        raise ValueError("init_c1 exceeds u64")
+    if c2 > _U64_MAX:
+        raise ValueError("init_c2 exceeds u64")
+    prog_payload = [_norm_minsky_instr(item, idx) for idx, item in enumerate(program)]
+    return _call_json_query(
+        "blind_eval_universal_rc2cm_json",
+        {
+            "variant": variant,
+            "program": prog_payload,
+            "init_c1": c1,
+            "init_c2": c2,
+            "max_steps": _check_int(max_steps, "max_steps", 0),
+        },
+    )
+
+
+def export_universal_rc2cm_lean4(variant: str = "canon") -> str:
+    """Export standalone Lean 4.36.0 soundness proof for U-RC2CM ('canon' or 'd0')."""
+    if not isinstance(variant, str):
+        raise TypeError("variant must be a string")
+    rep = _call_json_query("blind_export_universal_rc2cm_lean4_json", {"variant": variant})
+    return str(rep["lean4"])
+
+
+def champion_catalog() -> list[dict[str, Any]]:
+    """Return the verified catalog of 13 minimal Blind TIPL champion programs."""
+    return list(_call_json_query("blind_champion_catalog_json", {}))
+
+
+def export_two_op_decidable_lean4() -> str:
+    """Export the standalone Lean 4.36.0 k >= 3 theorem discharging all 771 k = 2 L0 primes."""
+    rep = _call_json_query("blind_export_two_op_decidable_lean4_json", {})
+    return str(rep["lean4"])

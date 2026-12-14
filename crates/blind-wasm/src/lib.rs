@@ -123,7 +123,7 @@ mod tests {
     fn dispatch_health_and_errors() {
         let rep = call(json!({ "action": "health" }));
         assert_eq!(rep["version"], WASM_VERSION);
-        assert_eq!(rep["actions"].as_array().unwrap().len(), 15);
+        assert_eq!(rep["actions"].as_array().unwrap().len(), 19);
 
         let err: Value = serde_json::from_str(&dispatch_json("{bad")).unwrap();
         assert_eq!(err["ok"], false);
@@ -340,10 +340,10 @@ mod tests {
             "init_data": "10",
             "max_steps": 50,
         }));
-        assert_eq!(bct["pid_bits"], 544);
-        assert_eq!(bct["width"], 19);
-        assert_eq!(bct["ops_count"], 36);
-        assert_eq!(bct["guard_count"], 26);
+        assert_eq!(bct["pid_bits"], 340);
+        assert_eq!(bct["width"], 12);
+        assert_eq!(bct["ops_count"], 24);
+        assert_eq!(bct["guard_count"], 29);
         assert!(bct["lean4"].is_null());
         assert!(bct["one_op_bound_lean4"]
             .as_str()
@@ -371,6 +371,44 @@ mod tests {
             "limits": "canonical",
         }));
         assert!(l1_cls["phase"].is_string());
+    }
+
+    #[test]
+    fn dispatch_v270_rc2cm_catalog_and_k2_theorem() {
+        let rc = call(json!({
+            "action": "universal_rc2cm",
+            "variant": "d0",
+            "lean4": false,
+            "program": [["jzdec", 1, 2, 1], ["inc", 0, 0], "halt"],
+            "init_c1": 4,
+            "init_c2": 6,
+            "max_steps": 100,
+        }));
+        assert_eq!(rc["pid_bits"], 254);
+        assert_eq!(rc["canonical_pid_bits"], 281);
+        assert_eq!(rc["eval"]["halted"], true);
+        assert_eq!(rc["eval"]["batch_agreed"], true);
+        assert_eq!(rc["eval"]["exact_match"], true);
+        assert_eq!(rc["eval"]["final_c1"], "10");
+
+        let lean = call(json!({
+            "action": "universal_rc2cm_lean4",
+            "variant": "canon",
+        }));
+        assert!(lean["lean4"]
+            .as_str()
+            .unwrap()
+            .contains("rc2cm_canon_step_simulates"));
+
+        let cat = call(json!({ "action": "champion_catalog" }));
+        assert_eq!(cat.as_array().unwrap().len(), 13);
+
+        let k2 = call(json!({ "action": "two_op_decidable_lean4" }));
+        assert_eq!(k2["total_primes"], 771);
+        assert!(k2["lean4"]
+            .as_str()
+            .unwrap()
+            .contains("all_771_k2_primes_decidable"));
     }
 
     #[test]

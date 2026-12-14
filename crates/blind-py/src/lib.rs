@@ -653,6 +653,14 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(programs::eval_universal_bct_l0, m)?)?;
     m.add_function(wrap_pyfunction!(programs::build_universal_cts_l0, m)?)?;
     m.add_function(wrap_pyfunction!(programs::eval_universal_cts_l0, m)?)?;
+    m.add_function(wrap_pyfunction!(programs::build_universal_rc2cm, m)?)?;
+    m.add_function(wrap_pyfunction!(programs::eval_universal_rc2cm, m)?)?;
+    m.add_function(wrap_pyfunction!(programs::export_universal_rc2cm_lean4, m)?)?;
+    m.add_function(wrap_pyfunction!(programs::champion_catalog, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        programs::export_two_op_decidable_lean4,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(programs::compile_tipl_source, m)?)?;
     m.add_function(wrap_pyfunction!(programs::fuse_relays, m)?)?;
     m.add_function(wrap_pyfunction!(programs::census_depth1_frontier, m)?)?;

@@ -14,7 +14,9 @@
 //! - [`gf2_wide`]: Wide `u128` `GF(2)` synthesis & verification (`cols <= 128`, e.g., Whirlpool
 //!   `64x64` and `128x128`).
 //! - [`lean4_circuit`]: Standalone zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.36.0
-//!   circuit equivalence proof exporter (`namespace BlindCircuit`).
+//!   `GF(2)` circuit equivalence proof exporter (`namespace BlindCircuit`).
+//! - [`lean4_mcm`]: Standalone O(k) term-mode zero-`omega`, zero-`axiom`, zero-`sorry`,
+//!   zero-Mathlib Lean 4.36.0 MCM circuit equivalence proof exporter (`namespace BlindCircuit`).
 
 pub mod certify_external;
 mod gf2_depth;
@@ -50,9 +52,8 @@ pub use gf2_wide::{
     Gf2XorOpWide,
 };
 pub use gf2_xor::synthesize_gf2_xor;
-pub use lean4_circuit::{
-    export_gf2_circuit_lean4, export_gf2_wide_circuit_lean4, export_mcm_circuit_lean4,
-};
+pub use lean4_circuit::{export_gf2_circuit_lean4, export_gf2_wide_circuit_lean4};
+pub use lean4_mcm::{export_mcm_circuit_lean4, export_mcm_circuit_lean4_named};
 pub use mcm_shl::synthesize_mcm_shl;
 
 /// A single signed shift-add/sub gate:
