@@ -36,7 +36,9 @@ pub(crate) fn run(
     let cached = if let Some(entry) = pool.hoist_plans.get(&region.ir_hash) {
         entry.clone()
     } else {
-        let computed = if crate::hierarchy::macro_lower::is_macro_lowerable(region) {
+        let computed = if crate::hierarchy::macro_lower::is_macro_lowerable(region)
+            || crate::hierarchy::l2_alg_loops::has_l2_alg_plan(region)
+        {
             None
         } else {
             let plan = analyze_hoist_plan(region);

@@ -78,6 +78,8 @@ pub struct Pool {
     first_zero_misses: u64,
     quotient_cache: QuotientCache,
     pub(crate) hoist_plans: FxHashMap<IrHash, Option<Arc<blind_ir::HoistPlan>>>,
+    pub(crate) l2_alg_plans:
+        FxHashMap<IrHash, Option<Arc<crate::hierarchy::l2_alg_loops::L2AlgPlan>>>,
     phase_atlases: PhaseAtlasCache,
 }
 
@@ -133,6 +135,7 @@ impl Pool {
             first_zero_misses: 0,
             quotient_cache: QuotientCache::new(),
             hoist_plans: FxHashMap::default(),
+            l2_alg_plans: FxHashMap::default(),
             phase_atlases: PhaseAtlasCache::default(),
         }
     }
