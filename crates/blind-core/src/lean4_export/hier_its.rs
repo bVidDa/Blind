@@ -10,23 +10,15 @@ use blind_ir::{CompactOp, RegionIr};
 use blind_its::{ItsCert, ItsLinIneq, ItsModGuard};
 use core::fmt::Write;
 
-use super::hier::{emit_prefix_pos, CompiledStep};
-use super::{
-    and_omega, and_tac, dedup_guards, emit_op_split_leaves, emit_runsteps_ind, fmt_int_linexpr,
-    op_branch_eq_prop, OpBranch,
+use super::common::{
+    and_omega, and_tac, dedup_guards, emit_op_split_leaves, emit_runsteps_ind, fmt_int_const,
+    fmt_int_linexpr, op_branch_eq_prop_all, OpBranch,
 };
+use super::hier::{emit_prefix_pos, CompiledStep};
 use crate::hierarchy::compositional_prove::{
     AffineDrainSummary, CallSummaryKind, DeadCallReason, DivModSummary, HierItsSummaryCert,
     SingleStepMode,
 };
-
-fn fmt_int_const(v: i64) -> String {
-    if v >= 0 {
-        format!("({v} : Int)")
-    } else {
-        format!("(-{} : Int)", v.unsigned_abs())
-    }
-}
 
 fn its_cert_clauses(st: &str, cert: &ItsCert) -> Vec<String> {
     let lin = |cs: &[i64]| fmt_int_linexpr(st, &cs.iter().copied().enumerate().collect::<Vec<_>>());
@@ -244,7 +236,6 @@ pub(super) fn emit_op_split_seq(
     }
     let (oid, op) = &ops[idx];
     let guards = dedup_guards(op);
-    let all_v: Vec<usize> = (0..width).collect();
     let (prev, next, h) = (
         if idx == 0 {
             start_st.to_owned()
@@ -258,7 +249,7 @@ pub(super) fn emit_op_split_seq(
         let _ = writeln!(s, "{ind}unfold stepOp_{oid} at {h}");
     }
     let finish = |s: &mut String, pad: &str, br: OpBranch, ni: usize| {
-        let eqs = op_branch_eq_prop(op, width, &prev, &next, &all_v, br);
+        let eqs = op_branch_eq_prop_all(op, width, &prev, &next, br);
         let _ = writeln!(
             s,
             "{pad}have {h}_eq : {eqs} := by rw [← {h}]; (try dsimp only); {}\n{pad}clear {h}",
@@ -588,14 +579,13 @@ fn emit_pass_step_tree(
         let _ = writeln!(s, "{ind}simp only [itsInv]\n{ind}{}", and_omega(n_inv));
         return;
     }
-    let (prev, next, all_v) = (
+    let (prev, next) = (
         if idx == 0 {
             "st".into()
         } else {
             format!("s{idx}")
         },
         format!("s{}", idx + 1),
-        (0..width).collect::<Vec<_>>(),
     );
     match &steps[idx] {
         CompiledStep::Op { id, op } => {
@@ -604,7 +594,7 @@ fn emit_pass_step_tree(
                 let _ = writeln!(s, "{ind}unfold stepOp_{id} at h{idx}");
             }
             let finish = |s: &mut String, pad: &str, br: OpBranch, ni: usize| {
-                let eqs = op_branch_eq_prop(op, width, &prev, &next, &all_v, br);
+                let eqs = op_branch_eq_prop_all(op, width, &prev, &next, br);
                 let _ = writeln!(s, "{pad}have h{idx}_eq : {eqs} := by rw [← h{idx}]; (try dsimp only); {}\n{pad}clear h{idx}", and_tac(width, "rfl", "rfl"));
                 emit_pass_step_tree(s, steps, summaries, width, n_inv, idx + 1, 0, ni);
             };
@@ -802,7 +792,6 @@ fn emit_inline_body_splits(
     }
     let (oid, op) = &bops[bi];
     let guards = dedup_guards(op);
-    let all_v: Vec<usize> = (0..width).collect();
     let (bp, bn, h) = (
         if bi == 0 {
             call_prev.to_owned()
@@ -816,7 +805,7 @@ fn emit_inline_body_splits(
         let _ = writeln!(s, "{ind}unfold stepOp_{oid} at {h}");
     }
     let finish = |s: &mut String, pad: &str, br: OpBranch, ni: usize| {
-        let eqs = op_branch_eq_prop(op, width, &bp, &bn, &all_v, br);
+        let eqs = op_branch_eq_prop_all(op, width, &bp, &bn, br);
         let _ = writeln!(
             s,
             "{pad}have {h}_eq : {eqs} := by rw [← {h}]; (try dsimp only); {}\n{pad}clear {h}",

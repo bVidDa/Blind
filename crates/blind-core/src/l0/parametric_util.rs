@@ -19,10 +19,10 @@ use crate::literal::{check_state_budget, step_ops_nat};
 use crate::types::{EvalError, EvalResult, StopResult};
 
 /// RAII guard giving every parametric symbolic analysis a fresh, history-independent budget.
-pub(super) struct WorkBudgetReset(u32);
+pub(crate) struct WorkBudgetReset(u32);
 
 impl WorkBudgetReset {
-    pub(super) fn new(cap: u32) -> Self {
+    pub(crate) fn new(cap: u32) -> Self {
         Self(swap_work_budget(cap))
     }
 }
@@ -34,7 +34,7 @@ impl Drop for WorkBudgetReset {
 }
 
 /// Variables appearing ONLY in `guard_slice()` (never consumed as source or written as target).
-pub(super) fn find_ro_guards(ops: &[CompactOp], width: usize) -> Vec<usize> {
+pub(crate) fn find_ro_guards(ops: &[CompactOp], width: usize) -> SmallVec<[usize; 8]> {
     let (mut is_g, mut is_rw) = (vec![false; width], vec![false; width]);
     for op in ops {
         for &g in op.guard_slice() {
@@ -47,7 +47,7 @@ pub(super) fn find_ro_guards(ops: &[CompactOp], width: usize) -> Vec<usize> {
     (0..width).filter(|&v| is_g[v] && !is_rw[v]).collect()
 }
 
-pub(super) fn apply_ro_guard_mask(ops: &[CompactOp], ro: &[usize], mask: u32) -> Vec<CompactOp> {
+pub(crate) fn apply_ro_guard_mask(ops: &[CompactOp], ro: &[usize], mask: u32) -> Vec<CompactOp> {
     let mut out = Vec::with_capacity(ops.len());
     'op: for op in ops {
         let mut new_g: SmallVec<[u32; 4]> = SmallVec::new();
@@ -69,7 +69,7 @@ pub(super) fn apply_ro_guard_mask(ops: &[CompactOp], ro: &[usize], mask: u32) ->
     out
 }
 
-pub(super) fn resolve_ro_guards_for_state(
+pub(crate) fn resolve_ro_guards_for_state(
     ops: &[CompactOp],
     width: usize,
     initial: &[Nat],
@@ -254,11 +254,11 @@ pub(super) fn state_enters_cone(child_cone: &Cone, st: &[LinExpr], target: &Cone
     true
 }
 
-pub(super) fn core_vec(core_vars: &[usize], state: &[Nat]) -> SmallVec<[Nat; MAX_CORE_VARS]> {
+pub(crate) fn core_vec(core_vars: &[usize], state: &[Nat]) -> SmallVec<[Nat; MAX_CORE_VARS]> {
     core_vars.iter().map(|&v| state[v].clone()).collect()
 }
 
-pub(super) fn build_var_indices(
+pub(crate) fn build_var_indices(
     width: usize,
     core_vars: &[usize],
     sink_vars: &[usize],
@@ -338,7 +338,7 @@ pub(super) fn step_cone_single_leaf(
     state_enters_cone(cone, &id_core, &leaf.cone).then_some(leaf)
 }
 
-pub(super) fn core_matches_masked(
+pub(crate) fn core_matches_masked(
     core_vars: &[usize],
     a: &[Nat],
     b: &[Nat],
@@ -353,7 +353,7 @@ pub(super) fn core_matches_masked(
     })
 }
 
-pub(super) fn add_linear_accs(
+pub(crate) fn add_linear_accs(
     core_vars: &[usize],
     sink_vars: &[usize],
     latched_mask: u8,
@@ -452,14 +452,8 @@ impl<'a> EvalStepper<'a> {
         }
     }
 
-    pub(super) fn offset_tail(&self, mut tail: EvalResult) -> EvalResult {
-        tail.steps = self.done.add_ref(&tail.steps);
-        tail.first_zero = match tail.first_zero {
-            StopResult::Found(t) => StopResult::Found(self.done.add_ref(&t)),
-            StopResult::UpTo(t) => StopResult::UpTo(self.done.add_ref(&t)),
-            StopResult::Never => StopResult::Never,
-        };
-        tail
+    pub(super) fn offset_tail(&self, tail: EvalResult) -> EvalResult {
+        crate::l0::resources::offset_tail(&self.done, tail)
     }
 
     pub(super) fn eval_periodic_tail(

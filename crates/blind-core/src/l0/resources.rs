@@ -41,6 +41,27 @@ pub(crate) fn offset_tail(done: &Nat, mut tail: EvalResult) -> EvalResult {
 }
 
 #[inline]
+pub(crate) fn combine_tail_checked(
+    ops: &[CompactOp],
+    width: usize,
+    stop_variable: Option<usize>,
+    budget: &BitBudget,
+    done: &Nat,
+    tail: EvalResult,
+) -> EvalResult {
+    let mut res = offset_tail(done, tail);
+    if !res.terminated {
+        if let (Some(sv), StopResult::UpTo(_)) = (stop_variable, &res.first_zero) {
+            if crate::l0::bounds::try_prove_never_after_horizon(ops, width, &res.values, sv, budget)
+            {
+                res.first_zero = StopResult::Never;
+            }
+        }
+    }
+    res
+}
+
+#[inline]
 pub(crate) fn unfinished_res(values: Vec<Nat>, steps: Nat, sv: Option<usize>) -> EvalResult {
     let fz = sv.map_or(StopResult::Never, |_| StopResult::UpTo(steps.clone()));
     mk_res(values, steps, fz, false)

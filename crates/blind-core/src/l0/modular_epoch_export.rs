@@ -12,46 +12,21 @@ use crate::l0::modular_epoch::{
     parse_canonical_nat, parse_mode, trace_bounce_boundaries, ModularEpochCert, ParsedMode,
 };
 use crate::l0::periodic_stride::{DeltaBranch, StrideOpChoice};
+use crate::lean4_export::common::{
+    and_omega_strict, and_tac, dedup_guards, emit_prefix_pos_full, emit_state_eq_of_fields,
+    op_branch_eq_prop_all, OpBranch,
+};
+use crate::smt2_export::common::{
+    emit_step_chain, emit_transition_system, fmt_and, fmt_op, fmt_signed,
+};
 
 const EXPORT_BIT_CAP: u64 = 65_536;
-
-#[derive(Clone, Copy)]
-enum OpBranch {
-    Unchanged,
-    FireOne(usize),
-    FireDelta(usize, usize),
-}
 
 fn s_u64(v: u64) -> SignedInt {
     SignedInt::from_i128(i128::from(v))
 }
 fn nat_dec(v: &SignedInt) -> String {
     v.to_nat().unwrap_or(Nat::ZERO).to_decimal_string()
-}
-fn dedup_guards(op: &CompactOp) -> Vec<usize> {
-    let mut out = Vec::new();
-    for &g in op.guard_slice() {
-        if !out.contains(&(g as usize)) {
-            out.push(g as usize);
-        }
-    }
-    out
-}
-fn target_mults(op: &CompactOp, width: usize) -> Vec<usize> {
-    let mut m = vec![0usize; width];
-    for &t in op.target_slice() {
-        if (t as usize) < width {
-            m[t as usize] += 1;
-        }
-    }
-    m
-}
-fn and_tac(n: usize, single: &str, elem: &str) -> String {
-    match n {
-        0 => "trivial".into(),
-        1 => single.into(),
-        k => format!("exact ⟨{}⟩", vec![elem; k].join(", ")),
-    }
 }
 fn fmt_nat_affine1(var: &str, u: &SignedInt, c: &SignedInt) -> String {
     let (us, cs) = (nat_dec(u), nat_dec(c));
@@ -96,57 +71,6 @@ fn fmt_nat_term(var: &str, c: &SignedInt) -> String {
             format!("{cs} * {var}")
         }
     }
-}
-
-fn op_branch_eq_prop(op: &CompactOp, width: usize, prev: &str, next: &str, br: OpBranch) -> String {
-    let mults = target_mults(op, width);
-    let sc = |v: usize, m: usize| match m {
-        0 => "0".into(),
-        1 => format!("{prev}.x{v}"),
-        k => format!("{k} * {prev}.x{v}"),
-    };
-    let add = |d: usize, s: usize, m: usize| match m {
-        0 => format!("{prev}.x{d}"),
-        1 => format!("{prev}.x{d} + {prev}.x{s}"),
-        k => format!("{prev}.x{d} + {k} * {prev}.x{s}"),
-    };
-    let mut up = Vec::new();
-    match br {
-        OpBranch::Unchanged => {}
-        OpBranch::FireOne(src) => {
-            for (v, &m) in mults.iter().enumerate() {
-                if v == src && m != 1 {
-                    up.push((v, sc(src, m)));
-                } else if v != src && m > 0 {
-                    up.push((v, add(v, src, m)));
-                }
-            }
-        }
-        OpBranch::FireDelta(sm, bg) => {
-            for (v, &m) in mults.iter().enumerate() {
-                if v == sm && m != 1 {
-                    up.push((v, sc(sm, m)));
-                } else if v == bg && m == 0 {
-                    up.push((v, format!("{prev}.x{bg} - {prev}.x{sm}")));
-                } else if v == bg && m >= 2 {
-                    up.push((v, add(bg, sm, m - 1)));
-                } else if v != sm && v != bg && m > 0 {
-                    up.push((v, add(v, sm, m)));
-                }
-            }
-        }
-    }
-    (0..width)
-        .map(|v| {
-            format!(
-                "{next}.x{v} = {}",
-                up.iter()
-                    .find(|&&(u, _)| u == v)
-                    .map_or_else(|| format!("{prev}.x{v}"), |(_, e)| e.clone())
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" ∧ ")
 }
 
 fn emit_guard_splits_fire(
@@ -196,10 +120,7 @@ fn emit_lean4_pass_proof(
     dst_def: &str,
     extra_dsimp: Option<&str>,
 ) {
-    let (rfl_tac, omega_tac) = (
-        and_tac(width, "rfl", "rfl"),
-        and_tac(width, "omega", "by omega"),
-    );
+    let (rfl_tac, omega_tac) = (and_tac(width, "rfl", "rfl"), and_omega_strict(width));
     if let Some(ex) = extra_dsimp {
         let _ = writeln!(s, "  {ex}");
     }
@@ -225,7 +146,7 @@ fn emit_lean4_pass_proof(
         );
         match choice {
             StrideOpChoice::GuardZero { guard_idx } => {
-                let eqs = op_branch_eq_prop(op, width, &prev, &next, OpBranch::Unchanged);
+                let eqs = op_branch_eq_prop_all(op, width, &prev, &next, OpBranch::Unchanged);
                 let z_pos = guards
                     .iter()
                     .position(|&g| g == op.guard_slice()[guard_idx] as usize)
@@ -237,7 +158,7 @@ fn emit_lean4_pass_proof(
                 emit_guard_splits_zero(s, &h, 0, z_pos, 4, &rfl_leaf);
             }
             StrideOpChoice::FireLinear => {
-                let eqs = op_branch_eq_prop(
+                let eqs = op_branch_eq_prop_all(
                     op,
                     width,
                     &prev,
@@ -259,7 +180,8 @@ fn emit_lean4_pass_proof(
                 } else {
                     (b, a)
                 };
-                let eqs = op_branch_eq_prop(op, width, &prev, &next, OpBranch::FireDelta(sm, bg));
+                let eqs =
+                    op_branch_eq_prop_all(op, width, &prev, &next, OpBranch::FireDelta(sm, bg));
                 let _ = writeln!(
                     s,
                     "  have h{i}_eq : {eqs} := by\n    unfold stepOp{i} at {h}"
@@ -317,19 +239,10 @@ pub fn emit_lean4_modular_epoch_body(
         .map(|m| parse_mode(m, width, EXPORT_BIT_CAP).expect("verified mode"))
         .collect();
 
-    let fp: Vec<String> = (0..width)
-        .map(|v| format!("(h{v} : a.x{v} = b.x{v})"))
-        .collect();
-    let rws: Vec<String> = (0..width).map(|v| format!("h{v}")).collect();
-    let _ = writeln!(s, "theorem State.eq_of_fields {{a b : State}} {} : a = b := by\n  cases a; cases b; dsimp only at *; rw [{}]\n", fp.join(" "), rws.join(", "));
+    emit_state_eq_of_fields(&mut s, width);
     if pfx > 0 {
-        let _ = writeln!(
-            s,
-            "def epochPrefix : Nat := {pfx}\n\ndef checkPrefixPos : Nat -> State -> Bool\n  | 0, _ => true\n  | n + 1, st => if st.x{sv} > 0 then checkPrefixPos n (stepPass st) else false\n\n\
-             theorem checkPrefixPos_sound (k : Nat) (st : State) (h : checkPrefixPos k st = true) (t : Nat) (ht : t < k) : (runSteps t st).x{sv} > 0 := by\n  \
-               induction k generalizing st t with\n  | zero => omega\n  | succ m ih =>\n    simp only [checkPrefixPos] at h\n    split at h\n    · cases t with\n      | zero => assumption\n      | succ t' => exact ih (stepPass st) h t' (by omega)\n    · cases h\n\n\
-             theorem prefix_pos (t : Nat) (ht : t < epochPrefix) : (runSteps t initState).x{sv} > 0 :=\n  checkPrefixPos_sound epochPrefix initState (by decide) t ht\n"
-        );
+        let _ = writeln!(s, "def epochPrefix : Nat := {pfx}\n");
+        emit_prefix_pos_full(&mut s, sv, "epochPrefix");
     }
 
     let (mut sweep_fields_all, mut bounce_bounds_all, mut next_m_exprs) = (
@@ -553,20 +466,6 @@ pub fn emit_lean4_modular_epoch_body(
 
 // --- Pure-LIA SMT-LIB2 Formal Proof Exporter ---
 
-fn fmt_smt_signed(v: &SignedInt) -> String {
-    if v.is_negative() {
-        format!("(- {})", nat_dec(&v.neg_ref()))
-    } else {
-        nat_dec(v)
-    }
-}
-fn fmt_smt_op(op: &str, empty: &str, cl: &[String]) -> String {
-    match cl.len() {
-        0 => empty.into(),
-        1 => cl[0].clone(),
-        _ => format!("({op} {})", cl.join(" ")),
-    }
-}
 fn fmt_smt_aff(u: &SignedInt, v_opt: Option<&SignedInt>, c: &SignedInt) -> String {
     let term = |var: &str, k: &SignedInt| -> Option<String> {
         if k.is_zero() {
@@ -576,7 +475,7 @@ fn fmt_smt_aff(u: &SignedInt, v_opt: Option<&SignedInt>, c: &SignedInt) -> Strin
         } else if *k == SignedInt::from_i64(-1) {
             Some(format!("(- {var})"))
         } else {
-            Some(format!("(* {} {var})", fmt_smt_signed(k)))
+            Some(format!("(* {} {var})", fmt_signed(k)))
         }
     };
     let mut parts: Vec<String> = [term("q", u), v_opt.and_then(|vv| term("j", vv))]
@@ -584,118 +483,9 @@ fn fmt_smt_aff(u: &SignedInt, v_opt: Option<&SignedInt>, c: &SignedInt) -> Strin
         .flatten()
         .collect();
     if !c.is_zero() {
-        parts.push(fmt_smt_signed(c));
+        parts.push(fmt_signed(c));
     }
-    fmt_smt_op("+", "0", &parts)
-}
-
-fn emit_smt2_transitions(s: &mut String, ops: &[CompactOp], width: usize) {
-    let params = (0..width)
-        .map(|v| format!("(x{v} Int)"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let sc = |v: usize, m: usize| match m {
-        0 => "0".into(),
-        1 => format!("x{v}"),
-        k => format!("(* {k} x{v})"),
-    };
-    let add = |d: usize, r: usize, m: usize| match m {
-        0 => format!("x{d}"),
-        1 => format!("(+ x{d} x{r})"),
-        k => format!("(+ x{d} (* {k} x{r}))"),
-    };
-    for (idx, op) in ops.iter().enumerate() {
-        let (guards, mults) = (dedup_guards(op), target_mults(op, width));
-        let gcond = (!guards.is_empty()).then(|| {
-            fmt_smt_op(
-                "and",
-                "true",
-                &guards
-                    .iter()
-                    .map(|&g| format!("(> x{g} 0)"))
-                    .collect::<Vec<_>>(),
-            )
-        });
-        for v in 0..width {
-            let fire = if op.nsrc == 1 || op.sources[0] == op.sources[1] {
-                let src = op.sources[0] as usize;
-                if v == src {
-                    sc(src, mults[src])
-                } else {
-                    add(v, src, mults[v])
-                }
-            } else {
-                let (a, b) = (op.sources[0] as usize, op.sources[1] as usize);
-                let br = |sm: usize, bg: usize| {
-                    if v == sm {
-                        sc(sm, mults[sm])
-                    } else if v == bg {
-                        match mults[bg] {
-                            0 => format!("(- x{bg} x{sm})"),
-                            1 => format!("x{bg}"),
-                            m => add(bg, sm, m - 1),
-                        }
-                    } else {
-                        add(v, sm, mults[v])
-                    }
-                };
-                format!("(ite (>= x{a} x{b}) {} {})", br(b, a), br(a, b))
-            };
-            let body = gcond
-                .as_ref()
-                .map_or(fire.clone(), |gc| format!("(ite {gc} {fire} x{v})"));
-            let _ = writeln!(s, "(define-fun stepOp_{idx}_{v} ({params}) Int {body})");
-        }
-    }
-    let _ = writeln!(s);
-    for v in 0..width {
-        let (mut cur, mut body) = (
-            (0..width).map(|u| format!("x{u}")).collect::<Vec<_>>(),
-            String::new(),
-        );
-        for i in 0..ops.len() {
-            let args = cur.join(" ");
-            let binds: Vec<String> = (0..width)
-                .map(|u| format!("(s{i}_{u} (stepOp_{i}_{u} {args}))"))
-                .collect();
-            let _ = write!(body, "(let ({}) ", binds.join(" "));
-            for (u, slot) in cur.iter_mut().enumerate() {
-                *slot = format!("s{i}_{u}");
-            }
-        }
-        let _ = writeln!(
-            s,
-            "(define-fun stepPass_{v} ({params}) Int {body}{}{})\n",
-            cur[v],
-            ")".repeat(ops.len())
-        );
-    }
-}
-
-fn emit_smt2_step_chain(
-    s: &mut String,
-    width: usize,
-    pfx: &str,
-    count: usize,
-    init_eqs: Vec<String>,
-) {
-    for k in 0..=count {
-        for v in 0..width {
-            let _ = writeln!(s, "(declare-const {pfx}{k}_{v} Int)");
-        }
-        let eqs = if k == 0 {
-            init_eqs.clone()
-        } else {
-            let prev = (0..width)
-                .map(|v| format!("{pfx}{}_{v}", k - 1))
-                .collect::<Vec<_>>()
-                .join(" ");
-            (0..width)
-                .map(|v| format!("(= {pfx}{k}_{v} (stepPass_{v} {prev}))"))
-                .collect()
-        };
-        let _ = writeln!(s, "(assert {})", fmt_smt_op("and", "true", &eqs));
-    }
+    fmt_op("+", "0", &parts)
 }
 
 /// Emit a self-contained pure-`(set-logic LIA)` SMT-LIB2 proof module for `ModularEpochCert`.
@@ -720,7 +510,7 @@ pub fn emit_smt2_modular_epoch_module(
          ; PID: {} | width: {width} | stop_var: {sv} | axiom: ModularEpochReturn(prefix={}, modes={}, q_min={})\n(set-logic LIA)\n",
         pid.unwrap_or("custom"), cert.prefix_steps, cert.modes.len(), cert.q_min
     );
-    emit_smt2_transitions(&mut s, ops, width);
+    emit_transition_system(&mut s, ops, width);
     for (rho, (mode, pm)) in cert.modes.iter().zip(&parsed).enumerate() {
         let _ = writeln!(
             s,
@@ -758,7 +548,7 @@ pub fn emit_smt2_modular_epoch_module(
         "\n; VC_prefix: prefix_steps={}\n(push 1)",
         cert.prefix_steps
     );
-    let init_eqs = (0..width)
+    let init_eqs: Vec<String> = (0..width)
         .map(|v| {
             format!(
                 "(= p0_{v} {})",
@@ -768,7 +558,7 @@ pub fn emit_smt2_modular_epoch_module(
             )
         })
         .collect();
-    emit_smt2_step_chain(&mut s, width, "p", cert.prefix_steps, init_eqs);
+    emit_step_chain(&mut s, width, "p", cert.prefix_steps, &init_eqs);
     let goal: Vec<String> = core::iter::once(format!("(>= {} {})", cert.init_q, cert.q_min))
         .chain((0..cert.prefix_steps).map(|t| format!("(> p{t}_{sv} 0)")))
         .chain((0..width).map(|v| {
@@ -781,7 +571,7 @@ pub fn emit_smt2_modular_epoch_module(
     let _ = writeln!(
         s,
         "(assert (not {}))\n(check-sat) ; expected: unsat\n(pop 1)\n",
-        fmt_smt_op("and", "true", &goal)
+        fmt_and(&goal)
     );
 
     for (rho, mode) in cert.modes.iter().enumerate() {
@@ -815,14 +605,14 @@ pub fn emit_smt2_modular_epoch_module(
         }))
         .chain(core::iter::once(format!(
             "(=> (and (>= j 0) (< j (sweepLen_{rho} q))) {})",
-            fmt_smt_op("and", "true", &sw_step)
+            fmt_and(&sw_step)
         )))
         .collect();
         let _ = writeln!(
             s,
             "(assert (and (>= q {}) (not {})))\n(check-sat) ; expected: unsat\n(pop 1)\n",
             cert.q_min,
-            fmt_smt_op("and", "true", &sw_all)
+            fmt_and(&sw_all)
         );
 
         let _ = writeln!(
@@ -830,10 +620,10 @@ pub fn emit_smt2_modular_epoch_module(
             "; VC_bounce_mode_{rho}\n(push 1)\n(declare-const q Int)\n(assert (>= q {}))",
             cert.q_min
         );
-        let b0_eqs = (0..width)
+        let b0_eqs: Vec<String> = (0..width)
             .map(|v| format!("(= b0_{v} (sweepState_{rho}_{v} q (sweepLen_{rho} q)))"))
             .collect();
-        emit_smt2_step_chain(&mut s, width, "b", mode.bounce_len, b0_eqs);
+        emit_step_chain(&mut s, width, "b", mode.bounce_len, &b0_eqs);
         let b_goal: Vec<String> = (0..width)
             .map(|v| format!("(>= b0_{v} 0)"))
             .chain((0..mode.bounce_len).map(|k| format!("(> b{k}_{sv} 0)")))
@@ -851,7 +641,7 @@ pub fn emit_smt2_modular_epoch_module(
         let _ = writeln!(
             s,
             "(assert (not {}))\n(check-sat) ; expected: unsat\n(pop 1)\n",
-            fmt_smt_op("and", "true", &b_goal)
+            fmt_and(&b_goal)
         );
     }
     s

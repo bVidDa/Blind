@@ -69,17 +69,17 @@ Each milestone is gated on 100% differential oracle verification, zero-float exa
 
 ---
 
-## Active Milestone — `v2.5.0` Architectural Consolidation (In Progress on `v2.4.1`)
+## Completed Milestone — `v2.5.0` Architectural Consolidation
 
-An in-place structural consolidation cycle prioritizing maintainability, zero-duplication dispatch, and clean Core vs. Satellite boundaries with zero behavioral regressions:
+An in-place 4-phase structural consolidation cycle prioritizing soundness, maintainability, zero-duplication dispatch/codegen, warm-path convergence, and clean Core vs. Satellite boundaries with zero behavioral regressions:
 
-- **Phase 0 — Hygiene & Gate Baseline (Completed):** Workspace-wide `cargo fmt` + `cargo clippy --workspace --all-targets -- -D warnings` + full pure-crate `wasm32-unknown-unknown` verification.
-- **Phase 1 — Unified `blind-dispatch` & Domain Persistence (Completed):** Extracted single `wasm32`-clean `blind-dispatch` JSON facade eliminating 4× plumbing across `blind-wasm`, `blind-ffi`, and `blind-cli`; renamed versioned store persistence to domain modules (`persist_atlas.rs`, `persist_atlas_phase.rs`); expanded `scripts/fast_check.ps1` and `.github/workflows/ci.yml` to cover all 16 crates, all pure `wasm32` targets, and the `>= 155/155` Lean 4.36.0 corpus.
+- **Phase 0 — Hygiene & Gate Baseline (Completed):** Workspace-wide `cargo fmt` + `cargo clippy --workspace --all-targets -- -D warnings` + `0` files `> 1,000 LOC` + full pure-crate `wasm32-unknown-unknown` verification.
+- **Phase 1 — Unified `blind-dispatch` & Domain Persistence (Completed):** Extracted single `wasm32`-clean `blind-dispatch` JSON facade eliminating 4× plumbing across `blind-wasm`, `blind-ffi`, and `blind-cli`; renamed versioned store persistence to domain modules (`persist_atlas.rs`, `persist_atlas_phase.rs`); replaced wave-stamped Python shims with domain modules; expanded `scripts/fast_check.ps1` and `.github/workflows/ci.yml` to cover all 16 crates, all pure `wasm32` targets, and the `162/162` Lean 4.36.0 corpus.
 - **Phase 2a — Satellite Decoupling & UI Preservation (Completed):** Extracted standalone `crates/blind-bb` from `blind-its`, decoupled `blind-circuit` from `blind-core`, gated optional satellite routes behind `blind-dispatch --features extended`, and preserved all 3 offline UIs (Blind Studio v5, Observatory v2.1, Offline WASM Explorer).
-- **Phase 3 — Core Proof & Orchestrator Unification (Queued — Final Gate for `v2.5.0` Tag):**
-  - Unify `ProofAxiom` variants and shared verification helpers across flat L0, hierarchical `CALL`, and `PhaseAtlas` certificates.
-  - Consolidate duplicated preamble/helper emitters in `lean4_export/` while keeping every generated `.lean` file 100% standalone, zero-`axiom`, and passing `>= 155/155` live Lean 4.36.0 kernel checks.
-  - Streamline `l0/phase.rs` phase-handoff orchestration with zero benchmark regression on North Star and native v2.4.0 suites.
+- **Phase 3 — Core Prover, Common Codegen & L0 Pipeline Convergence (Completed — `v2.5.0` Released):**
+  - Removed subsumed `ProofAxiom::ModularInvariant`, fixed P0/P1 prover & `Pool::prove_never` cached `Halts` bugs, and routed MCP formal export & conjecture checking through `Pool::prove_never`.
+  - Consolidated `-1,666 LOC` across Lean 4 and SMT-LIB2 codegen into `lean4_export/common*.rs` and `smt2_export/common.rs`, maintaining `162/162` live zero-`axiom` Lean 4.36.0 theorems.
+  - Deduplicated L0 cone/plan/resource helpers (`-420` production LOC), eliminated double `try_eval_cone_unroll`, converged warm `Pool::evaluate` (`eval_delta_plan`) and `pool/stop_fast.rs` (O(1) cached `PhaseAtlas` `Never` + huge-horizon provers), exposed `export_lean4_call_infinite_ray`, and consolidated Lean 4 verification scripts into `scripts/lean4_corpus/`.
 
 ---
 

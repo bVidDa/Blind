@@ -8,6 +8,7 @@
 
 use core::fmt::Write;
 
+use blind_bigint::SignedInt;
 use blind_cone::mixed::MixedSign;
 use blind_ir::past::{
     compute_backward_basin, cone_subsumes, PastCone, PastExpr, MAX_PAST_INEQS, MAX_PAST_VARS,
@@ -17,18 +18,16 @@ use smallvec::SmallVec;
 
 use crate::l0::past_basin::{BACKWARD_BASIN_MAX_CONES, BACKWARD_BASIN_MAX_DEPTH};
 use crate::l0::phase_atlas::{past_cones_disjoint, PhaseRegion};
+use crate::lean4_export::common::{
+    and_omega, apply_fire_delta_vals, apply_fire_one_vals, compose_past_expr, dedup_guards,
+    emit_basin_leaf, emit_disj_cases, emit_past_cone_branch, emit_runsteps_ind, emit_state_struct,
+    emit_step_op_def, emit_step_pass_and_run_steps, fmt_nat_lin_cmp, identity_past_vals, wrap_disj,
+};
 use crate::proof_cert::valid_proof_ops;
 
 #[path = "phase_atlas_export_smt2.rs"]
 mod smt2;
 pub use smt2::emit_smt2_phase_atlas_region;
-
-#[derive(Clone, Copy)]
-enum OpBranch {
-    Unchanged,
-    FireOne(usize),
-    FireDelta(usize, usize),
-}
 
 pub(super) enum RegionProofPlan {
     InductiveCone {
@@ -39,80 +38,6 @@ pub(super) enum RegionProofPlan {
         basin_cones: Vec<PastCone>,
         root_idx: usize,
     },
-}
-
-pub(super) fn dedup_guards(op: &CompactOp) -> Vec<usize> {
-    let mut out = Vec::new();
-    for &g in op.guard_slice() {
-        if !out.contains(&(g as usize)) {
-            out.push(g as usize);
-        }
-    }
-    out
-}
-
-pub(super) fn target_mults(op: &CompactOp, width: usize) -> Vec<usize> {
-    let mut m = vec![0usize; width];
-    for &t in op.target_slice() {
-        if (t as usize) < width {
-            m[t as usize] += 1;
-        }
-    }
-    m
-}
-
-fn identity_past_vals(width: usize) -> [PastExpr; MAX_PAST_VARS] {
-    let mut vals = [PastExpr::ZERO; MAX_PAST_VARS];
-    for (i, slot) in vals.iter_mut().enumerate().take(width) {
-        *slot = PastExpr::unit(i);
-    }
-    vals
-}
-
-fn apply_fire_one_vals(
-    vals: &[PastExpr; MAX_PAST_VARS],
-    op: &CompactOp,
-    s0: usize,
-    width: usize,
-) -> Option<[PastExpr; MAX_PAST_VARS]> {
-    let mut next = *vals;
-    let amt = next[s0];
-    next[s0] = PastExpr::ZERO;
-    for &t in op.target_slice() {
-        next[t as usize] = next[t as usize].add(&amt, width)?;
-    }
-    Some(next)
-}
-
-fn apply_fire_delta_vals(
-    vals: &[PastExpr; MAX_PAST_VARS],
-    op: &CompactOp,
-    s_min: usize,
-    s_rem: usize,
-    width: usize,
-) -> Option<[PastExpr; MAX_PAST_VARS]> {
-    let mut next = *vals;
-    let amt = next[s_min];
-    next[s_min] = PastExpr::ZERO;
-    next[s_rem] = next[s_rem].sub(&amt, width)?;
-    for &t in op.target_slice() {
-        next[t as usize] = next[t as usize].add(&amt, width)?;
-    }
-    Some(next)
-}
-
-fn compose_past_expr(
-    u: &PastExpr,
-    vals: &[PastExpr; MAX_PAST_VARS],
-    width: usize,
-) -> Option<PastExpr> {
-    let mut acc = PastExpr::ZERO;
-    for (v, &expr) in vals.iter().enumerate().take(width) {
-        if u.c[v] != 0 {
-            acc = acc.add_scaled(&expr, u.c[v], width)?;
-        }
-    }
-    Some(acc)
 }
 
 fn collect_pass_leaves(
@@ -301,37 +226,6 @@ pub(super) fn synthesize_region_proof_plan(
     None
 }
 
-fn fmt_nat_past_ineq(st: &str, width: usize, expr: &PastExpr, strict: bool) -> String {
-    let (mut lhs, mut rhs) = (Vec::new(), Vec::new());
-    for (v, &c) in expr.c.iter().enumerate().take(width) {
-        if c > 0 {
-            lhs.push(if c == 1 {
-                format!("{st}.x{v}")
-            } else {
-                format!("{c} * {st}.x{v}")
-            });
-        } else if c < 0 {
-            let m = c.unsigned_abs();
-            rhs.push(if m == 1 {
-                format!("{st}.x{v}")
-            } else {
-                format!("{m} * {st}.x{v}")
-            });
-        }
-    }
-    let l = if lhs.is_empty() {
-        "0".into()
-    } else {
-        lhs.join(" + ")
-    };
-    let r = if rhs.is_empty() {
-        "0".into()
-    } else {
-        rhs.join(" + ")
-    };
-    format!("{l} {} {r}", if strict { ">" } else { ">=" })
-}
-
 fn fmt_past_cone_clauses(st: &str, cone: &PastCone) -> Vec<String> {
     let mut cl = Vec::new();
     for v in 0..cone.k {
@@ -343,7 +237,12 @@ fn fmt_past_cone_clauses(st: &str, cone: &PastCone) -> Vec<String> {
         }
     }
     for &(e, strict) in &cone.ineqs {
-        cl.push(fmt_nat_past_ineq(st, cone.k, &e, strict));
+        cl.push(fmt_nat_lin_cmp(
+            st,
+            &e.c[..cone.k],
+            &SignedInt::ZERO,
+            if strict { ">" } else { ">=" },
+        ));
     }
     if cl.is_empty() {
         cl.push("True".into());
@@ -351,348 +250,21 @@ fn fmt_past_cone_clauses(st: &str, cone: &PastCone) -> Vec<String> {
     cl
 }
 
-fn and_tac(n: usize, single: &str, elem: &str) -> String {
-    match n {
-        0 => "trivial".into(),
-        1 => single.into(),
-        k => format!("exact ⟨{}⟩", vec![elem; k].join(", ")),
-    }
-}
-
-fn and_omega(n: usize) -> String {
-    and_tac(
-        n,
-        "try (first | trivial | omega)",
-        "by try (first | trivial | omega)",
-    )
-}
-
-fn branch_updates(st: &str, branch: OpBranch, mults: &[usize]) -> Vec<(usize, String)> {
-    let sc = |v: usize, m: usize| match m {
-        0 => "0".into(),
-        1 => format!("{st}.x{v}"),
-        k => format!("{k} * {st}.x{v}"),
-    };
-    let add = |d: usize, s: usize, m: usize| match m {
-        0 => format!("{st}.x{d}"),
-        1 => format!("{st}.x{d} + {st}.x{s}"),
-        k => format!("{st}.x{d} + {k} * {st}.x{s}"),
-    };
-    let mut up = Vec::new();
-    match branch {
-        OpBranch::Unchanged => {}
-        OpBranch::FireOne(src) => {
-            for (v, &m) in mults.iter().enumerate() {
-                if v == src && m != 1 {
-                    up.push((v, sc(src, m)));
-                } else if v != src && m > 0 {
-                    up.push((v, add(v, src, m)));
-                }
-            }
-        }
-        OpBranch::FireDelta(sm, bg) => {
-            for (v, &m) in mults.iter().enumerate() {
-                if v == sm && m != 1 {
-                    up.push((v, sc(sm, m)));
-                } else if v == bg && m == 0 {
-                    up.push((v, format!("{st}.x{bg} - {st}.x{sm}")));
-                } else if v == bg && m >= 2 {
-                    up.push((v, add(bg, sm, m - 1)));
-                } else if v != sm && v != bg && m > 0 {
-                    up.push((v, add(v, sm, m)));
-                }
-            }
-        }
-    }
-    up
-}
-
-fn fmt_struct_update(st: &str, up: &[(usize, String)]) -> String {
-    if up.is_empty() {
-        st.into()
-    } else {
-        format!(
-            "{{ {st} with {} }}",
-            up.iter()
-                .map(|(v, e)| format!("x{v} := {e}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    }
-}
-
-fn op_branch_eq_prop(op: &CompactOp, width: usize, prev: &str, next: &str, br: OpBranch) -> String {
-    let up = branch_updates(prev, br, &target_mults(op, width));
-    (0..width)
-        .map(|v| {
-            format!(
-                "{next}.x{v} = {}",
-                up.iter()
-                    .find(|&&(u, _)| u == v)
-                    .map_or_else(|| format!("{prev}.x{v}"), |(_, e)| e.clone())
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" ∧ ")
-}
-
 fn emit_lean4_preamble(s: &mut String, ops: &[CompactOp], width: usize, sv: usize) {
     let _ = writeln!(
         s,
         "-- Auto-generated by Blind PhaseAtlas Lean 4.36.0 Exporter (zero-float, zero-Mathlib)\n\
          -- width: {width} | stop_var: {sv} | ops: {}\n\
-         namespace BlindPhaseAtlas\n\nstructure State where",
+         namespace BlindPhaseAtlas\n",
         ops.len()
     );
-    for v in 0..width {
-        let _ = writeln!(s, "  x{v} : Nat");
-    }
-    let _ = writeln!(s, "  deriving DecidableEq, Repr\n");
+    emit_state_struct(s, width);
     for (idx, op) in ops.iter().enumerate() {
-        let (guards, mults) = (dedup_guards(op), target_mults(op, width));
-        let _ = writeln!(s, "def stepOp{idx} (st : State) : State :=");
-        for (gi, &g) in guards.iter().enumerate() {
-            let _ = writeln!(s, "{}if st.x{g} > 0 then", " ".repeat(2 + 2 * gi));
-        }
-        let ind = " ".repeat(2 + 2 * guards.len());
-        if op.nsrc == 1 || op.sources[0] == op.sources[1] {
-            let up = branch_updates("st", OpBranch::FireOne(op.sources[0] as usize), &mults);
-            let _ = writeln!(s, "{ind}{}", fmt_struct_update("st", &up));
-        } else {
-            let (a, b) = (op.sources[0] as usize, op.sources[1] as usize);
-            let le = fmt_struct_update(
-                "st",
-                &branch_updates("st", OpBranch::FireDelta(a, b), &mults),
-            );
-            let gt = fmt_struct_update(
-                "st",
-                &branch_updates("st", OpBranch::FireDelta(b, a), &mults),
-            );
-            let _ = writeln!(
-                s,
-                "{ind}if st.x{a} <= st.x{b} then\n{ind}  {le}\n{ind}else\n{ind}  {gt}"
-            );
-        }
-        for gi in (0..guards.len()).rev() {
-            let _ = writeln!(s, "{}else st", " ".repeat(2 + 2 * gi));
-        }
+        emit_step_op_def(s, &format!("stepOp{idx}"), width, op);
     }
     let pass_expr = (0..ops.len()).fold("st".to_string(), |acc, i| format!("stepOp{i} ({acc})"));
-    let _ = writeln!(
-        s,
-        "\ndef stepPass (st : State) : State := {pass_expr}\n\n\
-         def runSteps : Nat -> State -> State\n  \
-           | 0, st => st\n  | n + 1, st => runSteps n (stepPass st)\n"
-    );
-}
-
-type LeafEmitFn<'a> = dyn Fn(&mut String, &PastCone, &[PastExpr; MAX_PAST_VARS], usize) + 'a;
-
-#[allow(clippy::too_many_arguments)]
-fn emit_cone_step_branch(
-    s: &mut String,
-    ops: &[CompactOp],
-    width: usize,
-    idx: usize,
-    gp: usize,
-    pre_cone: &PastCone,
-    vals: [PastExpr; MAX_PAST_VARS],
-    leaf_fn: &LeafEmitFn<'_>,
-    ind_n: usize,
-) {
-    let ind = " ".repeat(ind_n);
-    if idx == ops.len() {
-        leaf_fn(s, pre_cone, &vals, ind_n);
-        return;
-    }
-    let (op, guards) = (&ops[idx], dedup_guards(&ops[idx]));
-    let (prev, next) = (
-        if idx == 0 {
-            "st".into()
-        } else {
-            format!("s{idx}")
-        },
-        format!("s{}", idx + 1),
-    );
-    if gp == 0 {
-        let _ = writeln!(s, "{ind}unfold stepOp{idx} at h{idx}");
-    }
-    let finish = |s: &mut String,
-                  pad: &str,
-                  br: OpBranch,
-                  nc: &PastCone,
-                  nv: [PastExpr; MAX_PAST_VARS],
-                  ni: usize| {
-        let eqs = op_branch_eq_prop(op, width, &prev, &next, br);
-        let _ = writeln!(
-            s,
-            "{pad}have h{idx}_eq : {eqs} := by rw [← h{idx}]; (try dsimp only); {}\n{pad}clear h{idx}",
-            and_tac(width, "rfl", "rfl")
-        );
-        emit_cone_step_branch(s, ops, width, idx + 1, 0, nc, nv, leaf_fn, ni);
-    };
-    if gp < guards.len() {
-        let g = guards[gp];
-        let _ = writeln!(s, "{ind}split at h{idx}\n{ind}·");
-        match pre_cone.with_ineq(vals[g], true) {
-            Ok(None) => {
-                let _ = writeln!(s, "{ind}  omega");
-            }
-            Ok(Some(c)) => {
-                emit_cone_step_branch(s, ops, width, idx, gp + 1, &c, vals, leaf_fn, ind_n + 2)
-            }
-            Err(_) => emit_cone_step_branch(
-                s,
-                ops,
-                width,
-                idx,
-                gp + 1,
-                pre_cone,
-                vals,
-                leaf_fn,
-                ind_n + 2,
-            ),
-        }
-        let _ = writeln!(s, "{ind}·");
-        match pre_cone.with_eq_zero(vals[g]) {
-            Ok(None) => {
-                let _ = writeln!(s, "{ind}  omega");
-            }
-            Ok(Some(c)) => finish(
-                s,
-                &format!("{ind}  "),
-                OpBranch::Unchanged,
-                &c,
-                vals,
-                ind_n + 2,
-            ),
-            Err(_) => finish(
-                s,
-                &format!("{ind}  "),
-                OpBranch::Unchanged,
-                pre_cone,
-                vals,
-                ind_n + 2,
-            ),
-        }
-        return;
-    }
-    if op.nsrc == 1 || op.sources[0] == op.sources[1] {
-        let s0 = op.sources[0] as usize;
-        let nv = apply_fire_one_vals(&vals, op, s0, width).unwrap_or(vals);
-        finish(s, &ind, OpBranch::FireOne(s0), pre_cone, nv, ind_n);
-        return;
-    }
-    let (a, b) = (op.sources[0] as usize, op.sources[1] as usize);
-    let diff = vals[b].sub(&vals[a], width);
-    let _ = writeln!(s, "{ind}split at h{idx}");
-    let arms = [
-        (a, b, diff.map(|d| pre_cone.with_ineq(d, false))),
-        (
-            b,
-            a,
-            diff.and_then(|d| d.neg(width))
-                .map(|nd| pre_cone.with_ineq(nd, true)),
-        ),
-    ];
-    for (sm, bg, res) in arms {
-        let _ = writeln!(s, "{ind}·");
-        match res {
-            Some(Ok(None)) => {
-                let _ = writeln!(s, "{ind}  omega");
-            }
-            Some(Ok(Some(c))) => {
-                let nv = apply_fire_delta_vals(&vals, op, sm, bg, width).unwrap_or(vals);
-                finish(
-                    s,
-                    &format!("{ind}  "),
-                    OpBranch::FireDelta(sm, bg),
-                    &c,
-                    nv,
-                    ind_n + 2,
-                );
-            }
-            _ => {
-                let nv = apply_fire_delta_vals(&vals, op, sm, bg, width).unwrap_or(vals);
-                finish(
-                    s,
-                    &format!("{ind}  "),
-                    OpBranch::FireDelta(sm, bg),
-                    pre_cone,
-                    nv,
-                    ind_n + 2,
-                );
-            }
-        }
-    }
-}
-
-fn wrap_disj(inner: &str, idx: usize, total: usize) -> String {
-    if total <= 1 {
-        return inner.to_string();
-    }
-    (0..idx).fold(
-        if idx + 1 == total {
-            inner.to_string()
-        } else {
-            format!("Or.inl ({inner})")
-        },
-        |acc, _| format!("Or.inr ({acc})"),
-    )
-}
-
-fn emit_disj_cases(s: &mut String, hyp: &str, n_cones: usize, arm: impl Fn(usize, &str) -> String) {
-    if n_cones == 1 {
-        let _ = writeln!(s, "  {}\n", arm(0, hyp));
-        return;
-    }
-    for q in 0..n_cones {
-        let ind = " ".repeat(2 + 2 * q);
-        if q + 1 < n_cones {
-            let _ = writeln!(
-                s,
-                "{ind}cases {hyp} with\n{ind}| inl h{q} => {}\n{ind}| inr {hyp} =>",
-                arm(q, &format!("h{q}"))
-            );
-        } else {
-            let _ = writeln!(s, "{ind}{}\n", arm(q, hyp));
-        }
-    }
-}
-
-fn classify_basin_post(
-    post_cone: &PastCone,
-    pre_cone: &PastCone,
-    vals: &[PastExpr; MAX_PAST_VARS],
-    basin_cones: &[PastCone],
-) -> Option<Option<usize>> {
-    let k = post_cone.k;
-    let mut acc = pre_cone.clone();
-    for (v, &expr) in vals.iter().enumerate().take(k) {
-        if (post_cone.zero_mask >> v) & 1 != 0 {
-            acc = match acc.with_eq_zero(expr) {
-                Ok(Some(n)) => n,
-                Ok(None) => return Some(None),
-                Err(_) => return None,
-            };
-        }
-        if (post_cone.pos_mask >> v) & 1 != 0 {
-            acc = match acc.with_ineq(expr, true) {
-                Ok(Some(n)) => n,
-                Ok(None) => return Some(None),
-                Err(_) => return None,
-            };
-        }
-    }
-    for &(u, strict) in &post_cone.ineqs {
-        let pulled = compose_past_expr(&u, vals, k)?;
-        acc = match acc.with_ineq(pulled, strict) {
-            Ok(Some(n)) => n,
-            Ok(None) => return Some(None),
-            Err(_) => return None,
-        };
-    }
-    Some(basin_cones.iter().position(|c| cone_subsumes(c, &acc)))
+    let _ = writeln!(s);
+    emit_step_pass_and_run_steps(s, &pass_expr);
 }
 
 /// Emit a self-contained Lean 4.36.0 proof (zero axioms, zero Mathlib, zero `native_decide`) of:
@@ -718,6 +290,7 @@ pub fn emit_lean4_phase_atlas_region(
     } else {
         ""
     };
+    let indexed_ops: Vec<(usize, CompactOp)> = ops.iter().copied().enumerate().collect();
     match plan {
         RegionProofPlan::InductiveCone {
             inv,
@@ -750,23 +323,20 @@ pub fn emit_lean4_phase_atlas_region(
                     let _ = writeln!(s, "  generalize h{i} : stepOp{i} {prev} = s{}", i + 1);
                 }
                 let n_cl = inv_clauses.len();
-                let leaf_fn = |out: &mut String,
-                               _: &PastCone,
-                               _: &[PastExpr; MAX_PAST_VARS],
-                               ind_n: usize| {
-                    let ind = " ".repeat(ind_n);
-                    let _ = writeln!(out, "{ind}simp only [{inv_name}]\n{ind}{}", and_omega(n_cl));
-                };
-                emit_cone_step_branch(
+                emit_past_cone_branch(
                     &mut s,
-                    ops,
+                    &indexed_ops,
                     width,
                     0,
                     0,
                     &inv,
                     identity_past_vals(width),
-                    &leaf_fn,
                     2,
+                    &|out, _, _, ind_n| {
+                        let ind = " ".repeat(ind_n);
+                        let _ =
+                            writeln!(out, "{ind}simp only [{inv_name}]\n{ind}{}", and_omega(n_cl));
+                    },
                 );
                 let _ = writeln!(s);
             }
@@ -775,11 +345,10 @@ pub fn emit_lean4_phase_atlas_region(
             } else {
                 "(region_implies_inv s0 h0)"
             };
+            emit_runsteps_ind(&mut s, "inv", inv_name);
             let _ = writeln!(
                 s,
-                "theorem inv_runSteps (t : Nat) (st : State) (h : {inv_name} st) : {inv_name} (runSteps t st) := by\n  \
-                   induction t generalizing st with\n  | zero => exact h\n  | succ n ih => exact ih (stepPass st) (inv_stepPass st h)\n\n\
-                 theorem inv_implies_pos (st : State) (h : {inv_name} st) : st.x{stop_var} > 0 := by\n  \
+                "theorem inv_implies_pos (st : State) (h : {inv_name} st) : st.x{stop_var} > 0 := by\n  \
                    simp only [{inv_name}] at h\n  omega\n\n\
                  theorem phase_region_never_halts (s0 : State) (h0 : InPhaseRegion s0) :\n    \
                      ∀ t : Nat, (runSteps t s0).x{stop_var} > 0 := by\n  \
@@ -831,42 +400,19 @@ pub fn emit_lean4_phase_atlas_region(
                     let _ = writeln!(s, "  generalize h{i} : stepOp{i} {prev} = s{}", i + 1);
                 }
                 let _ = writeln!(s, "  intro hpost");
-                let leaf_fn = |out: &mut String,
-                               pc: &PastCone,
-                               vals: &[PastExpr; MAX_PAST_VARS],
-                               ind_n: usize| {
-                    let ind = " ".repeat(ind_n);
-                    let _ = writeln!(out, "{ind}simp only [basinCone{q}] at hpost");
-                    match classify_basin_post(&basin_cones[q], pc, vals, &basin_cones) {
-                        Some(None) => {
-                            let _ = writeln!(out, "{ind}omega");
-                        }
-                        Some(Some(tgt)) => {
-                            let prf = format!(
-                                "by simp only [basinCone{tgt}]; {}",
-                                and_omega(cone_lens[tgt])
-                            );
-                            let _ = writeln!(
-                                out,
-                                "{ind}unfold inBasin\n{ind}exact {}",
-                                wrap_disj(&prf, tgt, n_cones)
-                            );
-                        }
-                        None => {
-                            let mut arms = vec!["(omega)".to_string()];
-                            for (tgt, &len) in cone_lens.iter().enumerate() {
-                                let prf =
-                                    format!("by simp only [basinCone{tgt}]; {}", and_omega(len));
-                                arms.push(format!(
-                                    "(unfold inBasin; exact {})",
-                                    wrap_disj(&prf, tgt, n_cones)
-                                ));
-                            }
-                            let _ = writeln!(out, "{ind}first | {}", arms.join(" | "));
-                        }
-                    }
-                };
-                emit_cone_step_branch(&mut s, ops, width, 0, 0, &full_cone, id_vals, &leaf_fn, 2);
+                emit_past_cone_branch(
+                    &mut s,
+                    &indexed_ops,
+                    width,
+                    0,
+                    0,
+                    &full_cone,
+                    id_vals,
+                    2,
+                    &|out, pc, vals, ind_n| {
+                        emit_basin_leaf(out, q, pc, vals, &basin_cones, &cone_lens, ind_n);
+                    },
+                );
                 let _ = writeln!(s);
             }
             let _ = writeln!(

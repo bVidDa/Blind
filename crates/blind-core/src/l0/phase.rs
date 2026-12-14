@@ -5,7 +5,7 @@ use blind_ir::decompose::{
 use blind_ir::{classify_l0_topology, prune_dead_at_cut, CompactOp, L0Topology};
 use smallvec::SmallVec;
 
-use crate::d0::{eval_dormant_d0_persistent, MaskKey, NatMatrix};
+use crate::d0::{eval_dormant_d0_persistent, MaskKey};
 use crate::l0::bounds::try_prove_never_after_horizon;
 use crate::l0::cone_unroll::try_eval_cone_unroll;
 use crate::l0::dynamic::{try_dynamic_leap_phase, DynamicLeapOutcome};
@@ -13,8 +13,18 @@ use crate::l0::pair::try_eval_synchronized_pair;
 use crate::l0::parametric_util::try_eval_parametric_l0;
 use crate::l0::periodic_block::try_eval_wave18_l0;
 use crate::l0::periodic_stride::try_eval_periodic_stride;
+use crate::l0::plan::{
+    any_delta_can_fire_ops, build_delta_cone, extract_triggers, nat_matrix_from_rows,
+};
+#[cfg(test)]
+use crate::l0::plan::{
+    any_delta_can_fire_ops as any_delta_can_fire_in_pass,
+    extract_triggers as try_extract_trigger_conjunctions,
+};
 use crate::l0::positive_regime::try_eval_positive_regime;
-use crate::l0::resources::{eval_l0_component, eval_nat_matrix, eval_pure_d0};
+use crate::l0::resources::{
+    combine_tail_checked, eval_l0_component, eval_nat_matrix, eval_pure_d0, offset_tail,
+};
 use crate::l0::returns::try_eval_finite_returns;
 use crate::literal::{check_state_budget, step_ops_nat};
 use crate::types::{EvalError, EvalResult, StopResult};
@@ -143,7 +153,7 @@ pub fn eval_l0_collaborative(
         // (b) Pure D0 tail whenever zero deltas remain.
         if !current_ops.iter().any(CompactOp::is_delta) {
             let tail = eval_pure_d0(&current_ops, width, &state, &rem, stop_variable, budget)?;
-            return Ok(combine_tail(&done, tail));
+            return Ok(offset_tail(&done, tail));
         }
 
         // (b2) Exact linear-pass / cross-pass guaranteed-zero pruning for passes `k >= 2`.
@@ -151,7 +161,7 @@ pub fn eval_l0_collaborative(
         {
             let mat = nat_matrix_from_rows(rows, width);
             let tail = eval_nat_matrix(&mat, &state, &rem, stop_variable, budget)?;
-            return Ok(combine_tail(&done, tail));
+            return Ok(offset_tail(&done, tail));
         }
         let (mz_inv, tail_ops) = post_pass1_mz_inv(&current_ops, width);
         let post_linear = if tail_ops.len() == current_ops.len() {
@@ -178,7 +188,7 @@ pub fn eval_l0_collaborative(
                 if !rem.is_zero() {
                     let mat = nat_matrix_from_rows(rows, width);
                     let tail = eval_nat_matrix(&mat, &state, &rem, stop_variable, budget)?;
-                    return Ok(combine_tail(&done, tail));
+                    return Ok(offset_tail(&done, tail));
                 }
                 break;
             }
@@ -191,7 +201,7 @@ pub fn eval_l0_collaborative(
 
         // (c) Dormant-delta D0 handoff via persistent GuardFlowPlan + jump cache.
         let entry_mask = MaskKey::from_state(&state);
-        if !any_delta_can_fire_in_pass(&current_ops, width, &entry_mask) {
+        if !any_delta_can_fire_ops(&current_ops, width, &entry_mask) {
             let pred_res = eval_dormant_d0_persistent(
                 &current_ops,
                 width,
@@ -199,13 +209,13 @@ pub fn eval_l0_collaborative(
                 &rem,
                 stop_variable,
                 budget,
-                delta_trigger_cone,
-                try_extract_trigger_conjunctions,
-                any_delta_can_fire_in_pass,
+                build_delta_cone,
+                extract_triggers,
+                any_delta_can_fire_ops,
             )?;
 
             if pred_res.eval.terminated || !pred_res.triggered || pred_res.eval.steps == rem {
-                return Ok(combine_tail(&done, pred_res.eval));
+                return Ok(offset_tail(&done, pred_res.eval));
             }
 
             done = done.add_ref(&pred_res.eval.steps);
@@ -218,7 +228,7 @@ pub fn eval_l0_collaborative(
         match classify_l0_topology(&current_ops, width) {
             L0Topology::PureD0 => {
                 let tail = eval_pure_d0(&current_ops, width, &state, &rem, stop_variable, budget)?;
-                return Ok(combine_tail(&done, tail));
+                return Ok(offset_tail(&done, tail));
             }
             L0Topology::Nonrenewable
             | L0Topology::FiniteSupply { .. }
@@ -390,7 +400,7 @@ pub fn eval_l0_collaborative(
                         break;
                     }
                     let m = MaskKey::from_state(&state);
-                    if !any_delta_can_fire_in_pass(&current_ops, width, &m)
+                    if !any_delta_can_fire_ops(&current_ops, width, &m)
                         || (prev_mask
                             .words
                             .iter()
@@ -417,7 +427,7 @@ pub fn eval_l0_collaborative(
                             stop_variable,
                             budget,
                             |s| {
-                                !any_delta_can_fire_in_pass(
+                                !any_delta_can_fire_ops(
                                     &current_ops,
                                     width,
                                     &MaskKey::from_state(s),
@@ -456,26 +466,6 @@ pub fn eval_l0_collaborative(
         first_zero: fz,
         terminated: false,
     })
-}
-
-#[inline]
-fn combine_tail_checked(
-    ops: &[CompactOp],
-    width: usize,
-    stop_variable: Option<usize>,
-    budget: &BitBudget,
-    done: &Nat,
-    tail: EvalResult,
-) -> EvalResult {
-    let mut res = combine_tail(done, tail);
-    if !res.terminated {
-        if let (Some(sv), StopResult::UpTo(_)) = (stop_variable, &res.first_zero) {
-            if try_prove_never_after_horizon(ops, width, &res.values, sv, budget) {
-                res.first_zero = StopResult::Never;
-            }
-        }
-    }
-    res
 }
 
 fn compute_reachable(ops: &[CompactOp], state: &[Nat], width: usize) -> SmallVec<[bool; 64]> {
@@ -518,192 +508,6 @@ fn prune_dead_ops(ops: &mut Vec<CompactOp>, state: &[Nat], width: usize) -> bool
 fn op_is_reachable(op: &CompactOp, reachable: &[bool]) -> bool {
     op.guard_slice().iter().all(|&g| reachable[g as usize])
         && op.src_slice().iter().all(|&s| reachable[s as usize])
-}
-
-/// Intra-pass backward slice from delta sources/guards: returns the minimal op subsequence
-/// preserving `any_delta_can_fire_in_pass(ops, width, mask)` for every entry mask.
-fn delta_trigger_cone(ops: &[CompactOp], width: usize) -> Vec<CompactOp> {
-    let mut needed: SmallVec<[bool; 64]> = smallvec::smallvec![false; width];
-    let mut cone = Vec::new();
-    for &op in ops.iter().rev() {
-        let keep = op.is_delta()
-            || op.target_slice().iter().any(|&t| needed[t as usize])
-            || op.src_slice().iter().any(|&s| needed[s as usize]);
-        if keep {
-            if op.is_delta() || op.target_slice().iter().any(|&t| needed[t as usize]) {
-                for &s in op.src_slice() {
-                    needed[s as usize] = true;
-                }
-            }
-            for &g in op.guard_slice() {
-                needed[g as usize] = true;
-            }
-            cone.push(op);
-        }
-    }
-    cone.reverse();
-    cone
-}
-
-/// Extract an exact positive-DNF trigger conjunction list for `any_delta_can_fire_in_pass`
-/// when `width <= 64` and `delta_cone` is either pure deltas or a simple monotone D0->delta cone
-/// (`<= 4` minimal conjunctions). Returns `None` if guarded D0 clears or branching exceeds 4.
-fn try_extract_trigger_conjunctions(
-    delta_cone: &[CompactOp],
-    width: usize,
-) -> Option<SmallVec<[u64; 8]>> {
-    if width > 64 {
-        return None;
-    }
-    if delta_cone.iter().all(CompactOp::is_delta) {
-        return Some(
-            delta_cone
-                .iter()
-                .map(|d| {
-                    d.guard_slice()
-                        .iter()
-                        .fold((1u64 << d.sources[0]) | (1u64 << d.sources[1]), |m, &g| {
-                            m | (1u64 << g)
-                        })
-                })
-                .collect(),
-        );
-    }
-    if delta_cone.len() > 16 {
-        return None;
-    }
-    let mut dnf: Vec<Option<SmallVec<[u64; 4]>>> = (0..width)
-        .map(|v| Some(smallvec::smallvec![1u64 << v]))
-        .collect();
-    let mut triggers: SmallVec<[u64; 8]> = SmallVec::new();
-    for op in delta_cone {
-        let mut g_dnf: SmallVec<[u64; 4]> = smallvec::smallvec![0u64];
-        for &g in op.guard_slice() {
-            g_dnf = and_dnf(&g_dnf, dnf[g as usize].as_deref()?, 4)?;
-        }
-        if op.is_delta() {
-            let d0 = and_dnf(&g_dnf, dnf[op.sources[0] as usize].as_deref()?, 4)?;
-            let fire = and_dnf(&d0, dnf[op.sources[1] as usize].as_deref()?, 4)?;
-            triggers = or_dnf(&triggers, &fire, 4)?;
-        } else {
-            let s = op.sources[0] as usize;
-            let fire = and_dnf(&g_dnf, dnf[s].as_deref()?, 4)?;
-            dnf[s] = (op.nguard == 0).then(SmallVec::new);
-            for &t in op.target_slice() {
-                let cur = dnf[t as usize].as_deref()?;
-                dnf[t as usize] = Some(or_dnf(cur, &fire, 4)?);
-            }
-        }
-    }
-    Some(triggers)
-}
-
-fn push_minimal_conj<A: smallvec::Array<Item = u64>>(
-    out: &mut SmallVec<A>,
-    m: u64,
-    cap: usize,
-) -> bool {
-    if out.iter().any(|&x| (m & x) == x) {
-        return true;
-    }
-    out.retain(|x| (*x & m) != m);
-    if out.len() >= cap {
-        return false;
-    }
-    out.push(m);
-    true
-}
-
-fn and_dnf(a: &[u64], b: &[u64], cap: usize) -> Option<SmallVec<[u64; 4]>> {
-    let mut out = SmallVec::new();
-    for &ca in a {
-        for &cb in b {
-            if !push_minimal_conj(&mut out, ca | cb, cap) {
-                return None;
-            }
-        }
-    }
-    Some(out)
-}
-
-fn or_dnf<A: smallvec::Array<Item = u64>>(a: &[u64], b: &[u64], cap: usize) -> Option<SmallVec<A>> {
-    let mut out = SmallVec::from_slice(a);
-    for &cb in b {
-        if !push_minimal_conj(&mut out, cb, cap) {
-            return None;
-        }
-    }
-    Some(out)
-}
-
-/// Exact intra-pass predicate: returns `true` iff executing `ops` sequentially from any state
-/// with positivity `entry_mask` will fire at least one delta instruction during that pass.
-///
-/// Up to the first delta that fires, every executed op is pure D0, so intermediate positivity
-/// at every cut is uniquely determined by `entry_mask`.
-fn any_delta_can_fire_in_pass(ops: &[CompactOp], width: usize, entry_mask: &MaskKey) -> bool {
-    if width <= 64 {
-        let mut pos = entry_mask.words[0];
-        for op in ops {
-            if !op.guard_slice().iter().all(|&g| ((pos >> g) & 1) != 0) {
-                continue;
-            }
-            if op.is_delta() {
-                if ((pos >> op.sources[0]) & 1) != 0 && ((pos >> op.sources[1]) & 1) != 0 {
-                    return true;
-                }
-            } else {
-                let s = op.sources[0];
-                let s_pos = (pos >> s) & 1;
-                pos &= !(1u64 << s);
-                if s_pos != 0 {
-                    for &t in op.target_slice() {
-                        pos |= 1u64 << t;
-                    }
-                }
-            }
-        }
-        return false;
-    }
-    let mut pos: SmallVec<[bool; 64]> = (0..width).map(|i| entry_mask.test(i)).collect();
-    for op in ops {
-        let guard_ok = op.guard_slice().iter().all(|&g| pos[g as usize]);
-        if op.is_delta() {
-            if guard_ok && pos[op.sources[0] as usize] && pos[op.sources[1] as usize] {
-                return true;
-            }
-        } else if guard_ok {
-            let s = op.sources[0] as usize;
-            let s_pos = pos[s];
-            pos[s] = false;
-            if s_pos {
-                for &t in op.target_slice() {
-                    pos[t as usize] = true;
-                }
-            }
-        }
-    }
-    false
-}
-
-#[inline]
-fn nat_matrix_from_rows(rows: Vec<Vec<u64>>, width: usize) -> NatMatrix {
-    NatMatrix::from_dense(
-        width,
-        width,
-        rows.into_iter().flatten().map(Nat::from_u64).collect(),
-    )
-}
-
-#[inline]
-fn combine_tail(done: &Nat, mut tail: EvalResult) -> EvalResult {
-    tail.steps = done.add_ref(&tail.steps);
-    tail.first_zero = match tail.first_zero {
-        StopResult::Found(t) => StopResult::Found(done.add_ref(&t)),
-        StopResult::UpTo(t) => StopResult::UpTo(done.add_ref(&t)),
-        StopResult::Never => StopResult::Never,
-    };
-    tail
 }
 
 #[cfg(test)]

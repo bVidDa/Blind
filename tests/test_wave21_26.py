@@ -12,6 +12,7 @@ Exercises:
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -50,8 +51,25 @@ def _extract_tool_json(resp: dict) -> dict:
 
 
 class Wave21To26Tests(unittest.TestCase):
-    def test_version_is_1_7_0(self) -> None:
-        self.assertEqual(ba.__version__, "2.4.1")
+    def test_version_metadata_sync(self) -> None:
+        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+", ba.__version__), ba.__version__)
+        cargo_toml = (REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8")
+        m_cargo = re.search(
+            r'\[workspace\.package\][^\[]*?version\s*=\s*"([^"]+)"',
+            cargo_toml,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(m_cargo, "missing [workspace.package] version in Cargo.toml")
+        pyproject_toml = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        m_py = re.search(
+            r'\[project\][^\[]*?version\s*=\s*"([^"]+)"',
+            pyproject_toml,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(m_py, "missing [project] version in pyproject.toml")
+        assert m_cargo is not None and m_py is not None
+        self.assertEqual(m_cargo.group(1), ba.__version__)
+        self.assertEqual(m_py.group(1), ba.__version__)
 
     def test_wave24_cached_xd_scripts_and_compile_errors(self) -> None:
         arith = REPO_ROOT / "examples" / "arithmetic.xd"
@@ -269,12 +287,12 @@ class Wave21To26Tests(unittest.TestCase):
                         "params": {
                             "protocolVersion": "2024-11-05",
                             "capabilities": {},
-                            "clientInfo": {"name": "py-test", "version": "2.4.1"},
+                            "clientInfo": {"name": "py-test", "version": ba.__version__},
                         },
                     },
                 )
                 self.assertEqual(init["result"]["serverInfo"]["name"], "blind")
-                self.assertEqual(init["result"]["serverInfo"]["version"], "2.4.1")
+                self.assertEqual(init["result"]["serverInfo"]["version"], ba.__version__)
 
                 # Notification produces no response
                 assert proc.stdin is not None

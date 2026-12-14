@@ -3,11 +3,12 @@ use core::fmt::Write as _;
 use blind_bigint::Nat;
 use blind_ir::past::{cone_subsumes, PastCone};
 
-use super::{
-    and_omega, emit_block_closed_lemmas, emit_disj_cases, emit_state_op_def, fmt_state_update,
-    format_cone_clauses, spec_to_past_cone, wrap_disj, CompiledItem,
-};
+use super::{emit_block_closed_lemmas, spec_to_past_cone, CompiledItem};
 use crate::l0::past_basin::BackwardBasinCert;
+use crate::lean4_export::common::{
+    and_omega, emit_disj_cases, emit_init_state, emit_step_op_def, emit_struct_decl,
+    fmt_struct_update, format_basin_cone_clauses, wrap_disj,
+};
 
 pub(crate) fn emit_direct_hier_basin_lean4(
     width: usize,
@@ -26,25 +27,20 @@ pub(crate) fn emit_direct_hier_basin_lean4(
     let mut s = String::with_capacity(4096);
     let _ = writeln!(
         s,
-        "-- Blind v2.3.0 Zero-Axiom Lean 4.36.0 Certificate: Hierarchical Axiom 18 (DirectCallPreservingBasin)\n\
+        "-- Blind Zero-Axiom Lean 4.36.0 Certificate: Hierarchical Axiom 18 (DirectCallPreservingBasin)\n\
          -- Pure Lean 4 core (zero axiom, zero sorry, zero admit, zero Mathlib, zero native_decide).\n\
-         namespace BlindHierBasin\n\nset_option linter.unusedVariables false\n\nstructure State where"
+         namespace BlindHierBasin\n\nset_option linter.unusedVariables false\n"
     );
-    for v in 0..width {
-        let _ = writeln!(s, "  x{v} : Nat");
-    }
-    let init_fields = (0..width)
-        .map(|v| format!("x{v} := {}", initial[v].to_decimal_string()))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let _ = writeln!(s, "\ndef initState : State := {{ {init_fields} }}\n");
+    emit_struct_decl(&mut s, "State", "x", width, None);
+    emit_init_state(&mut s, width, initial);
 
     let mut item_fns: Vec<String> = Vec::with_capacity(compiled.len());
     for (idx, item) in compiled.iter().enumerate() {
         match item {
             CompiledItem::Flat(ops) => {
                 for &(op_id, op) in ops {
-                    emit_state_op_def(&mut s, width, op_id, &op);
+                    emit_step_op_def(&mut s, &format!("stepOp{op_id}"), width, &op);
+                    let _ = writeln!(s);
                 }
                 let e = ops.iter().fold("st".to_string(), |acc, &(id, _)| {
                     format!("stepOp{id} ({acc})")
@@ -55,7 +51,8 @@ pub(crate) fn emit_direct_hier_basin_lean4(
             }
             CompiledItem::Call(call) => {
                 for &(op_id, op) in &call.body {
-                    emit_state_op_def(&mut s, width, op_id, &op);
+                    emit_step_op_def(&mut s, &format!("stepOp{op_id}"), width, &op);
+                    let _ = writeln!(s);
                 }
                 let (cid, t) = (call.id, call.timer);
                 let be = call.body.iter().fold("st".to_string(), |acc, &(id, _)| {
@@ -67,7 +64,7 @@ pub(crate) fn emit_direct_hier_basin_lean4(
                     if let Some(c) = call.counter {
                         u.push((c, format!("{base}.x{c} + {dn}")));
                     }
-                    fmt_state_update(base, &u)
+                    fmt_struct_update(base, &u)
                 };
                 if let Some(g) = call.guard {
                     let _ = writeln!(
@@ -94,7 +91,7 @@ pub(crate) fn emit_direct_hier_basin_lean4(
 
     let mut cone_lens = Vec::with_capacity(n_cones);
     for (q, spec) in basin_cert.cones.iter().enumerate() {
-        let cl = format_cone_clauses("st", width, spec);
+        let cl = format_basin_cone_clauses("st", width, spec);
         cone_lens.push(cl.len());
         let _ = writeln!(
             s,

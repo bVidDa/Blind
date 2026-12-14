@@ -1,3 +1,6 @@
+use super::common::{
+    and_omega, and_tac, dedup_guards, emit_runsteps_ind, op_branch_eq_prop, OpBranch,
+};
 use super::*;
 
 impl LeanCtx<'_> {

@@ -11,6 +11,7 @@ use blind_bigint::{BitBudget, Nat};
 use blind_ir::past::{inv_prog_concrete, InDegreeKind};
 use blind_ir::{CompactOp, RegionIr, RegionItem};
 
+use crate::lean4_export::common::dedup_guards;
 use crate::literal::{step_ops_nat, step_region_literal};
 use crate::proof_cert::hier_past_lean4_emit::emit_call_infinite_ray_module;
 use crate::proof_cert::valid_proof_ops;
@@ -84,16 +85,6 @@ pub(super) fn is_valid_lean_ident(name: &str) -> bool {
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '\'')
-}
-
-pub(crate) fn dedup_guards(op: &CompactOp) -> Vec<usize> {
-    let mut out = Vec::with_capacity(2);
-    for &g in op.guard_slice() {
-        if !out.contains(&(g as usize)) {
-            out.push(g as usize);
-        }
-    }
-    out
 }
 
 fn op_mentions(op: &CompactOp, v: u32) -> bool {

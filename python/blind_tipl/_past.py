@@ -146,6 +146,25 @@ def hier_backward_basin_prove(
     )
 
 
+def export_lean4_call_infinite_ray(
+    program: Any,
+    state: Iterable[int | str],
+    *,
+    limits: Any = "canonical",
+    theorem_name: str = "call_infinite_ray",
+) -> dict[str, Any]:
+    """Export a standalone Lean 4 proof certifying an infinite backward pre-image ray for a CALL program."""
+    if not isinstance(theorem_name, str):
+        raise TypeError("theorem_name must be a string")
+    payload: dict[str, Any] = {
+        "program": _norm_program(program),
+        "state": _norm_nat_seq(state, "state"),
+        "limits": _norm_limits(limits),
+        "theorem_name": theorem_name,
+    }
+    return _call_json_query("blind_export_lean4_call_infinite_ray_json", payload)
+
+
 def build_phase_atlas(
     pid: Any,
     stop_variable: int = 0,

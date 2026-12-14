@@ -146,22 +146,11 @@ fn smt2_axioms_1_to_4_support_farkas_modular_guardlock() {
     let smt_f = check_smt2(&ops_f, 4, &init_f, &cert_f, "FarkasDual-guarded");
     assert!(smt_f.contains("(= x3 0)") && smt_f.contains("(ite (>= x0 x1)"));
 
-    // Axiom 3: ModularInvariant (mod 2, rem 1).
+    // Subsumed former ModularInvariant example is now handled by NoReachableConsumer / FarkasDual.
     let ops_m = vec![op(&[1], &[], &[0, 0]), op(&[0], &[2], &[])];
     let init_m = nats(&[3, 5, 0]);
-    let cert_m = ProofCertificate {
-        pid: None,
-        width: 3,
-        stop_var: 0,
-        initial: init_m.iter().map(Nat::to_decimal_string).collect(),
-        ops_count: ops_m.len(),
-        axiom: ProofAxiom::ModularInvariant {
-            modulus: 2,
-            residue: 1,
-        },
-    };
-    let smt_m = check_smt2(&ops_m, 3, &init_m, &cert_m, "ModularInvariant");
-    assert!(smt_m.contains("(= (mod x0 2) 1)"));
+    let cert_m = prove_never_certificate(&ops_m, 3, &init_m, 0, None).unwrap();
+    let _smt_m = check_smt2(&ops_m, 3, &init_m, &cert_m, "SubsumedModular");
 
     // Axiom 4: RecurrentGuardLock (PID 389701053447688, 4-step shift register).
     let (ops_g4, w_g4) = decode_l0(389_701_053_447_688);
@@ -350,25 +339,6 @@ fn smt2_axiom_7_geometric_saturation_and_growth() {
 #[ignore]
 fn dump_synthetic_axioms_for_z3_audit() {
     let show = |name: &str, smt: &str| println!("===BEGIN {name}===\n{smt}\n===END {name}===");
-    // ModularInvariant (mod 2, rem 1)
-    let ops_m = vec![op(&[1], &[], &[0, 0]), op(&[0], &[2], &[])];
-    let init_m = nats(&[3, 5, 0]);
-    let cert_m = ProofCertificate {
-        pid: None,
-        width: 3,
-        stop_var: 0,
-        initial: init_m.iter().map(Nat::to_decimal_string).collect(),
-        ops_count: ops_m.len(),
-        axiom: ProofAxiom::ModularInvariant {
-            modulus: 2,
-            residue: 1,
-        },
-    };
-    show(
-        "ModularInvariant-mod2",
-        &export_smt2_theorem(&ops_m, 3, &init_m, &cert_m),
-    );
-
     // GeometricSaturation::LinearMatrix (period-2 support cycle + foreign drained var)
     let ops_lm = vec![
         op(&[0, 3], &[], &[0, 1]),

@@ -13,9 +13,10 @@ use blind_bigint::{BitBudget, Nat};
 use blind_ir::{CompactOp, RegionIr, RegionItem};
 use core::fmt::Write;
 
-use super::{
-    and_omega, branch_updates, dedup_guards, emit_op_split_leaves, emit_runsteps_ind,
-    fmt_struct_update, target_mults, OpBranch,
+use super::common::{
+    and_omega, emit_check_prefix_pos_def, emit_check_prefix_pos_sound, emit_init_state,
+    emit_op_split_leaves, emit_prefix_pos_full, emit_runsteps_ind, emit_runsteps_lemmas,
+    emit_state_struct, emit_step_op_def, emit_step_pass_and_run_steps,
 };
 use crate::hierarchy::hier_prove::region_support_closure;
 use crate::l0::periodic_orbit::PeriodicOrbitCert;
@@ -95,40 +96,12 @@ fn compose_steps(steps: &[CompiledStep], init_expr: &str) -> String {
     })
 }
 
-fn emit_op_def(s: &mut String, width: usize, id: usize, op: &CompactOp) {
-    let (guards, mults) = (dedup_guards(op), target_mults(op, width));
-    let _ = writeln!(s, "def stepOp_{id} (st : State) : State :=");
-    for (gi, &g) in guards.iter().enumerate() {
-        let _ = writeln!(s, "{}if st.x{g} > 0 then", " ".repeat(2 + 2 * gi));
-    }
-    let ind = " ".repeat(2 + 2 * guards.len());
-    if op.nsrc == 1 || op.sources[0] == op.sources[1] {
-        let up = branch_updates("st", OpBranch::FireOne(op.sources[0] as usize), &mults);
-        let _ = writeln!(s, "{ind}{}", fmt_struct_update("st", &up));
-    } else {
-        let (a, b) = (op.sources[0] as usize, op.sources[1] as usize);
-        let le = fmt_struct_update(
-            "st",
-            &branch_updates("st", OpBranch::FireDelta(a, b), &mults),
-        );
-        let gt = fmt_struct_update(
-            "st",
-            &branch_updates("st", OpBranch::FireDelta(b, a), &mults),
-        );
-        let _ = writeln!(
-            s,
-            "{ind}if st.x{a} <= st.x{b} then\n{ind}  {le}\n{ind}else\n{ind}  {gt}"
-        );
-    }
-    for gi in (0..guards.len()).rev() {
-        let _ = writeln!(s, "{}else st", " ".repeat(2 + 2 * gi));
-    }
-}
-
 fn emit_step_defs(s: &mut String, width: usize, steps: &[CompiledStep]) {
     for step in steps {
         match step {
-            CompiledStep::Op { id, op } => emit_op_def(s, width, *id, op),
+            CompiledStep::Op { id, op } => {
+                emit_step_op_def(s, &format!("stepOp_{id}"), width, op);
+            }
             CompiledStep::Call {
                 id,
                 timer,
@@ -185,44 +158,12 @@ fn emit_step_defs(s: &mut String, width: usize, steps: &[CompiledStep]) {
 }
 
 fn emit_prefix_pos_defs(s: &mut String, sv: usize) {
-    let _ = writeln!(s, "def checkPrefixPos : Nat -> State -> Bool");
-    let _ = writeln!(s, "  | 0, _ => true");
-    let _ = writeln!(
-        s,
-        "  | n + 1, st => if st.x{sv} > 0 then checkPrefixPos n (stepPass st) else false\n"
-    );
-    let _ = writeln!(
-        s,
-        "theorem checkPrefixPos_sound (k : Nat) (st : State) (h : checkPrefixPos k st = true)"
-    );
-    let _ = writeln!(
-        s,
-        "    (t : Nat) (ht : t < k) : (runSteps t st).x{sv} > 0 := by"
-    );
-    let _ = writeln!(s, "  induction k generalizing st t with");
-    let _ = writeln!(s, "  | zero => omega");
-    let _ = writeln!(s, "  | succ m ih =>");
-    let _ = writeln!(s, "    simp only [checkPrefixPos] at h");
-    let _ = writeln!(s, "    split at h");
-    let _ = writeln!(s, "    · cases t with");
-    let _ = writeln!(s, "      | zero => assumption");
-    let _ = writeln!(
-        s,
-        "      | succ t' => exact ih (stepPass st) h t' (by omega)"
-    );
-    let _ = writeln!(s, "    · cases h\n");
+    emit_check_prefix_pos_def(s, sv);
+    emit_check_prefix_pos_sound(s, sv);
 }
 
 pub(super) fn emit_prefix_pos(s: &mut String, sv: usize, p_expr: &str) {
-    emit_prefix_pos_defs(s, sv);
-    let _ = writeln!(
-        s,
-        "theorem prefix_pos (t : Nat) (ht : t < {p_expr}) : (runSteps t initState).x{sv} > 0 :="
-    );
-    let _ = writeln!(
-        s,
-        "  checkPrefixPos_sound {p_expr} initState (by decide) t ht\n"
-    );
+    emit_prefix_pos_full(s, sv, p_expr);
 }
 
 fn emit_step_inv_lemmas(
@@ -510,22 +451,8 @@ pub fn export_lean4_region_theorem(
         region.width, region.depth, cert.axiom
     );
     let _ = writeln!(s, "namespace BlindCert\n");
-    let _ = writeln!(s, "structure State where");
-    for v in 0..region.width {
-        let _ = writeln!(s, "  x{v} : Nat");
-    }
-    let init_f: Vec<String> = (0..region.width)
-        .map(|v| {
-            format!(
-                "x{v} := {}",
-                initial
-                    .get(v)
-                    .map_or_else(|| "0".into(), Nat::to_decimal_string)
-            )
-        })
-        .collect();
-    let _ = writeln!(s, "  deriving DecidableEq, Repr\n");
-    let _ = writeln!(s, "def initState : State := {{ {} }}\n", init_f.join(", "));
+    emit_state_struct(&mut s, region.width);
+    emit_init_state(&mut s, region.width, initial);
 
     let id_map: Vec<u32> = (0..region.width as u32).collect();
     let mut comp = CompilerState {
@@ -536,30 +463,9 @@ pub fn export_lean4_region_theorem(
     emit_step_defs(&mut s, region.width, &root_steps);
 
     let pass_expr = compose_steps(&root_steps, "st");
-    let _ = writeln!(s, "\ndef stepPass (st : State) : State := {pass_expr}\n");
-    let _ = writeln!(s, "def runSteps : Nat -> State -> State");
-    let _ = writeln!(s, "  | 0, st => st");
-    let _ = writeln!(s, "  | n + 1, st => runSteps n (stepPass st)\n");
-    let _ = writeln!(s, "theorem runSteps_succ (n : Nat) (st : State) :");
-    let _ = writeln!(
-        s,
-        "    runSteps (n + 1) st = stepPass (runSteps n st) := by"
-    );
-    let _ = writeln!(s, "  induction n generalizing st with");
-    let _ = writeln!(s, "  | zero => rfl");
-    let _ = writeln!(s, "  | succ k ih => exact ih (stepPass st)\n");
-    let _ = writeln!(s, "theorem runSteps_add (a b : Nat) (st : State) :");
-    let _ = writeln!(
-        s,
-        "    runSteps (a + b) st = runSteps b (runSteps a st) := by"
-    );
-    let _ = writeln!(s, "  induction a generalizing st with");
-    let _ = writeln!(s, "  | zero =>");
-    let _ = writeln!(s, "    have h : 0 + b = b := by omega");
-    let _ = writeln!(s, "    rw [h]; rfl");
-    let _ = writeln!(s, "  | succ k ih =>");
-    let _ = writeln!(s, "    have h : k + 1 + b = (k + b) + 1 := by omega");
-    let _ = writeln!(s, "    rw [h]; exact ih (stepPass st)\n");
+    let _ = writeln!(s);
+    emit_step_pass_and_run_steps(&mut s, &pass_expr);
+    emit_runsteps_lemmas(&mut s);
 
     match &cert.axiom {
         ProofAxiom::NoReachableConsumer => {

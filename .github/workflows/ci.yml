@@ -111,3 +111,11 @@ jobs:
         env:
           PYTHONPATH: python
         run: python benchmarks/run.py --mode smoke
+
+      - name: Version & package metadata check
+        run: python -B scripts/package_v240.py --check-only
+
+      - name: Lean 4.36.0 kernel corpus quick gate
+        env:
+          PYTHONPATH: python
+        run: python -B scripts/lean4_v240_corpus.py --quick

@@ -8,8 +8,9 @@ use blind_bigint::{Nat, SignedInt};
 use blind_ir::CompactOp;
 use core::fmt::Write;
 
-use super::{
-    emit_single_op_funs, fmt_and, fmt_int, fmt_linexpr, fmt_or, fmt_params, fmt_signed, fmt_vars,
+use super::common::{
+    emit_step_chain, emit_transition_system, fmt_and, fmt_int, fmt_linexpr, fmt_or, fmt_params,
+    fmt_signed, fmt_vars,
 };
 use crate::l0::cone_router::ConeRouterCert;
 use crate::l0::euclidean_never::{EuclideanNeverCert, EuclideanTerminalKind};
@@ -41,13 +42,10 @@ pub fn export_smt2_theorem(
 ) -> String {
     let (pid, sv) = (cert.pid.as_deref(), cert.stop_var);
     let spec = match &cert.axiom {
-        ProofAxiom::NoReachableConsumer => build_support_spec(ops, width, initial, sv, 0, None),
+        ProofAxiom::NoReachableConsumer => build_support_spec(ops, width, initial, sv, 0),
         ProofAxiom::FarkasDual { y, .. } => build_farkas_spec(ops, width, initial, y),
-        ProofAxiom::ModularInvariant { modulus, residue } => {
-            build_support_spec(ops, width, initial, sv, 0, Some((*modulus, *residue)))
-        }
         ProofAxiom::RecurrentGuardLock { prefix_steps } => {
-            build_support_spec(ops, width, initial, sv, *prefix_steps, None)
+            build_support_spec(ops, width, initial, sv, *prefix_steps)
         }
         ProofAxiom::OctagonInvariant(oct) => build_octagon_spec(oct),
         ProofAxiom::EuclideanDivisibility(euc) => {
@@ -97,55 +95,6 @@ pub fn export_smt2_theorem(
     emit_inductive_smt2_module(ops, width, initial, sv, pid, &spec)
 }
 
-fn emit_transition_system(s: &mut String, ops: &[CompactOp], width: usize) {
-    let params = fmt_params(width);
-    let (mut mod_vars, mut read_vars) =
-        (Vec::with_capacity(ops.len()), Vec::with_capacity(ops.len()));
-    for (idx, op) in ops.iter().enumerate() {
-        let (mv, rv) = emit_single_op_funs(s, &format!("stepOp_{idx}"), op, width, &params);
-        mod_vars.push(mv);
-        read_vars.push(rv);
-    }
-    let _ = writeln!(s);
-    for v in 0..width {
-        let mut needed = vec![false; width];
-        needed[v] = true;
-        let mut keep_ops = vec![Vec::new(); ops.len()];
-        for i in (0..ops.len()).rev() {
-            let kept: Vec<usize> = mod_vars[i].iter().copied().filter(|&u| needed[u]).collect();
-            if !kept.is_empty() {
-                for &r in &read_vars[i] {
-                    needed[r] = true;
-                }
-                keep_ops[i] = kept;
-            }
-        }
-        let mut cur: Vec<String> = (0..width).map(|u| format!("x{u}")).collect();
-        let (mut body, mut opens) = (String::new(), 0usize);
-        for (i, kept) in keep_ops.iter().enumerate() {
-            if kept.is_empty() {
-                continue;
-            }
-            let args = cur.join(" ");
-            let binds: Vec<String> = kept
-                .iter()
-                .map(|&u| format!("(s{i}_{u} (stepOp_{i}_{u} {args}))"))
-                .collect();
-            let _ = write!(body, "(let ({}) ", binds.join(" "));
-            opens += 1;
-            for &u in kept {
-                cur[u] = format!("s{i}_{u}");
-            }
-        }
-        body.push_str(&cur[v]);
-        for _ in 0..opens {
-            body.push(')');
-        }
-        let _ = writeln!(s, "(define-fun stepPass_{v} ({params}) Int {body})");
-    }
-    let _ = writeln!(s);
-}
-
 fn emit_prefix_vc(
     s: &mut String,
     width: usize,
@@ -169,29 +118,17 @@ fn emit_prefix_vc(
             .join(" ");
         let _ = writeln!(s, "(assert (not ({entry_pred} {init_args})))");
     } else {
-        for t in 0..=prefix_steps {
-            for v in 0..width {
-                let _ = writeln!(s, "(declare-const p{t}_{v} Int)");
-            }
-            let eqs: Vec<String> = if t == 0 {
-                (0..width)
-                    .map(|v| {
-                        format!(
-                            "(= p0_{v} {})",
-                            initial
-                                .get(v)
-                                .map_or_else(|| "0".into(), Nat::to_decimal_string)
-                        )
-                    })
-                    .collect()
-            } else {
-                let prev = fmt_vars(&format!("p{}_", t - 1), width);
-                (0..width)
-                    .map(|v| format!("(= p{t}_{v} (stepPass_{v} {prev}))"))
-                    .collect()
-            };
-            let _ = writeln!(s, "(assert {})", fmt_and(&eqs));
-        }
+        let init_eqs: Vec<String> = (0..width)
+            .map(|v| {
+                format!(
+                    "(= p0_{v} {})",
+                    initial
+                        .get(v)
+                        .map_or_else(|| "0".into(), Nat::to_decimal_string)
+                )
+            })
+            .collect();
+        emit_step_chain(s, width, "p", prefix_steps, &init_eqs);
         let mut goal: Vec<String> = (0..prefix_steps)
             .map(|t| format!("(> p{t}_{sv} 0)"))
             .collect();
@@ -350,15 +287,9 @@ fn build_support_spec(
     initial: &[Nat],
     sv: usize,
     prefix_steps: usize,
-    mod_info: Option<(u64, u64)>,
 ) -> SmtInvariantSpec {
     let st_ref = step_seq(ops, initial, prefix_steps).pop().unwrap();
-    let (mut clauses, label) = if let Some((m, r)) = mod_info {
-        (
-            vec![format!("(= (mod x{sv} {m}) {r})")],
-            format!("ModularInvariant(mod={m}, rem={r})"),
-        )
-    } else if prefix_steps > 0 {
+    let (mut clauses, label) = if prefix_steps > 0 {
         (
             vec![format!("(> x{sv} 0)")],
             format!("RecurrentGuardLock(prefix_steps={prefix_steps})"),

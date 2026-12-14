@@ -2,7 +2,7 @@
 
 > **The Integer Programming Language (TIPL) — Speed, with Memory as the final word.**
 
-Blind (`v2.4.1`, consolidating toward `v2.5.0`) is a zero-float `MIT OR Apache-2.0` Rust + Python (`blind-tipl`) + WebAssembly (`blind-wasm`) engine for compiling, accelerating, inverting, certifying, synthesizing, and caching counter-machine programs encoded under the immutable `pid-tree-v1` bijection, readable TIPL syntax, and the `.xd` language.
+Blind (`v2.5.0`) is a zero-float `MIT OR Apache-2.0` Rust + Python (`blind-tipl`) + WebAssembly (`blind-wasm`) engine for compiling, accelerating, inverting, certifying, synthesizing, and caching counter-machine programs encoded under the immutable `pid-tree-v1` bijection, readable TIPL syntax, and the `.xd` language.
 
 ---
 
@@ -10,15 +10,15 @@ Blind (`v2.4.1`, consolidating toward `v2.5.0`) is a zero-float `MIT OR Apache-2
 
 1. **Act I — Exact Bijection & Astronomical Acceleration:** Every positive integer $n \in \mathbb{N}^+$ decodes uniquely via `pid-tree-v1` to an exact counter-machine tree operating on $\mathbb{N}^W$ (or compiles directly from readable TIPL / `.xd`). Blind accelerates flat `D0`/`L0` and hierarchical `CALL` programs to horizons of $T = 10^{12}$–$2^{512}$ without floating-point rounding, bounds RAM via content-addressed structural interning ($O(\log N)$ `EvictHeap` + accurate `tracked_bytes`), and persists mathematical facts to SQLite WAL v5 (`SCHEMA_VERSION = 5`), zero-copy `BLNDSUCC` mmap snapshots, and `BLNDPRAT` v2 prime atlases.
 2. **Act II — Forest of the Past ($P^{-1}$), La Gran Tabla & Global `PhaseAtlas`:** Blind runs programs backward as well as forward — classifying pre-images (`GardenOfEden`, `Finite`, `InfiniteRay`, `Unknown`), accelerating backward temporal depth (`ExactFinite` ages to $10^{18}+$ via affine spine leaps), rendering arbitrary-precision 2D program-by-state windows (`Fate`, `Past`, `Age`, Macro-Zoom `1x -> 10^6x`, `Blind Query`, `trace_genealogy`), and partitioning $\mathbb{N}^W$ into exact homogeneous cones (`PhaseAtlas`) whose rational phase densities sum strictly to `1/1`.
-3. **Act III — Constructive Universality & Zero-Axiom Formal Proofs:** Blind compiles a 25-state, 6-register Universal Cyclic Tag System into a single **`785`-bit guardless `L0` program** (`52` ops, `38` vars, `0` guards) with a standalone Lean 4 soundness proof, and emits independently verified pure-`LIA` SMT-LIB2 (`z3`) and **`>= 155/155` live Lean 4.36.0 kernel-checked theorems** (zero `axiom`, zero `sorry`, zero `Mathlib`, zero `native_decide`) spanning L0 Axioms 1–18, hierarchical `CALL`, `PhaseAtlas`, `UniversalCTS`, `NondetIts`/`MultiLocIts`, signed `INT8 QDQ`, `GF(2)`/MCM circuits, and `bbchallenge` Turing machines.
+3. **Act III — Constructive Universality & Zero-Axiom Formal Proofs:** Blind compiles a 25-state, 6-register Universal Cyclic Tag System into a single **`785`-bit guardless `L0` program** (`52` ops, `38` vars, `0` guards) with a standalone Lean 4 soundness proof, and emits independently verified pure-`LIA` SMT-LIB2 (`z3`) and **`162/162` live Lean 4.36.0 kernel-checked theorems** (zero `axiom`, zero `sorry`, zero `Mathlib`, zero `native_decide`) spanning L0 Axioms 1–18, hierarchical `CALL`, `PhaseAtlas`, `UniversalCTS`, `NondetIts`/`MultiLocIts`, signed `INT8 QDQ`, `GF(2)`/MCM circuits, and `bbchallenge` Turing machines.
 
 ---
 
-## Highlights (`v2.2.0` → `v2.4.1` & Active `v2.5.0` Consolidation)
+## Highlights (`v2.2.0` → `v2.5.0`)
 
-### Current Status: `v2.4.1` on the Road to `v2.5.0`
-- **Landed (Consolidation Phases 0, 1 & 2a):** Workspace-wide `rustfmt` & `clippy -D warnings` hygiene, unified `wasm32`-clean **`blind-dispatch`** JSON facade eliminating 4× serialization duplication across `blind-wasm`/`blind-ffi`/`blind-cli`, domain-named store persistence (`persist_atlas.rs`), decoupled **`blind-circuit`** and standalone **`blind-bb`** satellite crates, expanded `wasm32` & Lean 4 (`>= 155/155`) CI gates, and all three UIs preserved.
-- **Next for `v2.5.0` (Phase 3):** Unification of `ProofAxiom`, `lean4_export`, and `l0/phase.rs` orchestration before tagging `v2.5.0`.
+### `v2.5.0` — Full Architectural Consolidation & Core Pipeline Unification
+- **Phases 0, 1 & 2a (Hygiene, Unified Dispatch & Satellite Decoupling):** Workspace-wide `rustfmt` & `clippy -D warnings` hygiene (`0` files `> 1,000 LOC`), unified `wasm32`-clean **`blind-dispatch`** JSON facade eliminating 4× plumbing across `blind-wasm`/`blind-ffi`/`blind-cli`, domain-named store persistence (`persist_atlas.rs`), decoupled **`blind-circuit`** and standalone **`blind-bb`** satellite crates, and all three offline UIs preserved.
+- **Phase 3 (Core Prover, Common Codegen & Warm L0 Convergence):** Removed subsumed `ProofAxiom::ModularInvariant`, fixed P0/P1 prover & `Pool::prove_never` bugs, deduplicated `-1,666 LOC` across Lean 4 & SMT-LIB2 exporters (`lean4_export/common*.rs`, `smt2_export/common.rs`), converged warm `Pool::evaluate` & `pool/stop_fast.rs` (`O(1)` cached `PhaseAtlas` hits + `T=10^18` warm acceleration), exposed `export_lean4_call_infinite_ray` with 100% PyO3 == `ctypes` parity, and consolidated the live `162/162` Lean 4.36.0 corpus into `scripts/lean4_corpus/`.
 
 ### Major Capabilities (`v2.2.0`–`v2.4.1`)
 - **`785`-Bit Guardless `UniversalCTS L0` & 32-Bit 9M-PID Expedition (`v2.4.0`–`v2.4.1`, Wave 74):** Fused `JzDecInc` zero-shadow compiler producing one fixed `785`-bit guardless `L0` universal machine with Cook 2-Tag halt-preserving precondition enforcement, exact boundary checking (`eval_universal_cts_l0`), and a zero-axiom Lean 4.36.0 soundness module (`BlindUniversalCTS`), alongside the reproducible 9M-PID 32-bit survey (`scripts/expedition_32b_v240.py`).

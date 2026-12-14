@@ -9,10 +9,11 @@ use blind_ir::{CompactOp, RegionIr};
 use core::fmt::Write;
 use serde::Serialize;
 
-use super::{
-    and_omega, and_tac, dedup_guards, emit_op_split_leaves, emit_runsteps_ind, fmt_int_linexpr,
-    op_branch_eq_prop, LeanCtx, OpBranch,
+use super::common::{
+    and_omega, emit_check_prefix_pos_def, emit_check_prefix_pos_sound, emit_linear_step_branch,
+    emit_op_split_leaves, emit_runsteps_ind, fmt_int_linexpr, fmt_nat_lin_cmp,
 };
+use super::LeanCtx;
 use crate::l0::pass_polyhedron::{parse_signed_dec, PassLinearInvariantCert};
 use crate::l0::tropical_octagon::{OctagonBound, OctagonDbm, OctagonNeverCert};
 use crate::proof_cert::{ProofAxiom, ProofCertificate};
@@ -25,48 +26,6 @@ pub struct Lean4SplitBundle {
     pub proof_lean: String,
     pub is_parametric: bool,
     pub has_non_vacuity_witness: bool,
-}
-
-fn fmt_nat_lin_cmp(st: &str, coeffs: &[i64], rhs_s: &SignedInt, cmp: &str) -> String {
-    let (mut lhs, mut rhs) = (Vec::new(), Vec::new());
-    for (v, &c) in coeffs.iter().enumerate() {
-        if c > 0 {
-            lhs.push(if c == 1 {
-                format!("{st}.x{v}")
-            } else {
-                format!("{c} * {st}.x{v}")
-            });
-        } else if c < 0 {
-            let m = c.unsigned_abs();
-            rhs.push(if m == 1 {
-                format!("{st}.x{v}")
-            } else {
-                format!("{m} * {st}.x{v}")
-            });
-        }
-    }
-    if rhs_s.is_negative() {
-        lhs.push(
-            rhs_s
-                .neg_ref()
-                .to_nat()
-                .unwrap_or(Nat::ZERO)
-                .to_decimal_string(),
-        );
-    } else if rhs_s.is_positive() {
-        rhs.push(rhs_s.to_nat().unwrap_or(Nat::ZERO).to_decimal_string());
-    }
-    let l = if lhs.is_empty() {
-        "0".into()
-    } else {
-        lhs.join(" + ")
-    };
-    let r = if rhs.is_empty() {
-        "0".into()
-    } else {
-        rhs.join(" + ")
-    };
-    format!("{l} {cmp} {r}")
 }
 
 fn fmt_nat_oct_bound(st: &str, b: &OctagonBound) -> String {
@@ -98,139 +57,9 @@ fn fmt_nat_oct_bound(st: &str, b: &OctagonBound) -> String {
     format!("{l} <= {r}")
 }
 
-fn apply_sym(
-    exprs: &[Vec<SignedInt>],
-    sm: usize,
-    bg: Option<usize>,
-    tgts: &[u32],
-) -> Vec<Vec<SignedInt>> {
-    let mut nx = exprs.to_vec();
-    let amt = core::mem::replace(&mut nx[sm], vec![SignedInt::ZERO; exprs.len()]);
-    if let Some(b) = bg {
-        for (d, a) in nx[b].iter_mut().zip(&amt) {
-            *d = d.sub_ref(a);
-        }
-    }
-    for &t in tgts {
-        for (d, a) in nx[t as usize].iter_mut().zip(&amt) {
-            *d = d.add_ref(a);
-        }
-    }
-    nx
-}
-
-#[allow(clippy::too_many_arguments)]
-fn emit_linear_step_branch(
-    s: &mut String,
-    ops: &[CompactOp],
-    width: usize,
-    idx: usize,
-    gp: usize,
-    exprs: &[Vec<SignedInt>],
-    pred: &str,
-    n_ineqs: usize,
-    ind_n: usize,
-) {
-    let ind = " ".repeat(ind_n);
-    if idx == ops.len() {
-        let _ = writeln!(s, "{ind}simp only [{pred}]\n{ind}{}", and_omega(n_ineqs));
-        return;
-    }
-    let (op, all_v, guards) = (
-        &ops[idx],
-        (0..width).collect::<Vec<_>>(),
-        dedup_guards(&ops[idx]),
-    );
-    let (prev, next) = (
-        if idx == 0 {
-            "st".into()
-        } else {
-            format!("s{idx}")
-        },
-        format!("s{}", idx + 1),
-    );
-    if gp == 0 {
-        let _ = writeln!(s, "{ind}unfold stepOp{idx} at h{idx}");
-    }
-    let finish = |s: &mut String, pad: &str, br: OpBranch, nx: &[Vec<SignedInt>], ni: usize| {
-        let eqs = op_branch_eq_prop(op, width, &prev, &next, &all_v, br);
-        let _ = writeln!(s, "{pad}have h{idx}_eq : {eqs} := by rw [← h{idx}]; (try dsimp only); {}\n{pad}clear h{idx}", and_tac(width, "rfl", "rfl"));
-        emit_linear_step_branch(s, ops, width, idx + 1, 0, nx, pred, n_ineqs, ni);
-    };
-    if gp < guards.len() {
-        let all_np = exprs[guards[gp]].iter().all(|x| !x.is_positive());
-        let _ = writeln!(s, "{ind}split at h{idx}\n{ind}·");
-        if all_np {
-            let _ = writeln!(s, "{ind}  omega");
-        } else {
-            emit_linear_step_branch(s, ops, width, idx, gp + 1, exprs, pred, n_ineqs, ind_n + 2);
-        }
-        let _ = writeln!(s, "{ind}·");
-        finish(
-            s,
-            &format!("{ind}  "),
-            OpBranch::Unchanged,
-            exprs,
-            ind_n + 2,
-        );
-        return;
-    }
-    if op.nsrc == 1 || op.sources[0] == op.sources[1] {
-        let s0 = op.sources[0] as usize;
-        finish(
-            s,
-            &ind,
-            OpBranch::FireOne(s0),
-            &apply_sym(exprs, s0, None, op.target_slice()),
-            ind_n,
-        );
-    } else {
-        let (a, b) = (op.sources[0] as usize, op.sources[1] as usize);
-        let ba_nonneg = exprs[b]
-            .iter()
-            .zip(&exprs[a])
-            .all(|(x, y)| !x.sub_ref(y).is_negative());
-        let _ = writeln!(s, "{ind}split at h{idx}\n{ind}·");
-        finish(
-            s,
-            &format!("{ind}  "),
-            OpBranch::FireDelta(a, b),
-            &apply_sym(exprs, a, Some(b), op.target_slice()),
-            ind_n + 2,
-        );
-        let _ = writeln!(s, "{ind}·");
-        if ba_nonneg {
-            let _ = writeln!(s, "{ind}  omega");
-        } else {
-            finish(
-                s,
-                &format!("{ind}  "),
-                OpBranch::FireDelta(b, a),
-                &apply_sym(exprs, b, Some(a), op.target_slice()),
-                ind_n + 2,
-            );
-        }
-    }
-}
-
 fn emit_prefix_check_def(s: &mut String, sv: usize, p_name: &str, tr: usize) {
-    let _ = writeln!(
-        s,
-        "def {p_name} : Nat := {tr}\n\ndef checkPrefixPos : Nat -> State -> Bool\n  \
-           | 0, _ => true\n  | n + 1, st => if st.x{sv} > 0 then checkPrefixPos n (stepPass st) else false\n"
-    );
-}
-
-fn emit_prefix_check_sound(s: &mut String, sv: usize) {
-    let _ = writeln!(
-        s,
-        "theorem checkPrefixPos_sound (k : Nat) (st : State) (h : checkPrefixPos k st = true)\n    \
-             (t : Nat) (ht : t < k) : (runSteps t st).x{sv} > 0 := by\n  \
-           induction k generalizing st t with\n  | zero => omega\n  | succ m ih =>\n    \
-             simp only [checkPrefixPos] at h\n    split at h\n    \
-             · cases t with\n      | zero => assumption\n      | succ t' => exact ih (stepPass st) h t' (by omega)\n    \
-             · cases h\n"
-    );
+    let _ = writeln!(s, "def {p_name} : Nat := {tr}\n");
+    emit_check_prefix_pos_def(s, sv);
 }
 
 fn build_farkas_parametric(ctx: &LeanCtx<'_>, y: &[i64]) -> (String, String) {
@@ -393,7 +222,7 @@ fn emit_inv_parametric_shell(
     }
     ctx.emit_runsteps_lemmas(&mut proof);
     if tr > 0 {
-        emit_prefix_check_sound(&mut proof, ctx.sv);
+        emit_check_prefix_pos_sound(&mut proof, ctx.sv);
     }
     let _ = writeln!(proof, "theorem inv_stepPass (st : State) (h : {inv_name} st) : {inv_name} (stepPass st) := by\n  simp only [{inv_name}] at h\n  unfold stepPass");
     for i in 0..ctx.ops.len() {
@@ -456,7 +285,18 @@ fn build_pass_linear_parametric(
         "prefixSteps",
         "linearInv",
         |proof, inv| {
-            emit_linear_step_branch(proof, ctx.ops, ctx.width, 0, 0, &init_e, inv, cl.len(), 2);
+            emit_linear_step_branch(
+                proof,
+                ctx.ops,
+                ctx.width,
+                0,
+                0,
+                &init_e,
+                inv,
+                cl.len(),
+                false,
+                2,
+            );
         },
     )
 }

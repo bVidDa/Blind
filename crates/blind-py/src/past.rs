@@ -20,17 +20,19 @@ use blind_core::proof_cert::{
 };
 use blind_core::smt2_export::export_smt2_theorem;
 use blind_dispatch::past::{
-    age_kind_str, compute_region_past_tree, count_region_ops, in_degree_kind_str,
+    age_kind_str, compute_region_past_tree, count_region_ops,
+    export_lean4_call_infinite_ray as dispatch_export_lean4_call_infinite_ray, in_degree_kind_str,
 };
 use blind_ir::lower_tree;
 use blind_ir::past::{compute_past_age_region, inv_prog_concrete, inv_region_concrete};
-use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyAny;
+use pyo3::types::{PyAny, PyBool, PySequence, PyString};
 use serde_json::{json, Value};
 
 use crate::py_util::{
-    extract_nat_vec, extract_pid_nat, extract_program, extract_region, value_to_py, LimitsArg,
+    extract_nat_vec, extract_pid_nat, extract_program, extract_region, extract_u32_seq,
+    value_to_py, LimitsArg,
 };
 
 fn phase_label(phase: PhaseKind) -> &'static str {
@@ -613,5 +615,68 @@ pub(crate) fn phase_atlas_classify(
             })
         }
     });
+    value_to_py(py, &val)
+}
+
+/// Export a standalone Lean 4 proof certifying an infinite backward pre-image ray for a depth-1 `CALL` program.
+#[pyfunction]
+#[pyo3(signature = (program, state, *, limits=None, theorem_name="call_infinite_ray"))]
+pub(crate) fn export_lean4_call_infinite_ray(
+    py: Python<'_>,
+    program: &Bound<'_, PyAny>,
+    state: &Bound<'_, PyAny>,
+    limits: Option<LimitsArg>,
+    theorem_name: &str,
+) -> PyResult<Py<PyAny>> {
+    let prog_val = if program.is_instance_of::<PyBool>() {
+        return Err(PyTypeError::new_err(
+            "program must be a positive PID or a sequence of (sources, guards, targets) ops",
+        ));
+    } else if !program.is_instance_of::<PyString>() {
+        if let Ok(seq) = program.downcast::<PySequence>() {
+            let len = seq.len()?;
+            let mut ops_json = Vec::with_capacity(len);
+            for i in 0..len {
+                let row = seq.get_item(i)?;
+                let rseq = row.downcast::<PySequence>()?;
+                if rseq.len()? != 3 {
+                    return Err(PyValueError::new_err(
+                        "each op must be a (sources, guards, targets) triple",
+                    ));
+                }
+                let s = extract_u32_seq(&rseq.get_item(0)?)?;
+                let g = extract_u32_seq(&rseq.get_item(1)?)?;
+                let t = extract_u32_seq(&rseq.get_item(2)?)?;
+                ops_json.push(json!([s, g, t]));
+            }
+            Value::Array(ops_json)
+        } else {
+            Value::String(extract_pid_nat(program)?.to_decimal_string())
+        }
+    } else {
+        Value::String(extract_pid_nat(program)?.to_decimal_string())
+    };
+    if state.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(
+            "state must be an iterable of nonnegative integers or decimal strings",
+        ));
+    }
+    let state_nat = extract_nat_vec(state, "state")?;
+    let state_json: Vec<String> = state_nat.iter().map(Nat::to_decimal_string).collect();
+    let lim = limits.map_or_else(Limits::default, |l| l.0);
+    let req = json!({
+        "program": prog_val,
+        "state": state_json,
+        "limits": {
+            "max_depth": lim.max_depth,
+            "max_deltas": lim.max_deltas,
+            "max_variables": lim.max_variables,
+            "max_children": lim.max_children,
+        },
+        "theorem_name": theorem_name,
+    });
+    let val = py
+        .allow_threads(|| dispatch_export_lean4_call_infinite_ray(&req))
+        .map_err(PyValueError::new_err)?;
     value_to_py(py, &val)
 }

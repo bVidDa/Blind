@@ -11,7 +11,11 @@ use crate::hierarchy::stop::{
 };
 use crate::l0::bounds::{first_zero_saturated, try_eval_core_quotient_first_zero};
 use crate::l0::cvass_never::try_prove_never_cvass_mod;
+use crate::l0::parametric_util::try_prove_never_parametric;
+use crate::l0::past_basin::try_prove_never_backward_basin;
+use crate::l0::periodic_stride::try_prove_never_periodic_stride;
 use crate::l0::plan::{L0PlanKind, PostPass1};
+use crate::l0::positive_regime::try_prove_never_positive_regime;
 use crate::l0::tropical_octagon::try_prove_never_octagon;
 use crate::literal::step_ops_nat;
 use crate::pool::evict::EvictKey;
@@ -486,6 +490,12 @@ pub(crate) fn try_first_zero_fast(
         }
     }
 
+    if let Some(atlas) = pool.get_phase_atlas(&region.ir_hash, stop_var) {
+        if atlas.classify_state(initial).phase.is_never_halt() {
+            return Ok(FastStopOutcome::Resolved(StopResult::Never));
+        }
+    }
+
     let Some(ops) = region.flat_ops() else {
         return Ok(FastStopOutcome::Fallback { budget_upto: None });
     };
@@ -606,6 +616,14 @@ pub(crate) fn try_first_zero_fast(
         }
     }
     if try_prove_never_octagon(ops, w, initial, stop_var).is_some() {
+        return Ok(FastStopOutcome::Resolved(StopResult::Never));
+    }
+    if eff_steps.to_u64().is_none_or(|t| t > 256)
+        && (try_prove_never_positive_regime(ops, w, initial, stop_var).is_some()
+            || try_prove_never_parametric(ops, w, initial, stop_var)
+            || try_prove_never_periodic_stride(ops, w, initial, stop_var).is_some()
+            || try_prove_never_backward_basin(ops, w, initial, stop_var).is_some())
+    {
         return Ok(FastStopOutcome::Resolved(StopResult::Never));
     }
     Ok(FastStopOutcome::Fallback { budget_upto })

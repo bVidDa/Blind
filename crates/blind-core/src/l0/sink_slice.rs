@@ -8,9 +8,11 @@ use blind_bigint::Nat;
 use blind_ir::CompactOp;
 use core::fmt::Write;
 
+use crate::lean4_export::common::dedup_guards;
 use crate::proof_cert::{
     prove_never_certificate, verify_proof_certificate, ProofAxiom, ProofCertificate, ProofError,
 };
+use crate::smt2_export::common::{emit_transition_system_prefixed, fmt_and, fmt_vars};
 
 /// Result of validating and projecting a program onto `kept_vars`.
 #[derive(Clone, Debug)]
@@ -196,16 +198,6 @@ fn make_inner_cert(proj: &ProjectedProgram, inner: &ProofAxiom) -> ProofCertific
     }
 }
 
-fn dedup_guards(op: &CompactOp) -> Vec<usize> {
-    let mut out = Vec::new();
-    for &g in op.guard_slice() {
-        if !out.contains(&(g as usize)) {
-            out.push(g as usize);
-        }
-    }
-    out
-}
-
 fn emit_proj_op_cases(
     s: &mut String,
     conds: &[(String, String)],
@@ -343,97 +335,8 @@ pub fn emit_smt2_sink_projected_module(
          ; PID: {} | width: {width} | stop_var: {sv} | axiom: SinkProjected(kept_vars={kept_vars:?})\n(set-logic LIA)\n",
         pid.unwrap_or("custom")
     );
-    let (params, pfx) = (
-        (0..width)
-            .map(|v| format!("(x{v} Int)"))
-            .collect::<Vec<_>>()
-            .join(" "),
-        format!("full{width}"),
-    );
-    for (idx, op) in ops.iter().enumerate() {
-        let guards = dedup_guards(op);
-        let mut mults = vec![0usize; width];
-        for &t in op.target_slice() {
-            if (t as usize) < width {
-                mults[t as usize] += 1;
-            }
-        }
-        let gcond = (!guards.is_empty()).then(|| {
-            let gs: Vec<String> = guards.iter().map(|&g| format!("(> x{g} 0)")).collect();
-            if gs.len() == 1 {
-                gs[0].clone()
-            } else {
-                format!("(and {})", gs.join(" "))
-            }
-        });
-        let sc = |v: usize, m: usize| match m {
-            0 => "0".into(),
-            1 => format!("x{v}"),
-            k => format!("(* {k} x{v})"),
-        };
-        let add = |d: usize, r: usize, m: usize| match m {
-            0 => format!("x{d}"),
-            1 => format!("(+ x{d} x{r})"),
-            k => format!("(+ x{d} (* {k} x{r}))"),
-        };
-        for v in 0..width {
-            let fire = if op.nsrc == 1 || op.sources[0] == op.sources[1] {
-                let src = op.sources[0] as usize;
-                if v == src {
-                    sc(src, mults[src])
-                } else {
-                    add(v, src, mults[v])
-                }
-            } else {
-                let (a, b) = (op.sources[0] as usize, op.sources[1] as usize);
-                let br = |sm: usize, bg: usize| {
-                    if v == sm {
-                        sc(sm, mults[sm])
-                    } else if v == bg {
-                        match mults[bg] {
-                            0 => format!("(- x{bg} x{sm})"),
-                            1 => format!("x{bg}"),
-                            m => add(bg, sm, m - 1),
-                        }
-                    } else {
-                        add(v, sm, mults[v])
-                    }
-                };
-                format!("(ite (>= x{a} x{b}) {} {})", br(b, a), br(a, b))
-            };
-            let body = gcond
-                .as_ref()
-                .map_or(fire.clone(), |gc| format!("(ite {gc} {fire} x{v})"));
-            let _ = writeln!(
-                s,
-                "(define-fun {pfx}_stepOp_{idx}_{v} ({params}) Int {body})"
-            );
-        }
-    }
-    let _ = writeln!(s);
-    for v in 0..width {
-        let (mut cur, mut body) = (
-            (0..width).map(|u| format!("x{u}")).collect::<Vec<_>>(),
-            String::new(),
-        );
-        for i in 0..ops.len() {
-            let args = cur.join(" ");
-            let binds: Vec<String> = (0..width)
-                .map(|u| format!("(s{i}_{u} ({pfx}_stepOp_{i}_{u} {args}))"))
-                .collect();
-            let _ = write!(body, "(let ({}) ", binds.join(" "));
-            for (u, slot) in cur.iter_mut().enumerate() {
-                *slot = format!("s{i}_{u}");
-            }
-        }
-        let _ = writeln!(
-            s,
-            "(define-fun {pfx}_stepPass_{v} ({params}) Int {body}{}{})",
-            cur[v],
-            ")".repeat(ops.len())
-        );
-    }
-    let _ = writeln!(s);
+    let pfx = format!("full{width}");
+    emit_transition_system_prefixed(&mut s, ops, width, &format!("{pfx}_"));
     for line in inner_smt.lines() {
         if line.trim() != "(set-logic LIA)" {
             let _ = writeln!(s, "{line}");
@@ -446,10 +349,7 @@ pub fn emit_smt2_sink_projected_module(
     for v in 0..width {
         let _ = writeln!(s, "(declare-const x{v} Int)");
     }
-    let full_args = (0..width)
-        .map(|v| format!("x{v}"))
-        .collect::<Vec<_>>()
-        .join(" ");
+    let full_args = fmt_vars("x", width);
     let sub_args = kept_vars
         .iter()
         .map(|&v| format!("x{v}"))
@@ -461,18 +361,11 @@ pub fn emit_smt2_sink_projected_module(
         .enumerate()
         .map(|(j, &ov)| format!("(= ({pfx}_stepPass_{ov} {full_args}) (stepPass_{j} {sub_args}))"))
         .collect();
-    conj.push(format!(
-        "(not {})",
-        if eqs.len() == 1 {
-            eqs[0].clone()
-        } else {
-            format!("(and {})", eqs.join(" "))
-        }
-    ));
+    conj.push(format!("(not {})", fmt_and(&eqs)));
     let _ = writeln!(
         s,
-        "(assert (and {}))\n(check-sat) ; expected: unsat\n(pop 1)",
-        conj.join(" ")
+        "(assert {})\n(check-sat) ; expected: unsat\n(pop 1)",
+        fmt_and(&conj)
     );
     s
 }

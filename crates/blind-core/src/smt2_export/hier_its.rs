@@ -12,15 +12,14 @@ use blind_ir::RegionIr;
 use blind_its::{ItsCert, ItsLinIneq, ItsModGuard};
 use core::fmt::Write;
 
+use super::common::{fmt_and, fmt_int, fmt_linexpr_const, fmt_or, fmt_params, fmt_vars};
 use super::hier::{CompiledStep, UnrollTrace};
-use super::{fmt_and, fmt_int, fmt_linexpr, fmt_or, fmt_params, fmt_vars};
 use crate::hierarchy::compositional_prove::{
     compute_body_must_zero, CallSummaryKind, DeadCallReason, HierItsSummaryCert, SingleStepMode,
 };
 
 fn smt_its_lin(coeffs: &[i64]) -> String {
-    let terms: Vec<(usize, i64)> = coeffs.iter().copied().enumerate().collect();
-    fmt_linexpr(&terms)
+    fmt_linexpr_const(coeffs, 0)
 }
 
 fn smt_its_inv_body(cert: &ItsCert) -> Option<String> {

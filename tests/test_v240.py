@@ -120,6 +120,7 @@ cts_eval = bt.eval_universal_cts_l0(["0", ""], "1", max_steps=50000)
 
 comp_19 = bt.compile_tipl_source("CALL (0) { (1) -> () }", limits="canonical", reduce_l1=True)
 comp_l0 = bt.compile_tipl_source("(0, 1) | (2) -> (3)", limits="l0", reduce_l1=False)
+call_ray_19 = bt.export_lean4_call_infinite_ray(19, [0, 0])
 
 out = {
     "version": bt.__version__,
@@ -132,6 +133,7 @@ out = {
     "cts_eval": cts_eval,
     "comp_19": comp_19,
     "comp_l0": comp_l0,
+    "call_ray_19": call_ray_19,
 }
 print(json.dumps(out, sort_keys=True))
 """
@@ -143,7 +145,7 @@ class TestBlindV240(unittest.TestCase):
     # ------------------------------------------------------------------
 
     def test_01_version_and_v240_exports(self) -> None:
-        self.assertTrue(ba.__version__.startswith("2.4."), ba.__version__)
+        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+", ba.__version__), ba.__version__)
         expected = (
             "render_macro_pyramid",
             "query_programs",
@@ -151,6 +153,7 @@ class TestBlindV240(unittest.TestCase):
             "build_universal_cts_l0",
             "eval_universal_cts_l0",
             "compile_tipl_source",
+            "export_lean4_call_infinite_ray",
         )
         for name in expected:
             self.assertIn(name, ba.__all__)
@@ -652,7 +655,9 @@ class TestBlindV240(unittest.TestCase):
         d_pyo3 = json.loads(p_pyo3.stdout)
         d_ct = json.loads(p_ct.stdout)
         self.assertEqual(d_pyo3, d_ct, "PyO3 and BLIND_FORCE_CTYPES=1 diverged on v2.4.0 surface!")
-        self.assertTrue(d_pyo3["version"].startswith("2.4."), d_pyo3["version"])
+        self.assertEqual(d_pyo3["version"], ba.__version__)
+        self.assertTrue(d_pyo3["call_ray_19"]["certified"])
+        self.assertIn("theorem call_infinite_ray", d_pyo3["call_ray_19"]["lean4"])
         self.assertEqual(d_pyo3["pyr"]["total_scanned"], 2000)
         self.assertEqual(d_pyo3["gen_6399"]["exact_age"], "333333333333333334")
         self.assertEqual(d_pyo3["gen_6399"]["primordial"], ["2", "0", "1"])
@@ -673,6 +678,55 @@ class TestBlindV240(unittest.TestCase):
         self.assertEqual(rep["stop_var"], 2)
         self.assertEqual(rep["fate"], "Halts(0)")
         self.assertEqual(rep["width"], 3)
+
+    def test_29_export_lean4_call_infinite_ray(self) -> None:
+        rep = ba.export_lean4_call_infinite_ray(19, [0, 0])
+        self.assertTrue(rep["certified"])
+        self.assertEqual(rep["theorem_name"], "call_infinite_ray")
+        self.assertEqual(rep["width"], 2)
+        self.assertIsInstance(rep["lean4"], str)
+        self.assertIn("theorem call_infinite_ray", rep["lean4"])
+        _audit_zero_axiom_lean4(rep["lean4"])
+
+        rep_named = ba.export_lean4_call_infinite_ray(
+            "19", [0, 0], limits="canonical", theorem_name="pid19_ray"
+        )
+        self.assertTrue(rep_named["certified"])
+        self.assertEqual(rep_named["theorem_name"], "pid19_ray")
+        self.assertIn("theorem pid19_ray", rep_named["lean4"])
+        _audit_zero_axiom_lean4(rep_named["lean4"])
+
+        flat = ba.export_lean4_call_infinite_ray(1, [0], limits="l0")
+        self.assertFalse(flat["certified"])
+        self.assertIsNone(flat["lean4"])
+
+        probe = (
+            "import json, blind_tipl as bt; "
+            "print(json.dumps(bt.export_lean4_call_infinite_ray(19, [0, 0]), sort_keys=True))"
+        )
+        env_base = dict(os.environ)
+        env_base["PYTHONPATH"] = str(PYTHON_DIR)
+        env_pyo3 = dict(env_base)
+        env_pyo3.pop("BLIND_FORCE_CTYPES", None)
+        env_ct = dict(env_base)
+        env_ct["BLIND_FORCE_CTYPES"] = "1"
+        p_pyo3 = subprocess.run(
+            [sys.executable, "-B", "-c", probe],
+            env=env_pyo3,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        p_ct = subprocess.run(
+            [sys.executable, "-B", "-c", probe],
+            env=env_ct,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        self.assertEqual(json.loads(p_pyo3.stdout), json.loads(p_ct.stdout))
 
 
 if __name__ == "__main__":

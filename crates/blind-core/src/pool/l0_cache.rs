@@ -13,13 +13,18 @@ use crate::d0::{eval_dormant_d0_persistent_precomputed, MaskKey};
 use crate::l0::bounds::try_prove_never_after_horizon;
 use crate::l0::dynamic::{try_dynamic_leap_phase, DynamicLeapOutcome};
 use crate::l0::pair::try_eval_synchronized_pair;
+use crate::l0::parametric_util::try_eval_parametric_l0;
 use crate::l0::periodic_block::{try_eval_wave18_l0, try_eval_wave18_with_plan};
+use crate::l0::periodic_stride::try_eval_periodic_stride;
 use crate::l0::phase::eval_l0_collaborative;
 use crate::l0::plan::{
     any_delta_can_fire_ops, deg2_nonneg_horizon, eval_deg2_i128, probe_fast_deg12, DeltaPlan,
     DormantPlan, FastProbe, L0Plan, L0PlanExt, L0PlanKind, PostPass1, Wave18Plan,
 };
-use crate::l0::resources::{eval_l0_component, eval_nat_matrix, eval_pure_d0};
+use crate::l0::positive_regime::try_eval_positive_regime;
+use crate::l0::resources::{
+    combine_tail_checked, eval_l0_component, eval_nat_matrix, eval_pure_d0, mk_res, stopped_res,
+};
 use crate::l0::returns::try_eval_finite_returns;
 use crate::literal::{check_state_budget, step_ops_nat};
 use crate::pool::evict::{decomp_approx_bytes, CacheEntry, EvictKey};
@@ -255,46 +260,34 @@ fn apply_fast_jump(
         rem.sub_checked(&step_delta).unwrap(),
     );
     if sv.is_some_and(|i| state[i].is_zero()) {
-        return Ok(Some(Some(EvalResult {
-            values: state.clone(),
-            steps: done.clone(),
-            first_zero: StopResult::Found(done.clone()),
-            terminated: true,
-        })));
+        return Ok(Some(Some(stopped_res(state.clone(), done.clone()))));
     }
     if sv.is_some() && proven_never && rem.is_zero() {
-        return Ok(Some(Some(EvalResult {
-            values: state.clone(),
-            steps: done.clone(),
-            first_zero: StopResult::Never,
-            terminated: false,
-        })));
+        return Ok(Some(Some(mk_res(
+            state.clone(),
+            done.clone(),
+            StopResult::Never,
+            false,
+        ))));
     }
     Ok(Some(None))
 }
 
-fn combine_tail_checked(
+fn try_eval_param_cascade(
     ops: &[CompactOp],
     w: usize,
+    state: &[Nat],
+    rem: &Nat,
     sv: Option<usize>,
     budget: &BitBudget,
-    done: &Nat,
-    mut tail: EvalResult,
-) -> EvalResult {
-    tail.steps = done.add_ref(&tail.steps);
-    tail.first_zero = match tail.first_zero {
-        StopResult::Found(t) => StopResult::Found(done.add_ref(&t)),
-        StopResult::UpTo(t) => StopResult::UpTo(done.add_ref(&t)),
-        StopResult::Never => StopResult::Never,
-    };
-    if !tail.terminated {
-        if let (Some(s), StopResult::UpTo(_)) = (sv, &tail.first_zero) {
-            if try_prove_never_after_horizon(ops, w, &tail.values, s, budget) {
-                tail.first_zero = StopResult::Never;
-            }
-        }
+) -> Result<Option<EvalResult>, EvalError> {
+    if let Some(tail) = try_eval_positive_regime(ops, w, state, rem, sv, budget)? {
+        return Ok(Some(tail));
     }
-    tail
+    if let Some(tail) = try_eval_parametric_l0(ops, w, state, rem, sv, budget)? {
+        return Ok(Some(tail));
+    }
+    try_eval_periodic_stride(ops, w, state, rem, sv, budget)
 }
 
 impl Pool {
@@ -627,6 +620,7 @@ impl Pool {
         let (mut state, mut done, mut rem) = (initial.to_vec(), Nat::ZERO, steps.clone());
         let (mut poly_cooldown, mut fast_tried, mut w18_tried, mut cone_tried) =
             (0usize, false, false, false);
+        let (mut param_tried, mut dyn_jumps) = (false, 0usize);
 
         while !rem.is_zero() {
             // The caller already checked the initial state.
@@ -637,20 +631,10 @@ impl Pool {
                 done = done.add_u64(1);
                 rem = rem.sub_u64_checked(1).unwrap();
                 if sv.is_some_and(|i| state[i].is_zero()) {
-                    return Ok(EvalResult {
-                        values: state,
-                        steps: done.clone(),
-                        first_zero: StopResult::Found(done),
-                        terminated: true,
-                    });
+                    return Ok(stopped_res(state, done));
                 }
                 if state == prev {
-                    return Ok(EvalResult {
-                        values: state,
-                        steps: done.add_ref(&rem),
-                        first_zero: StopResult::Never,
-                        terminated: false,
-                    });
+                    return Ok(mk_res(state, done.add_ref(&rem), StopResult::Never, false));
                 }
                 if rem.is_zero() {
                     break;
@@ -673,20 +657,10 @@ impl Pool {
                 done = done.add_u64(1);
                 rem = rem.sub_u64_checked(1).unwrap();
                 if sv.is_some_and(|i| state[i].is_zero()) {
-                    return Ok(EvalResult {
-                        values: state,
-                        steps: done.clone(),
-                        first_zero: StopResult::Found(done),
-                        terminated: true,
-                    });
+                    return Ok(stopped_res(state, done));
                 }
                 if state == prev {
-                    return Ok(EvalResult {
-                        values: state,
-                        steps: done.add_ref(&rem),
-                        first_zero: StopResult::Never,
-                        terminated: false,
-                    });
+                    return Ok(mk_res(state, done.add_ref(&rem), StopResult::Never, false));
                 }
                 if rem.is_zero() {
                     break;
@@ -710,27 +684,17 @@ impl Pool {
                 done = done.add_u64(1);
                 rem = rem.sub_u64_checked(1).unwrap();
                 if sv.is_some_and(|i| state[i].is_zero()) {
-                    return Ok(EvalResult {
-                        values: state,
-                        steps: done.clone(),
-                        first_zero: StopResult::Found(done),
-                        terminated: true,
-                    });
+                    return Ok(stopped_res(state, done));
                 }
                 if state == prev {
-                    return Ok(EvalResult {
-                        values: state,
-                        steps: done.add_ref(&rem),
-                        first_zero: StopResult::Never,
-                        terminated: false,
-                    });
+                    return Ok(mk_res(state, done.add_ref(&rem), StopResult::Never, false));
                 }
                 if rem.is_zero() {
                     break;
                 }
                 let next_mask = MaskKey::from_state(&state);
                 if plan.any_delta_can_fire(&next_mask) {
-                    (fast_tried, w18_tried) = (false, false);
+                    (fast_tried, w18_tried, param_tried, dyn_jumps) = (false, false, false, 0);
                     continue;
                 }
                 let pred = self.eval_dormant_cached(ops, &dp.dormant, w, &state, &rem, sv)?;
@@ -740,7 +704,7 @@ impl Pool {
                 done = done.add_ref(&pred.eval.steps);
                 rem = rem.sub_checked(&pred.eval.steps).unwrap();
                 state = pred.eval.values;
-                (fast_tried, w18_tried) = (false, false);
+                (fast_tried, w18_tried, param_tried, dyn_jumps) = (false, false, false, 0);
                 continue;
             }
             match &dp.topology {
@@ -758,20 +722,10 @@ impl Pool {
                         done = done.add_u64(1);
                         rem = rem.sub_u64_checked(1).unwrap();
                         if sv.is_some_and(|i| state[i].is_zero()) {
-                            return Ok(EvalResult {
-                                values: state,
-                                steps: done.clone(),
-                                first_zero: StopResult::Found(done),
-                                terminated: true,
-                            });
+                            return Ok(stopped_res(state, done));
                         }
                         if state == prev {
-                            return Ok(EvalResult {
-                                values: state,
-                                steps: done.add_ref(&rem),
-                                first_zero: StopResult::Never,
-                                terminated: false,
-                            });
+                            return Ok(mk_res(state, done.add_ref(&rem), StopResult::Never, false));
                         }
                         if rem.is_zero() {
                             break;
@@ -784,7 +738,7 @@ impl Pool {
                         break;
                     }
                     if !plan.any_delta_can_fire(&MaskKey::from_state(&state)) {
-                        (fast_tried, w18_tried) = (false, false);
+                        (fast_tried, w18_tried, param_tried, dyn_jumps) = (false, false, false, 0);
                         continue;
                     }
                     let tail = eval_l0_component(ops, w, &state, &rem, sv, &budget, dyn_en)?;
@@ -796,6 +750,14 @@ impl Pool {
                         if let Some(tail) = crate::l0::cone_unroll::try_eval_cone_unroll(
                             ops, w, &state, &rem, sv, &budget,
                         )? {
+                            return Ok(combine_tail_checked(ops, w, sv, &budget, &done, tail));
+                        }
+                    }
+                    if dyn_jumps >= 2 && !param_tried {
+                        param_tried = true;
+                        if let Some(tail) =
+                            try_eval_param_cascade(ops, w, &state, &rem, sv, &budget)?
+                        {
                             return Ok(combine_tail_checked(ops, w, sv, &budget, &done, tail));
                         }
                     }
@@ -819,6 +781,7 @@ impl Pool {
                             Some(Some(res)) => return Ok(res),
                             Some(None) => {
                                 (poly_cooldown, w18_tried) = (0, false);
+                                dyn_jumps += 1;
                                 continue;
                             }
                             None => fast_tried = true,
@@ -847,12 +810,7 @@ impl Pool {
                         done = done.add_u64(1);
                         rem = rem.sub_u64_checked(1).unwrap();
                         if sv.is_some_and(|i| state[i].is_zero()) {
-                            return Ok(EvalResult {
-                                values: state,
-                                steps: done.clone(),
-                                first_zero: StopResult::Found(done),
-                                terminated: true,
-                            });
+                            return Ok(stopped_res(state, done));
                         }
                         if rem.is_zero() {
                             break;
@@ -880,6 +838,7 @@ impl Pool {
                                 Some(Some(res)) => return Ok(res),
                                 Some(None) => {
                                     (poly_cooldown, fast_tried) = (0, false);
+                                    dyn_jumps += 1;
                                     continue;
                                 }
                                 None => {}
@@ -894,8 +853,13 @@ impl Pool {
                                 |s| !plan.any_delta_can_fire(&MaskKey::from_state(s)),
                             )? {
                                 DynamicLeapOutcome::Terminated(res) => return Ok(res),
-                                DynamicLeapOutcome::Jumped | DynamicLeapOutcome::Dormant => {
+                                DynamicLeapOutcome::Jumped => {
                                     (poly_cooldown, fast_tried) = (0, false);
+                                    dyn_jumps += 1;
+                                }
+                                DynamicLeapOutcome::Dormant => {
+                                    (poly_cooldown, fast_tried, param_tried, dyn_jumps) =
+                                        (0, false, false, 0);
                                 }
                                 DynamicLeapOutcome::NoFit => {
                                     if !w18_tried {
@@ -908,18 +872,38 @@ impl Pool {
                                             ));
                                         }
                                     }
+                                    if !param_tried {
+                                        param_tried = true;
+                                        if let Some(tail) = try_eval_param_cascade(
+                                            ops, w, &state, &rem, sv, &budget,
+                                        )? {
+                                            return Ok(combine_tail_checked(
+                                                ops, w, sv, &budget, &done, tail,
+                                            ));
+                                        }
+                                    }
                                     poly_cooldown = 2;
                                 }
                             }
                         } else {
                             poly_cooldown -= 1;
                         }
-                    } else if !w18_tried {
-                        w18_tried = true;
-                        if let Some(tail) =
-                            self.eval_wave18_cached(ir_hash, plan, dp, &state, &rem, sv, dyn_en)?
-                        {
-                            return Ok(combine_tail_checked(ops, w, sv, &budget, &done, tail));
+                    } else {
+                        if !w18_tried {
+                            w18_tried = true;
+                            if let Some(tail) = self
+                                .eval_wave18_cached(ir_hash, plan, dp, &state, &rem, sv, dyn_en)?
+                            {
+                                return Ok(combine_tail_checked(ops, w, sv, &budget, &done, tail));
+                            }
+                        }
+                        if !param_tried {
+                            param_tried = true;
+                            if let Some(tail) =
+                                try_eval_param_cascade(ops, w, &state, &rem, sv, &budget)?
+                            {
+                                return Ok(combine_tail_checked(ops, w, sv, &budget, &done, tail));
+                            }
                         }
                     }
                 }

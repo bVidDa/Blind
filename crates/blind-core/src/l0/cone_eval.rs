@@ -9,13 +9,16 @@ use blind_ir::{
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
-use crate::l0::cone_algebra::{swap_work_budget, MAX_CORE_VARS};
 use crate::l0::cone_unroll::{
     compile_cone_branch_plan, compile_cone_branch_plan_budgeted, ConeBranchPlan, ConeLeafKind,
 };
 use crate::l0::grading::{compile_grading_plan, GradingPlan, KerFaceKind};
+use crate::l0::parametric_util::{
+    add_linear_accs, apply_ro_guard_mask, core_matches_masked, core_vec, find_ro_guards,
+    WorkBudgetReset,
+};
 use crate::l0::periodic_block::{analyze_core_outer_quotient, is_outer_d0_quotient_covered};
-use crate::l0::resources::eval_nat_matrix;
+use crate::l0::resources::{eval_nat_matrix, offset_tail};
 use crate::literal::{check_state_budget, step_ops_nat};
 use crate::types::{EvalError, EvalResult, StopResult};
 
@@ -26,16 +29,9 @@ const MAX_GEO_LIT_STEPS: usize = 256;
 const CENSUS_MAX_CONES: usize = 48;
 const CENSUS_BRANCH_BUDGET: u32 = 3_600;
 
-struct WorkBudgetGuard(u32);
-impl Drop for WorkBudgetGuard {
-    fn drop(&mut self) {
-        swap_work_budget(self.0);
-    }
-}
-
-/// Run a leaf cone-unroll check under an isolated, history-independent FM work budget.
+/// Run a leaf cone-unroll check under an isolated, history-independent cone work budget.
 fn with_independent_budget<F: FnOnce() -> bool>(cap: u32, f: F) -> bool {
-    let _guard = WorkBudgetGuard(swap_work_budget(cap));
+    let _guard = WorkBudgetReset::new(cap);
     f()
 }
 
@@ -111,48 +107,6 @@ pub(crate) fn canonicalize_l0_ops(
         out.push(CompactOp::from_slices(&s, &g, &t));
     }
     (out, next_id as usize)
-}
-
-fn find_readonly_guards(ops: &[CompactOp], width: usize) -> SmallVec<[usize; 8]> {
-    let mut mutable = vec![false; width];
-    let mut guarded = vec![false; width];
-    for op in ops {
-        for &v in op.src_slice().iter().chain(op.target_slice()) {
-            mutable[v as usize] = true;
-        }
-        for &g in op.guard_slice() {
-            guarded[g as usize] = true;
-        }
-    }
-    let mut out = SmallVec::new();
-    for v in 0..width {
-        if guarded[v] && !mutable[v] {
-            out.push(v);
-        }
-    }
-    out
-}
-
-fn apply_ro_guard_mask(ops: &[CompactOp], ro_guards: &[usize], mask: u32) -> Vec<CompactOp> {
-    let mut out = Vec::with_capacity(ops.len());
-    'op_loop: for &op in ops {
-        let mut kept: SmallVec<[u32; 4]> = SmallVec::new();
-        for &g in op.guard_slice() {
-            if let Some(idx) = ro_guards.iter().position(|&r| r == g as usize) {
-                if (mask >> idx) & 1 == 0 {
-                    continue 'op_loop;
-                }
-            } else {
-                kept.push(g);
-            }
-        }
-        out.push(CompactOp::from_slices(
-            op.src_slice(),
-            &kept,
-            op.target_slice(),
-        ));
-    }
-    out
 }
 
 enum CoverCheck {
@@ -242,7 +196,7 @@ fn is_cone_closed_rec(
         }
     }
     let (cops, cwidth) = canonicalize_l0_ops(pruned, width, true);
-    let ro_guards = find_readonly_guards(&cops, cwidth);
+    let ro_guards = find_ro_guards(&cops, cwidth);
     debug_assert!(ro_budget <= MAX_RO_GUARDS && depth <= 4);
     let flags = (u8::from(allow_grading) << 7)
         | (u8::from(prechecked.is_some()) << 6)
@@ -453,58 +407,6 @@ impl StepCtx<'_> {
     }
 }
 
-fn combine_done(done: &Nat, mut tail: EvalResult) -> EvalResult {
-    tail.steps = done.add_ref(&tail.steps);
-    tail.first_zero = match tail.first_zero {
-        StopResult::Found(t) => StopResult::Found(done.add_ref(&t)),
-        StopResult::UpTo(t) => StopResult::UpTo(done.add_ref(&t)),
-        StopResult::Never => StopResult::Never,
-    };
-    tail
-}
-
-fn core_vec(core_vars: &[usize], state: &[Nat]) -> SmallVec<[Nat; MAX_CORE_VARS]> {
-    core_vars.iter().map(|&v| state[v].clone()).collect()
-}
-
-fn core_matches_masked(core_vars: &[usize], a: &[Nat], b: &[Nat], latched_mask: u8) -> bool {
-    core_vars.iter().enumerate().all(|(ci, &v)| {
-        if (latched_mask >> ci) & 1 != 0 {
-            !b[v].is_zero() && a[v] >= b[v]
-        } else {
-            a[v] == b[v]
-        }
-    })
-}
-
-fn add_linear_accumulators(
-    core_vars: &[usize],
-    sink_vars: &[usize],
-    latched_mask: u8,
-    state: &mut [Nat],
-    snap: &[Nat],
-    mult: &Nat,
-    budget: &BitBudget,
-) -> Result<(), EvalError> {
-    for &s in sink_vars {
-        let delta = state[s].sub_checked(&snap[s]).unwrap();
-        if !delta.is_zero() {
-            state[s] = state[s].add_ref(&mult.mul_ref(&delta));
-            budget.check_value_bits(state[s].bit_len())?;
-        }
-    }
-    for (ci, &v) in core_vars.iter().enumerate() {
-        if (latched_mask >> ci) & 1 != 0 {
-            let delta = state[v].sub_checked(&snap[v]).unwrap();
-            if !delta.is_zero() {
-                state[v] = state[v].add_ref(&mult.mul_ref(&delta));
-                budget.check_value_bits(state[v].bit_len())?;
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Evaluate a flat L0 component using symbolic piecewise-affine cone unrolling if certified.
 /// Assumes `initial[sv] > 0` (when `sv.is_some()`) and `steps > 0`.
 pub fn try_eval_cone_unroll(
@@ -520,7 +422,7 @@ pub fn try_eval_cone_unroll(
     }
     let mut eff_ops = ops.to_vec();
     loop {
-        let ro = find_readonly_guards(&eff_ops, width);
+        let ro = find_ro_guards(&eff_ops, width);
         if ro.is_empty() || ro.len() > 32 {
             break;
         }
@@ -593,7 +495,7 @@ fn eval_leaf_kind(
                 return Ok(None);
             }
             if !ctx.rem.is_zero() {
-                add_linear_accumulators(
+                add_linear_accs(
                     &plan.core_vars,
                     &plan.sink_vars,
                     *latched_mask,
@@ -626,7 +528,7 @@ fn eval_leaf_kind(
             }
             let (q, r) = ctx.rem.div_rem_u64(p as u64);
             if !q.is_zero() {
-                add_linear_accumulators(
+                add_linear_accs(
                     &plan.core_vars,
                     &plan.sink_vars,
                     *latched_mask,
@@ -647,7 +549,7 @@ fn eval_leaf_kind(
         ConeLeafKind::LinearMatrix { stride, matrix, .. } => {
             if *stride == 1 {
                 let tail = eval_nat_matrix(matrix, &ctx.state, &ctx.rem, stop_variable, budget)?;
-                return Ok(Some(combine_done(&ctx.done, tail)));
+                return Ok(Some(offset_tail(&ctx.done, tail)));
             }
             let (q, r) = ctx.rem.div_rem_u64(2);
             if let Some(sv) = stop_variable {
@@ -795,7 +697,7 @@ fn eval_leaf_kind(
             if !ctx.rem.is_zero() {
                 let (q, r) = ctx.rem.div_rem_u64(p as u64);
                 if !q.is_zero() {
-                    add_linear_accumulators(
+                    add_linear_accs(
                         &plan.core_vars,
                         &plan.sink_vars,
                         *latched_mask,
@@ -830,7 +732,7 @@ fn eval_leaf_kind(
                     }
                     if plan.core_vars.iter().all(|&v| ctx.state[v] == snap[v]) {
                         if !ctx.rem.is_zero() {
-                            add_linear_accumulators(
+                            add_linear_accs(
                                 &plan.core_vars,
                                 &plan.sink_vars,
                                 0,
@@ -948,7 +850,7 @@ fn eval_leaf_kind(
                 stop_variable,
                 budget,
             )?;
-            Ok(tail.map(|t| combine_done(&ctx.done, t)))
+            Ok(tail.map(|t| offset_tail(&ctx.done, t)))
         }
     }
 }

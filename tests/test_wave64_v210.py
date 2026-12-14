@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -189,7 +190,7 @@ print(json.dumps(out, sort_keys=True))
 
 class TestWave64V210(unittest.TestCase):
     def test_version_and_exports(self) -> None:
-        self.assertEqual(ba.__version__, "2.4.1")
+        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+", ba.__version__), ba.__version__)
         for sym in (
             "PathCone",
             "resolve_delta_sign",
@@ -308,7 +309,7 @@ class TestWave64V210(unittest.TestCase):
         with _RunningStudio() as base:
             code, _, raw = _http_req(f"{base}/api/health")
             self.assertEqual(code, 200)
-            self.assertEqual(json.loads(raw)["version"], "2.4.1")
+            self.assertEqual(json.loads(raw)["version"], ba.__version__)
 
             # Static asset offline hygiene & Studio v4.1 Past bindings
             code, _, js = _http_req(f"{base}/ui_table.js")
@@ -381,7 +382,7 @@ class TestWave64V210(unittest.TestCase):
                 "params": {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {},
-                    "clientInfo": {"name": "w64b-test", "version": "2.4.1"},
+                    "clientInfo": {"name": "w64b-test", "version": ba.__version__},
                 },
             },
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
@@ -452,7 +453,7 @@ class TestWave64V210(unittest.TestCase):
         resps = {
             r["id"]: r for r in (json.loads(line) for line in proc.stdout.splitlines() if line.strip())
         }
-        self.assertEqual(resps[1]["result"]["serverInfo"]["version"], "2.4.1")
+        self.assertEqual(resps[1]["result"]["serverInfo"]["version"], ba.__version__)
         names = [t["name"] for t in resps[2]["result"]["tools"]]
         self.assertEqual(len(names), 44)
         self.assertIn("blind_past_forest", names)

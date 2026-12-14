@@ -676,6 +676,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(past::backward_basin_prove, m)?)?;
     m.add_function(wrap_pyfunction!(past::cone_router_prove, m)?)?;
     m.add_function(wrap_pyfunction!(past::hier_backward_basin_prove, m)?)?;
+    m.add_function(wrap_pyfunction!(past::export_lean4_call_infinite_ray, m)?)?;
     m.add_function(wrap_pyfunction!(past::build_phase_atlas, m)?)?;
     m.add_function(wrap_pyfunction!(past::phase_atlas_classify, m)?)?;
     m.add_function(wrap_pyfunction!(synth::hunt_frontier_batch, m)?)?;

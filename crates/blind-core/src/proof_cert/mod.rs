@@ -3,7 +3,6 @@
 //! Unifies exact non-termination (`StopResult::Never`) and growth witnesses from:
 //! - `NoReachableConsumer` (monotone Boolean support closure)
 //! - `FarkasDual` (continuous VASS / Farkas hyperplane separator `y . x >= y . x0 > 0`)
-//! - `ModularInvariant` (exact residue exclusion `x[sv] ≡ r (mod m)`, `r != 0`)
 //! - `RecurrentGuardLock` (`LoAT`-style permanent consumer lockout after `k` steps)
 //! - `OctagonInvariant` (inductive integer DBM `±x_i ± x_j <= c` over coupled deltas)
 //! - `EuclideanDivisibility` (Axiom 8: exact convex linear-modulus descent & sawtooth/period-2 lock)
@@ -68,7 +67,6 @@ pub enum ProofError {
     DimensionMismatch,
     InitialZero,
     InvalidFarkasCertificate,
-    InvalidModularInvariant,
     InvalidGuardLock,
     InvalidOctagonInvariant,
     InvalidEuclideanCertificate,
@@ -103,10 +101,6 @@ pub enum ProofAxiom {
     FarkasDual {
         y: Vec<i64>,
         initial_dot: String,
-    },
-    ModularInvariant {
-        modulus: u64,
-        residue: u64,
     },
     RecurrentGuardLock {
         prefix_steps: usize,
@@ -213,13 +207,6 @@ pub fn prove_never_certificate(
                     initial_dot: dot.to_string(),
                 }
             }
-            NeverCertificate::ModularInvariant { modulus } => {
-                let (_, rem) = initial[stop_var].div_rem_u64(modulus);
-                ProofAxiom::ModularInvariant {
-                    modulus,
-                    residue: rem,
-                }
-            }
             NeverCertificate::RecurrentGuardLock { prefix_steps } => {
                 ProofAxiom::RecurrentGuardLock { prefix_steps }
             }
@@ -239,43 +226,94 @@ pub fn prove_never_certificate(
     }
 
     let orb = try_prove_never_periodic_orbit(ops, width, initial, stop_var);
-    let axiom = if let Some(ref po) = orb {
+    if let Some(ref po) = orb {
         if po.period >= 4 && !orbit_has_linear_ray(ops, initial, po) {
-            ProofAxiom::PeriodicOrbit(po.clone())
-        } else if let Some(oct) = try_prove_never_octagon(ops, width, initial, stop_var) {
-            ProofAxiom::OctagonInvariant(oct)
-        } else if let Some(euc) = try_prove_never_euclidean(ops, width, initial, stop_var) {
-            ProofAxiom::EuclideanDivisibility(euc)
-        } else if let Some(reg) = try_prove_never_positive_regime(ops, width, initial, stop_var) {
-            ProofAxiom::PositiveRegimeLock(reg)
-        } else if let Some(geo) = try_prove_never_geometric(ops, width, initial, stop_var) {
-            ProofAxiom::GeometricSaturation(geo)
-        } else {
-            ProofAxiom::PeriodicOrbit(po.clone())
+            if let Some(v) = make_verified(ProofAxiom::PeriodicOrbit(po.clone())) {
+                return Some(v);
+            }
         }
-    } else if let Some(oct) = try_prove_never_octagon(ops, width, initial, stop_var) {
-        ProofAxiom::OctagonInvariant(oct)
-    } else if let Some(reg) = try_prove_never_positive_regime(ops, width, initial, stop_var) {
-        ProofAxiom::PositiveRegimeLock(reg)
-    } else if let Some(euc) = try_prove_never_euclidean(ops, width, initial, stop_var) {
-        ProofAxiom::EuclideanDivisibility(euc)
-    } else if let Some(geo) = try_prove_never_geometric(ops, width, initial, stop_var) {
-        ProofAxiom::GeometricSaturation(geo)
-    } else if let Some(ps) = try_prove_never_periodic_stride(ops, width, initial, stop_var) {
-        ProofAxiom::PeriodicAffineStride(ps)
-    } else if let Some(pl) = try_prove_never_pass_linear(ops, width, initial, stop_var) {
-        ProofAxiom::PassLinearInvariant(pl)
-    } else if let Some(me) = try_prove_never_modular_epoch(ops, width, initial, stop_var) {
-        ProofAxiom::ModularEpochReturn(me)
-    } else if let Some(cr) = try_prove_never_cone_router(ops, width, initial, stop_var) {
-        ProofAxiom::ConeRouterLock(cr)
-    } else if let Some(bb) = try_prove_never_backward_basin(ops, width, initial, stop_var) {
-        ProofAxiom::BackwardBasinSaturation(bb)
+        if let Some(v) = try_prove_never_octagon(ops, width, initial, stop_var)
+            .map(ProofAxiom::OctagonInvariant)
+            .and_then(&make_verified)
+        {
+            return Some(v);
+        }
+        if let Some(v) = try_prove_never_euclidean(ops, width, initial, stop_var)
+            .map(ProofAxiom::EuclideanDivisibility)
+            .and_then(&make_verified)
+        {
+            return Some(v);
+        }
+        if po.period > 2 {
+            if let Some(v) = try_prove_never_positive_regime(ops, width, initial, stop_var)
+                .map(ProofAxiom::PositiveRegimeLock)
+                .and_then(&make_verified)
+            {
+                return Some(v);
+            }
+        }
+        if let Some(v) = try_prove_never_geometric(ops, width, initial, stop_var)
+            .map(ProofAxiom::GeometricSaturation)
+            .and_then(&make_verified)
+        {
+            return Some(v);
+        }
+        if let Some(v) = make_verified(ProofAxiom::PeriodicOrbit(po.clone())) {
+            return Some(v);
+        }
     } else {
-        try_prove_never_sink_sliced(ops, width, initial, stop_var)?
-    };
+        if let Some(v) = try_prove_never_octagon(ops, width, initial, stop_var)
+            .map(ProofAxiom::OctagonInvariant)
+            .and_then(&make_verified)
+        {
+            return Some(v);
+        }
+        if let Some(v) = try_prove_never_positive_regime(ops, width, initial, stop_var)
+            .map(ProofAxiom::PositiveRegimeLock)
+            .and_then(&make_verified)
+        {
+            return Some(v);
+        }
+        if let Some(v) = try_prove_never_euclidean(ops, width, initial, stop_var)
+            .map(ProofAxiom::EuclideanDivisibility)
+            .and_then(&make_verified)
+        {
+            return Some(v);
+        }
+        if let Some(v) = try_prove_never_geometric(ops, width, initial, stop_var)
+            .map(ProofAxiom::GeometricSaturation)
+            .and_then(&make_verified)
+        {
+            return Some(v);
+        }
+    }
 
-    make_verified(axiom)
+    try_prove_never_periodic_stride(ops, width, initial, stop_var)
+        .map(ProofAxiom::PeriodicAffineStride)
+        .and_then(&make_verified)
+        .or_else(|| {
+            try_prove_never_pass_linear(ops, width, initial, stop_var)
+                .map(ProofAxiom::PassLinearInvariant)
+                .and_then(&make_verified)
+        })
+        .or_else(|| {
+            try_prove_never_modular_epoch(ops, width, initial, stop_var)
+                .map(ProofAxiom::ModularEpochReturn)
+                .and_then(&make_verified)
+        })
+        .or_else(|| {
+            try_prove_never_cone_router(ops, width, initial, stop_var)
+                .map(ProofAxiom::ConeRouterLock)
+                .and_then(&make_verified)
+        })
+        .or_else(|| {
+            try_prove_never_backward_basin(ops, width, initial, stop_var)
+                .map(ProofAxiom::BackwardBasinSaturation)
+                .and_then(&make_verified)
+        })
+        .or_else(|| {
+            try_prove_never_sink_sliced(ops, width, initial, stop_var).and_then(&make_verified)
+        })
 }
 
 /// Emit a verified semigroup growth certificate for a flat `GuardFlowD0` / `PureD0` program.
@@ -360,36 +398,6 @@ pub fn verify_proof_certificate(
             }
             if dot.to_string() != *initial_dot || !dot.is_positive() {
                 return Err(ProofError::InvalidFarkasCertificate);
-            }
-            Ok(())
-        }
-        ProofAxiom::ModularInvariant { modulus, residue } => {
-            let m = *modulus;
-            if m < 2 || *residue == 0 || *residue >= m {
-                return Err(ProofError::InvalidModularInvariant);
-            }
-            let (_, rem) = initial[sv].div_rem_u64(m);
-            if rem != *residue {
-                return Err(ProofError::InvalidModularInvariant);
-            }
-            let reach = reachable_ops_from_state(ops, width, initial);
-            for op in &reach {
-                let consumed = op.src_slice().iter().filter(|&&s| s as usize == sv).count() as u64;
-                let produced = op
-                    .target_slice()
-                    .iter()
-                    .filter(|&&t| t as usize == sv)
-                    .count() as u64;
-                if consumed != produced {
-                    // Unless op is a pure constant-multiple self-update, net change per firing
-                    // must be `0 mod m`!
-                    if consumed > 0 {
-                        return Err(ProofError::InvalidModularInvariant);
-                    }
-                    if !produced.is_multiple_of(m) {
-                        return Err(ProofError::InvalidModularInvariant);
-                    }
-                }
             }
             Ok(())
         }

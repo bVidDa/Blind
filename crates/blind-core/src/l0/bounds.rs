@@ -426,6 +426,8 @@ pub fn try_prove_never_after_horizon(
         || crate::l0::parametric_util::try_prove_never_parametric(&live, w, state, sv)
         || crate::l0::positive_regime::try_prove_never_positive_regime(&live, w, state, sv)
             .is_some()
+        || crate::l0::periodic_stride::try_prove_never_periodic_stride(&live, w, state, sv)
+            .is_some()
         || crate::l0::cvass_never::find_pass_modular_never_cert(&live, w, state, sv).is_some()
     {
         return true;
@@ -675,14 +677,7 @@ fn sat_cross(
     (ck, cs, cd)
 }
 
-pub(crate) fn mk_eval(v: Vec<Nat>, s: Nat, f: StopResult, t: bool) -> EvalResult {
-    EvalResult {
-        values: v,
-        steps: s,
-        first_zero: f,
-        terminated: t,
-    }
-}
+pub(crate) use crate::l0::resources::mk_res as mk_eval;
 
 fn run_produced_reservoir(
     ops: &[CompactOp],
@@ -724,15 +719,9 @@ fn run_produced_reservoir(
             }
             if !live.iter().any(CompactOp::is_delta) {
                 if !sat {
-                    let mut t =
+                    let t =
                         crate::l0::resources::eval_pure_d0(&live, w, &state, &rem, sv_opt, bgt)?;
-                    t.steps = done.add_ref(&t.steps);
-                    t.first_zero = match t.first_zero {
-                        StopResult::Found(x) => StopResult::Found(done.add_ref(&x)),
-                        StopResult::UpTo(x) => StopResult::UpTo(done.add_ref(&x)),
-                        StopResult::Never => StopResult::Never,
-                    };
-                    return Ok(Some(t));
+                    return Ok(Some(crate::l0::resources::offset_tail(&done, t)));
                 }
                 let sv = sv_opt.unwrap();
                 let (ns, sd, raw) = if !live.iter().any(|op| op.nguard > 0) {

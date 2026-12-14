@@ -9,7 +9,7 @@ use blind_ir::{
 use crate::d0::{GuardFlowPlan, MaskKey};
 use crate::l0::bounds::try_prove_never_after_horizon;
 use crate::l0::phase::eval_l0_collaborative;
-use crate::l0::resources::{eval_pure_d0, op_can_fire, reachable_from_state};
+use crate::l0::resources::{eval_pure_d0, offset_tail, op_can_fire, reachable_from_state};
 use crate::literal::{check_state_budget, step_ops_nat};
 use crate::types::{EvalError, EvalResult, StopResult};
 
@@ -570,16 +570,6 @@ fn eval_potential(weights: &[Nat], state: &[Nat]) -> Nat {
     acc
 }
 
-fn combine_done(done: &Nat, mut tail: EvalResult) -> EvalResult {
-    tail.steps = done.add_ref(&tail.steps);
-    tail.first_zero = match tail.first_zero {
-        StopResult::Found(t) => StopResult::Found(done.add_ref(&t)),
-        StopResult::UpTo(t) => StopResult::UpTo(done.add_ref(&t)),
-        StopResult::Never => StopResult::Never,
-    };
-    tail
-}
-
 const MAX_DRAIN_PROBE: usize = 64;
 const MAX_SILENT_PROBE: usize = 16;
 
@@ -662,7 +652,7 @@ pub fn try_eval_graded(
                         )
                     })?;
                 if pred_res.eval.terminated || !pred_res.triggered || pred_res.eval.steps == rem {
-                    return Ok(Some(combine_done(&done, pred_res.eval)));
+                    return Ok(Some(offset_tail(&done, pred_res.eval)));
                 }
                 done = done.add_ref(&pred_res.eval.steps);
                 rem = rem.sub_checked(&pred_res.eval.steps).unwrap();
@@ -686,7 +676,7 @@ pub fn try_eval_graded(
                         budget,
                         enable_dynamic,
                     )?;
-                    return Ok(Some(combine_done(&done, tail)));
+                    return Ok(Some(offset_tail(&done, tail)));
                 }
                 return Ok(None);
             }
@@ -801,5 +791,5 @@ pub fn try_eval_graded(
             enable_dynamic,
         )?
     };
-    Ok(Some(combine_done(&done, tail)))
+    Ok(Some(offset_tail(&done, tail)))
 }

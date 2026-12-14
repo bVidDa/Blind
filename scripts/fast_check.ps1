@@ -42,8 +42,10 @@ function Invoke-Step {
 $SerialCoreFilters = @(
     "wave26_algebraic_ring",
     "wave21_hier_comp",
+    "wave52_birkhoff_b4_deg9_and_deg10_tipl_synthesis",
     "wave55_hier_hoist",
     "l0_pair_phases",
+    "l0_res_fast",
     "hierarchy_l2_compose",
     "hierarchy_wave20"
 )

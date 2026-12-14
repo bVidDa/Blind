@@ -7,7 +7,7 @@ from collections.abc import Iterable
 
 from ._bridge import DEFAULT_MAX_INSTRUCTIONS, FORMAT_ID, Call, _check_int
 
-__version__ = "2.4.1"
+__version__ = "2.5.0"
 
 __all__ = [
     "__version__",
@@ -48,6 +48,7 @@ __all__ = [
     "ehrhart_hrep",
     "encode",
     "eval_universal_cts_l0",
+    "export_lean4_call_infinite_ray",
     "flatten_l1_to_l0",
     "fuse_relays",
     "hier_backward_basin_prove",
@@ -141,6 +142,7 @@ if _core_mod is not None:
     ehrhart_hrep = _core_mod.ehrhart_hrep
     encode = _core_mod.encode
     eval_universal_cts_l0 = _core_mod.eval_universal_cts_l0
+    export_lean4_call_infinite_ray = _core_mod.export_lean4_call_infinite_ray
     flatten_l1_to_l0 = _core_mod.flatten_l1_to_l0
     fuse_relays = _core_mod.fuse_relays
     hier_backward_basin_prove = _core_mod.hier_backward_basin_prove
@@ -237,6 +239,7 @@ else:
         backward_basin_prove,
         build_phase_atlas,
         cone_router_prove,
+        export_lean4_call_infinite_ray,
         hier_backward_basin_prove,
         past_age,
         past_ancestor_tree,

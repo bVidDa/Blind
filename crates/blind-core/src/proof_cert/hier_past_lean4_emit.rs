@@ -15,9 +15,10 @@ use crate::l0::hier_past_basin::{
     emit_direct_hier_basin_lean4, verify_hier_backward_basin_cert, HierBackwardBasinCert,
     HierBackwardBasinKind,
 };
+use crate::lean4_export::common::{dedup_guards, target_mults};
 use crate::proof_cert::hier_past_lean4::{
-    compile_depth1_region, dedup_guards, is_valid_lean_ident, AffineState, CallPlan, CompiledCall,
-    CompiledItem, ItemPlan, OpStepTrace,
+    compile_depth1_region, is_valid_lean_ident, AffineState, CallPlan, CompiledCall, CompiledItem,
+    ItemPlan, OpStepTrace,
 };
 use crate::proof_cert::{export_lean4_theorem, ProofAxiom, ProofCertificate};
 
@@ -70,11 +71,7 @@ pub(crate) fn fmt_add_mult(base: &str, amt: &str, mult: usize) -> String {
 
 fn emit_eval_op(s: &mut String, width: usize, op_idx: usize, op: &CompactOp) {
     let pat = fmt_var_pat("x", width);
-    let guards = dedup_guards(op);
-    let mut mults = vec![0usize; width];
-    for &t in op.target_slice() {
-        mults[t as usize] += 1;
-    }
+    let (guards, mults) = (dedup_guards(op), target_mults(op, width));
     let _ = writeln!(s, "def evalOp{op_idx} : List Nat → List Nat\n  | {pat} =>");
     let mut ind = "    ".to_string();
     if !guards.is_empty() {
@@ -298,7 +295,7 @@ pub(super) fn emit_call_infinite_ray_module(
     let mut s = String::with_capacity(4096);
     let _ = writeln!(
         s,
-        "-- Blind v2.3.0 Zero-Axiom Lean 4.36.0 Certificate: Hierarchical CALL Past InfiniteRay\n\
+        "-- Blind Zero-Axiom Lean 4.36.0 Certificate: Hierarchical CALL Past InfiniteRay\n\
          -- Pure Lean 4 core (zero axiom, zero sorry, zero admit, zero Mathlib, zero native_decide).\n\
          namespace BlindHierPast\n\nset_option linter.unusedVariables false\n\n\
          def target : List Nat := {}\n\ndef witness (k : Nat) : List Nat := {}\n",

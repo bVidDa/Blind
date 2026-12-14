@@ -1,9 +1,10 @@
 //! Forest of the Past, Axioms 17-18 non-termination provers, and PhaseAtlas C ABI surface.
 
 use blind_dispatch::past::{
-    backward_basin_prove_report, cone_router_prove_report, hier_backward_basin_prove_report,
-    past_age_report, past_ancestor_tree_report, past_forest_profile_report,
-    past_predecessors_report, HierBasinProfile, PastAgeProfile, PastTreeProfile,
+    backward_basin_prove_report, cone_router_prove_report, export_lean4_call_infinite_ray,
+    hier_backward_basin_prove_report, past_age_report, past_ancestor_tree_report,
+    past_forest_profile_report, past_predecessors_report, HierBasinProfile, PastAgeProfile,
+    PastTreeProfile,
 };
 use blind_dispatch::phase_atlas::{
     phase_atlas_classify_report, phase_atlas_report, PhaseAtlasProfile,
@@ -100,6 +101,21 @@ pub unsafe extern "C" fn blind_hier_backward_basin_prove_json(
     dispatch_cstr_report(query_json, "blind_hier_backward_basin_prove_json", |req| {
         hier_backward_basin_prove_report(req, HierBasinProfile::Ffi)
     })
+}
+
+/// Export a standalone Lean 4 proof certifying an infinite backward pre-image ray for a depth-1 `CALL` program.
+///
+/// # Safety
+/// `query_json` must be a valid NUL-terminated UTF-8 JSON string.
+#[no_mangle]
+pub unsafe extern "C" fn blind_export_lean4_call_infinite_ray_json(
+    query_json: *const c_char,
+) -> *mut c_char {
+    dispatch_cstr_report(
+        query_json,
+        "blind_export_lean4_call_infinite_ray_json",
+        export_lean4_call_infinite_ray,
+    )
 }
 
 /// Build global zero-float `PhaseAtlas` over `N^width` with optional Lean 4 / SMT2 exports.

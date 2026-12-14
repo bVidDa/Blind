@@ -7,7 +7,8 @@ use blind_bigint::Nat;
 use blind_ir::CompactOp;
 use core::fmt::Write;
 
-use super::{dedup_guards, LeanCtx};
+use super::common::{dedup_guards, emit_state_eq_of_fields};
+use super::LeanCtx;
 use crate::l0::periodic_stride::{
     trace_stride_states, DeltaBranch, PeriodicAffineStrideCert, StrideOpChoice,
 };
@@ -189,16 +190,7 @@ pub(super) fn emit_periodic_stride(
         .expect("verified PeriodicAffineStrideCert must trace cleanly");
 
     // 1. State extensionality helper & affine stride definitions.
-    let field_params: Vec<String> = (0..w)
-        .map(|v| format!("(h{v} : a.x{v} = b.x{v})"))
-        .collect();
-    let rw_list: Vec<String> = (0..w).map(|v| format!("h{v}")).collect();
-    let _ = writeln!(
-        s,
-        "theorem State.eq_of_fields {{a b : State}} {} : a = b := by\n  cases a; cases b; dsimp only at *; rw [{}]\n",
-        field_params.join(" "),
-        rw_list.join(", ")
-    );
+    emit_state_eq_of_fields(s, w);
     let _ = writeln!(
         s,
         "def stridePrefix : Nat := {pfx}\ndef stridePeriod : Nat := {per}\n\ndef strideState (k : Nat) : State :=\n  {}\n",

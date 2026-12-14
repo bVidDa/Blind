@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -130,7 +131,7 @@ class TestBlindV230(unittest.TestCase):
     # ------------------------------------------------------------------
 
     def test_01_version_and_v230_exports(self) -> None:
-        self.assertEqual(ba.__version__, "2.4.1")
+        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+", ba.__version__), ba.__version__)
         expected = (
             "inverse_search_hier",
             "reduce_l1_to_l0",
@@ -525,7 +526,7 @@ class TestBlindV230(unittest.TestCase):
         d_pyo3 = json.loads(p_pyo3.stdout)
         d_ct = json.loads(p_ct.stdout)
         self.assertEqual(d_pyo3, d_ct, "PyO3 and BLIND_FORCE_CTYPES=1 diverged on v2.3.0 surface!")
-        self.assertEqual(d_pyo3["version"], "2.4.1")
+        self.assertEqual(d_pyo3["version"], ba.__version__)
         self.assertTrue(d_pyo3["exp2"]["found"])
         self.assertEqual(d_pyo3["age_6399"]["age"], "333333333333333334")
         self.assertTrue(d_pyo3["hier_bb"]["proven"])

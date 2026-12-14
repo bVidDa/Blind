@@ -1,5 +1,7 @@
 //! Axioms 17-18 (`ConeRouterLock`, `BackwardBasinSaturation`, hierarchical basin) and MCP forest dispatch.
 
+use std::sync::Arc;
+
 use blind_bigint::Nat;
 use blind_codec::Limits;
 use blind_core::l0::{
@@ -9,7 +11,8 @@ use blind_core::l0::{
 };
 use blind_core::proof_cert::hier_past_lean4::emit_lean4_hier_backward_basin;
 use blind_core::proof_cert::{
-    export_lean4_theorem, verify_proof_certificate, ProofAxiom, ProofCertificate,
+    export_lean4_call_infinite_ray as core_export_lean4_call_infinite_ray, export_lean4_theorem,
+    verify_proof_certificate, ProofAxiom, ProofCertificate,
 };
 use blind_core::smt2_export::export_smt2_theorem;
 use blind_ir::past::inv_prog_concrete;
@@ -433,4 +436,88 @@ pub fn hier_backward_basin_prove_report(
             "lean4": lean4_src,
         }),
     })
+}
+
+/// Export a standalone Lean 4 proof certifying an infinite backward pre-image ray for a depth-1 `CALL` program.
+pub fn export_lean4_call_infinite_ray(req: &Value) -> Result<Value, String> {
+    let prog = find_program_field(req)?;
+    let sv = req
+        .get("state")
+        .ok_or_else(|| "missing required field 'state'".to_string())?;
+    let width_opt = req.get("width").and_then(Value::as_u64).map(|u| u as usize);
+    let lim = parse_limits_val(req.get("limits"), Limits::default())?;
+    let theorem_name = match req.get("theorem_name") {
+        None | Some(Value::Null) => "call_infinite_ray",
+        Some(Value::String(s)) => s.as_str(),
+        Some(_) => return Err("theorem_name must be a string".to_string()),
+    };
+    let (mut ir, eff_width, _pid_opt) = parse_region_val(prog, width_opt, &lim)?;
+    let mut state = parse_nat_vec(sv, "state")?;
+    if state.len() > eff_width {
+        return Err(format!(
+            "state length {} exceeds program width {eff_width}",
+            state.len()
+        ));
+    }
+    state.resize(eff_width, Nat::ZERO);
+    if ir.width != eff_width {
+        Arc::make_mut(&mut ir).width = eff_width;
+    }
+    let lean4 = core_export_lean4_call_infinite_ray(&ir, &state, theorem_name);
+    Ok(json!({
+        "certified": lean4.is_some(),
+        "lean4": lean4,
+        "theorem_name": theorem_name,
+        "width": ir.width,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_lean4_call_infinite_ray_pid19_and_validation() {
+        let rep = export_lean4_call_infinite_ray(&json!({
+            "program": 19,
+            "state": [0, 0],
+        }))
+        .unwrap();
+        assert_eq!(rep["certified"], true);
+        assert_eq!(rep["theorem_name"], "call_infinite_ray");
+        assert_eq!(rep["width"], 2);
+        assert!(rep["lean4"]
+            .as_str()
+            .unwrap()
+            .contains("theorem call_infinite_ray"));
+
+        let named = export_lean4_call_infinite_ray(&json!({
+            "program": "19",
+            "state": [0],
+            "limits": "canonical",
+            "theorem_name": "pid19_ray",
+        }))
+        .unwrap();
+        assert_eq!(named["certified"], true);
+        assert_eq!(named["theorem_name"], "pid19_ray");
+        assert!(named["lean4"]
+            .as_str()
+            .unwrap()
+            .contains("theorem pid19_ray"));
+
+        let flat = export_lean4_call_infinite_ray(&json!({
+            "program": 1,
+            "state": [0],
+            "limits": "l0",
+        }))
+        .unwrap();
+        assert_eq!(flat["certified"], false);
+        assert!(flat["lean4"].is_null());
+
+        assert!(export_lean4_call_infinite_ray(&json!({
+            "program": 19,
+            "state": [0, 0, 0],
+        }))
+        .is_err());
+    }
 }

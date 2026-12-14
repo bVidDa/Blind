@@ -5,16 +5,11 @@ use core::fmt::Write;
 use blind_ir::past::PastCone;
 use blind_ir::CompactOp;
 
-use super::{dedup_guards, synthesize_region_proof_plan, target_mults, RegionProofPlan};
+use super::{synthesize_region_proof_plan, RegionProofPlan};
 use crate::l0::phase_atlas::PhaseRegion;
-
-fn smt_join(op: &str, empty: &str, cl: &[String]) -> String {
-    match cl.len() {
-        0 => empty.into(),
-        1 => cl[0].clone(),
-        _ => format!("({op} {})", cl.join(" ")),
-    }
-}
+use crate::smt2_export::common::{
+    emit_transition_system, fmt_and, fmt_linexpr_const, fmt_or, fmt_params, fmt_vars,
+};
 
 fn fmt_smt_past_cone(cone: &PastCone) -> String {
     let mut cl = Vec::new();
@@ -27,134 +22,10 @@ fn fmt_smt_past_cone(cone: &PastCone) -> String {
         }
     }
     for &(e, strict) in &cone.ineqs {
-        let terms: Vec<String> = (0..cone.k)
-            .filter_map(|v| match e.c[v] {
-                0 => None,
-                1 => Some(format!("x{v}")),
-                -1 => Some(format!("(- x{v})")),
-                k if k > 0 => Some(format!("(* {k} x{v})")),
-                k => Some(format!("(* (- {}) x{v})", k.unsigned_abs())),
-            })
-            .collect();
-        let lhs = smt_join("+", "0", &terms);
+        let lhs = fmt_linexpr_const(&e.c[..cone.k], 0);
         cl.push(format!("({} {lhs} 0)", if strict { ">" } else { ">=" }));
     }
-    smt_join("and", "true", &cl)
-}
-
-fn emit_smt_transition(s: &mut String, ops: &[CompactOp], width: usize) {
-    let params = (0..width)
-        .map(|v| format!("(x{v} Int)"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let mut mod_vars = Vec::with_capacity(ops.len());
-    let mut read_vars = Vec::with_capacity(ops.len());
-    for (idx, op) in ops.iter().enumerate() {
-        let (guards, mults) = (dedup_guards(op), target_mults(op, width));
-        let mut mv: Vec<usize> = op
-            .src_slice()
-            .iter()
-            .chain(op.target_slice())
-            .map(|&u| u as usize)
-            .filter(|&u| u < width)
-            .collect();
-        mv.sort_unstable();
-        mv.dedup();
-        let mut rv = mv.clone();
-        rv.extend(guards.iter().copied().filter(|&g| g < width));
-        rv.sort_unstable();
-        rv.dedup();
-        let gcond = (!guards.is_empty()).then(|| {
-            smt_join(
-                "and",
-                "true",
-                &guards
-                    .iter()
-                    .map(|&g| format!("(> x{g} 0)"))
-                    .collect::<Vec<_>>(),
-            )
-        });
-        let sc = |v: usize, m: usize| match m {
-            0 => "0".into(),
-            1 => format!("x{v}"),
-            k => format!("(* {k} x{v})"),
-        };
-        let add = |d: usize, sr: usize, m: usize| match m {
-            0 => format!("x{d}"),
-            1 => format!("(+ x{d} x{sr})"),
-            k => format!("(+ x{d} (* {k} x{sr}))"),
-        };
-        for &v in &mv {
-            let fire = if op.nsrc == 1 || op.sources[0] == op.sources[1] {
-                let s0 = op.sources[0] as usize;
-                if v == s0 {
-                    sc(s0, mults[s0])
-                } else {
-                    add(v, s0, mults[v])
-                }
-            } else {
-                let (a, b) = (op.sources[0] as usize, op.sources[1] as usize);
-                let br = |sm: usize, bg: usize| -> String {
-                    if v == sm {
-                        sc(sm, mults[sm])
-                    } else if v == bg {
-                        match mults[bg] {
-                            0 => format!("(- x{bg} x{sm})"),
-                            1 => format!("x{bg}"),
-                            m => add(bg, sm, m - 1),
-                        }
-                    } else {
-                        add(v, sm, mults[v])
-                    }
-                };
-                format!("(ite (>= x{a} x{b}) {} {})", br(b, a), br(a, b))
-            };
-            let body = gcond
-                .as_ref()
-                .map_or(fire.clone(), |gc| format!("(ite {gc} {fire} x{v})"));
-            let _ = writeln!(s, "(define-fun stepOp_{idx}_{v} ({params}) Int {body})");
-        }
-        mod_vars.push(mv);
-        read_vars.push(rv);
-    }
-    let _ = writeln!(s);
-    for v in 0..width {
-        let mut needed = vec![false; width];
-        needed[v] = true;
-        let mut keep = vec![Vec::new(); ops.len()];
-        for i in (0..ops.len()).rev() {
-            let kept: Vec<usize> = mod_vars[i].iter().copied().filter(|&u| needed[u]).collect();
-            if !kept.is_empty() {
-                for &r in &read_vars[i] {
-                    needed[r] = true;
-                }
-                keep[i] = kept;
-            }
-        }
-        let mut cur: Vec<String> = (0..width).map(|u| format!("x{u}")).collect();
-        let (mut body, mut opens) = (String::new(), 0usize);
-        for (i, kept) in keep.iter().enumerate() {
-            if kept.is_empty() {
-                continue;
-            }
-            let args = cur.join(" ");
-            let binds: Vec<String> = kept
-                .iter()
-                .map(|&u| format!("(s{i}_{u} (stepOp_{i}_{u} {args}))"))
-                .collect();
-            let _ = write!(body, "(let ({}) ", binds.join(" "));
-            opens += 1;
-            for &u in kept {
-                cur[u] = format!("s{i}_{u}");
-            }
-        }
-        body.push_str(&cur[v]);
-        for _ in 0..opens {
-            body.push(')');
-        }
-        let _ = writeln!(s, "(define-fun stepPass_{v} ({params}) Int {body})");
-    }
-    let _ = writeln!(s);
+    fmt_and(&cl)
 }
 
 /// Emit a self-contained `QF_LIA` SMT-LIB2 script verifying:
@@ -170,14 +41,7 @@ pub fn emit_smt2_phase_atlas_region(
 ) -> Option<String> {
     let plan = synthesize_region_proof_plan(ops, width, stop_var, region)?;
     let mut s = String::with_capacity(4096);
-    let params = (0..width)
-        .map(|v| format!("(x{v} Int)"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let x_vars = (0..width)
-        .map(|v| format!("x{v}"))
-        .collect::<Vec<_>>()
-        .join(" ");
+    let (params, x_vars) = (fmt_params(width), fmt_vars("x", width));
     let nonneg: Vec<String> = (0..width).map(|v| format!("(>= x{v} 0)")).collect();
 
     let _ = writeln!(
@@ -187,7 +51,7 @@ pub fn emit_smt2_phase_atlas_region(
          (set-logic QF_LIA)\n",
         ops.len()
     );
-    emit_smt_transition(&mut s, ops, width);
+    emit_transition_system(&mut s, ops, width);
     let _ = writeln!(
         s,
         "(define-fun InPhaseRegion ({params}) Bool\n  {}\n)\n",
@@ -197,7 +61,7 @@ pub fn emit_smt2_phase_atlas_region(
         RegionProofPlan::InductiveCone { inv, .. } => fmt_smt_past_cone(&inv),
         RegionProofPlan::BackwardBasinComplement { basin_cones, .. } => {
             let clauses: Vec<String> = basin_cones.iter().map(fmt_smt_past_cone).collect();
-            format!("(not {})", smt_join("or", "false", &clauses))
+            format!("(not {})", fmt_or(&clauses))
         }
     };
     let _ = writeln!(s, "(define-fun Inv ({params}) Bool\n  {inv_body}\n)\n");
@@ -216,7 +80,7 @@ pub fn emit_smt2_phase_atlas_region(
     let _ = writeln!(
         s,
         "(assert {})\n(check-sat) ; expected: unsat\n(pop 1)\n",
-        smt_join("and", "true", &vc1)
+        fmt_and(&vc1)
     );
 
     let _ = writeln!(
@@ -233,7 +97,7 @@ pub fn emit_smt2_phase_atlas_region(
     let _ = writeln!(
         s,
         "(assert {})\n(check-sat) ; expected: unsat\n(pop 1)\n",
-        smt_join("and", "true", &vc2)
+        fmt_and(&vc2)
     );
 
     let _ = writeln!(s, "; VC3 (Safety): Inv(x) => x{stop_var} > 0\n(push 1)");
@@ -244,7 +108,7 @@ pub fn emit_smt2_phase_atlas_region(
     let _ = writeln!(
         s,
         "(assert {})\n(check-sat) ; expected: unsat\n(pop 1)",
-        smt_join("and", "true", &vc3)
+        fmt_and(&vc3)
     );
     Some(s)
 }

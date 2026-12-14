@@ -627,6 +627,12 @@ impl Pool {
                 None
             };
             if let Some(atlas) = cached {
+                if matches!(
+                    atlas.classify_state(initial).phase,
+                    crate::l0::PhaseKind::Halts { .. }
+                ) {
+                    return None;
+                }
                 if let Some(mut cert) = try_certify_never_from_atlas(ops, &atlas, initial) {
                     cert.pid = pid.map(Nat::to_decimal_string);
                     return Some(cert);

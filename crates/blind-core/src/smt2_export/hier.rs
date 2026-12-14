@@ -18,7 +18,7 @@ use blind_bigint::Nat;
 use blind_ir::{CompactOp, RegionIr, RegionItem};
 use core::fmt::Write;
 
-use super::{emit_single_op_funs, fmt_and, fmt_or, fmt_params, fmt_vars};
+use super::common::{emit_single_op_funs, fmt_and, fmt_or, fmt_params, fmt_vars};
 use crate::hierarchy::hier_prove::{region_has_reachable_consumer, region_support_closure};
 use crate::l0::periodic_orbit::PeriodicOrbitCert;
 use crate::literal::exec_op_nat;

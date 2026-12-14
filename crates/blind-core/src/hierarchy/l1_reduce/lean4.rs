@@ -5,6 +5,7 @@ use blind_ir::{CompactOp, RegionIr, RegionItem};
 use core::fmt::Write;
 
 use crate::hierarchy::compositional_prove::{compute_body_must_zero, extract_flat_call_ops};
+use crate::lean4_export::common::{emit_struct_decl, target_mults};
 
 use super::lean4_stutter::emit_lean4_stuttering;
 use super::{
@@ -18,11 +19,7 @@ const MAX_LEAN_WIDTH: usize = 32;
 pub(super) const CLOSE_BRANCHES: &str = "grind";
 
 pub(super) fn emit_struct(out: &mut String, name: &str, pfx: &str, w: usize) {
-    let _ = writeln!(out, "structure {name} where");
-    for i in 0..w {
-        let _ = writeln!(out, "  {pfx}{i} : Nat");
-    }
-    let _ = writeln!(out, "  deriving DecidableEq\n");
+    emit_struct_decl(out, name, pfx, w, Some("DecidableEq"));
 }
 
 pub(super) fn mk_tup(fields: &[String]) -> String {
@@ -30,10 +27,7 @@ pub(super) fn mk_tup(fields: &[String]) -> String {
 }
 
 pub(super) fn emit_op(out: &mut String, name: &str, ty: &str, pfx: &str, w: usize, op: &CompactOp) {
-    let mut mults = vec![0usize; w];
-    for &t in op.target_slice() {
-        mults[t as usize] += 1;
-    }
+    let mults = target_mults(op, w);
     let add_m = |b: String, amt: &str, m: usize| match (b.as_str(), m) {
         ("0", 0) => "0".into(),
         ("0", 1) => amt.into(),
@@ -304,7 +298,7 @@ fn emit_lean4_dead_call(region: &RegionIr, red: &L1Reduction) -> Option<String> 
     let mut out = String::with_capacity(4096);
     let _ = writeln!(
         out,
-        "-- Blind v2.3.0 Wave 69: DeadCallElim (zero-axiom Lean 4.36.0)\n"
+        "-- Blind Wave 69: DeadCallElim (zero-axiom Lean 4.36.0)\n"
     );
     emit_struct(&mut out, "State", "v", w);
     emit_struct(&mut out, "FlatState", "f", w);
@@ -445,7 +439,7 @@ fn emit_lean4_idempotent(region: &RegionIr, red: &L1Reduction) -> Option<String>
     let mut out = String::with_capacity(6144);
     let _ = writeln!(
         out,
-        "-- Blind v2.3.0 Wave 69: IdempotentPreGuard (zero-axiom Lean 4.36.0)\n"
+        "-- Blind Wave 69: IdempotentPreGuard (zero-axiom Lean 4.36.0)\n"
     );
     emit_struct(&mut out, "State", "v", w);
     emit_struct(&mut out, "FlatState", "f", w);

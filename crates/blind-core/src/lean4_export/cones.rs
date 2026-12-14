@@ -1,3 +1,7 @@
+use super::common::{
+    and_omega, emit_disj_cases, emit_op_split_leaves, emit_runsteps_ind, fmt_int_linexpr,
+    op_branch_eq_prop, target_mults, wrap_disj, OpBranch,
+};
 use super::*;
 
 impl LeanCtx<'_> {
@@ -812,46 +816,24 @@ impl LeanCtx<'_> {
                 if p == 1 {
                     let _ = writeln!(s, "  simp only [maskInv0] at *; {}\n", and_omega(m_lens[0]));
                 } else {
-                    let wrap = |inner: String, idx: usize| {
-                        (0..idx).fold(
-                            if idx + 1 == p {
-                                inner
-                            } else {
-                                format!("Or.inl ({inner})")
-                            },
-                            |a, _| format!("Or.inr ({a})"),
-                        )
-                    };
-                    for j in 0..p {
-                        let (nj, ind) = ((j + 1) % p, " ".repeat(2 + 2 * j));
-                        let prf = wrap(
-                            format!(
+                    emit_disj_cases(s, "hm", p, |j, _| {
+                        let nj = (j + 1) % p;
+                        let prf = wrap_disj(
+                            &format!(
                                 "by simp only [maskInv{j}, maskInv{nj}] at *; {}",
                                 and_omega(m_lens[nj])
                             ),
                             nj,
+                            p,
                         );
-                        if j + 1 < p {
-                            let _ = writeln!(s, "{ind}cases hm with\n{ind}| inl h{j} => exact {prf}\n{ind}| inr hm =>");
-                        } else {
-                            let _ = writeln!(s, "{ind}exact {prf}\n");
-                        }
-                    }
+                        format!("exact {prf}")
+                    });
                 }
                 emit_runsteps_ind(s, "satInv", "satInv");
                 let _ = writeln!(s, "theorem satInv_implies_pos (st : State) (h : satInv st) : st.x{} > 0 := by\n  simp only [satInv] at h\n  have hm := h.2", self.sv);
-                if p == 1 {
-                    let _ = writeln!(s, "  simp only [maskInv0] at hm; omega\n");
-                } else {
-                    for j in 0..p {
-                        let ind = " ".repeat(2 + 2 * j);
-                        if j + 1 < p {
-                            let _ = writeln!(s, "{ind}cases hm with\n{ind}| inl h{j} => simp only [maskInv{j}] at h{j}; omega\n{ind}| inr hm =>");
-                        } else {
-                            let _ = writeln!(s, "{ind}simp only [maskInv{j}] at hm; omega\n");
-                        }
-                    }
-                }
+                emit_disj_cases(s, "hm", p, |j, hv| {
+                    format!("simp only [maskInv{j}] at {hv}; omega")
+                });
                 self.emit_never_zero_prefixed(s, "satSteps", sat_tot, "exact satInv_implies_pos _ (satInv_runSteps t initState sat_init)", "exact satInv_implies_pos _ (satInv_runSteps (t - satSteps) (runSteps satSteps initState) sat_init)");
             }
         }

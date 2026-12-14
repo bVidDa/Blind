@@ -9,7 +9,7 @@ use blind_core::its::{verify_its_report, ItsSpec};
 use blind_core::l0::simd_census::hunt_frontier_batch;
 use blind_core::proof_cert::{
     export_lean4_parametric_theorem, export_lean4_region_theorem, export_lean4_split_bundle,
-    prove_never_region_certificate, verify_proof_region_certificate, ProofAxiom,
+    verify_proof_region_certificate, ProofAxiom,
 };
 use blind_core::smt2_export::export_smt2_region_theorem;
 use blind_core::StopResult;
@@ -570,7 +570,6 @@ fn axiom_name(axiom: &ProofAxiom) -> &'static str {
     match axiom {
         ProofAxiom::NoReachableConsumer => "NoReachableConsumer",
         ProofAxiom::FarkasDual { .. } => "FarkasDual",
-        ProofAxiom::ModularInvariant { .. } => "ModularInvariant",
         ProofAxiom::RecurrentGuardLock { .. } => "RecurrentGuardLock",
         ProofAxiom::OctagonInvariant(_) => "OctagonInvariant",
         ProofAxiom::EuclideanDivisibility(_) => "EuclideanDivisibility",
@@ -702,8 +701,7 @@ pub(crate) fn handle_conjecture_check(state: &mut McpState, args: &Value) -> Res
                 );
             }
             sr @ (StopResult::Never | StopResult::UpTo(_)) => {
-                if let Some(cert) = prove_never_region_certificate(&ir, &pt_nats, stop, Some(&pid))
-                {
+                if let Some(cert) = state.pool.prove_never(&ir, &pt_nats, stop, Some(&pid)) {
                     let ax = axiom_name(&cert.axiom);
                     never_proven += 1;
                     *axioms_used.entry(ax.to_string()).or_insert(0) += 1;
@@ -864,7 +862,7 @@ pub(crate) fn handle_export_formal(state: &mut McpState, args: &Value) -> Result
     }
     init.resize(ir.width, Nat::ZERO);
 
-    let Some(cert) = prove_never_region_certificate(&ir, &init, stop, Some(&pid)) else {
+    let Some(cert) = state.pool.prove_never(&ir, &init, stop, Some(&pid)) else {
         return Ok(json!({
             "pid": pid.to_decimal_string(), "width": ir.width, "depth": ir.depth, "stop": stop,
             "verified": false, "certificate": Value::Null, "lean4": Value::Null,

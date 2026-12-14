@@ -14,47 +14,9 @@
 //!    and `runSteps_simulates_fused`.
 
 use crate::l0::universal_cts::{compile_fused_l0, universal_cts_program, FusedL0Instr};
+use crate::lean4_export::common::{emit_state_struct, fmt_guardless_op_body};
 use blind_ir::CompactOp;
 use core::fmt::Write;
-
-fn fmt_lean_op_body(op: &CompactOp) -> String {
-    let tgts = op.target_slice();
-    let add_terms = |v: u32, amt: &str| -> String {
-        match tgts.iter().filter(|&&t| t == v).count() {
-            0 => format!("st.x{v}"),
-            1 => format!("st.x{v} + {amt}"),
-            k => format!("st.x{v} + {k} * {amt}"),
-        }
-    };
-    if op.nsrc == 1 {
-        let s = op.sources[0];
-        let (mut ups, mut seen) = (vec![format!("x{s} := 0")], vec![s]);
-        for &t in tgts {
-            if !seen.contains(&t) {
-                seen.push(t);
-                ups.push(format!("x{t} := {}", add_terms(t, &format!("st.x{s}"))));
-            }
-        }
-        format!("{{ st with {} }}", ups.join(", "))
-    } else {
-        let (a, b) = (op.sources[0], op.sources[1]);
-        let mut le_ups = vec![format!("x{a} := 0"), format!("x{b} := st.x{b} - st.x{a}")];
-        let mut gt_ups = vec![format!("x{a} := st.x{a} - st.x{b}"), format!("x{b} := 0")];
-        let mut seen = vec![a, b];
-        for &t in tgts {
-            if !seen.contains(&t) {
-                seen.push(t);
-                le_ups.push(format!("x{t} := {}", add_terms(t, &format!("st.x{a}"))));
-                gt_ups.push(format!("x{t} := {}", add_terms(t, &format!("st.x{b}"))));
-            }
-        }
-        format!(
-            "if st.x{a} <= st.x{b} then\n    {{ st with {} }}\n  else\n    {{ st with {} }}",
-            le_ups.join(", "),
-            gt_ups.join(", ")
-        )
-    }
-}
 
 fn emit_gadget_section(s: &mut String) {
     let _ = writeln!(
@@ -253,16 +215,12 @@ pub fn export_lean4_fused_soundness(
     emit_gadget_section(&mut s);
 
     // Concrete compiled TIPL State & stepOp0..stepOp{m-1}
-    let _ = writeln!(s, "structure State where");
-    for v in 0..w {
-        let _ = writeln!(s, "  x{v} : Nat");
-    }
-    let _ = writeln!(s, "  deriving DecidableEq, Repr\n");
+    emit_state_struct(&mut s, w);
     for (idx, op) in compiled.ops.iter().enumerate() {
         let _ = writeln!(
             s,
             "def stepOp{idx} (st : State) : State :=\n  {}\n",
-            fmt_lean_op_body(op)
+            fmt_guardless_op_body(op)
         );
     }
 

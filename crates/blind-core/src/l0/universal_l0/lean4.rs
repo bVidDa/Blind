@@ -1,43 +1,7 @@
 use super::*;
-
-fn fmt_lean_op_body(op: &CompactOp) -> String {
-    let tgts = op.target_slice();
-    let add_terms = |v: u32, amt: &str| -> String {
-        match tgts.iter().filter(|&&t| t == v).count() {
-            0 => format!("st.x{v}"),
-            1 => format!("st.x{v} + {amt}"),
-            k => format!("st.x{v} + {k} * {amt}"),
-        }
-    };
-    if op.nsrc == 1 {
-        let s = op.sources[0];
-        let (mut ups, mut seen) = (vec![format!("x{s} := 0")], vec![s]);
-        for &t in tgts {
-            if !seen.contains(&t) {
-                seen.push(t);
-                ups.push(format!("x{t} := {}", add_terms(t, &format!("st.x{s}"))));
-            }
-        }
-        format!("{{ st with {} }}", ups.join(", "))
-    } else {
-        let (a, b) = (op.sources[0], op.sources[1]);
-        let mut le_ups = vec![format!("x{a} := 0"), format!("x{b} := st.x{b} - st.x{a}")];
-        let mut gt_ups = vec![format!("x{a} := st.x{a} - st.x{b}"), format!("x{b} := 0")];
-        let mut seen = vec![a, b];
-        for &t in tgts {
-            if !seen.contains(&t) {
-                seen.push(t);
-                le_ups.push(format!("x{t} := {}", add_terms(t, &format!("st.x{a}"))));
-                gt_ups.push(format!("x{t} := {}", add_terms(t, &format!("st.x{b}"))));
-            }
-        }
-        format!(
-            "if st.x{a} <= st.x{b} then\n    {{ st with {} }}\n  else\n    {{ st with {} }}",
-            le_ups.join(", "),
-            gt_ups.join(", ")
-        )
-    }
-}
+use crate::lean4_export::common::{
+    emit_state_struct, emit_step_pass_and_run_steps, fmt_guardless_op_body,
+};
 
 fn emit_lean_pass_branch(
     out: &mut String,
@@ -172,26 +136,16 @@ pub fn export_lean4_jzdec_soundness(
         compiled.pid_dec, compiled.pid_bits, m, w
     );
 
-    let _ = writeln!(s, "structure State where");
-    for v in 0..w {
-        let _ = writeln!(s, "  x{v} : Nat");
-    }
-    let _ = writeln!(s, "  deriving DecidableEq, Repr\n");
+    emit_state_struct(&mut s, w);
     for (idx, op) in compiled.ops.iter().enumerate() {
         let _ = writeln!(
             s,
             "def stepOp{idx} (st : State) : State :=\n  {}\n",
-            fmt_lean_op_body(op)
+            fmt_guardless_op_body(op)
         );
     }
     let pass_expr = (0..m).fold("st".to_string(), |acc, i| format!("stepOp{i} ({acc})"));
-    let _ = writeln!(
-        s,
-        "def stepPass (st : State) : State := {pass_expr}\n\n\
-         def runSteps : Nat -> State -> State\n\
-         \x20 | 0, st => st\n\
-         \x20 | n + 1, st => runSteps n (stepPass st)\n"
-    );
+    emit_step_pass_and_run_steps(&mut s, &pass_expr);
 
     let eq_tuple = format!(
         "exact ⟨{}⟩",

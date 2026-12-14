@@ -15,30 +15,14 @@ use blind_its::{
 };
 use core::fmt::Write;
 
+use super::common::{fmt_and, fmt_int, fmt_linexpr_const, fmt_or, fmt_params, fmt_vars};
 use super::hier::{CompiledStep, UnrollTrace};
-use super::{fmt_and, fmt_int, fmt_op, fmt_or, fmt_params, fmt_vars};
 use crate::hierarchy::multiloc_prove::{lower_l1_to_multiloc_its, HierMultiLocCert};
-
-fn smt_lin_terms(coeffs: &[i64], constant: i64) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    for (i, &c) in coeffs.iter().enumerate() {
-        match c {
-            0 => {}
-            1 => parts.push(format!("x{i}")),
-            -1 => parts.push(format!("(- x{i})")),
-            k => parts.push(format!("(* {} x{i})", fmt_int(i128::from(k)))),
-        }
-    }
-    if constant != 0 {
-        parts.push(fmt_int(i128::from(constant)));
-    }
-    fmt_op("+", "0", &parts)
-}
 
 fn smt_ineq(iq: &ItsLinIneq) -> String {
     format!(
         "(<= {} {})",
-        smt_lin_terms(&iq.coeffs, 0),
+        fmt_linexpr_const(&iq.coeffs, 0),
         fmt_int(i128::from(iq.rhs))
     )
 }
@@ -46,7 +30,7 @@ fn smt_ineq(iq: &ItsLinIneq) -> String {
 fn smt_mod(mg: &ItsModGuard) -> String {
     format!(
         "(= (mod {} {}) {})",
-        smt_lin_terms(&mg.coeffs, 0),
+        fmt_linexpr_const(&mg.coeffs, 0),
         fmt_int(i128::from(mg.modulus)),
         fmt_int(i128::from(mg.residue))
     )
@@ -85,7 +69,7 @@ fn smt_inv_bodies(cert: &MultiLocCert) -> Option<Vec<String>> {
                     .iter()
                     .zip(per_loc_residues.iter())
                     .map(|(expr, res)| {
-                        let e_s = smt_lin_terms(&expr.coeffs, expr.constant);
+                        let e_s = fmt_linexpr_const(&expr.coeffs, expr.constant);
                         let disj: Vec<String> = res
                             .iter()
                             .map(|&r| format!("(= (mod {e_s} {m_s}) {})", fmt_int(i128::from(r))))
@@ -158,7 +142,7 @@ pub(super) fn emit_smt2_hier_multiloc(
             let _ = writeln!(
                 s,
                 "(define-fun ML_Step_{rj}_{i} ({params}) Int {})",
-                smt_lin_terms(&expr.coeffs, expr.constant)
+                fmt_linexpr_const(&expr.coeffs, expr.constant)
             );
         }
     }

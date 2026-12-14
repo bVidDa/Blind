@@ -17,6 +17,7 @@ mod l0_wave15_bounds;
 mod l0_wave17;
 mod l0_wave18;
 mod lean4_axiom_free;
+mod phase3_l0_convergence;
 mod stress_audit;
 mod wave21_hier_comp;
 mod wave21_l0_dag;

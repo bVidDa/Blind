@@ -7,6 +7,9 @@ use crate::l0::cone_algebra::{
     build_full_nat_matrix, gcd_u64, split_core_and_sinks, step_symbolic_ops, work_budget_exhausted,
     Cone, LinExpr, PassOut, Sign, MAX_CORE_VARS,
 };
+use crate::l0::parametric_util::{
+    build_var_indices, find_eq_pairs, find_hist_periodic, state_enters_cone, state_sign_masks,
+};
 
 pub(crate) use crate::l0::cone_eval::{canonicalize_l0_ops, is_cone_closed_l0_prechecked};
 pub use crate::l0::cone_eval::{is_cone_closed_l0, try_eval_cone_unroll};
@@ -84,31 +87,6 @@ pub struct ConeBranchPlan {
     pub(super) core_vars: SmallVec<[usize; MAX_CORE_VARS]>,
     pub(super) sink_vars: Vec<usize>,
     pub(super) leaves: Vec<CertifiedLeaf>,
-}
-
-fn state_enters_cone(child_cone: &Cone, st: &[LinExpr], target: &Cone) -> bool {
-    let k = target.k;
-    for (i, expr) in st.iter().enumerate().take(k) {
-        if (target.zero_mask >> i) & 1 != 0 && !matches!(child_cone.classify_sign(expr), Sign::Zero)
-        {
-            return false;
-        }
-        if (target.pos_mask >> i) & 1 != 0 && !matches!(child_cone.classify_sign(expr), Sign::Pos) {
-            return false;
-        }
-    }
-    for &(ineq, strict) in &target.ineqs {
-        let Some(subst) = ineq.compose(st, k) else {
-            return false;
-        };
-        let s = child_cone.classify_sign(&subst);
-        if (strict && !matches!(s, Sign::Pos))
-            || (!strict && !matches!(s, Sign::Zero | Sign::Pos | Sign::NonNeg))
-        {
-            return false;
-        }
-    }
-    true
 }
 
 fn is_self_invariant_nonneg(gleaf: &PassOut, k: usize) -> bool {
@@ -440,14 +418,7 @@ fn certify_gen_leaf_terminal(
     }
     if p2.len() == 1 {
         let c2 = &p2[0];
-        let (mut zm, mut pm) = (0u8, 0u8);
-        for i in 0..k {
-            match c2.cone.classify_sign(&c2.core[i]) {
-                Sign::Zero => zm |= 1 << i,
-                Sign::Pos => pm |= 1 << i,
-                _ => {}
-            }
-        }
+        let (zm, pm) = state_sign_masks(&c2.cone, &c2.core, k);
         let sub_gen =
             build_generic_pass(ops, core_idx, sink_idx, k, sink_vars.len(), zm, pm, &[], 6)?;
         if let Some(lk) = sub_gen.iter().find_map(|sg| {
@@ -668,27 +639,6 @@ fn build_generic_pass(
     Some(g_out)
 }
 
-fn find_eq_pairs(cone: &Cone, st: &[LinExpr], zm: u8, k: usize) -> SmallVec<[(usize, usize); 3]> {
-    let mut eqs = SmallVec::new();
-    for i in 0..k {
-        if (zm >> i) & 1 != 0 {
-            continue;
-        }
-        for j in (i + 1)..k {
-            if (zm >> j) & 1 != 0 {
-                continue;
-            }
-            if cone.exprs_equal(&st[i], &st[j]) {
-                eqs.push((i, j));
-                if eqs.len() >= 2 {
-                    return eqs;
-                }
-            }
-        }
-    }
-    eqs
-}
-
 /// Compile an exact symbolic cone-unrolling plan for a read-only-guard-free flat L0 branch.
 #[must_use]
 pub fn compile_cone_branch_plan(ops: &[CompactOp], width: usize) -> Option<ConeBranchPlan> {
@@ -709,14 +659,7 @@ pub(super) fn compile_cone_branch_plan_budgeted(
     if k == 0 || k > MAX_CORE_VARS {
         return None;
     }
-    let mut core_idx = vec![None; width];
-    for (ci, &gv) in core_vars.iter().enumerate() {
-        core_idx[gv] = Some(ci);
-    }
-    let mut sink_idx = vec![None; width];
-    for (si, &sv) in sink_vars.iter().enumerate() {
-        sink_idx[sv] = Some(si);
-    }
+    let (core_idx, sink_idx) = build_var_indices(width, &core_vars, &sink_vars);
 
     struct ActiveLeaf {
         cone: Cone,
@@ -770,31 +713,13 @@ pub(super) fn compile_cone_branch_plan_budgeted(
                 if work_budget_exhausted() {
                     return None;
                 }
-                let (mut zm, mut pm) = (0u8, 0u8);
-                for i in 0..k {
-                    match out.cone.classify_sign(&out.core[i]) {
-                        Sign::Zero => zm |= 1 << i,
-                        Sign::Pos => pm |= 1 << i,
-                        _ => {}
-                    }
-                }
+                let (zm, pm) = state_sign_masks(&out.cone, &out.core, k);
                 let latched_now = never_src_mask & pm;
 
                 // Rule 1 & Rule 2: Idempotence or Periodic Orbit.
-                if let Some((k_pre, latched_mask)) = (0..leaf.hist.len()).rev().find_map(|prev| {
-                    let lb = (0..k).fold(0u8, |acc, i| {
-                        if ((latched_now >> i) & 1 != 0)
-                            && matches!(out.cone.classify_sign(&leaf.hist[prev][i]), Sign::Pos)
-                        {
-                            acc | (1 << i)
-                        } else {
-                            acc
-                        }
-                    });
-                    out.cone
-                        .states_equal_masked(&out.core, &leaf.hist[prev], lb)
-                        .then_some((prev, lb))
-                }) {
+                if let Some((k_pre, latched_mask)) =
+                    find_hist_periodic(&out.cone, &out.core, &leaf.hist, k, latched_now)
+                {
                     let period = t - k_pre;
                     let kind = if period == 1 {
                         ConeLeafKind::Idempotent {

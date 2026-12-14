@@ -686,6 +686,7 @@ fn try_eval_periodic_block_probe(
 }
 
 /// Cached-plan Wave 18/21 L0 dispatch (quotient, directed SCC DAG, grading, periodic blocks).
+/// Callers are expected to have already attempted `try_eval_cone_unroll`.
 #[allow(clippy::too_many_arguments)]
 pub fn try_eval_wave18_with_plan(
     ops: &[CompactOp],
@@ -699,16 +700,6 @@ pub fn try_eval_wave18_with_plan(
 ) -> Result<Option<EvalResult>, EvalError> {
     if steps.is_zero() {
         return Ok(None);
-    }
-    if let Some(res) = crate::l0::cone_unroll::try_eval_cone_unroll(
-        ops,
-        pb_plan.width,
-        initial,
-        steps,
-        stop_variable,
-        budget,
-    )? {
-        return Ok(Some(res));
     }
     if let Some(res) = try_eval_quotient_components(
         &pb_plan.quotient,
@@ -760,6 +751,7 @@ pub fn try_eval_wave18_with_plan(
 
 /// Combined Wave 18/21 L0 dispatch: `(delta_core, outer_d0_mask)` quotient factoring,
 /// directed SCC condensation DAG, exact rational grading + `kerFace` peeling, and periodic blocks.
+/// Callers are expected to have already attempted `try_eval_cone_unroll`.
 pub(crate) fn try_eval_wave18_l0(
     ops: &[CompactOp],
     width: usize,
@@ -769,61 +761,19 @@ pub(crate) fn try_eval_wave18_l0(
     budget: &BitBudget,
     enable_dynamic: bool,
 ) -> Result<Option<EvalResult>, EvalError> {
-    if let Some(res) = crate::l0::cone_unroll::try_eval_cone_unroll(
-        ops,
-        width,
-        initial,
-        steps,
-        stop_variable,
-        budget,
-    )? {
-        return Ok(Some(res));
+    if steps.is_zero() {
+        return Ok(None);
     }
     let pb_plan = compile_periodic_block_plan(ops, width);
-    if let Some(res) = try_eval_quotient_components(
-        &pb_plan.quotient,
-        initial,
-        steps,
-        stop_variable,
-        budget,
-        enable_dynamic,
-    )? {
-        return Ok(Some(res));
-    }
-    if let Some(res) = crate::l0::scc_dag::try_eval_scc_dag(
+    let grading = compile_grading_plan(ops, width);
+    try_eval_wave18_with_plan(
         ops,
-        &pb_plan.quotient,
         initial,
         steps,
         stop_variable,
         budget,
         enable_dynamic,
-    )? {
-        return Ok(Some(res));
-    }
-    if let Some(gplan) = compile_grading_plan(ops, width) {
-        if let Some(res) = try_eval_graded(
-            ops,
-            initial,
-            steps,
-            stop_variable,
-            budget,
-            enable_dynamic,
-            &gplan,
-        )? {
-            return Ok(Some(res));
-        }
-    }
-    if enable_dynamic && *steps > Nat::from_u64(16) {
-        return try_eval_periodic_block_probe(
-            ops,
-            initial,
-            steps,
-            stop_variable,
-            budget,
-            enable_dynamic,
-            &pb_plan,
-        );
-    }
-    Ok(None)
+        &pb_plan,
+        grading.as_ref(),
+    )
 }

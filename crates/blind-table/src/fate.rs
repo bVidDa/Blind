@@ -730,7 +730,6 @@ fn axiom_name(axiom: &ProofAxiom) -> String {
     match axiom {
         ProofAxiom::NoReachableConsumer => "NoReachableConsumer".to_string(),
         ProofAxiom::FarkasDual { .. } => "FarkasDual".to_string(),
-        ProofAxiom::ModularInvariant { .. } => "ModularInvariant".to_string(),
         ProofAxiom::RecurrentGuardLock { .. } => "RecurrentGuardLock".to_string(),
         ProofAxiom::OctagonInvariant(_) => "OctagonInvariant".to_string(),
         ProofAxiom::EuclideanDivisibility(_) => "EuclideanDivisibility".to_string(),

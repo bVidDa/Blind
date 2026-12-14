@@ -19,6 +19,7 @@ use crate::literal::{exec_op_nat, step_ops_nat};
 use crate::proof_cert::{ProofAxiom, ProofCertificate};
 
 pub mod axioms_ext;
+pub(crate) mod common;
 mod cone_router;
 mod cones;
 pub mod hier;
@@ -30,6 +31,13 @@ mod periodic;
 pub use hier::export_lean4_region_theorem;
 pub use parametric::{
     export_lean4_parametric_theorem, export_lean4_split_bundle, Lean4SplitBundle,
+};
+
+use common::{
+    and_omega, and_tac, dedup_guards, emit_check_prefix_pos_def, emit_check_prefix_pos_sound,
+    emit_init_state, emit_op_split_leaves, emit_prefix_pos_full, emit_runsteps_ind,
+    emit_runsteps_lemmas, emit_state_struct, emit_step_op_def, emit_step_pass_and_run_steps,
+    fmt_int_linexpr, op_branch_eq_prop, OpBranch,
 };
 
 /// Export a self-contained, zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4 core proof module.
@@ -49,13 +57,10 @@ pub fn export_lean4_theorem(
     };
     ctx.emit_preamble(&mut s, cert);
     match &cert.axiom {
-        ProofAxiom::NoReachableConsumer => ctx.emit_support_family(&mut s, 0, None),
+        ProofAxiom::NoReachableConsumer => ctx.emit_support_family(&mut s, 0),
         ProofAxiom::FarkasDual { y, initial_dot } => ctx.emit_farkas_dual(&mut s, y, initial_dot),
-        ProofAxiom::ModularInvariant { modulus, residue } => {
-            ctx.emit_support_family(&mut s, 0, Some((*modulus, *residue)))
-        }
         ProofAxiom::RecurrentGuardLock { prefix_steps } => {
-            ctx.emit_support_family(&mut s, *prefix_steps, None)
+            ctx.emit_support_family(&mut s, *prefix_steps)
         }
         ProofAxiom::OctagonInvariant(oct) => ctx.emit_octagon_invariant(&mut s, oct),
         ProofAxiom::EuclideanDivisibility(euc) => ctx.emit_euclidean_divisibility(&mut s, euc),
@@ -122,12 +127,6 @@ pub(super) struct LeanCtx<'a> {
     pub(super) initial: &'a [Nat],
     pub(super) sv: usize,
 }
-#[derive(Clone, Copy, Debug)]
-pub(super) enum OpBranch {
-    Unchanged,
-    FireOne(usize),
-    FireDelta(usize, usize),
-}
 struct CompInfo {
     in_comp_op: Vec<bool>,
     in_comp_var: Vec<bool>,
@@ -135,160 +134,6 @@ struct CompInfo {
     never_src_mask: u8,
 }
 
-pub(super) fn dedup_guards(op: &CompactOp) -> Vec<usize> {
-    let mut out = Vec::new();
-    for &g in op.guard_slice() {
-        if !out.contains(&(g as usize)) {
-            out.push(g as usize);
-        }
-    }
-    out
-}
-fn target_mults(op: &CompactOp, width: usize) -> Vec<usize> {
-    let mut m = vec![0usize; width];
-    for &t in op.target_slice() {
-        if (t as usize) < width {
-            m[t as usize] += 1;
-        }
-    }
-    m
-}
-fn branch_updates(st: &str, branch: OpBranch, mults: &[usize]) -> Vec<(usize, String)> {
-    let sc = |v: usize, m: usize| match m {
-        0 => "0".into(),
-        1 => format!("{st}.x{v}"),
-        k => format!("{k} * {st}.x{v}"),
-    };
-    let add = |d: usize, s: usize, m: usize| match m {
-        0 => format!("{st}.x{d}"),
-        1 => format!("{st}.x{d} + {st}.x{s}"),
-        k => format!("{st}.x{d} + {k} * {st}.x{s}"),
-    };
-    let mut up = Vec::new();
-    match branch {
-        OpBranch::Unchanged => {}
-        OpBranch::FireOne(src) => {
-            for (v, &m) in mults.iter().enumerate() {
-                if v == src && m != 1 {
-                    up.push((v, sc(src, m)));
-                } else if v != src && m > 0 {
-                    up.push((v, add(v, src, m)));
-                }
-            }
-        }
-        OpBranch::FireDelta(sm, bg) => {
-            for (v, &m) in mults.iter().enumerate() {
-                if v == sm && m != 1 {
-                    up.push((v, sc(sm, m)));
-                } else if v == bg && m == 0 {
-                    up.push((v, format!("{st}.x{bg} - {st}.x{sm}")));
-                } else if v == bg && m >= 2 {
-                    up.push((v, add(bg, sm, m - 1)));
-                } else if v != sm && v != bg && m > 0 {
-                    up.push((v, add(v, sm, m)));
-                }
-            }
-        }
-    }
-    up
-}
-fn fmt_struct_update(st: &str, up: &[(usize, String)]) -> String {
-    if up.is_empty() {
-        st.into()
-    } else {
-        format!(
-            "{{ {st} with {} }}",
-            up.iter()
-                .map(|(v, e)| format!("x{v} := {e}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    }
-}
-pub(super) fn op_branch_eq_prop(
-    op: &CompactOp,
-    width: usize,
-    prev: &str,
-    next: &str,
-    vars: &[usize],
-    br: OpBranch,
-) -> String {
-    let up = branch_updates(prev, br, &target_mults(op, width));
-    vars.iter()
-        .map(|&v| {
-            format!(
-                "{next}.x{v} = {}",
-                up.iter()
-                    .find(|&&(u, _)| u == v)
-                    .map_or_else(|| format!("{prev}.x{v}"), |(_, e)| e.clone())
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" ∧ ")
-}
-
-pub(super) fn and_tac(n: usize, single: &str, elem: &str) -> String {
-    match n {
-        0 => "trivial".into(),
-        1 => single.into(),
-        k => format!("exact ⟨{}⟩", vec![elem; k].join(", ")),
-    }
-}
-pub(super) fn and_omega(n: usize) -> String {
-    and_tac(
-        n,
-        "try (first | trivial | omega)",
-        "by try (first | trivial | omega)",
-    )
-}
-pub(super) fn fmt_int_linexpr(st: &str, terms: &[(usize, i64)]) -> String {
-    let parts: Vec<String> = terms
-        .iter()
-        .filter(|&&(_, c)| c != 0)
-        .map(|&(v, c)| match c {
-            1 => format!("({st}.x{v} : Int)"),
-            -1 => format!("(-({st}.x{v} : Int))"),
-            k => format!("({k} : Int) * ({st}.x{v} : Int)"),
-        })
-        .collect();
-    if parts.is_empty() {
-        "(0 : Int)".into()
-    } else {
-        parts.join(" + ")
-    }
-}
-pub(super) fn emit_op_split_leaves(
-    s: &mut String,
-    op: &CompactOp,
-    target: Option<&str>,
-    indent: usize,
-    leaf: &str,
-) {
-    fn rec(s: &mut String, rg: usize, delta: bool, cmd: &str, ind_n: usize, leaf: &str) {
-        let ind = " ".repeat(ind_n);
-        if rg > 0 {
-            let _ = writeln!(s, "{ind}{cmd}\n{ind}·");
-            rec(s, rg - 1, delta, cmd, ind_n + 2, leaf);
-            let _ = writeln!(s, "{ind}· {leaf}");
-        } else if delta {
-            let _ = writeln!(s, "{ind}{cmd}\n{ind}· {leaf}\n{ind}· {leaf}");
-        } else {
-            let _ = writeln!(s, "{ind}{leaf}");
-        }
-    }
-    let cmd = target.map_or_else(|| "split".into(), |h| format!("split at {h}"));
-    rec(
-        s,
-        dedup_guards(op).len(),
-        op.nsrc == 2 && op.sources[0] != op.sources[1],
-        &cmd,
-        indent,
-        leaf,
-    );
-}
-pub(super) fn emit_runsteps_ind(s: &mut String, pfx: &str, pred: &str) {
-    let _ = writeln!(s, "theorem {pfx}_runSteps (t : Nat) (st : State) (h : {pred} st) : {pred} (runSteps t st) := by\n  induction t generalizing st with\n  | zero => exact h\n  | succ n ih => exact ih (stepPass st) ({pfx}_stepPass st h)\n");
-}
 fn emit_period_iter(s: &mut String, name: &str, pred: &str, per: &str, loop_thm: &str) {
     let _ = writeln!(s, "theorem {name} (n : Nat) (st : State) (h : {pred} st) : {pred} (runSteps ({per} * n) st) := by\n  induction n generalizing st with\n  | zero =>\n    rw [Nat.mul_zero]; exact h\n  | succ m ih =>\n    rw [Nat.mul_succ, Nat.add_comm, runSteps_add]\n    exact ih (runSteps {per} st) ({loop_thm} st h)\n");
 }
@@ -315,68 +160,19 @@ fn emit_finite_cases(
 
 impl LeanCtx<'_> {
     pub(super) fn emit_spec_defs(&self, s: &mut String) {
-        let _ = writeln!(s, "structure State where");
-        for v in 0..self.width {
-            let _ = writeln!(s, "  x{v} : Nat");
-        }
-        let init_f: Vec<String> = (0..self.width)
-            .map(|v| {
-                format!(
-                    "x{v} := {}",
-                    self.initial
-                        .get(v)
-                        .map_or_else(|| "0".into(), Nat::to_decimal_string)
-                )
-            })
-            .collect();
-        let _ = writeln!(
-            s,
-            "  deriving DecidableEq, Repr\n\ndef initState : State := {{ {} }}\n",
-            init_f.join(", ")
-        );
+        emit_state_struct(s, self.width);
+        emit_init_state(s, self.width, self.initial);
         for (idx, op) in self.ops.iter().enumerate() {
-            let (guards, mults) = (dedup_guards(op), target_mults(op, self.width));
-            let _ = writeln!(s, "def stepOp{idx} (st : State) : State :=");
-            for (gi, &g) in guards.iter().enumerate() {
-                let _ = writeln!(s, "{}if st.x{g} > 0 then", " ".repeat(2 + 2 * gi));
-            }
-            let ind = " ".repeat(2 + 2 * guards.len());
-            if op.nsrc == 1 || op.sources[0] == op.sources[1] {
-                let _ = writeln!(
-                    s,
-                    "{ind}{}",
-                    fmt_struct_update(
-                        "st",
-                        &branch_updates("st", OpBranch::FireOne(op.sources[0] as usize), &mults)
-                    )
-                );
-            } else {
-                let (a, b) = (op.sources[0] as usize, op.sources[1] as usize);
-                let le = fmt_struct_update(
-                    "st",
-                    &branch_updates("st", OpBranch::FireDelta(a, b), &mults),
-                );
-                let gt = fmt_struct_update(
-                    "st",
-                    &branch_updates("st", OpBranch::FireDelta(b, a), &mults),
-                );
-                let _ = writeln!(
-                    s,
-                    "{ind}if st.x{a} <= st.x{b} then\n{ind}  {le}\n{ind}else\n{ind}  {gt}"
-                );
-            }
-            for gi in (0..guards.len()).rev() {
-                let _ = writeln!(s, "{}else st", " ".repeat(2 + 2 * gi));
-            }
+            emit_step_op_def(s, &format!("stepOp{idx}"), self.width, op);
         }
         let pass_expr =
             (0..self.ops.len()).fold("st".to_string(), |acc, i| format!("stepOp{i} ({acc})"));
-        let _ = writeln!(s, "\ndef stepPass (st : State) : State := {pass_expr}\n\ndef runSteps : Nat -> State -> State\n  | 0, st => st\n  | n + 1, st => runSteps n (stepPass st)\n");
+        let _ = writeln!(s);
+        emit_step_pass_and_run_steps(s, &pass_expr);
     }
 
     pub(super) fn emit_runsteps_lemmas(&self, s: &mut String) {
-        let _ = writeln!(s, "theorem runSteps_succ (n : Nat) (st : State) :\n    runSteps (n + 1) st = stepPass (runSteps n st) := by\n  induction n generalizing st with\n  | zero => rfl\n  | succ k ih => exact ih (stepPass st)\n");
-        let _ = writeln!(s, "theorem runSteps_add (a b : Nat) (st : State) :\n    runSteps (a + b) st = runSteps b (runSteps a st) := by\n  induction a generalizing st with\n  | zero =>\n    have h : 0 + b = b := by omega\n    rw [h]; rfl\n  | succ k ih =>\n    have h : k + 1 + b = (k + b) + 1 := by omega\n    rw [h]; exact ih (stepPass st)\n");
+        emit_runsteps_lemmas(s);
     }
 
     fn emit_preamble(&self, s: &mut String, cert: &ProofCertificate) {
@@ -389,14 +185,12 @@ impl LeanCtx<'_> {
     }
 
     fn emit_prefix_pos_defs(&self, s: &mut String) {
-        let sv = self.sv;
-        let _ = writeln!(s, "def checkPrefixPos : Nat -> State -> Bool\n  | 0, _ => true\n  | n + 1, st => if st.x{sv} > 0 then checkPrefixPos n (stepPass st) else false\n");
-        let _ = writeln!(s, "theorem checkPrefixPos_sound (k : Nat) (st : State) (h : checkPrefixPos k st = true)\n    (t : Nat) (ht : t < k) : (runSteps t st).x{sv} > 0 := by\n  induction k generalizing st t with\n  | zero => omega\n  | succ m ih =>\n    simp only [checkPrefixPos] at h\n    split at h\n    · cases t with\n      | zero => assumption\n      | succ t' => exact ih (stepPass st) h t' (by omega)\n    · cases h\n");
+        emit_check_prefix_pos_def(s, self.sv);
+        emit_check_prefix_pos_sound(s, self.sv);
     }
 
     pub(super) fn emit_prefix_pos(&self, s: &mut String, p_expr: &str) {
-        self.emit_prefix_pos_defs(s);
-        let _ = writeln!(s, "theorem prefix_pos (t : Nat) (ht : t < {p_expr}) : (runSteps t initState).x{} > 0 :=\n  checkPrefixPos_sound {p_expr} initState (by decide) t ht\n", self.sv);
+        emit_prefix_pos_full(s, self.sv, p_expr);
     }
 
     fn emit_never_zero_prefixed(
@@ -472,23 +266,10 @@ impl LeanCtx<'_> {
         emit_runsteps_ind(s, pfx, pred);
     }
 
-    fn emit_support_family(
-        &self,
-        s: &mut String,
-        prefix_steps: usize,
-        mod_info: Option<(u64, u64)>,
-    ) {
+    fn emit_support_family(&self, s: &mut String, prefix_steps: usize) {
         let st_ref = self.step_seq(self.initial, prefix_steps).pop().unwrap();
         let can_pos = self.compute_can_pos(&st_ref);
         let zeros: Vec<usize> = (0..self.width).filter(|&v| !can_pos[v]).collect();
-        if let Some((modulus, residue)) = mod_info {
-            let mut cl = vec![format!("st.x{} % modM = modR", self.sv)];
-            cl.extend(zeros.iter().map(|&v| format!("st.x{v} = 0")));
-            let _ = writeln!(s, "def modM : Nat := {modulus}\ndef modR : Nat := {residue}\n\ndef modInv (st : State) : Prop :=\n  {}\n\ntheorem init_mod : modInv initState := by\n  simp only [modInv, initState, modM, modR]\n  {}\n", cl.join(" ∧ "), and_omega(cl.len()));
-            self.emit_per_op_inv(s, "modInv", ", modM, modR", cl.len(), "modInv");
-            let _ = writeln!(s, "theorem never_zero (t : Nat) : (runSteps t initState).x{} > 0 := by\n  have hm := modInv_runSteps t initState init_mod\n  simp only [modInv, modM, modR] at hm\n  omega", self.sv);
-            return;
-        }
         let (pred, pfx, init_thm) = if prefix_steps > 0 {
             let _ = writeln!(s, "def lockStep : Nat := {prefix_steps}\n");
             self.emit_prefix_pos(s, "lockStep");

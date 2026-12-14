@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -206,7 +207,7 @@ def _run_ctypes_probe(script: str) -> dict[str, Any]:
 
 class Wave56V190Tests(unittest.TestCase):
     def test_version_and_exports(self) -> None:
-        self.assertEqual(ba.__version__, "2.4.1")
+        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+", ba.__version__), ba.__version__)
         for name in (
             "prime_decompose",
             "hunt_prime_frontier",
@@ -455,7 +456,7 @@ print(json.dumps(out, sort_keys=True))
             self.assertEqual(code, 200)
             health = json.loads(raw)
             self.assertEqual((health["ok"], health["backend"], health["has_discover"]), (True, "rust-cli", False))
-            self.assertEqual(health["version"], "2.4.1")
+            self.assertEqual(health["version"], ba.__version__)
 
             # 1. POST /api/prime-sieve
             code, _, raw = _http_req(f"{base}/api/prime-sieve", {"pid": "16777232", "include_asymptotic": True})
@@ -528,7 +529,7 @@ print(json.dumps(out, sort_keys=True))
                 "params": {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {},
-                    "clientInfo": {"name": "w56-test", "version": "2.4.1"},
+                    "clientInfo": {"name": "w56-test", "version": ba.__version__},
                 },
             },
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
@@ -579,7 +580,7 @@ print(json.dumps(out, sort_keys=True))
             check=True,
         )
         resps = {r["id"]: r for r in (json.loads(line) for line in proc.stdout.splitlines() if line.strip())}
-        self.assertEqual(resps[1]["result"]["serverInfo"]["version"], "2.4.1")
+        self.assertEqual(resps[1]["result"]["serverInfo"]["version"], ba.__version__)
         names = [t["name"] for t in resps[2]["result"]["tools"]]
         self.assertEqual(len(names), 44)
         for tname in (

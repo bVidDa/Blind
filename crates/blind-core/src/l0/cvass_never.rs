@@ -27,9 +27,6 @@ pub enum NeverCertificate {
     /// Hence `y . x >= y . initial > 0` for every reachable state `x in N^W`,
     /// making `x[stop_var] == 0` mathematically impossible.
     FarkasDual(Vec<i64>),
-    /// Exact modular invariant: every reachable op changes `stop_var` by a multiple of `modulus >= 2`,
-    /// and `initial[stop_var] % modulus != 0`.
-    ModularInvariant { modulus: u64 },
     /// After `prefix_steps` literal steps (with `stop_var > 0` throughout), every operation
     /// consuming `stop_var` becomes permanently unreachable from the reached support (`LoAT` guard lock).
     RecurrentGuardLock { prefix_steps: usize },
@@ -569,40 +566,6 @@ fn run_bland_pivots(
     false
 }
 
-/// Exact modular invariant check (`Mod-m`): every reachable op changes `stop_var` by a multiple
-/// of `g >= 2` and `initial[stop_var] % g != 0`.
-fn find_modular_never_cert(
-    reachable_ops: &[CompactOp],
-    initial: &[Nat],
-    stop_var: usize,
-) -> Option<u64> {
-    let mut g = 0u64;
-    for op in reachable_ops {
-        let mut d = 0i64;
-        for &s in op.src_slice() {
-            if s as usize == stop_var {
-                d -= 1;
-            }
-        }
-        for &t in op.target_slice() {
-            if t as usize == stop_var {
-                d += 1;
-            }
-        }
-        if d != 0 {
-            g = gcd_u128(u128::from(g), u128::from(d.unsigned_abs())) as u64;
-            if g == 1 {
-                return None;
-            }
-        }
-    }
-    if g >= 2 && initial[stop_var].div_rem_u64(g).1 != 0 {
-        Some(g)
-    } else {
-        None
-    }
-}
-
 #[inline]
 fn support_mask(st: &[Nat]) -> u32 {
     let mut mask = 0u32;
@@ -637,9 +600,6 @@ pub fn try_prove_never_cvass_mod(
         if verify_farkas_cert(&y, &reach, initial, stop_var) {
             return Some(NeverCertificate::FarkasDual(y));
         }
-    }
-    if let Some(m) = find_modular_never_cert(&reach, initial, stop_var) {
-        return Some(NeverCertificate::ModularInvariant { modulus: m });
     }
 
     // Recurrent guard-lock probe (`LoAT` style): advance up to 16 exact literal passes;
@@ -677,13 +637,6 @@ pub fn try_prove_never_cvass_mod(
                     .any(|op| op.src_slice().contains(&(stop_var as u32)))
                 {
                     return Some(NeverCertificate::RecurrentGuardLock { prefix_steps: step });
-                }
-                if step <= 3 {
-                    if let Some(y) = find_farkas_never_cert(&r2, width, &st, stop_var) {
-                        if verify_farkas_cert(&y, &r2, &st, stop_var) {
-                            return Some(NeverCertificate::FarkasDual(y));
-                        }
-                    }
                 }
             }
             if st.iter().any(|v| v.bit_len() > bit_cap) {

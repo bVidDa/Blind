@@ -178,20 +178,20 @@ pub(in crate::l0) enum Feas {
 }
 
 thread_local! {
-    static FM_BUDGET: Cell<u32> = const { Cell::new(u32::MAX) };
+    static CONE_WORK_BUDGET: Cell<u32> = const { Cell::new(u32::MAX) };
 }
 
 pub(in crate::l0) fn swap_work_budget(new_budget: u32) -> u32 {
-    FM_BUDGET.with(|b| b.replace(new_budget))
+    CONE_WORK_BUDGET.with(|b| b.replace(new_budget))
 }
 
 pub(in crate::l0) fn work_budget_exhausted() -> bool {
-    FM_BUDGET.with(|b| b.get() == 0)
+    CONE_WORK_BUDGET.with(|b| b.get() == 0)
 }
 
 #[inline]
 pub(in crate::l0) fn consume_work(cost: u32) -> bool {
-    FM_BUDGET.with(|b| {
+    CONE_WORK_BUDGET.with(|b| {
         let rem = b.get();
         if rem == 0 {
             false

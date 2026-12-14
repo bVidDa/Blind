@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -141,7 +142,7 @@ MIDORI_4X4 = [
 
 class TestWave48CircuitBindings(unittest.TestCase):
     def test_exports_and_bb_bridge(self) -> None:
-        self.assertEqual(ba.__version__, "2.4.1")
+        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+", ba.__version__), ba.__version__)
         self.assertIs(ba.bb_bridge, bb_bridge)
         self.assertIn("synthesize_mcm_shl", ba.__all__)
         self.assertIn("synthesize_gf2_xor", ba.__all__)
@@ -280,11 +281,11 @@ class TestWave48CircuitBindings(unittest.TestCase):
                     "params": {
                         "protocolVersion": "2024-11-05",
                         "capabilities": {},
-                        "clientInfo": {"name": "w48-test", "version": "2.4.1"},
+                        "clientInfo": {"name": "w48-test", "version": ba.__version__},
                     },
                 },
             )
-            self.assertEqual(init["result"]["serverInfo"]["version"], "2.4.1")
+            self.assertEqual(init["result"]["serverInfo"]["version"], ba.__version__)
 
             listed = _send_rpc(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
             names = {t["name"] for t in listed["result"]["tools"]}

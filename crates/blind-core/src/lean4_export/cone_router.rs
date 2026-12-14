@@ -1,5 +1,6 @@
 //! Zero-axiom, zero-sorry Lean 4.36.0 exporter for `ConeRouterLock` (Axiom 17).
 
+use super::common::{and_omega, and_omega_strict, emit_disj_cases, emit_runsteps_ind, wrap_disj};
 use super::*;
 
 impl LeanCtx<'_> {
@@ -61,28 +62,12 @@ impl LeanCtx<'_> {
             .join(" ∨ ");
         let _ = writeln!(s, "def routerInv (st : State) : Prop :=\n  {disj}\n");
 
-        // Helper wrapping a proof of `routerCone{idx} st` into `routerInv st`.
-        let wrap_disj = |inner: String, idx: usize| -> String {
-            if n_cones == 1 {
-                inner
-            } else {
-                (0..idx).fold(
-                    if idx + 1 == n_cones {
-                        inner
-                    } else {
-                        format!("Or.inl ({inner})")
-                    },
-                    |a, _| format!("Or.inr ({a})"),
-                )
-            }
-        };
-
         // Base case: `runSteps routerPrefix initState` satisfies `routerCone0`.
-        let init_c0 = "by unfold routerCone0; decide".to_string();
+        let init_c0 = "by unfold routerCone0; decide";
         let _ = writeln!(
             s,
             "theorem router_init : routerInv (runSteps routerPrefix initState) := by\n  unfold routerInv\n  exact {}\n",
-            wrap_disj(init_c0, 0)
+            wrap_disj(init_c0, 0, n_cones)
         );
 
         // Per-cone step lemmas: `routerCone{q} st -> routerInv (stepPass st)`.
@@ -109,7 +94,7 @@ impl LeanCtx<'_> {
                 let _ = writeln!(
                     s,
                     "  unfold routerInv\n  exact {}\n",
-                    wrap_disj(prf, target)
+                    wrap_disj(&prf, target, n_cones)
                 );
                 let _ = end_st;
             } else {
@@ -165,7 +150,7 @@ impl LeanCtx<'_> {
                     let _ = writeln!(
                         s,
                         "  unfold routerInv\n  exact {}\n",
-                        wrap_disj(prf, target)
+                        wrap_disj(&prf, target, n_cones)
                     );
                     let _ = end_st;
                     tr_guard_props.push((g_cl, g_prop));
@@ -177,11 +162,7 @@ impl LeanCtx<'_> {
                     if g_cl.is_empty() {
                         leaf_arms.push(format!("(exact routerStep{q}_br{j} st h trivial)"));
                     } else {
-                        let strict_and_omega = match g_cl.len() {
-                            0 => "trivial".to_string(),
-                            1 => "omega".to_string(),
-                            n => format!("exact ⟨{}⟩", vec!["by omega"; n].join(", ")),
-                        };
+                        let strict_and_omega = and_omega_strict(g_cl.len());
                         leaf_arms.push(format!(
                             "(exact routerStep{q}_br{j} st h (by simp only [routerCone{q}] at h; {strict_and_omega}))"
                         ));
@@ -223,21 +204,9 @@ impl LeanCtx<'_> {
             s,
             "theorem routerInv_stepPass (st : State) (h : routerInv st) : routerInv (stepPass st) := by\n  simp only [routerInv] at h"
         );
-        if n_cones == 1 {
-            let _ = writeln!(s, "  exact routerStep0 st h\n");
-        } else {
-            for q in 0..n_cones {
-                let ind = " ".repeat(2 + 2 * q);
-                if q + 1 < n_cones {
-                    let _ = writeln!(
-                        s,
-                        "{ind}cases h with\n{ind}| inl h{q} => exact routerStep{q} st h{q}\n{ind}| inr h =>"
-                    );
-                } else {
-                    let _ = writeln!(s, "{ind}exact routerStep{q} st h\n");
-                }
-            }
-        }
+        emit_disj_cases(s, "h", n_cones, |q, hv| {
+            format!("exact routerStep{q} st {hv}")
+        });
 
         emit_runsteps_ind(s, "routerInv", "routerInv");
 
@@ -247,21 +216,9 @@ impl LeanCtx<'_> {
             "theorem routerInv_implies_pos (st : State) (h : routerInv st) : st.x{} > 0 := by\n  simp only [routerInv] at h",
             self.sv
         );
-        if n_cones == 1 {
-            let _ = writeln!(s, "  simp only [routerCone0] at h; omega\n");
-        } else {
-            for q in 0..n_cones {
-                let ind = " ".repeat(2 + 2 * q);
-                if q + 1 < n_cones {
-                    let _ = writeln!(
-                        s,
-                        "{ind}cases h with\n{ind}| inl h{q} => simp only [routerCone{q}] at h{q}; omega\n{ind}| inr h =>"
-                    );
-                } else {
-                    let _ = writeln!(s, "{ind}simp only [routerCone{q}] at h; omega\n");
-                }
-            }
-        }
+        emit_disj_cases(s, "h", n_cones, |q, hv| {
+            format!("simp only [routerCone{q}] at {hv}; omega")
+        });
 
         self.emit_never_zero_prefixed(
             s,

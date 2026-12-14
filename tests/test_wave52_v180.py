@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -151,7 +152,7 @@ class TestWave52V180(unittest.TestCase):
         return os.environ.get("BLIND_FORCE_CTYPES") != "1"
 
     def test_version_and_exports(self) -> None:
-        self.assertEqual(ba.__version__, "2.4.1")
+        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+", ba.__version__), ba.__version__)
         for sym in (
             "build_universal_l0",
             "fuse_relays",
@@ -464,11 +465,11 @@ class TestWave52V180(unittest.TestCase):
                     "params": {
                         "protocolVersion": "2024-11-05",
                         "capabilities": {},
-                        "clientInfo": {"name": "w52-test", "version": "2.4.1"},
+                        "clientInfo": {"name": "w52-test", "version": ba.__version__},
                     },
                 },
             )
-            self.assertEqual(init["result"]["serverInfo"]["version"], "2.4.1")
+            self.assertEqual(init["result"]["serverInfo"]["version"], ba.__version__)
 
             listed = _send_rpc(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
             names = {t["name"] for t in listed["result"]["tools"]}

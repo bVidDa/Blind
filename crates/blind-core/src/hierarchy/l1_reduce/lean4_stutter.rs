@@ -26,7 +26,7 @@ pub(super) fn emit_lean4_stuttering(region: &RegionIr, red: &L1Reduction) -> Opt
     let mut out = String::with_capacity(8192);
     let _ = writeln!(
         out,
-        "-- Blind v2.3.0 Wave 69: StutteringFlatten (zero-axiom Lean 4.36.0)\n"
+        "-- Blind Wave 69: StutteringFlatten (zero-axiom Lean 4.36.0)\n"
     );
     emit_struct(&mut out, "State", "v", w);
     emit_struct(&mut out, "FlatState", "f", fw);

@@ -11,19 +11,11 @@ use blind_ir::{CompactOp, RegionIr};
 use blind_its::{ItsConjunction, ItsLinExpr, ItsLinIneq, ItsModGuard, MultiLocCert};
 use core::fmt::Write;
 
-use super::fmt_int_linexpr;
+use super::common::{fmt_int_const, fmt_int_linexpr};
 use super::hier::{emit_prefix_pos, CompiledStep};
 use super::hier_its::{emit_body_preserves_var, emit_op_split_seq};
 use crate::hierarchy::multiloc_prove::HierMultiLocCert;
 use crate::literal::eval_region_literal;
-
-fn fmt_int_const(v: i64) -> String {
-    if v >= 0 {
-        format!("({v} : Int)")
-    } else {
-        format!("(-{} : Int)", v.unsigned_abs())
-    }
-}
 
 fn fmt_lin(st: &str, coeffs: &[i64], constant: i64) -> String {
     let terms: Vec<(usize, i64)> = coeffs.iter().copied().enumerate().collect();

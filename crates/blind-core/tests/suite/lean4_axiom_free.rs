@@ -215,24 +215,17 @@ fn axiom2_farkas_dual_direct_and_guarded_zero_axiom_lean4() {
 }
 
 #[test]
-fn axiom3_modular_invariant_zero_axiom_lean4() {
-    // Mod-2 invariant: `(1 || 0, 0)` (+2*x1 to x0) + unreachable `(0 | 2 | )` with x0 = 3 (odd).
+fn axiom3_pass_modular_and_farkas_zero_axiom_lean4() {
+    // Subsumed former ModularInvariant example is cleanly proved by FarkasDual (non-negative net
+    // change on x0) and verified zero-axiom in Lean 4.
     let ops = vec![op(&[1], &[], &[0, 0]), op(&[0], &[2], &[])];
     let init = nats(&[3, 5, 0]);
-    let cert = ProofCertificate {
-        pid: None,
-        width: 3,
-        stop_var: 0,
-        initial: init.iter().map(Nat::to_decimal_string).collect(),
-        ops_count: ops.len(),
-        axiom: ProofAxiom::ModularInvariant {
-            modulus: 2,
-            residue: 1,
-        },
-    };
-    let lean = check_cert_and_export(&ops, 3, &init, &cert, "ModularInvariant-mod2");
-    assert!(lean.contains("def modM : Nat := 2") && lean.contains("def modR : Nat := 1"));
-    assert!(lean.contains("theorem modInv_runSteps"));
+    let cert = prove_never_certificate(&ops, 3, &init, 0, None).expect("FarkasDual/NoConsumer");
+    assert!(matches!(
+        cert.axiom,
+        ProofAxiom::NoReachableConsumer | ProofAxiom::FarkasDual { .. }
+    ));
+    let _lean = check_cert_and_export(&ops, 3, &init, &cert, "SubsumedMod-Farkas");
 }
 
 #[test]

@@ -373,7 +373,7 @@ pub(crate) fn any_delta_can_fire_ops(ops: &[CompactOp], width: usize, entry: &Ma
     false
 }
 
-fn nat_matrix_from_rows(rows: Vec<Vec<u64>>, width: usize) -> NatMatrix {
+pub(crate) fn nat_matrix_from_rows(rows: Vec<Vec<u64>>, width: usize) -> NatMatrix {
     let mut data = Vec::with_capacity(width * width);
     for r in rows {
         data.extend(r.into_iter().map(Nat::from_u64));
@@ -381,7 +381,7 @@ fn nat_matrix_from_rows(rows: Vec<Vec<u64>>, width: usize) -> NatMatrix {
     NatMatrix::from_dense(width, width, data)
 }
 
-fn build_delta_cone(ops: &[CompactOp], width: usize) -> Vec<CompactOp> {
+pub(crate) fn build_delta_cone(ops: &[CompactOp], width: usize) -> Vec<CompactOp> {
     let mut needed: SmallVec<[bool; 64]> = smallvec::smallvec![false; width];
     // A delta guarantees a nonempty cone. Tiny plans never need four slots.
     let mut cone = Vec::with_capacity(ops.len().min(4));
@@ -437,7 +437,10 @@ fn or_dnf<A: smallvec::Array<Item = u64>>(a: &[u64], b: &[u64], cap: usize) -> O
     Some(out)
 }
 
-fn extract_triggers(delta_cone: &[CompactOp], width: usize) -> Option<SmallVec<[u64; 8]>> {
+pub(crate) fn extract_triggers(
+    delta_cone: &[CompactOp],
+    width: usize,
+) -> Option<SmallVec<[u64; 8]>> {
     if width > 64 {
         return None;
     }
