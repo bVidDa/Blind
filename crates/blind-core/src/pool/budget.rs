@@ -6,19 +6,50 @@ use std::sync::Arc;
 
 use blind_bigint::Nat;
 use blind_codec::Limits;
-use blind_ir::{CompactOp, ComponentPart, IrHash, RegionDecomposition, RegionIr};
+use blind_ir::{ComponentPart, IrHash, RegionDecomposition, RegionIr};
 use rustc_hash::{FxHashMap, FxHashSet};
-use smallvec::SmallVec;
 
-use crate::d0::{
-    GuardFlowPlan, LeafMatrix, LeafMatrixHash, LeafNode, MaskKey, MatrixHash, NatMatrix,
-    SupportMatrix,
-};
+use crate::d0::{GuardFlowPlan, LeafMatrix, LeafMatrixHash, LeafNode, MatrixHash, SupportHash};
 use crate::hierarchy::summary::ChildSummary;
 use crate::l0::phase_atlas::PhaseAtlas;
 use crate::pool::evict::{CacheEntry, CachedDecomp, EvictKey, GuardKey, HierEntry};
 use crate::pool::pid_index::Alias;
 use crate::pool::Pool;
+
+pub(crate) const IR_FLAG_CANONICAL: u8 = 1;
+pub(crate) const IR_FLAG_SINGLETON_DECOMP: u8 = 2;
+
+/// Consolidated per-`IrHash` entry folding `canonical_irs`, `ir_min_pid`, `d0_ir_to_pair`,
+/// and singleton decomposition state into a single 40-byte `ir_cache` payload.
+#[derive(Clone, Debug)]
+pub(crate) struct IrEntry {
+    pub(crate) ir: Arc<RegionIr>,
+    pub(crate) min_pid: Option<Nat>,
+    pub(crate) d0_pair: Option<Box<(MatrixHash, SupportHash)>>,
+    pub(crate) flags: u8,
+}
+
+impl IrEntry {
+    #[inline]
+    pub(crate) const fn is_canonical(&self) -> bool {
+        (self.flags & IR_FLAG_CANONICAL) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn is_singleton_decomp(&self) -> bool {
+        (self.flags & IR_FLAG_SINGLETON_DECOMP) != 0
+    }
+
+    #[inline]
+    pub(crate) fn update_min_pid(&mut self, pid: &Nat) {
+        self.flags |= IR_FLAG_CANONICAL;
+        match &mut self.min_pid {
+            Some(existing) if pid < existing => *existing = pid.clone(),
+            Some(_) => {}
+            None => self.min_pid = Some(pid.clone()),
+        }
+    }
+}
 
 /// Eviction burst threshold before amortized auto-compaction checks cache capacities.
 pub(crate) const AUTO_SHRINK_EVICTION_THRESHOLD: u64 = 4096;
@@ -54,20 +85,16 @@ const EXTRA_PID_BYTES: usize = map_entry_overhead::<(Nat, Limits), IrHash>()
     + 2 * size_of::<Alias>()
     + size_of::<(Nat, Limits)>();
 
-/// Per-entry overhead for `ir_cache` (`FxHashMap<IrHash, CacheEntry<Arc<RegionIr>>>`
-/// + `Arc` control block + `PidIndex` forward/dirty/clean owners + `canonical_irs` + `dirty_irs`
-/// + `ir_min_pid` + `d0_ir_to_pair` + `evict_heap` slot + amortized `L0PlanCache` table/Arc slot).
-pub(crate) const IR_ENTRY_OVERHEAD: usize = map_entry_overhead::<IrHash, CacheEntry<Arc<RegionIr>>>()
+/// Per-entry overhead for `ir_cache` (`FxHashMap<IrHash, CacheEntry<IrEntry>>` folding
+/// `canonical_irs`, `ir_min_pid`, `d0_ir_to_pair`, and singleton decomp + `Arc` control block
+/// + `PidIndex` forward/active owners + `dirty_irs` + `evict_heap` slot).
+pub(crate) const IR_ENTRY_OVERHEAD: usize = map_entry_overhead::<IrHash, CacheEntry<IrEntry>>()
     + ARC_CONTROL_BYTES
     + map_entry_overhead::<(Nat, Limits), IrHash>()
-    + 2 * map_entry_overhead::<IrHash, [usize; 4]>() // PidIndex dirty + clean owners
-    + set_entry_overhead::<IrHash>() // canonical_irs
+    + map_entry_overhead::<IrHash, [usize; 4]>() // PidIndex active owners map
     + set_entry_overhead::<IrHash>() // dirty_irs
-    + map_entry_overhead::<IrHash, Nat>() // ir_min_pid
-    + map_entry_overhead::<IrHash, CacheEntry<[usize; 2]>>() // amortized L0PlanCache slot
-    + ARC_CONTROL_BYTES // amortized Arc<L0Plan> control block
-    + 2 * EVICT_SLOT_BYTES
-    + 256; // allocator rounding + uncounted L0Plan mask vectors + ProgramRegistry slot overhead
+    + EVICT_SLOT_BYTES
+    + 16; // allocator rounding
 
 /// Per-entry overhead for `decomp_cache` (`FxHashMap<IrHash, CacheEntry<CachedDecomp>>` + `evict_heap`).
 pub(crate) const DECOMP_ENTRY_OVERHEAD: usize =
@@ -140,20 +167,7 @@ pub(crate) fn summary_tracked_bytes(s: &ChildSummary) -> usize {
 
 #[inline]
 pub(crate) fn guard_flow_tracked_bytes(gf: &GuardFlowPlan) -> usize {
-    let face_ops_heap: usize = gf
-        .face_ops
-        .values()
-        .map(|v| v.capacity() * size_of::<CompactOp>())
-        .sum();
-    let table_overhead = gf.faces.capacity() * (size_of::<(MaskKey, Arc<NatMatrix>)>() + 1)
-        + gf.face_supports.capacity() * (size_of::<(MaskKey, SupportMatrix)>() + 1)
-        + gf.face_ops.capacity() * (size_of::<(MaskKey, Vec<CompactOp>)>() + 1)
-        + gf.face_active_sigs.capacity() * (size_of::<(MaskKey, SmallVec<[u64; 2]>)>() + 1)
-        + gf.active_matrices.capacity() * (size_of::<(SmallVec<[u64; 2]>, Arc<NatMatrix>)>() + 1)
-        + gf.face_watches.capacity() * (size_of::<(MaskKey, (u64, SmallVec<[u64; 16]>))>() + 1)
-        + gf.transitions.capacity() * (size_of::<(MaskKey, (MaskKey, Arc<NatMatrix>))>() + 1)
-        + gf.cycles.capacity() * (size_of::<(MaskKey, (usize, Arc<NatMatrix>))>() + 1);
-    gf.approx_bytes() + GUARD_FLOW_ENTRY_OVERHEAD + face_ops_heap + table_overhead
+    gf.approx_bytes() + GUARD_FLOW_ENTRY_OVERHEAD + gf.table_overhead_bytes()
 }
 
 #[inline]
@@ -186,8 +200,12 @@ pub(crate) fn decomp_approx_bytes(d: &RegionDecomposition) -> usize {
         .parts
         .iter()
         .map(|p| {
-            (p.local_to_parent.capacity() + p.additive_local_sinks.capacity()) * 4
-                + p.region.approx_bytes()
+            let ir_bytes = if Arc::strong_count(&p.region) > 1 {
+                0
+            } else {
+                p.region.approx_bytes()
+            };
+            (p.local_to_parent.capacity() + p.additive_local_sinks.capacity()) * 4 + ir_bytes
         })
         .sum();
     size_of::<RegionDecomposition>()
@@ -329,17 +347,16 @@ impl Pool {
                     }
                     self.pid_index.evict(h);
                     self.dirty_irs.remove(&h);
-                    self.d0_ir_to_pair.remove(&h);
+                    self.d0_sub_links.remove(&h);
                     self.dirty_d0_links.remove(&h);
                     self.hoist_plans.remove(&h);
-                    if self.ir_min_pid.len() > self.ir_cache.len() + 256 {
-                        self.ir_min_pid.remove(&h);
-                    }
+                    self.l2_alg_plans.remove(&h);
+                    self.partial_auto_plans.remove(&h);
                     if !self.hier_cache.contains_key(&h)
                         && !self.child_summaries.contains_key(&h)
                         && !self.leaf_matrices.contains_key(&h)
                     {
-                        self.canonical_irs.remove(&h);
+                        self.canonical_sub_irs.remove(&h);
                     }
                     self.ir_cache.remove(&h).map_or(0, |e| e.bytes)
                 }
@@ -406,39 +423,42 @@ impl Pool {
     fn prune_orphaned_metadata_after_burst(&mut self) -> bool {
         let mut pruned = false;
         let ir_limit = self.ir_cache.len() + 256;
-        if self.ir_min_pid.len() > ir_limit {
-            let before = self.ir_min_pid.len();
-            let irs = &self.ir_cache;
-            self.ir_min_pid.retain(|h, _| irs.contains_key(h));
-            pruned |= self.ir_min_pid.len() < before;
-        }
-        if self.canonical_irs.len() > ir_limit {
-            let before = self.canonical_irs.len();
-            let irs = &self.ir_cache;
-            let hiers = &self.hier_cache;
-            let sums = &self.child_summaries;
-            let leaves = &self.leaf_matrices;
-            self.canonical_irs.retain(|h| {
-                irs.contains_key(h)
-                    || hiers.contains_key(h)
-                    || sums.contains_key(h)
-                    || leaves.contains_key(h)
+        if self.canonical_sub_irs.len() > ir_limit {
+            let before = self.canonical_sub_irs.len();
+            let (irs, hiers, sums, leaves) = (
+                &self.ir_cache,
+                &self.hier_cache,
+                &self.child_summaries,
+                &self.leaf_matrices,
+            );
+            self.canonical_sub_irs.retain(|h| {
+                !irs.contains_key(h)
+                    && (hiers.contains_key(h) || sums.contains_key(h) || leaves.contains_key(h))
             });
-            pruned |= self.canonical_irs.len() < before;
+            pruned |= self.canonical_sub_irs.len() < before;
         }
-        if self.d0_ir_to_pair.len() > ir_limit {
-            let before = self.d0_ir_to_pair.len();
-            let irs = &self.ir_cache;
-            self.d0_ir_to_pair.retain(|h, _| irs.contains_key(h));
-            self.dirty_d0_links.retain(|h| irs.contains_key(h));
-            pruned |= self.d0_ir_to_pair.len() < before;
+        if self.d0_sub_links.len() > ir_limit {
+            let before = self.d0_sub_links.len();
+            let (irs, subs) = (&self.ir_cache, &self.canonical_sub_irs);
+            self.d0_sub_links
+                .retain(|h, _| !irs.contains_key(h) && subs.contains(h));
+            self.dirty_d0_links
+                .retain(|h| irs.contains_key(h) || self.d0_sub_links.contains_key(h));
+            pruned |= self.d0_sub_links.len() < before;
         }
-        if self.hoist_plans.len() > ir_limit {
-            let before = self.hoist_plans.len();
-            let irs = &self.ir_cache;
-            self.hoist_plans.retain(|h, _| irs.contains_key(h));
-            pruned |= self.hoist_plans.len() < before;
+        macro_rules! prune_ir_map {
+            ($map:expr) => {
+                if $map.len() > ir_limit {
+                    let before = $map.len();
+                    let irs = &self.ir_cache;
+                    $map.retain(|h, _| irs.contains_key(h));
+                    pruned |= $map.len() < before;
+                }
+            };
         }
+        prune_ir_map!(self.hoist_plans);
+        prune_ir_map!(self.l2_alg_plans);
+        prune_ir_map!(self.partial_auto_plans);
         if self.reverse_leaf_pids.len() > self.leaf_matrices.len() + 128 {
             let before = self.reverse_leaf_pids.len();
             let mut live_leaves: FxHashSet<LeafMatrixHash> =
@@ -484,11 +504,13 @@ impl Pool {
             || map_is_bloated(&self.evict_heap.l0_plans.entries)
             || map_is_bloated(&self.power_cache.plans)
             || map_is_bloated(&self.power_cache.products)
-            || map_is_bloated(&self.ir_min_pid)
-            || map_is_bloated(&self.d0_ir_to_pair)
+            || map_is_bloated(&self.d0_sub_links)
+            || map_is_bloated(&self.hoist_plans)
+            || map_is_bloated(&self.l2_alg_plans)
+            || map_is_bloated(&self.partial_auto_plans)
             || map_is_bloated(&self.reverse_leaf_pids)
             || map_is_bloated(&self.reverse_matrix_pids)
-            || set_is_bloated(&self.canonical_irs)
+            || set_is_bloated(&self.canonical_sub_irs)
             || set_is_bloated(&self.dirty_irs)
             || set_is_bloated(&self.dirty_d0_links)
             || set_is_bloated(&self.dirty_reverse_pids)
@@ -508,10 +530,9 @@ impl Pool {
         self.guard_flows.shrink_to_fit();
         self.child_summaries.shrink_to_fit();
         self.hier_cache.shrink_to_fit();
-        self.d0_ir_to_pair.shrink_to_fit();
-        self.canonical_irs.shrink_to_fit();
+        self.d0_sub_links.shrink_to_fit();
+        self.canonical_sub_irs.shrink_to_fit();
         self.partial_auto_plans.shrink_to_fit();
-        self.ir_min_pid.shrink_to_fit();
         self.reverse_matrix_pids.shrink_to_fit();
         self.reverse_leaf_pids.shrink_to_fit();
         self.dirty_irs.shrink_to_fit();
@@ -528,6 +549,7 @@ impl Pool {
         self.dirty_guard_flows.shrink_to_fit();
         self.clean_hier_fps.shrink_to_fit();
         self.hoist_plans.shrink_to_fit();
+        self.l2_alg_plans.shrink_to_fit();
 
         self.pid_index.shrink_to_fit();
 

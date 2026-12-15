@@ -63,12 +63,12 @@ fn ensure_d0_support_hash(
     width: usize,
 ) -> SupportHash {
     let persist = pool.is_canonical_ir(&ir_hash);
-    let (mhash, shash) = if let Some(&pair) = pool.d0_ir_to_pair.get(&ir_hash) {
+    let (mhash, shash) = if let Some(&pair) = pool.get_d0_link(&ir_hash) {
         pair
     } else {
         let mat = NatMatrix::from_d0_ops(ops, width);
         let (mh, sh, _) = pool.intern_matrix_and_support(mat);
-        pool.d0_ir_to_pair.insert(ir_hash, (mh, sh));
+        pool.set_d0_link(ir_hash, (mh, sh));
         if persist {
             pool.dirty_d0_links.insert(ir_hash);
         }

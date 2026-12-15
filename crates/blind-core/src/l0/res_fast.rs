@@ -594,7 +594,7 @@ impl<'a> Runner<'a> {
                 }
                 let fk = cur.bit_and(&self.gf.relevant_mask);
                 self.gf.compile_face_support(&fk);
-                let next = self.gf.face_supports[&fk].step(&cur);
+                let next = self.gf.face_support(&fk).step(&cur);
                 seen.insert(cur.clone(), step);
                 trace.push(fk);
                 cur = next;

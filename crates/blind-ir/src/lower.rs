@@ -470,3 +470,41 @@ pub fn region_from_flat_ops(mut ops: Vec<CompactOp>, width: usize) -> Arc<Region
         ports,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use blind_codec::{decode, Limits};
+
+    fn assert_zero_slack(ir: &RegionIr) {
+        assert_eq!(ir.items.capacity(), ir.items.len());
+        for item in &ir.items {
+            match item {
+                RegionItem::FlatBlock(ops) => assert_eq!(ops.capacity(), ops.len()),
+                RegionItem::CallNode {
+                    child,
+                    local_to_parent,
+                    ..
+                } => {
+                    assert_eq!(local_to_parent.capacity(), local_to_parent.len());
+                    assert_zero_slack(child);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lowered_and_flat_regions_have_zero_vec_slack() {
+        for pid in [1u64, 1771, 7_900_273, 10_000_007] {
+            let nodes =
+                decode(&blind_bigint::Nat::from_u64(pid), &Limits::default(), None).unwrap();
+            let ir = lower_tree(&nodes).unwrap();
+            assert_zero_slack(&ir);
+        }
+        let mut ops = Vec::with_capacity(64);
+        ops.push(CompactOp::from_slices(&[0], &[], &[1]));
+        ops.push(CompactOp::from_slices(&[1], &[], &[2]));
+        let flat = region_from_flat_ops(ops, 3);
+        assert_zero_slack(&flat);
+    }
+}

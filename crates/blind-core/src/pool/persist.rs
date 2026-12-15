@@ -1,20 +1,21 @@
 use blind_bigint::Nat;
 use blind_codec::Limits;
-use blind_ir::{IrHash, RegionIr};
+use blind_ir::{CompactOp, IrHash, RegionIr};
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
 use crate::d0::power::{CachedPlan, PowerPlanEntry, PowerProductEntry};
 use crate::d0::{
-    GuardFlowPlan, LeafMatrix, LeafMatrixHash, MatrixHash, MatrixPowerPlan, NatMatrix,
-    SupportGraph, SupportHash,
+    compile_leaf_matrix, GuardFlowPlan, LeafMatrix, LeafMatrixHash, MatrixHash, MatrixPowerPlan,
+    NatMatrix, SupportGraph, SupportHash,
 };
 use crate::hierarchy::stop::DateSlice;
 use crate::hierarchy::summary::ChildSummary;
 use crate::pool::evict::{
-    insert_cold, leaf_matrix_approx_bytes, CacheEntry, EvictKey, GuardKey, HierEntry,
+    insert_cold, leaf_matrix_approx_bytes, update_min_pid, CacheEntry, EvictKey, GuardKey,
+    HierEntry,
 };
-use crate::pool::Pool;
+use crate::pool::{Pool, MAX_LEAF_REL_VARS};
 
 #[inline]
 fn mix64(mut x: u64) -> u64 {
@@ -26,26 +27,32 @@ fn mix64(mut x: u64) -> u64 {
 
 #[must_use]
 pub(super) fn hier_fingerprint(he: &HierEntry) -> u64 {
-    let mut fp = match he.stop.dag_bound {
+    let mut fp = match he.stop.as_deref() {
         None => mix64(0),
-        Some(None) => mix64(1),
-        Some(Some((b, s))) => mix64(2 ^ b ^ (u64::from(s) << 63)),
+        Some(stop) => {
+            let mut f = match stop.dag_bound {
+                None => mix64(0),
+                Some(None) => mix64(1),
+                Some(Some((b, s))) => mix64(2 ^ b ^ (u64::from(s) << 63)),
+            };
+            f ^= mix64((stop.support_edges.len() as u64).wrapping_mul(0x517c_c1b7_2722_0a95));
+            for (&mask, &(next_mask, cost)) in &stop.support_edges {
+                f ^= mix64(mask ^ next_mask.rotate_left(17) ^ (cost as u64).rotate_left(41));
+            }
+            f ^= mix64((stop.date_slices.len() as u64).wrapping_mul(0x94d0_49bb_1331_11eb));
+            for (&sv, opt_slice) in &stop.date_slices {
+                let tag = match opt_slice {
+                    None => 0u64,
+                    Some(DateSlice::ConstantNever) => 1u64,
+                    Some(DateSlice::Projected { sliced_stop, .. }) => {
+                        2u64 ^ ((*sliced_stop as u64) << 8)
+                    }
+                };
+                f ^= mix64((sv as u64) ^ tag.rotate_left(23));
+            }
+            f
+        }
     };
-
-    fp ^= mix64((he.stop.support_edges.len() as u64).wrapping_mul(0x517c_c1b7_2722_0a95));
-    for (&mask, &(next_mask, cost)) in &he.stop.support_edges {
-        fp ^= mix64(mask ^ next_mask.rotate_left(17) ^ (cost as u64).rotate_left(41));
-    }
-
-    fp ^= mix64((he.stop.date_slices.len() as u64).wrapping_mul(0x94d0_49bb_1331_11eb));
-    for (&sv, opt_slice) in &he.stop.date_slices {
-        let tag = match opt_slice {
-            None => 0u64,
-            Some(DateSlice::ConstantNever) => 1u64,
-            Some(DateSlice::Projected { sliced_stop, .. }) => 2u64 ^ ((*sliced_stop as u64) << 8),
-        };
-        fp ^= mix64((sv as u64) ^ tag.rotate_left(23));
-    }
 
     if let Some(ref pay) = he.payment {
         fp ^= mix64(
@@ -100,7 +107,7 @@ impl Pool {
     }
 
     pub fn ir_entries(&self) -> impl Iterator<Item = (&IrHash, &Arc<RegionIr>)> {
-        self.ir_cache.iter().map(|(h, e)| (h, &e.value))
+        self.ir_cache.iter().map(|(h, e)| (h, &e.value.ir))
     }
 
     pub fn matrix_entries(&self) -> impl Iterator<Item = (&MatrixHash, &Arc<NatMatrix>)> {
@@ -122,7 +129,10 @@ impl Pool {
     }
 
     pub fn d0_links(&self) -> impl Iterator<Item = (&IrHash, &(MatrixHash, SupportHash))> {
-        self.d0_ir_to_pair.iter()
+        self.ir_cache
+            .iter()
+            .filter_map(|(h, e)| e.value.d0_pair.as_deref().map(|p| (h, p)))
+            .chain(self.d0_sub_links.iter())
     }
 
     pub fn pid_index_entries(&self) -> impl Iterator<Item = (&(Nat, Limits), &IrHash)> {
@@ -321,7 +331,9 @@ impl Pool {
 
     /// Insert a persisted `LeafMatrix` ROBDD (`slot=80`) without marking it dirty.
     pub fn insert_loaded_leaf_matrix(&mut self, ir_hash: IrHash, lm: LeafMatrix) {
-        self.canonical_irs.insert(ir_hash);
+        if !self.ir_cache.contains_key(&ir_hash) {
+            self.canonical_sub_irs.insert(ir_hash);
+        }
         let b = leaf_matrix_approx_bytes(&lm);
         if let Some(ts) = insert_cold(
             &mut self.leaf_matrices,
@@ -359,7 +371,9 @@ impl Pool {
 
     /// Insert a persisted `HierEntry` (`hier_entries` `slot=100..103`) without marking it dirty.
     pub fn insert_loaded_hier_entry(&mut self, ir_hash: IrHash, entry: HierEntry) {
-        self.canonical_irs.insert(ir_hash);
+        if !self.ir_cache.contains_key(&ir_hash) {
+            self.canonical_sub_irs.insert(ir_hash);
+        }
         let fp = hier_fingerprint(&entry);
         let b = entry.approx_bytes();
         if let Some(ts) = insert_cold(
@@ -374,6 +388,56 @@ impl Pool {
             self.record_touch(ts, EvictKey::Hier(ir_hash));
             self.stats.disk_loads += 1;
         }
+    }
+
+    pub(super) fn record_d0_reverse_pid(&mut self, ir: &RegionIr, canonical_pid: &Nat) {
+        if ir.has_deltas || ir.has_calls || ir.depth != 0 {
+            return;
+        }
+        let Some(ops) = ir.flat_ops() else {
+            return;
+        };
+        if !ir.has_guards {
+            let mhash = self
+                .get_d0_link(&ir.ir_hash)
+                .map(|&(mh, _)| mh)
+                .unwrap_or_else(|| NatMatrix::from_d0_ops(ops, ir.width).hash);
+            if update_min_pid(&mut self.reverse_matrix_pids, mhash, canonical_pid) {
+                self.dirty_reverse_pids.insert((1, mhash.0));
+            }
+        } else {
+            let h = self
+                .leaf_matrices
+                .get(&ir.ir_hash)
+                .map(|e| e.value.hash)
+                .or_else(|| {
+                    compile_leaf_matrix(ops, ir.width, MAX_LEAF_REL_VARS).map(|lm| lm.hash)
+                });
+            if let Some(h) = h {
+                if update_min_pid(&mut self.reverse_leaf_pids, h, canonical_pid) {
+                    self.dirty_reverse_pids.insert((2, h.0));
+                }
+            }
+        }
+    }
+
+    pub(super) fn get_or_compile_leaf_matrix(
+        &mut self,
+        ir_hash: IrHash,
+        ops: &[CompactOp],
+        width: usize,
+        now: u64,
+    ) -> Option<LeafMatrixHash> {
+        if let Some(entry) = self.leaf_matrices.get_mut(&ir_hash) {
+            entry.last_used = now;
+            let h = entry.value.hash;
+            self.record_touch(now, EvictKey::LeafMatrix(ir_hash));
+            return Some(h);
+        }
+        let lm = compile_leaf_matrix(ops, width, MAX_LEAF_REL_VARS)?;
+        let h = lm.hash;
+        self.insert_compiled_leaf_matrix(ir_hash, lm, now);
+        Some(h)
     }
 
     pub(super) fn insert_compiled_leaf_matrix(
@@ -428,9 +492,9 @@ impl Pool {
     pub(super) fn guard_flow_sig(&self, key: &GuardKey) -> Option<(usize, usize, usize)> {
         self.guard_flows.get(key).map(|e| {
             (
-                e.value.faces.len(),
-                e.value.transitions.len(),
-                e.value.cycles.len(),
+                e.value.face_count(),
+                e.value.transition_count(),
+                e.value.cycle_count(),
             )
         })
     }
@@ -474,7 +538,7 @@ impl Pool {
             || self
                 .dirty_d0_links
                 .iter()
-                .any(|h| self.d0_ir_to_pair.contains_key(h))
+                .any(|h| self.get_d0_link(h).is_some())
             || self.pid_index.has_dirty()
             || !self.dirty_reverse_pids.is_empty()
             || self

@@ -1,6 +1,5 @@
 use blind_bigint::{Nat, SignedInt};
 use blind_core::d0::{MatrixHash, NatMatrix, SupportHash};
-use blind_core::hierarchy::stop::StopCacheEntry;
 use blind_core::hierarchy::summary::ChildSummary;
 use blind_core::pool::{
     CachedCalendar, ChildPayment, CompiledCalendar, HierEntry, Limits, PayItem, PayOp, PaymentShape,
@@ -585,11 +584,7 @@ fn hydrate_hier_for_ir(
         "SELECT slot, entry_key, value FROM hier_entries WHERE ir_hash = ?1 AND slot BETWEEN 100 AND 103 ORDER BY slot ASC",
     )?;
     let mut rows = stmt.query([ir_hash.0.as_slice()])?;
-    let mut entry = HierEntry {
-        stop: StopCacheEntry::default(),
-        payment: None,
-        child_orbits: Vec::new(),
-    };
+    let mut entry = HierEntry::default();
     let (mut count, mut extra_irs, mut extra_mats) = (0usize, Vec::new(), Vec::new());
     while let Some(row) = rows.next()? {
         let (slot, key, val): (i64, Vec<u8>, Vec<u8>) = (row.get(0)?, row.get(1)?, row.get(2)?);
@@ -623,16 +618,7 @@ pub(crate) fn load_all_hier_entries(
     while let Some(row) = rows.next()? {
         let ih = IrHash(read_hash16(&row.get::<_, Vec<u8>>(0)?, "ir hash")?);
         let (slot, key, val): (i64, Vec<u8>, Vec<u8>) = (row.get(1)?, row.get(2)?, row.get(3)?);
-        let (entry, nrows) = by_ir.entry(ih).or_insert_with(|| {
-            (
-                HierEntry {
-                    stop: StopCacheEntry::default(),
-                    payment: None,
-                    child_orbits: Vec::new(),
-                },
-                0,
-            )
-        });
+        let (entry, nrows) = by_ir.entry(ih).or_insert_with(|| (HierEntry::default(), 0));
         apply_hier_row(entry, slot, &key, &val, &mut extra_irs, &mut extra_mats)
             .map_err(StoreError::Decode)?;
         *nrows += 1;

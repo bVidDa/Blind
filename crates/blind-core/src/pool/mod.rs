@@ -20,23 +20,23 @@ pub use quotient_cache::{
 use blind_bigint::Nat;
 pub use blind_codec::Limits;
 use blind_codec::{decode, encode};
-use blind_ir::{lower_tree, CompactOp, IrHash, RegionDecomposition, RegionIr};
+use blind_ir::{lower_tree, IrHash, RegionDecomposition, RegionIr};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 
 use crate::d0::{
-    compile_leaf_matrix, GuardFlowPlan, LeafMatrix, LeafMatrixHash, MatrixHash, MatrixPowerCache,
-    NatMatrix, SupportGraph, SupportHash,
+    GuardFlowPlan, LeafMatrix, LeafMatrixHash, MatrixHash, MatrixPowerCache, NatMatrix,
+    SupportGraph, SupportHash,
 };
 use crate::hierarchy::partial_auto::PartialAutoCacheEntry;
 use crate::hierarchy::summary::ChildSummary;
 use crate::pool::disk_api::PhaseAtlasCache;
 use crate::types::{EvalError, PoolConfig, PoolStats};
 
-use budget::ir_tracked_bytes;
-use evict::{update_min_pid, CacheEntry, CachedDecomp, EvictHeap, EvictKey, GuardKey};
+use budget::{ir_tracked_bytes, IrEntry, IR_FLAG_CANONICAL};
+use evict::{CacheEntry, CachedDecomp, EvictHeap, EvictKey, GuardKey};
 
-const MAX_LEAF_REL_VARS: usize = 8;
+pub(super) const MAX_LEAF_REL_VARS: usize = 8;
 
 /// Content-addressed interning & LRU memory-governed execution Pool.
 pub struct Pool {
@@ -47,7 +47,7 @@ pub struct Pool {
     evict_heap: EvictHeap,
     power_cache: MatrixPowerCache,
     pid_index: pid_index::PidIndex,
-    ir_cache: FxHashMap<IrHash, CacheEntry<Arc<RegionIr>>>,
+    ir_cache: FxHashMap<IrHash, CacheEntry<IrEntry>>,
     decomp_cache: FxHashMap<IrHash, CacheEntry<CachedDecomp>>,
     matrix_cache: FxHashMap<MatrixHash, CacheEntry<Arc<NatMatrix>>>,
     support_cache: FxHashMap<SupportHash, CacheEntry<SupportGraph>>,
@@ -55,10 +55,10 @@ pub struct Pool {
     guard_flows: FxHashMap<GuardKey, CacheEntry<GuardFlowPlan>>,
     child_summaries: FxHashMap<IrHash, CacheEntry<ChildSummary>>,
     hier_cache: FxHashMap<IrHash, CacheEntry<HierEntry>>,
-    d0_ir_to_pair: FxHashMap<IrHash, (MatrixHash, SupportHash)>,
-    canonical_irs: FxHashSet<IrHash>,
+    /// Sub-region D0 links & canonical flags not resident in `ir_cache` (empty on flat L0).
+    d0_sub_links: FxHashMap<IrHash, (MatrixHash, SupportHash)>,
+    canonical_sub_irs: FxHashSet<IrHash>,
     partial_auto_plans: FxHashMap<IrHash, PartialAutoCacheEntry>,
-    ir_min_pid: FxHashMap<IrHash, Nat>,
     reverse_matrix_pids: FxHashMap<MatrixHash, Nat>,
     reverse_leaf_pids: FxHashMap<LeafMatrixHash, Nat>,
     dirty_irs: FxHashSet<IrHash>,
@@ -112,10 +112,9 @@ impl Pool {
             guard_flows: FxHashMap::default(),
             child_summaries: FxHashMap::default(),
             hier_cache: FxHashMap::default(),
-            d0_ir_to_pair: FxHashMap::default(),
-            canonical_irs: FxHashSet::default(),
+            d0_sub_links: FxHashMap::default(),
+            canonical_sub_irs: FxHashSet::default(),
             partial_auto_plans: FxHashMap::default(),
-            ir_min_pid: FxHashMap::default(),
             reverse_matrix_pids: FxHashMap::default(),
             reverse_leaf_pids: FxHashMap::default(),
             dirty_irs: FxHashSet::default(),
@@ -172,7 +171,11 @@ impl Pool {
         s.ir_entries = self.ir_cache.len();
         s.matrix_entries = self.matrix_cache.len();
         s.support_entries = self.support_cache.len();
-        s.guard_face_entries = self.guard_flows.values().map(|e| e.value.faces.len()).sum();
+        s.guard_face_entries = self
+            .guard_flows
+            .values()
+            .map(|e| e.value.face_count())
+            .sum();
         s.summary_entries = self.child_summaries.len();
         s
     }
@@ -185,11 +188,25 @@ impl Pool {
 
     #[inline]
     pub(crate) fn is_canonical_ir(&self, hash: &IrHash) -> bool {
-        self.canonical_irs.contains(hash) || self.ir_cache.contains_key(hash)
+        self.ir_cache.contains_key(hash) || self.canonical_sub_irs.contains(hash)
     }
 
     pub(crate) fn register_canonical_tree(&mut self, region: &RegionIr) {
-        if self.canonical_irs.insert(region.ir_hash) {
+        let newly_marked = match self.ir_cache.get_mut(&region.ir_hash) {
+            Some(e) if e.value.is_canonical() => false,
+            Some(e) => {
+                e.value.flags |= IR_FLAG_CANONICAL;
+                true
+            }
+            None => self.canonical_sub_irs.insert(region.ir_hash),
+        };
+        if newly_marked {
+            self.register_canonical_children(region);
+        }
+    }
+
+    fn register_canonical_children(&mut self, region: &RegionIr) {
+        if region.has_calls {
             for item in &region.items {
                 if let blind_ir::RegionItem::CallNode { child, .. } = item {
                     self.register_canonical_tree(child);
@@ -235,13 +252,13 @@ impl Pool {
             let now = self.tick();
             if let Some(entry) = self.ir_cache.get_mut(&hash) {
                 // Instruction limits belong to this request, not the one that warmed the IR.
-                if max_instructions
-                    .is_some_and(|limit| crate::hierarchy::region_ops_count(&entry.value) > limit)
-                {
+                if max_instructions.is_some_and(|limit| {
+                    crate::hierarchy::region_ops_count(&entry.value.ir) > limit
+                }) {
                     return Err(blind_codec::CodecError::InstructionLimitExceeded.into());
                 }
                 entry.last_used = now;
-                let ir = Arc::clone(&entry.value);
+                let ir = Arc::clone(&entry.value.ir);
                 self.stats.ir_hits += 1;
                 self.record_touch(now, EvictKey::Ir(hash));
                 self.register_canonical_tree(&ir);
@@ -256,79 +273,60 @@ impl Pool {
         } else {
             encode(&nodes, &Limits::default())?.0
         };
-        self.register_canonical_tree(&ir);
-        self.intern_ir(ir.clone());
+        self.intern_ir_with_meta(ir.clone(), true, Some(&canonical_pid));
+        self.register_canonical_children(&ir);
         self.pid_index.insert(key, ir.ir_hash, true);
-        update_min_pid(&mut self.ir_min_pid, ir.ir_hash, &canonical_pid);
         self.record_d0_reverse_pid(&ir, &canonical_pid);
         self.enforce_budget();
         Ok(ir)
     }
 
-    fn record_d0_reverse_pid(&mut self, ir: &RegionIr, canonical_pid: &Nat) {
-        if ir.has_deltas || ir.has_calls || ir.depth != 0 {
-            return;
-        }
-        let Some(ops) = ir.flat_ops() else {
-            return;
-        };
-        if !ir.has_guards {
-            let mhash = self
-                .d0_ir_to_pair
-                .get(&ir.ir_hash)
-                .map(|&(mh, _)| mh)
-                .unwrap_or_else(|| NatMatrix::from_d0_ops(ops, ir.width).hash);
-            if update_min_pid(&mut self.reverse_matrix_pids, mhash, canonical_pid) {
-                self.dirty_reverse_pids.insert((1, mhash.0));
-            }
-        } else {
-            let now = self.tick();
-            if let Some(h) = self.get_or_compile_leaf_matrix(ir.ir_hash, ops, ir.width, now) {
-                if update_min_pid(&mut self.reverse_leaf_pids, h, canonical_pid) {
-                    self.dirty_reverse_pids.insert((2, h.0));
-                }
-            }
-        }
-    }
-
-    fn get_or_compile_leaf_matrix(
-        &mut self,
-        ir_hash: IrHash,
-        ops: &[CompactOp],
-        width: usize,
-        now: u64,
-    ) -> Option<LeafMatrixHash> {
-        if let Some(entry) = self.leaf_matrices.get_mut(&ir_hash) {
-            entry.last_used = now;
-            let h = entry.value.hash;
-            self.record_touch(now, EvictKey::LeafMatrix(ir_hash));
-            return Some(h);
-        }
-        let lm = compile_leaf_matrix(ops, width, MAX_LEAF_REL_VARS)?;
-        let h = lm.hash;
-        self.insert_compiled_leaf_matrix(ir_hash, lm, now);
-        Some(h)
-    }
-
     pub fn intern_ir(&mut self, ir: Arc<RegionIr>) -> IrHash {
+        self.intern_ir_with_meta(ir, false, None)
+    }
+
+    fn intern_ir_with_meta(
+        &mut self,
+        ir: Arc<RegionIr>,
+        canonical: bool,
+        min_pid: Option<&Nat>,
+    ) -> IrHash {
         let hash = ir.ir_hash;
         let now = self.tick();
         if let Some(entry) = self.ir_cache.get_mut(&hash) {
             entry.last_used = now;
+            if let Some(pid) = min_pid {
+                entry.value.update_min_pid(pid);
+            } else if canonical {
+                entry.value.flags |= IR_FLAG_CANONICAL;
+            }
             self.record_touch(now, EvictKey::Ir(hash));
             return hash;
         }
+        let is_canon = canonical || self.canonical_sub_irs.remove(&hash);
+        let d0_pair = self.d0_sub_links.remove(&hash).map(Box::new);
+        let flags = if is_canon || min_pid.is_some() {
+            IR_FLAG_CANONICAL
+        } else {
+            0
+        };
         let bytes = ir_tracked_bytes(&ir, self.ir_cache.is_empty(), self.config.max_ram_bytes);
         self.tracked_bytes += bytes;
+        let value = IrEntry {
+            ir,
+            min_pid: min_pid.cloned(),
+            d0_pair,
+            flags,
+        };
         self.ir_cache.insert(
             hash,
             CacheEntry {
-                value: ir,
+                value,
                 bytes,
                 last_used: now,
             },
         );
-        if self.canonical_irs.contains(&hash) {
+        if is_canon {
             self.dirty_irs.insert(hash);
         }
         self.record_touch(now, EvictKey::Ir(hash));
@@ -339,10 +337,10 @@ impl Pool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::d0::MaskKey;
+    use crate::d0::{compile_leaf_matrix, MaskKey};
     use crate::StopResult;
     use blind_codec::Limits;
-    use blind_ir::region_from_flat_ops;
+    use blind_ir::{region_from_flat_ops, CompactOp};
 
     #[test]
     fn d0_support_survives_immediate_eviction() {

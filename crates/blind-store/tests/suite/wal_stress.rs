@@ -726,7 +726,7 @@ fn wal_first_zero_never_vs_upto_negative_control_and_slot80() {
             .load_guard_flow_snapshot(&ir_guard.ir_hash)
             .unwrap()
             .unwrap();
-        assert_eq!(gf_loaded.faces.len(), gf.faces.len());
+        assert_eq!(gf_loaded.face_count(), gf.face_count());
         let gf_got = gf_loaded
             .evaluate(
                 &gf_init,
