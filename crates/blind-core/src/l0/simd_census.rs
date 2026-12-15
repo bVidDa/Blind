@@ -15,7 +15,7 @@
 use blind_bigint::Nat;
 use blind_codec::alphabet::ORDINARY_SHAPES;
 use blind_codec::{decode, Limits};
-use blind_ir::lower_tree;
+use blind_ir::{classify_prime_sieve_l0, lower_tree, PrimeSieveClass};
 use serde::Serialize;
 use std::time::Instant;
 
@@ -777,13 +777,11 @@ fn hunt_frontier_worker(
     next_idx: &AtomicUsize,
     probe_inputs: &[Vec<u64>],
     max_steps: u64,
+    primes_only: bool,
 ) -> HuntWorkerAccum {
     let mut acc = HuntWorkerAccum::default();
-    let mut pool = Pool::default();
-    let lim = Limits::l0();
-    let max_steps_nat = Nat::from_u64(max_steps);
+    let (mut pool, lim, max_steps_nat) = (Pool::default(), Limits::l0(), Nat::from_u64(max_steps));
     let mut init_buf: SmallVec<[Nat; 16]> = SmallVec::new();
-
     loop {
         let idx = next_idx.fetch_add(1, Ordering::Relaxed);
         if idx >= frontier_items.len() {
@@ -791,29 +789,33 @@ fn hunt_frontier_worker(
         }
         let (pid, cls) = frontier_items[idx];
         let pid_nat = Nat::from_u64(pid);
-        let Ok(nodes) = decode(&pid_nat, &lim, None) else {
+        let (Ok(nodes), is_general) = (decode(&pid_nat, &lim, None), cls == EngineClass::GeneralL0)
+        else {
             continue;
         };
         let Ok(ir) = lower_tree(&nodes) else {
             continue;
         };
-        if ir.width == 0 {
+        let ops_opt = (ir.width > 0).then(|| ir.flat_ops()).flatten();
+        if ir.width == 0
+            || (primes_only
+                && ops_opt.is_some_and(|ops| {
+                    classify_prime_sieve_l0(ops, ir.width).0 != PrimeSieveClass::IrreduciblePrime
+                }))
+        {
             continue;
         }
-        let is_general = cls == EngineClass::GeneralL0;
         if is_general {
             acc.general_l0_pids.push(pid);
         } else if cls == EngineClass::ParametricClosedL0 {
             acc.parametric_closed_count += 1;
         }
-
         let probes = build_probes_for_width(probe_inputs, ir.width);
-        let ops_opt = ir.flat_ops();
         let mut recorded_cryptid = false;
-
         for (probe_idx, probe_u64) in probes.iter().enumerate() {
             let fast =
                 ops_opt.and_then(|ops| fast_first_zero_u128(ops, ir.width, probe_u64, max_steps));
+            let mut proved_early = None;
             let outcome = match fast {
                 Some(FastStop::Found(t)) => Ok(StopResult::Found(Nat::from_u64(t))),
                 Some(FastStop::UpTo) => Ok(StopResult::UpTo(max_steps_nat.clone())),
@@ -821,7 +823,24 @@ fn hunt_frontier_worker(
                 None => {
                     init_buf.clear();
                     init_buf.extend(probe_u64.iter().copied().map(Nat::from_u64));
-                    pool.first_zero_until(&ir, &init_buf, &max_steps_nat, 0)
+                    let early = is_general
+                        && ops_opt.is_some_and(|ops| {
+                            let ok = prove_never_certificate(
+                                ops,
+                                ir.width,
+                                &init_buf,
+                                0,
+                                Some(&pid_nat),
+                            )
+                            .is_some();
+                            proved_early = Some(ok);
+                            ok
+                        });
+                    if early {
+                        Ok(StopResult::Never)
+                    } else {
+                        pool.first_zero_until(&ir, &init_buf, &max_steps_nat, 0)
+                    }
                 }
             };
             match outcome {
@@ -830,31 +849,32 @@ fn hunt_frontier_worker(
                         acc.update_beaver(steps_u64, pid, probe_idx, probe_u64);
                     }
                 }
-                Ok(StopResult::UpTo(_)) | Ok(StopResult::Never) => {
-                    if is_general && !recorded_cryptid {
-                        if let Some(ops) = ops_opt {
+                Ok(StopResult::UpTo(_)) | Ok(StopResult::Never)
+                    if is_general && !recorded_cryptid && proved_early != Some(true) =>
+                {
+                    let unproven = proved_early == Some(false)
+                        || ops_opt.is_some_and(|ops| {
                             init_buf.clear();
                             init_buf.extend(probe_u64.iter().copied().map(Nat::from_u64));
-                            if prove_never_certificate(ops, ir.width, &init_buf, 0, Some(&pid_nat))
+                            prove_never_certificate(ops, ir.width, &init_buf, 0, Some(&pid_nat))
                                 .is_none()
-                            {
-                                let kind = if matches!(outcome, Ok(StopResult::UpTo(_))) {
-                                    "up_to"
-                                } else {
-                                    "never"
-                                };
-                                acc.unproven_cryptids.push(UnprovenCryptid {
-                                    pid,
-                                    width: ir.width,
-                                    kind: kind.to_owned(),
-                                    probe: probe_u64.clone(),
-                                });
-                                recorded_cryptid = true;
-                            }
-                        }
+                        });
+                    if unproven {
+                        let kind = if matches!(outcome, Ok(StopResult::UpTo(_))) {
+                            "up_to"
+                        } else {
+                            "never"
+                        };
+                        acc.unproven_cryptids.push(UnprovenCryptid {
+                            pid,
+                            width: ir.width,
+                            kind: kind.to_owned(),
+                            probe: probe_u64.clone(),
+                        });
+                        recorded_cryptid = true;
                     }
                 }
-                Err(_) => {}
+                _ => {}
             }
         }
     }
@@ -870,13 +890,24 @@ pub fn hunt_frontier_batch(
     max_steps: u64,
     threads: usize,
 ) -> SimdHuntReport {
+    hunt_frontier_batch_filtered(start, count, probe_inputs, max_steps, threads, false)
+}
+
+/// Multithreaded SIMD L0 census + frontier hunter with optional `classify_prime_sieve_l0` prime filter.
+#[must_use]
+pub fn hunt_frontier_batch_filtered(
+    start: u64,
+    count: u64,
+    probe_inputs: &[Vec<u64>],
+    max_steps: u64,
+    threads: usize,
+    primes_only: bool,
+) -> SimdHuntReport {
     let t0 = Instant::now();
-    let threads_opt = (threads > 0).then_some(threads);
     let (mut census, mut frontier_items) =
-        run_l0_simd_census_internal(start, count, threads_opt, true);
+        run_l0_simd_census_internal(start, count, (threads > 0).then_some(threads), true);
     frontier_items.sort_unstable_by_key(|&(pid, _)| pid);
     census.frontier_pids = frontier_items.iter().map(|&(pid, _)| pid).collect();
-
     #[cfg(not(target_arch = "wasm32"))]
     let n_threads = if threads > 0 {
         threads
@@ -887,58 +918,58 @@ pub fn hunt_frontier_batch(
     }
     .max(1)
     .min(frontier_items.len().max(1));
-
-    let next_idx = AtomicUsize::new(0);
-    let mut merged = HuntWorkerAccum::default();
-
+    let (next_idx, mut merged) = (AtomicUsize::new(0), HuntWorkerAccum::default());
     if !frontier_items.is_empty() {
+        let run_one = || {
+            hunt_frontier_worker(
+                &frontier_items,
+                &next_idx,
+                probe_inputs,
+                max_steps,
+                primes_only,
+            )
+        };
         #[cfg(not(target_arch = "wasm32"))]
         if n_threads > 1 && frontier_items.len() >= 8 {
-            let (frontier_ref, cursor_ref) = (&frontier_items, &next_idx);
-            let partials: Vec<_> = std::thread::scope(|s| {
-                let handles: Vec<_> = (0..n_threads)
+            let (fref, cref) = (&frontier_items, &next_idx);
+            let parts: Vec<_> = std::thread::scope(|s| {
+                let hs: Vec<_> = (0..n_threads)
                     .map(|_| {
                         s.spawn(move || {
-                            hunt_frontier_worker(frontier_ref, cursor_ref, probe_inputs, max_steps)
+                            hunt_frontier_worker(fref, cref, probe_inputs, max_steps, primes_only)
                         })
                     })
                     .collect();
-                handles
-                    .into_iter()
+                hs.into_iter()
                     .map(|h| h.join().expect("hunt_frontier_batch worker panicked"))
                     .collect()
             });
-            for part in partials {
+            for part in parts {
                 merged.merge(part);
             }
         } else {
-            merged = hunt_frontier_worker(&frontier_items, &next_idx, probe_inputs, max_steps);
+            merged = run_one();
         }
         #[cfg(target_arch = "wasm32")]
         {
-            merged = hunt_frontier_worker(&frontier_items, &next_idx, probe_inputs, max_steps);
+            merged = run_one();
         }
     }
-
     merged.general_l0_pids.sort_unstable();
     merged.unproven_cryptids.sort_by_key(|c| c.pid);
-
-    let elapsed_secs = t0.elapsed().as_secs_f64();
-    let elapsed_ms = elapsed_secs * 1000.0;
-    let pids_per_sec = if elapsed_secs > 0.0 {
-        (census.count as f64) / elapsed_secs
-    } else {
-        0.0
-    };
-
+    let secs = t0.elapsed().as_secs_f64();
     SimdHuntReport {
         start: census.start,
         count: census.count,
         max_steps,
         used_avx2: census.used_avx2,
-        elapsed_ms,
+        elapsed_ms: secs * 1000.0,
         census_elapsed_ms: census.elapsed_ms,
-        pids_per_sec,
+        pids_per_sec: if secs > 0.0 {
+            census.count as f64 / secs
+        } else {
+            0.0
+        },
         class_counts: census.class_counts,
         frontier_count: census.frontier_pids.len(),
         frontier_pids: census.frontier_pids,

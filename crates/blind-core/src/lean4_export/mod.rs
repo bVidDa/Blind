@@ -93,6 +93,16 @@ pub fn export_lean4_theorem(
             );
             s.push_str(&body);
         }
+        ProofAxiom::PisanoDoubling(pd) => {
+            let body = crate::l0::pisano_lean4::emit_lean4_pisano_doubling_body(
+                ops,
+                width,
+                initial,
+                cert.stop_var,
+                pd,
+            );
+            s.push_str(&body);
+        }
         ProofAxiom::ConeRouterLock(cr) => ctx.emit_cone_router(&mut s, cr),
         ProofAxiom::BackwardBasinSaturation(bb) => ctx.emit_backward_basin(&mut s, bb),
         ProofAxiom::SinkProjected { kept_vars, inner } => {

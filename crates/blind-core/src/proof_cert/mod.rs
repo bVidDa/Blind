@@ -52,6 +52,9 @@ use crate::l0::periodic_orbit::{
 use crate::l0::periodic_stride::{
     try_prove_never_periodic_stride, verify_periodic_stride_cert, PeriodicAffineStrideCert,
 };
+use crate::l0::pisano_never::{
+    try_prove_never_pisano_doubling, verify_pisano_doubling_cert, PisanoDoublingCert,
+};
 use crate::l0::positive_regime::{
     try_prove_never_positive_regime, verify_positive_regime_cert, PositiveRegimeCert,
 };
@@ -77,6 +80,7 @@ pub enum ProofError {
     InvalidPeriodicStrideCertificate,
     InvalidPassLinearCertificate,
     InvalidModularEpochCertificate,
+    InvalidPisanoDoublingCertificate,
     InvalidConeRouterCertificate,
     InvalidBackwardBasinCertificate,
     InvalidSinkSliceCertificate,
@@ -118,6 +122,7 @@ pub enum ProofAxiom {
     PeriodicAffineStride(PeriodicAffineStrideCert),
     PassLinearInvariant(PassLinearInvariantCert),
     ModularEpochReturn(ModularEpochCert),
+    PisanoDoubling(PisanoDoublingCert),
     ConeRouterLock(ConeRouterCert),
     BackwardBasinSaturation(BackwardBasinCert),
     SinkProjected {
@@ -314,6 +319,11 @@ pub fn prove_never_certificate(
         .or_else(|| {
             try_prove_never_sink_sliced(ops, width, initial, stop_var).and_then(&make_verified)
         })
+        .or_else(|| {
+            try_prove_never_pisano_doubling(ops, width, initial, stop_var)
+                .map(ProofAxiom::PisanoDoubling)
+                .and_then(&make_verified)
+        })
 }
 
 /// Emit a verified semigroup growth certificate for a flat `GuardFlowD0` / `PureD0` program.
@@ -473,6 +483,7 @@ pub fn verify_proof_certificate(
         ProofAxiom::ModularEpochReturn(me) => {
             verify_modular_epoch_cert(ops, width, initial, sv, me)
         }
+        ProofAxiom::PisanoDoubling(pd) => verify_pisano_doubling_cert(ops, width, initial, sv, pd),
         ProofAxiom::ConeRouterLock(cr) => {
             if cr.stop_var != sv || !verify_cone_router_cert(ops, width, initial, cr) {
                 return Err(ProofError::InvalidConeRouterCertificate);

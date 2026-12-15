@@ -23,6 +23,7 @@ pub mod pair;
 pub mod parametric_util;
 pub mod pass_polyhedron;
 pub mod pass_polyhedron_export;
+pub mod pass_polyhedron_pullback;
 pub mod past_basin;
 pub mod past_density;
 pub mod periodic_block;
@@ -35,6 +36,8 @@ pub mod phase_atlas_arith;
 mod phase_atlas_euclid;
 pub mod phase_atlas_export;
 pub mod pisano_accel;
+pub mod pisano_lean4;
+pub mod pisano_never;
 pub mod plan;
 pub mod poly_roots;
 pub mod positive_fir;
@@ -163,6 +166,13 @@ pub use phase_atlas::{
 };
 pub use phase_atlas_arith::ArithFilter;
 pub use phase_atlas_export::{emit_lean4_phase_atlas_region, emit_smt2_phase_atlas_region};
+pub use pisano_lean4::{
+    emit_lean4_pisano_doubling, emit_lean4_pisano_doubling_body, emit_smt2_pisano_doubling_module,
+};
+pub use pisano_never::{
+    try_prove_never_pisano_doubling, verify_pisano_doubling_cert, PisanoDoublingCert,
+    PisanoRegTemplate,
+};
 pub use plan::{DeltaPlan, DormantPlan, L0Plan, L0PlanExt, L0PlanKind, PostPass1};
 pub use positive_fir::{try_shortcut_reservoir_step, PositiveFirClock};
 pub use positive_regime::{
@@ -203,7 +213,10 @@ pub use seq_synth_hier::{
 pub use seq_synth_quasi::{
     build_quasi_pascal_matrix, infer_quasi_polynomial_diffs, try_synthesize_quasi_polynomial_pascal,
 };
-pub use simd_census::{run_l0_simd_census, SimdCensusSummary};
+pub use simd_census::{
+    hunt_frontier_batch, hunt_frontier_batch_filtered, run_l0_simd_census, SimdCensusSummary,
+    SimdHuntReport,
+};
 pub use sink_slice::{
     backward_dep_cone, emit_lean4_sink_projected_body, emit_smt2_sink_projected_module,
     try_prove_never_sink_sliced, validate_and_project_sink_slice, verify_sink_slice_cert,

@@ -7,6 +7,9 @@ use core::cmp::Ordering;
 use serde::Serialize;
 
 use crate::l0::ehrhart::Rat;
+use crate::l0::pass_polyhedron_pullback::{
+    build_pullback_trace, collect_pullback_candidates, PULLBACK_TRACE_STEPS,
+};
 use crate::literal::step_ops_nat;
 use crate::proof_cert::ProofError;
 
@@ -724,6 +727,99 @@ fn minimize_cert(
     }
 }
 
+fn solve_polyhedron_cands(
+    ops: &[CompactOp],
+    branches: &[CompiledPassBranch],
+    width: usize,
+    initial: &[Nat],
+    stop_var: usize,
+    prefix_steps: usize,
+    mut cands: Vec<(Vec<i64>, SignedInt)>,
+) -> Option<PassLinearInvariantCert> {
+    let (mut relaxed, mut final_wits) = (vec![false; cands.len()], None);
+    while !cands.is_empty() {
+        let m = cands.len();
+        let inv_prem: Vec<LinRow> = cands
+            .iter()
+            .map(|(w, c)| {
+                (
+                    w.iter().map(|&x| SignedInt::from_i64(x)).collect(),
+                    c.clone(),
+                )
+            })
+            .collect();
+        let (mut all_wits, mut failed) = (Vec::with_capacity(branches.len()), None);
+        for br in branches {
+            let mut prem = inv_prem.clone();
+            prem.extend(br.region.iter().cloned());
+            let (mut bw, mut cached_inf) = (Vec::with_capacity(m), None::<BranchFarkasWitness>);
+            for (j, (iw, ic)) in inv_prem.iter().enumerate() {
+                if let Some(ref inf) = cached_inf {
+                    bw.push(inf.clone());
+                    continue;
+                }
+                let tw = vec_mul_mat(iw, &br.map);
+                if let Some(wit) =
+                    solve_dual_farkas(&prem, &tw, ic, width, m, br.region.len(), true)
+                {
+                    if wit.denom == "0" {
+                        cached_inf = Some(wit.clone());
+                    }
+                    bw.push(wit);
+                } else {
+                    failed = Some((j, vec_gcd_nat(&tw)));
+                    break;
+                }
+            }
+            if failed.is_some() {
+                break;
+            }
+            all_wits.push(bw);
+        }
+        if let Some((fi, g_tgt)) = failed {
+            if !relaxed[fi] && g_tgt > Nat::ONE {
+                let gs = SignedInt::from_nat(&g_tgt);
+                let rounded = cands[fi].1.div_floor(&gs).mul_ref(&gs);
+                if rounded < cands[fi].1 && (cands[fi].0[stop_var] <= 0 || rounded.is_positive()) {
+                    cands[fi].1 = rounded;
+                    relaxed[fi] = true;
+                    continue;
+                }
+            }
+            cands.remove(fi);
+            relaxed.remove(fi);
+        } else {
+            final_wits = Some(all_wits);
+            break;
+        }
+    }
+    let step_wits = final_wits?;
+    let inv_prem: Vec<LinRow> = cands
+        .iter()
+        .map(|(w, c)| {
+            (
+                w.iter().map(|&x| SignedInt::from_i64(x)).collect(),
+                c.clone(),
+            )
+        })
+        .collect();
+    let mut sv_w = vec![SignedInt::ZERO; width];
+    sv_w[stop_var] = SignedInt::ONE;
+    let sw = solve_dual_farkas(
+        &inv_prem,
+        &sv_w,
+        &SignedInt::ONE,
+        width,
+        cands.len(),
+        0,
+        false,
+    )?;
+    let cert = minimize_cert(prefix_steps, &cands, &step_wits, &sw);
+    verify_pass_linear_cert(ops, width, initial, stop_var, &cert)
+        .ok()
+        .map(|()| cert)
+}
+
 /// Attempt to discover and independently certify a pass-level piecewise-linear polyhedral
 /// invariant (`Axiom 16`) proving `state[stop_var] > 0` for all `t >= 0`.
 #[must_use]
@@ -743,103 +839,42 @@ pub fn try_prove_never_pass_linear(
         return None;
     }
     let branches = compile_pass_branches(ops, width)?;
-    let mut cur = initial.to_vec();
-    for prefix_steps in 0..=MAX_POLY_PREFIX {
-        if prefix_steps > 0 {
-            step_ops_nat(ops, &mut cur);
-            if cur[stop_var].is_zero() {
-                return None;
-            }
+    let traj = build_pullback_trace(
+        ops,
+        initial,
+        stop_var,
+        MAX_POLY_PREFIX + PULLBACK_TRACE_STEPS + 1,
+    )?;
+    let max_pfx = MAX_POLY_PREFIX.min(traj.len().saturating_sub(2));
+    for pfx in 0..=max_pfx {
+        let cands = collect_candidates(&branches, width, &traj[pfx], &traj[pfx + 1], stop_var);
+        if let Some(cert) =
+            solve_polyhedron_cands(ops, &branches, width, initial, stop_var, pfx, cands)
+        {
+            return Some(cert);
         }
-        let mut s1 = cur.clone();
-        step_ops_nat(ops, &mut s1);
-        let mut cands = collect_candidates(&branches, width, &cur, &s1, stop_var);
-        let (mut relaxed, mut final_wits) = (vec![false; cands.len()], None);
-        while !cands.is_empty() {
-            let m = cands.len();
-            let inv_prem: Vec<LinRow> = cands
-                .iter()
-                .map(|(w, c)| {
-                    (
-                        w.iter().map(|&x| SignedInt::from_i64(x)).collect(),
-                        c.clone(),
-                    )
-                })
-                .collect();
-            let (mut all_wits, mut failed) = (Vec::with_capacity(branches.len()), None);
-            for br in &branches {
-                let mut prem = inv_prem.clone();
-                prem.extend(br.region.iter().cloned());
-                let (mut bw, mut cached_inf) = (Vec::with_capacity(m), None::<BranchFarkasWitness>);
-                for (j, (iw, ic)) in inv_prem.iter().enumerate() {
-                    if let Some(ref inf) = cached_inf {
-                        bw.push(inf.clone());
-                        continue;
-                    }
-                    let tw = vec_mul_mat(iw, &br.map);
-                    if let Some(wit) =
-                        solve_dual_farkas(&prem, &tw, ic, width, m, br.region.len(), true)
-                    {
-                        if wit.denom == "0" {
-                            cached_inf = Some(wit.clone());
-                        }
-                        bw.push(wit);
-                    } else {
-                        failed = Some((j, vec_gcd_nat(&tw)));
-                        break;
-                    }
-                }
-                if failed.is_some() {
-                    break;
-                }
-                all_wits.push(bw);
-            }
-            if let Some((fi, g_tgt)) = failed {
-                if !relaxed[fi] && g_tgt > Nat::ONE {
-                    let gs = SignedInt::from_nat(&g_tgt);
-                    let rounded = cands[fi].1.div_floor(&gs).mul_ref(&gs);
-                    if rounded < cands[fi].1
-                        && (cands[fi].0[stop_var] <= 0 || rounded.is_positive())
-                    {
-                        cands[fi].1 = rounded;
-                        relaxed[fi] = true;
-                        continue;
-                    }
-                }
-                cands.remove(fi);
-                relaxed.remove(fi);
-            } else {
-                final_wits = Some(all_wits);
-                break;
-            }
-        }
-        let Some(step_wits) = final_wits else {
-            continue;
-        };
-        let inv_prem: Vec<LinRow> = cands
-            .iter()
-            .map(|(w, c)| {
-                (
-                    w.iter().map(|&x| SignedInt::from_i64(x)).collect(),
-                    c.clone(),
-                )
+    }
+    for pfx in 0..=max_pfx {
+        let s0 = &traj[pfx];
+        let mut cands = collect_candidates(&branches, width, s0, &traj[pfx + 1], stop_var);
+        let active: Vec<usize> = (0..width)
+            .filter(|&v| {
+                !(s0[v].is_zero()
+                    && branches
+                        .iter()
+                        .all(|b| b.map[v].iter().all(SignedInt::is_zero)))
             })
             .collect();
-        let mut sv_w = vec![SignedInt::ZERO; width];
-        sv_w[stop_var] = SignedInt::ONE;
-        if let Some(sw) = solve_dual_farkas(
-            &inv_prem,
-            &sv_w,
-            &SignedInt::ONE,
-            width,
-            cands.len(),
-            0,
-            false,
-        ) {
-            let cert = minimize_cert(prefix_steps, &cands, &step_wits, &sw);
-            if verify_pass_linear_cert(ops, width, initial, stop_var, &cert).is_ok() {
-                return Some(cert);
-            }
+        let end = (pfx + PULLBACK_TRACE_STEPS + 1).min(traj.len());
+        for (w, rhs) in
+            collect_pullback_candidates(&branches, &active, &traj[pfx..end], stop_var, width)
+        {
+            push_cand(&mut cands, w, rhs);
+        }
+        if let Some(cert) =
+            solve_polyhedron_cands(ops, &branches, width, initial, stop_var, pfx, cands)
+        {
+            return Some(cert);
         }
     }
     None

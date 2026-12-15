@@ -80,6 +80,11 @@ pub fn export_smt2_theorem(
                 ops, width, initial, sv, pid, me,
             );
         }
+        ProofAxiom::PisanoDoubling(pd) => {
+            return crate::l0::pisano_lean4::emit_smt2_pisano_doubling_module(
+                ops, width, initial, sv, pid, pd,
+            );
+        }
         ProofAxiom::SinkProjected { kept_vars, inner } => {
             return crate::l0::sink_slice::emit_smt2_sink_projected_module(
                 ops, width, initial, sv, pid, kept_vars, inner,

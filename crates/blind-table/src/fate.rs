@@ -741,6 +741,7 @@ fn axiom_name(axiom: &ProofAxiom) -> String {
         ProofAxiom::PeriodicAffineStride(_) => "PeriodicAffineStride".to_string(),
         ProofAxiom::PassLinearInvariant(_) => "PassLinearInvariant".to_string(),
         ProofAxiom::ModularEpochReturn(_) => "ModularEpochReturn".to_string(),
+        ProofAxiom::PisanoDoubling(_) => "PisanoDoubling".to_string(),
         ProofAxiom::SinkProjected { .. } => "SinkProjected".to_string(),
         ProofAxiom::HierarchicalItsSummary(_) => "HierarchicalItsSummary".to_string(),
         ProofAxiom::HierarchicalMultiLocIts(_) => "HierarchicalMultiLocIts".to_string(),
