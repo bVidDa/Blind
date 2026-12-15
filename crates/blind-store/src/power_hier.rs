@@ -444,45 +444,47 @@ pub(crate) fn write_hier_rows<'a>(
     };
 
     for (ih, he) in items {
-        if let Some(opt_bound) = he.stop.dag_bound {
-            let mut w = BinWriter::new();
-            match opt_bound {
-                None => w.write_u8(0),
-                Some((b, simple)) => {
-                    w.write_u8(1);
-                    w.write_uleb(b);
-                    w.write_u8(u8::from(simple));
+        if let Some(ref stop) = he.stop {
+            if let Some(opt_bound) = stop.dag_bound {
+                let mut w = BinWriter::new();
+                match opt_bound {
+                    None => w.write_u8(0),
+                    Some((b, simple)) => {
+                        w.write_u8(1);
+                        w.write_uleb(b);
+                        w.write_u8(u8::from(simple));
+                    }
                 }
+                put(ih, SLOT_HIER_DAG, KEY_DAG, &w.buf)?;
             }
-            put(ih, SLOT_HIER_DAG, KEY_DAG, &w.buf)?;
-        }
-        for (&mask, &(next_mask, cost)) in &he.stop.support_edges {
-            let mut key = [b'e'; 9];
-            key[1..9].copy_from_slice(&mask.to_le_bytes());
-            let mut w = BinWriter::new();
-            w.write_uleb(next_mask);
-            w.write_uleb(cost as u32 as u64);
-            put(ih, SLOT_HIER_STOP, &key, &w.buf)?;
-        }
-        for (&sv, opt_ds) in &he.stop.date_slices {
-            let (mut kw, mut vw) = (BinWriter::new(), BinWriter::new());
-            kw.write_u8(b's');
-            kw.write_uleb(sv as u64);
-            match opt_ds {
-                None => vw.write_u8(0),
-                Some(DateSlice::ConstantNever) => vw.write_u8(1),
-                Some(DateSlice::Projected {
-                    sliced_ir,
-                    mapping,
-                    sliced_stop,
-                }) => {
-                    vw.write_u8(2);
-                    vw.write_bytes(&encode_region(sliced_ir));
-                    write_u32_vec(&mut vw, mapping);
-                    vw.write_uleb(*sliced_stop as u64);
+            for (&mask, &(next_mask, cost)) in &stop.support_edges {
+                let mut key = [b'e'; 9];
+                key[1..9].copy_from_slice(&mask.to_le_bytes());
+                let mut w = BinWriter::new();
+                w.write_uleb(next_mask);
+                w.write_uleb(cost as u32 as u64);
+                put(ih, SLOT_HIER_STOP, &key, &w.buf)?;
+            }
+            for (&sv, opt_ds) in &stop.date_slices {
+                let (mut kw, mut vw) = (BinWriter::new(), BinWriter::new());
+                kw.write_u8(b's');
+                kw.write_uleb(sv as u64);
+                match opt_ds {
+                    None => vw.write_u8(0),
+                    Some(DateSlice::ConstantNever) => vw.write_u8(1),
+                    Some(DateSlice::Projected {
+                        sliced_ir,
+                        mapping,
+                        sliced_stop,
+                    }) => {
+                        vw.write_u8(2);
+                        vw.write_bytes(&encode_region(sliced_ir));
+                        write_u32_vec(&mut vw, mapping);
+                        vw.write_uleb(*sliced_stop as u64);
+                    }
                 }
+                put(ih, SLOT_HIER_STOP, &kw.buf, &vw.buf)?;
             }
-            put(ih, SLOT_HIER_STOP, &kw.buf, &vw.buf)?;
         }
         if let Some(ref pay) = he.payment {
             put(
@@ -536,14 +538,17 @@ pub(crate) fn apply_hier_row(
                 t => return Err(format!("unknown dag_bound tag {t}")),
             };
             r.finish_eof()?;
-            entry.stop.dag_bound = Some(b);
+            entry.stop_mut().dag_bound = Some(b);
         }
         SLOT_HIER_STOP if key.first() == Some(&b'e') && key.len() == 9 => {
             let mask = u64::from_le_bytes(key[1..9].try_into().unwrap());
             let mut r = BinReader::new(val);
             let (next_mask, cost) = (r.read_uleb()?, r.read_uleb()? as u32 as i32);
             r.finish_eof()?;
-            entry.stop.support_edges.insert(mask, (next_mask, cost));
+            entry
+                .stop_mut()
+                .support_edges
+                .insert(mask, (next_mask, cost));
         }
         SLOT_HIER_STOP if key.first() == Some(&b's') => {
             let mut kr = BinReader::new(&key[1..]);
@@ -565,13 +570,15 @@ pub(crate) fn apply_hier_row(
                 t => return Err(format!("unknown DateSlice tag {t}")),
             };
             vr.finish_eof()?;
-            entry.stop.date_slices.insert(sv, ds);
+            entry.stop_mut().date_slices.insert(sv, ds);
         }
         SLOT_HIER_PAYMENT if key == KEY_SHAPE => {
             let shape = decode_payment_shape(val)?;
-            let pay = entry.payment.get_or_insert(PaymentCacheEntry {
-                shape: shape.clone(),
-                calendars: Vec::new(),
+            let pay = entry.payment.get_or_insert_with(|| {
+                Box::new(PaymentCacheEntry {
+                    shape: shape.clone(),
+                    calendars: Vec::new(),
+                })
             });
             pay.shape = shape;
         }
@@ -584,13 +591,15 @@ pub(crate) fn apply_hier_row(
                     .iter()
                     .for_each(|pm| extra_mats.push(pm.hash));
             }
-            let pay = entry.payment.get_or_insert_with(|| PaymentCacheEntry {
-                shape: PaymentShape {
-                    width: 0,
-                    control: Vec::new(),
-                    items: Vec::new(),
-                },
-                calendars: Vec::new(),
+            let pay = entry.payment.get_or_insert_with(|| {
+                Box::new(PaymentCacheEntry {
+                    shape: PaymentShape {
+                        width: 0,
+                        control: Vec::new(),
+                        items: Vec::new(),
+                    },
+                    calendars: Vec::new(),
+                })
             });
             pay.calendars.push(cal);
         }

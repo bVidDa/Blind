@@ -962,7 +962,7 @@ mod tests {
         gf_d.compile_face_support(&k0);
         gf_d.compile_face_support(&k1);
         let (m0, m1) = (gf_d.ensure_face_matrix(&k0), gf_d.ensure_face_matrix(&k1));
-        assert!(Arc::ptr_eq(&m0, &m1) && gf_d.faces.len() == 2 && gf_d.active_matrices.len() == 1);
+        assert!(Arc::ptr_eq(&m0, &m1) && gf_d.face_count() == 2 && gf_d.active_matrix_count() == 1);
         let (mut rops, mut rinit, mut c) = (Vec::new(), vec![Nat::ZERO; 36], 0u32);
         for (l, g) in [(4, 99), (5, 99), (4, 28), (6, 28), (3, 29), (5, 29)] {
             rinit[(c + 1) as usize] = Nat::ONE;

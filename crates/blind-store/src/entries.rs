@@ -714,21 +714,18 @@ impl GuardFlowSnapshot {
     #[must_use]
     pub fn from_plan(plan: &GuardFlowPlan) -> Self {
         let mut faces: Vec<_> = plan
-            .faces
-            .iter()
+            .faces_iter()
             .map(|(k, v)| (k.clone(), (**v).clone()))
             .collect();
         faces.sort_by(|a, b| a.0.cmp(&b.0));
         let mut transitions: Vec<_> = plan
-            .transitions
-            .iter()
+            .transitions_iter()
             .map(|(k, (nk, v))| (k.clone(), nk.clone(), (**v).clone()))
             .collect();
         transitions.sort_by(|a, b| a.0.cmp(&b.0));
         let mut cycles: Vec<_> = plan
-            .cycles
-            .iter()
-            .map(|(k, (len, v))| (k.clone(), *len, (**v).clone()))
+            .cycles_iter()
+            .map(|(k, (len, v))| (k.clone(), len, (**v).clone()))
             .collect();
         cycles.sort_by(|a, b| a.0.cmp(&b.0));
         Self {
@@ -746,13 +743,13 @@ impl GuardFlowSnapshot {
         let mut plan = GuardFlowPlan::new(self.ops, self.width);
         plan.relevant_mask = self.relevant_mask;
         for (k, m) in self.faces {
-            plan.faces.insert(k, Arc::new(m));
+            plan.insert_face(k, Arc::new(m));
         }
         for (k, nk, m) in self.transitions {
-            plan.transitions.insert(k, (nk, Arc::new(m)));
+            plan.insert_transition(k, nk, Arc::new(m));
         }
         for (k, len, m) in self.cycles {
-            plan.cycles.insert(k, (len, Arc::new(m)));
+            plan.insert_cycle(k, len, Arc::new(m));
         }
         plan
     }

@@ -21,20 +21,10 @@ pub struct PredicateEvalResult {
     pub triggered: bool,
 }
 
-#[derive(Clone, Debug)]
-struct CrtFaceCache {
-    smat: SupportMatrix,
-    exec: Option<Arc<FacePowerPlan>>,
-    wz: u64,
-    face_conj: SmallVec<[u64; 16]>,
-    plan: Option<ComponentOrbitPlan>,
-    hint_t: u128,
-    last_t0: u128,
-    event_key: (Option<usize>, SmallVec<[u64; 4]>),
-    all_conj: SmallVec<[u64; 16]>,
-    zero_next: Option<u128>,
-    conj_next: SmallVec<[Option<u128>; 8]>,
-}
+#[path = "guard_flow_table.rs"]
+mod table;
+
+use table::{ActiveEntry, CompiledFace, CrtFaceCache, CrtOrbitState, FaceEntry};
 
 /// Lazy face compiler and mask-cycle / CRT accelerator for conditional D0 (`GuardFlow`).
 #[derive(Clone, Debug)]
@@ -42,16 +32,9 @@ pub struct GuardFlowPlan {
     pub ops: Vec<CompactOp>,
     pub width: usize,
     pub relevant_mask: MaskKey,
-    pub faces: FxHashMap<MaskKey, Arc<NatMatrix>>,
-    pub(crate) face_supports: FxHashMap<MaskKey, SupportMatrix>,
-    pub(crate) face_ops: FxHashMap<MaskKey, Vec<CompactOp>>,
-    pub(crate) face_active_sigs: FxHashMap<MaskKey, SmallVec<[u64; 2]>>,
-    pub(crate) active_matrices: FxHashMap<SmallVec<[u64; 2]>, Arc<NatMatrix>>,
-    active_execs: FxHashMap<SmallVec<[u64; 2]>, Option<Arc<FacePowerPlan>>>,
-    pub(crate) face_watches: FxHashMap<MaskKey, (u64, SmallVec<[u64; 16]>)>,
-    crt_cache: FxHashMap<u64, CrtFaceCache>,
-    pub transitions: FxHashMap<MaskKey, (MaskKey, Arc<NatMatrix>)>,
-    pub cycles: FxHashMap<MaskKey, (usize, Arc<NatMatrix>)>,
+    pub(crate) face_table: FxHashMap<MaskKey, FaceEntry>,
+    pub(crate) active_table: FxHashMap<Box<[u64]>, ActiveEntry>,
+    crt_cache: Option<Box<FxHashMap<u64, Box<CrtFaceCache>>>>,
 }
 
 struct EvalCursor<'a> {
@@ -168,7 +151,8 @@ impl<'a> EvalCursor<'a> {
 
 impl GuardFlowPlan {
     #[must_use]
-    pub fn new(ops: Vec<CompactOp>, width: usize) -> Self {
+    pub fn new(mut ops: Vec<CompactOp>, width: usize) -> Self {
+        ops.shrink_to_fit();
         let (mut rel, mut relevant_mask) = (vec![false; width], MaskKey::zeros(width));
         for op in ops.iter().rev() {
             if op.target_slice().iter().any(|&t| rel[t as usize]) {
@@ -185,47 +169,23 @@ impl GuardFlowPlan {
             ops,
             width,
             relevant_mask,
-            faces: FxHashMap::default(),
-            face_supports: FxHashMap::default(),
-            face_ops: FxHashMap::default(),
-            face_active_sigs: FxHashMap::default(),
-            active_matrices: FxHashMap::default(),
-            active_execs: FxHashMap::default(),
-            face_watches: FxHashMap::default(),
-            crt_cache: FxHashMap::default(),
-            transitions: FxHashMap::default(),
-            cycles: FxHashMap::default(),
+            face_table: FxHashMap::default(),
+            active_table: FxHashMap::default(),
+            crt_cache: None,
         }
     }
 
-    #[must_use]
-    pub fn approx_bytes(&self) -> usize {
-        let fb: usize = self.faces.values().map(|v| v.approx_bytes() + 32).sum();
-        let sb: usize = self
-            .face_supports
-            .values()
-            .map(|s| s.approx_bytes() + 32)
-            .sum();
-        let cb: usize = self
-            .cycles
-            .values()
-            .map(|(_, m)| m.approx_bytes() + 32)
-            .sum();
-        let fix = core::mem::size_of::<Self>() + self.relevant_mask.approx_bytes() + fb + sb + cb;
-        fix + self.ops.capacity() * 32
-            + self.crt_cache.len() * 320
-            + self.face_ops.len() * 64
-            + self.transitions.len() * 48
-    }
-
     pub(crate) fn compile_face_support(&mut self, key: &MaskKey) {
-        if self.face_supports.contains_key(key) {
+        if self
+            .face_table
+            .get(key)
+            .is_some_and(|e| e.compiled.is_some())
+        {
             return;
         }
         let mut pos: SmallVec<[bool; 64]> = (0..self.width).map(|i| key.test(i)).collect();
         let mut active = Vec::with_capacity(self.ops.len());
-        let mut sig: SmallVec<[u64; 2]> =
-            smallvec::smallvec![0u64; self.ops.len().div_ceil(64).max(1)];
+        let mut sig = vec![0u64; self.ops.len().div_ceil(64).max(1)].into_boxed_slice();
         for (idx, op) in self.ops.iter().enumerate() {
             if op.guard_slice().iter().all(|&g| pos[g as usize]) {
                 sig[idx / 64] |= 1u64 << (idx % 64);
@@ -239,32 +199,45 @@ impl GuardFlowPlan {
             }
         }
         let (smat, unit) = support_matrix_from_d0_ops(&active, self.width);
-        self.active_execs.entry(sig.clone()).or_insert_with(|| {
-            unit.then(|| FacePowerPlan::from_support_u64(&smat))
+        if !self.active_table.contains_key(sig.as_ref()) {
+            let exec = unit
+                .then(|| FacePowerPlan::from_support_u64(&smat))
                 .flatten()
-                .map(Arc::new)
+                .map(Arc::new);
+            self.active_table
+                .insert(sig.clone(), ActiveEntry { matrix: None, exec });
+        }
+        let compiled = Box::new(CompiledFace {
+            support: smat,
+            ops: active.into_boxed_slice(),
+            active_sig: sig,
         });
-        self.face_supports.insert(key.clone(), smat);
-        self.face_ops.insert(key.clone(), active);
-        self.face_active_sigs.insert(key.clone(), sig);
+        self.face_table.entry(key.clone()).or_default().compiled = Some(compiled);
     }
 
     pub(crate) fn ensure_face_matrix(&mut self, key: &MaskKey) -> Arc<NatMatrix> {
-        if let Some(m) = self.faces.get(key) {
+        if let Some(m) = self.face_table.get(key).and_then(|e| e.matrix.as_ref()) {
             return Arc::clone(m);
         }
-        let sig = self.face_active_sigs.get(key);
-        let mat = sig
-            .and_then(|s| self.active_matrices.get(s))
-            .map(Arc::clone)
-            .unwrap_or_else(|| {
-                let m = Arc::new(NatMatrix::from_d0_ops(&self.face_ops[key], self.width));
-                if let Some(s) = sig {
-                    self.active_matrices.insert(s.clone(), Arc::clone(&m));
-                }
-                m
-            });
-        self.faces.insert(key.clone(), Arc::clone(&mat));
+        let existing = self
+            .face_table
+            .get(key)
+            .and_then(|e| e.compiled.as_deref())
+            .and_then(|cf| self.active_table.get(cf.active_sig.as_ref()))
+            .and_then(|ae| ae.matrix.as_ref())
+            .map(Arc::clone);
+        let mat = existing.unwrap_or_else(|| {
+            let cf = self.face_table[key]
+                .compiled
+                .as_deref()
+                .expect("face compiled");
+            let m = Arc::new(NatMatrix::from_d0_ops(&cf.ops, self.width));
+            if let Some(ae) = self.active_table.get_mut(cf.active_sig.as_ref()) {
+                ae.matrix = Some(Arc::clone(&m));
+            }
+            m
+        });
+        self.face_table.entry(key.clone()).or_default().matrix = Some(Arc::clone(&mat));
         mat
     }
 
@@ -391,14 +364,16 @@ impl GuardFlowPlan {
     }
 
     fn face_watch_u64(&mut self, fk: &MaskKey) -> (u64, SmallVec<[u64; 16]>) {
-        if let Some(c) = self.crt_cache.get(&fk.words[0]) {
-            return (c.wz, c.face_conj.clone());
+        if let Some(c) = self.crt_cache.as_ref().and_then(|m| m.get(&fk.words[0])) {
+            return (c.wz, SmallVec::from_slice(&c.face_conj));
         }
         let (ops, fk_u64) = (&self.ops, fk.words[0]);
-        self.face_watches
-            .entry(fk.clone())
-            .or_insert_with(|| compute_face_watches_u64(ops, fk_u64))
-            .clone()
+        let entry = self.face_table.entry(fk.clone()).or_default();
+        let w = entry.watches.get_or_insert_with(|| {
+            let (wz, conj) = compute_face_watches_u64(ops, fk_u64);
+            Box::new((wz, conj.into_vec().into_boxed_slice()))
+        });
+        (w.0, SmallVec::from_slice(&w.1))
     }
 
     fn try_crt_step(
@@ -408,45 +383,52 @@ impl GuardFlowPlan {
         triggers: &[u64],
     ) -> Result<Option<Option<PredicateEvalResult>>, EvalError> {
         let cur_w0 = cur.mask.words[0];
-        if !self.crt_cache.contains_key(&fk_u64) {
-            let fk = MaskKey::from_u64(fk_u64);
+        let fk = MaskKey::from_u64(fk_u64);
+        let has_crt = self
+            .crt_cache
+            .as_ref()
+            .is_some_and(|m| m.contains_key(&fk_u64));
+        if !has_crt {
             self.compile_face_support(&fk);
-            let (smat, exec) = (
-                self.face_supports[&fk].clone(),
-                self.active_execs[&self.face_active_sigs[&fk]].clone(),
-            );
-            let (wz, face_conj) = self.face_watch_u64(&fk);
-            self.crt_cache.insert(
+            let exec = self.face_exec(&fk);
+            let (wz, face_conj) = match self.face_table.get(&fk).and_then(|e| e.watches.as_deref())
+            {
+                Some((w, fc)) => (*w, fc.clone()),
+                None => {
+                    let (w, fc) = compute_face_watches_u64(&self.ops, fk_u64);
+                    (w, fc.into_vec().into_boxed_slice())
+                }
+            };
+            self.crt_cache.get_or_insert_with(Default::default).insert(
                 fk_u64,
-                CrtFaceCache {
-                    smat,
+                Box::new(CrtFaceCache {
                     exec,
                     wz,
                     face_conj,
-                    plan: None,
-                    hint_t: 0,
-                    last_t0: u128::MAX,
-                    event_key: (None, SmallVec::new()),
-                    all_conj: SmallVec::new(),
-                    zero_next: None,
-                    conj_next: SmallVec::new(),
-                },
+                    orbit: None,
+                }),
             );
         }
-        let c = self.crt_cache.get_mut(&fk_u64).unwrap();
-        let m1 = c.smat.step_u64(cur_w0);
+        let smat = &self.face_table[&fk]
+            .compiled
+            .as_deref()
+            .expect("face compiled")
+            .support;
+        let c = self.crt_cache.as_mut().unwrap().get_mut(&fk_u64).unwrap();
+        let m1 = smat.step_u64(cur_w0);
         let m1_hit = cur.sv.is_some_and(|sv| ((m1 >> sv) & 1) == 0)
             || (m1 & c.wz) != c.wz
             || c.face_conj.iter().chain(triggers).any(|&r| (m1 & r) == r);
         let (k, check_hit) = if m1_hit {
             (1u128, true)
         } else {
-            let Some((t0, earliest)) = query_cached_crt(c, self.width, cur_w0, cur.sv, triggers)
+            let Some((t0, earliest)) =
+                query_cached_crt(c, smat, self.width, cur_w0, cur.sv, triggers)
             else {
                 return Ok(None);
             };
             if earliest == u128::MAX {
-                let (ex, jmp, fk) = (c.exec.clone(), cur.rem_nat(), MaskKey::from_u64(fk_u64));
+                let (ex, jmp) = (c.exec.clone(), cur.rem_nat());
                 self.apply_jump(&fk, ex.as_deref(), &jmp, cur)?;
                 match cur.rem_u128 {
                     Some(r) => cur.done_u128 += r,
@@ -458,7 +440,9 @@ impl GuardFlowPlan {
             match cur.rem_u128 {
                 Some(r) if diff > r => (r, false),
                 _ => {
-                    c.hint_t = earliest + 1;
+                    if let Some(ref mut o) = c.orbit {
+                        o.hint_t = earliest + 1;
+                    }
                     (diff, true)
                 }
             }
@@ -498,7 +482,7 @@ impl GuardFlowPlan {
             }
         }
         if let Some(j64) = jump.to_u64().filter(|&j| j <= 16) {
-            flush_small_span(&self.face_ops[fk], j64, cur)?;
+            flush_small_span(self.face_ops(fk), j64, cur)?;
             return Ok(None);
         }
         let mat = self.ensure_face_matrix(fk);
@@ -533,22 +517,26 @@ impl GuardFlowPlan {
         }
         let cyc_len: u128 = chunks.iter().map(|(_, l)| *l).sum();
         let cl_opt = usize::try_from(cyc_len).ok();
-        let cyc_mat =
-            match cl_opt.and_then(|cl| self.cycles.get(&cur.mask).filter(|(l, _)| *l == cl)) {
-                Some((_, m)) => Arc::clone(m),
-                None => {
-                    let mut acc = chunks[0].0.pow(&Nat::from_u128(chunks[0].1), cur.budget)?;
-                    for (m, len) in &chunks[1..] {
-                        let p = m.pow(&Nat::from_u128(*len), cur.budget)?;
-                        acc = p.mul_mat(&acc, cur.budget)?;
-                    }
-                    let arc = Arc::new(acc);
-                    if let Some(cl) = cl_opt {
-                        self.cycles.insert(cur.mask.clone(), (cl, Arc::clone(&arc)));
-                    }
-                    arc
+        let cyc_mat = match cl_opt.and_then(|cl| {
+            self.face_table
+                .get(&cur.mask)
+                .and_then(|e| e.cycle.as_deref())
+                .filter(|(l, _)| *l == cl)
+        }) {
+            Some((_, m)) => Arc::clone(m),
+            None => {
+                let mut acc = chunks[0].0.pow(&Nat::from_u128(chunks[0].1), cur.budget)?;
+                for (m, len) in &chunks[1..] {
+                    let p = m.pow(&Nat::from_u128(*len), cur.budget)?;
+                    acc = p.mul_mat(&acc, cur.budget)?;
                 }
-            };
+                let arc = Arc::new(acc);
+                if let Some(cl) = cl_opt {
+                    self.insert_cycle(cur.mask.clone(), cl, Arc::clone(&arc));
+                }
+                arc
+            }
+        };
         let cyc_nat = Nat::from_u128(cyc_len);
         let (laps, tail) = rem.div_rem(&cyc_nat);
         if !laps.is_zero() {
@@ -576,7 +564,7 @@ impl GuardFlowPlan {
     ) -> Result<Option<PredicateEvalResult>, EvalError> {
         let (rel_u64, face_u64, seg) = (rel.words[0], fk.words[0], cur.segments.len());
         let max_run = cur.rem_u128.map_or(65536, |r| r.min(65536) as u64);
-        let (mut run, mut cm, smat) = (0u64, cur.mask.clone(), &self.face_supports[fk]);
+        let (mut run, mut cm, smat) = (0u64, cur.mask.clone(), self.face_support(fk));
         let (mut stop_hit, mut pred_hit) = (false, false);
         while run < max_run {
             cur.vis_ins(Some(&cm), (seg, run as usize));
@@ -591,7 +579,7 @@ impl GuardFlowPlan {
                 break;
             }
         }
-        let exec = self.active_execs[&self.face_active_sigs[fk]].clone();
+        let exec = self.face_exec(fk);
         let nw0 = self.apply_jump(fk, exec.as_deref(), &Nat::from_u64(run), cur)?;
         let sfk = (self.width > 64).then(|| fk.clone());
         Ok(cur.step_done(sfk, fk.words[0], run as u128, nw0, stop_hit || pred_hit))
@@ -613,7 +601,7 @@ impl GuardFlowPlan {
             }
             let fk = pm.bit_and(&self.relevant_mask);
             self.compile_face_support(&fk);
-            pm = self.face_supports[&fk].step(&pm);
+            pm = self.face_support(&fk).step(&pm);
             ps = ps.add_u64(1);
             if !pm.test(sv) {
                 return StopResult::Found(ps);
@@ -643,7 +631,7 @@ impl GuardFlowPlan {
         };
         let relay = relay.get_or_insert_with(RelayStack::default);
         let fk = MaskKey::from_u64(fk_u);
-        let ((wz, fc), sh) = (self.face_watch_u64(&fk), self.face_supports[&fk].hash.0);
+        let ((wz, fc), sh) = (self.face_watch_u64(&fk), self.face_support(&fk).hash.0);
         relay.push_raw(sh, k, fk.words[0], entry_w0, wz, &fc);
         for m in 2..=(relay.stack.len() / 2).min(32) {
             let n = relay.stack.len();
@@ -656,18 +644,18 @@ impl GuardFlowPlan {
                 if relay.stack[i].4 == usize::MAX {
                     let (pfk_u, len) = (relay.stack[i].2, relay.stack[i].1);
                     let pfk = MaskKey::from_u64(pfk_u);
-                    if self.active_execs[&self.face_active_sigs[&pfk]].is_none() {
+                    if self.face_exec(&pfk).is_none() {
                         all_unit = false;
                         break;
                     }
                     let (pwz, pfc) = self.face_watch_u64(&pfk);
                     let mut am = 0u64;
-                    for o in &self.face_ops[&pfk] {
+                    for o in self.face_ops(&pfk) {
                         am |= 1 << o.sources[0];
                         o.target_slice().iter().for_each(|&t| am |= 1 << t);
                     }
                     relay.stack[i].4 =
-                        relay.intern_prim(&self.face_supports[&pfk], am, len, pwz, pfc);
+                        relay.intern_prim(self.face_support(&pfk), am, len, pwz, pfc);
                     relay.stack[i].5 = 1;
                 }
             }
@@ -775,66 +763,79 @@ impl GuardFlowPlan {
 
 fn query_cached_crt(
     c: &mut CrtFaceCache,
+    smat: &SupportMatrix,
     w: usize,
     w0: u64,
     sv: Option<usize>,
     triggers: &[u64],
 ) -> Option<(u128, u128)> {
-    if c.plan.is_none() {
-        c.last_t0 = u128::MAX;
-        c.plan = Some(ComponentOrbitPlan::from_support_u64(&c.smat, w, w0)?);
+    if c.orbit.is_none() {
+        let plan = Box::new(ComponentOrbitPlan::from_support_u64(smat, w, w0)?);
+        c.orbit = Some(Box::new(CrtOrbitState {
+            plan,
+            hint_t: 0,
+            last_t0: u128::MAX,
+            event_key: (None, Vec::new()),
+            all_conj: Vec::new(),
+            zero_next: None,
+            conj_next: Vec::new(),
+        }));
     }
-    let plan = c.plan.as_mut().unwrap();
+    let o = c.orbit.as_deref_mut().unwrap();
     let t0 = [0u128, 1, 2]
         .into_iter()
-        .filter_map(|d| c.hint_t.checked_add(d))
+        .filter_map(|d| o.hint_t.checked_add(d))
         .chain(Some(0))
-        .find(|&t| u64::try_from(t).ok().is_some_and(|u| plan.mask_at(u) == w0))
+        .find(|&t| {
+            u64::try_from(t)
+                .ok()
+                .is_some_and(|u| o.plan.mask_at(u) == w0)
+        })
         .unwrap_or_else(|| {
-            if let Some(p) = ComponentOrbitPlan::from_support_u64(&c.smat, w, w0) {
-                *plan = p;
+            if let Some(p) = ComponentOrbitPlan::from_support_u64(smat, w, w0) {
+                *o.plan = p;
             }
-            c.last_t0 = u128::MAX;
+            o.last_t0 = u128::MAX;
             0
         });
-    if t0 == 0 && plan.mask_at(0) != w0 {
+    if t0 == 0 && o.plan.mask_at(0) != w0 {
         return None;
     }
-    if t0 < c.last_t0 || c.event_key.0 != sv || c.event_key.1.as_slice() != triggers {
-        let mut all = SmallVec::from_slice(&c.face_conj);
+    if t0 < o.last_t0 || o.event_key.0 != sv || o.event_key.1.as_slice() != triggers {
+        let mut all = c.face_conj.to_vec();
         triggers.iter().for_each(|&r| {
             if !all.contains(&r) {
                 all.push(r);
             }
         });
-        c.conj_next = smallvec::smallvec![None; all.len()];
-        (c.all_conj, c.event_key, c.zero_next) = (all, (sv, SmallVec::from_slice(triggers)), None);
+        o.conj_next = vec![None; all.len()];
+        (o.all_conj, o.event_key, o.zero_next) = (all, (sv, triggers.to_vec()), None);
     }
-    c.last_t0 = t0;
-    let q = |s, z, cq: &[u64]| match plan.earliest_any_event_u128(t0 + 1, u128::MAX, s, z, cq) {
+    o.last_t0 = t0;
+    let q = |s, z, cq: &[u64]| match o.plan.earliest_any_event_u128(t0 + 1, u128::MAX, s, z, cq) {
         CrtQueryResult128::HitAt(t) => Some(t),
         CrtQueryResult128::ProvenNever => Some(u128::MAX),
         _ => None,
     };
-    if c.zero_next.is_none_or(|t| t != u128::MAX && t <= t0) {
-        c.zero_next = Some(q(sv, c.wz, &[])?);
+    if o.zero_next.is_none_or(|t| t != u128::MAX && t <= t0) {
+        o.zero_next = Some(q(sv, c.wz, &[])?);
     }
-    for i in 0..c.all_conj.len() {
-        if c.conj_next[i].is_none_or(|t| t != u128::MAX && t <= t0) {
-            let r = c.all_conj[i];
+    for i in 0..o.all_conj.len() {
+        if o.conj_next[i].is_none_or(|t| t != u128::MAX && t <= t0) {
+            let r = o.all_conj[i];
             let f = (r.count_ones() == 1)
                 .then(|| c.exec.as_deref()?.hit1(w0, r.trailing_zeros() as usize))
                 .flatten();
-            c.conj_next[i] = Some(match f {
+            o.conj_next[i] = Some(match f {
                 Some(h) => h.map_or(u128::MAX, |s| t0 + s as u128),
                 None => q(None, 0, &[r])?,
             });
         }
     }
-    let best = c
+    let best = o
         .conj_next
         .iter()
-        .fold(c.zero_next.unwrap_or(u128::MAX), |b, &x| {
+        .fold(o.zero_next.unwrap_or(u128::MAX), |b, &x| {
             b.min(x.unwrap_or(u128::MAX))
         });
     Some((t0, best))

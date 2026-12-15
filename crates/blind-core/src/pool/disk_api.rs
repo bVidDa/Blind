@@ -122,11 +122,11 @@ impl Pool {
     /// Look up the minimal PID known to map to `ir_hash`.
     #[must_use]
     pub fn lookup_ir_min_pid(&self, h: &IrHash) -> Option<&Nat> {
-        self.ir_min_pid.get(h)
+        self.ir_cache.get(h).and_then(|e| e.value.min_pid.as_ref())
     }
 
     pub fn get_ir(&self, hash: &IrHash) -> Option<&Arc<RegionIr>> {
-        self.ir_cache.get(hash).map(|e| &e.value)
+        self.ir_cache.get(hash).map(|e| &e.value.ir)
     }
 
     pub fn get_matrix(&self, hash: &MatrixHash) -> Option<&Arc<NatMatrix>> {
@@ -138,6 +138,11 @@ impl Pool {
     pub fn get_or_decompose(&mut self, region: &RegionIr) -> Option<Arc<RegionDecomposition>> {
         let hash = region.ir_hash;
         let now = self.tick();
+        if let Some(entry) = self.ir_cache.get(&hash) {
+            if entry.value.is_singleton_decomp() {
+                return None;
+            }
+        }
         if let Some(entry) = self.decomp_cache.get_mut(&hash) {
             entry.last_used = now;
             let res = match &entry.value {
@@ -149,15 +154,19 @@ impl Pool {
                 if self.is_canonical_ir(&hash)
                     && d.parts
                         .first()
-                        .is_some_and(|p| !self.canonical_irs.contains(&p.region.ir_hash))
+                        .is_some_and(|p| !self.is_canonical_ir(&p.region.ir_hash))
                 {
                     self.register_canonical_decomp(&hash, d);
                 }
             }
             return res;
         }
-        let decomp = decompose_region(region);
+        let mut decomp = decompose_region(region);
         if decomp.parts.len() <= 1 && decomp.write_only_sinks.is_empty() {
+            if let Some(entry) = self.ir_cache.get_mut(&hash) {
+                entry.value.flags |= super::budget::IR_FLAG_SINGLETON_DECOMP;
+                return None;
+            }
             let bytes = decomp_singleton_bytes();
             self.tracked_bytes += bytes;
             self.decomp_cache.insert(
@@ -171,6 +180,16 @@ impl Pool {
             self.record_touch(now, EvictKey::Decomp(hash));
             self.enforce_budget();
             return None;
+        }
+        decomp.parts.shrink_to_fit();
+        decomp.untouched_vars.shrink_to_fit();
+        decomp.write_only_sinks.shrink_to_fit();
+        for p in &mut decomp.parts {
+            if let Some(existing) = self.ir_cache.get(&p.region.ir_hash) {
+                p.region = Arc::clone(&existing.value.ir);
+            }
+            p.local_to_parent.shrink_to_fit();
+            p.additive_local_sinks.shrink_to_fit();
         }
         let decomp = Arc::new(decomp);
         self.register_canonical_decomp(&hash, &decomp);
@@ -198,7 +217,10 @@ impl Pool {
     }
 
     pub fn get_d0_link(&self, hash: &IrHash) -> Option<&(MatrixHash, SupportHash)> {
-        self.d0_ir_to_pair.get(hash)
+        self.ir_cache
+            .get(hash)
+            .and_then(|e| e.value.d0_pair.as_deref())
+            .or_else(|| self.d0_sub_links.get(hash))
     }
 
     /// Ensure a `ChildSummary` is cached for `region` without cloning it on hits.
@@ -286,19 +308,19 @@ impl Pool {
         stop_variable: Option<usize>,
     ) -> Result<EvalResult, EvalError> {
         let persist = self.is_canonical_ir(&ir_hash);
-        let (mhash, shash) = if let Some(&pair) = self.d0_ir_to_pair.get(&ir_hash) {
+        let (mhash, shash) = if let Some(&pair) = self.get_d0_link(&ir_hash) {
             pair
         } else {
             let mat = NatMatrix::from_d0_ops(ops, width);
             let (mh, sh, _) = self.intern_matrix_and_support_opt(mat, persist);
-            self.d0_ir_to_pair.insert(ir_hash, (mh, sh));
+            self.set_d0_link(ir_hash, (mh, sh));
             if persist {
                 self.dirty_d0_links.insert(ir_hash);
             }
             (mh, sh)
         };
-        if let Some(min_pid) = self.ir_min_pid.get(&ir_hash) {
-            if update_min_pid(&mut self.reverse_matrix_pids, mhash, min_pid) {
+        if let Some(min_pid) = self.lookup_ir_min_pid(&ir_hash).cloned() {
+            if update_min_pid(&mut self.reverse_matrix_pids, mhash, &min_pid) {
                 self.dirty_reverse_pids.insert((1, mhash.0));
             }
         }
@@ -457,8 +479,8 @@ impl Pool {
         let key = if self.guard_flows.contains_key(&GuardKey::Ir(ir_hash)) {
             GuardKey::Ir(ir_hash)
         } else if let Some(h) = self.get_or_compile_leaf_matrix(ir_hash, ops, width, now) {
-            if let Some(min_pid) = self.ir_min_pid.get(&ir_hash) {
-                if update_min_pid(&mut self.reverse_leaf_pids, h, min_pid) {
+            if let Some(min_pid) = self.lookup_ir_min_pid(&ir_hash).cloned() {
+                if update_min_pid(&mut self.reverse_leaf_pids, h, &min_pid) {
                     self.dirty_reverse_pids.insert((2, h.0));
                 }
             }
@@ -501,8 +523,10 @@ impl Pool {
         steps: &Nat,
         stop_variable: Option<usize>,
     ) -> Result<EvalResult, EvalError> {
-        if !self.canonical_irs.contains(&region.ir_hash)
-            && self.ir_cache.contains_key(&region.ir_hash)
+        if self
+            .ir_cache
+            .get(&region.ir_hash)
+            .is_some_and(|e| !e.value.is_canonical())
         {
             self.register_canonical_tree(region);
         }
@@ -517,8 +541,10 @@ impl Pool {
         steps: &Nat,
         stop_variable: usize,
     ) -> Result<StopResult, EvalError> {
-        if !self.canonical_irs.contains(&region.ir_hash)
-            && self.ir_cache.contains_key(&region.ir_hash)
+        if self
+            .ir_cache
+            .get(&region.ir_hash)
+            .is_some_and(|e| !e.value.is_canonical())
         {
             self.register_canonical_tree(region);
         }

@@ -169,20 +169,22 @@ pub struct CachedProjCycle {
 /// Per-`IrHash` cached persisted hierarchy acceleration state stored inside `Pool::hier_cache`.
 #[derive(Clone, Debug, Default)]
 pub struct HierEntry {
-    pub stop: crate::hierarchy::stop::StopCacheEntry,
-    pub payment: Option<PaymentCacheEntry>,
+    pub stop: Option<Box<crate::hierarchy::stop::StopCacheEntry>>,
+    pub payment: Option<Box<PaymentCacheEntry>>,
     pub child_orbits: Vec<CachedChildOrbit>,
 }
 
 impl HierEntry {
+    #[inline]
+    pub fn stop_mut(&mut self) -> &mut crate::hierarchy::stop::StopCacheEntry {
+        self.stop.get_or_insert_with(Default::default)
+    }
+
     #[must_use]
     pub fn approx_bytes(&self) -> usize {
         core::mem::size_of::<Self>()
-            + self.stop.approx_bytes()
-            + self
-                .payment
-                .as_ref()
-                .map_or(0, PaymentCacheEntry::approx_bytes)
+            + self.stop.as_deref().map_or(0, |s| s.approx_bytes())
+            + self.payment.as_deref().map_or(0, |p| p.approx_bytes())
             + self
                 .child_orbits
                 .iter()
@@ -462,21 +464,35 @@ impl Pool {
     }
 
     pub fn insert_loaded_ir(&mut self, ir: Arc<RegionIr>) {
-        let (h, b) = (ir.ir_hash, ir.approx_bytes());
-        load_cold!(self, ir_cache, h, ir, b, EvictKey::Ir(h));
+        let h = ir.ir_hash;
+        if self.ir_cache.contains_key(&h) {
+            return;
+        }
+        let b = ir.approx_bytes();
+        self.canonical_sub_irs.remove(&h);
+        let entry = super::budget::IrEntry {
+            ir,
+            min_pid: None,
+            d0_pair: self.d0_sub_links.remove(&h).map(Box::new),
+            flags: super::budget::IR_FLAG_CANONICAL,
+        };
+        load_cold!(self, ir_cache, h, entry, b, EvictKey::Ir(h));
     }
-    pub fn insert_loaded_d0_link(
-        &mut self,
-        ir_hash: IrHash,
-        mat_hash: MatrixHash,
-        sup_hash: SupportHash,
-    ) {
-        if self
-            .d0_ir_to_pair
-            .insert(ir_hash, (mat_hash, sup_hash))
-            .is_none()
-        {
+    pub fn insert_loaded_d0_link(&mut self, h: IrHash, mh: MatrixHash, sh: SupportHash) {
+        let inserted = match self.ir_cache.get_mut(&h) {
+            Some(e) => e.value.d0_pair.replace(Box::new((mh, sh))).is_none(),
+            None => self.d0_sub_links.insert(h, (mh, sh)).is_none(),
+        };
+        if inserted {
             self.stats.disk_loads += 1;
+        }
+    }
+    #[inline]
+    pub(super) fn set_d0_link(&mut self, h: IrHash, pair: (MatrixHash, SupportHash)) {
+        if let Some(e) = self.ir_cache.get_mut(&h) {
+            e.value.d0_pair = Some(Box::new(pair));
+        } else {
+            self.d0_sub_links.insert(h, pair);
         }
     }
     /// Insert a persisted `(pid, limits) -> ir_hash` mapping loaded from disk without dirtying.
@@ -680,17 +696,19 @@ impl Pool {
         h: IrHash,
         build: F,
     ) -> Option<(u64, bool)> {
-        if let Some(c) = self.peek_hier(h, |he| he.stop.dag_bound) {
+        if let Some(c) = self.peek_hier(h, |he| he.stop.as_deref()?.dag_bound) {
             return c;
         }
         let v = build();
         self.touch_hier_entry(h, |he| {
-            he.stop.dag_bound = Some(v);
+            he.stop_mut().dag_bound = Some(v);
             v
         })
     }
     pub(crate) fn lookup_hier_support_edge(&mut self, h: IrHash, mask: u64) -> Option<(u64, i32)> {
-        self.peek_hier(h, |he| he.stop.support_edges.get(&mask).copied())
+        self.peek_hier(h, |he| {
+            he.stop.as_deref()?.support_edges.get(&mask).copied()
+        })
     }
     pub(crate) fn insert_hier_support_edge(
         &mut self,
@@ -701,8 +719,9 @@ impl Pool {
         cap: usize,
     ) {
         self.touch_hier_entry(h, |he| {
-            if he.stop.support_edges.len() < cap {
-                he.stop.support_edges.insert(mask, (next, cost));
+            let stop = he.stop_mut();
+            if stop.support_edges.len() < cap {
+                stop.support_edges.insert(mask, (next, cost));
             }
         });
     }
@@ -714,13 +733,14 @@ impl Pool {
         build: F,
     ) -> Option<DateSlice> {
         let h = region.ir_hash;
-        if let Some(c) = self.peek_hier(h, |he| he.stop.date_slices.get(&sv).cloned()) {
+        if let Some(c) = self.peek_hier(h, |he| he.stop.as_deref()?.date_slices.get(&sv).cloned()) {
             return c;
         }
         let val = build();
         self.touch_hier_entry(h, |he| {
-            if he.stop.date_slices.len() < cap {
-                he.stop.date_slices.insert(sv, val.clone());
+            let stop = he.stop_mut();
+            if stop.date_slices.len() < cap {
+                stop.date_slices.insert(sv, val.clone());
             }
             val
         })
@@ -736,10 +756,10 @@ impl Pool {
         let shape = build()?;
         self.touch_hier_entry(h, |he| {
             if he.payment.is_none() {
-                he.payment = Some(PaymentCacheEntry {
+                he.payment = Some(Box::new(PaymentCacheEntry {
                     shape: shape.clone(),
                     calendars: Vec::new(),
-                });
+                }));
             }
         });
         Some(shape)
