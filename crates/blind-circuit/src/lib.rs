@@ -22,10 +22,13 @@ pub mod certify_external;
 mod gf2_depth;
 mod gf2_depth_opt;
 pub mod gf2_lns_par;
+pub mod gf2_metrics;
 pub mod gf2_opt;
 pub mod gf2_rewrite_v3;
+pub mod gf2_struct;
 pub mod gf2_wide;
 mod gf2_wide_lns;
+mod gf2_window_sat;
 pub mod gf2_xor;
 mod gf2_xzl;
 pub mod lean4_circuit;
@@ -39,6 +42,7 @@ pub use certify_external::{
     AES_MIXCOLUMNS_92_XOR_OPS, AES_MIXCOLUMNS_92_XOR_OUTPUTS, FIPS197_AES_MIXCOLUMNS_ROWS,
 };
 pub use gf2_lns_par::optimize_gf2_circuit_par;
+pub use gf2_metrics::{compute_gf2_metrics_wide, Gf2HardwareMetrics};
 pub use gf2_opt::{
     compact_gf2_circuit, local_rewrite_gf2_circuit, optimize_gf2_circuit, synthesize_gf2_xor_opt,
     transpose_gf2_circuit, transpose_matrix, Gf2SynthOptions,

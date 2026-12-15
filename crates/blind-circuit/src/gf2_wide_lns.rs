@@ -12,7 +12,9 @@ use super::gf2_rewrite_v3::{
     global_pair_cancel_wide, neutral_basis_kick_wide, optimize_gf2_wide_v3,
     transpose_gf2_guided_wide, DescBitset, Gf2RewriteV3Options,
 };
+use super::gf2_struct::seed_structured_gf2;
 use super::gf2_wide::{compact_gf2_circuit_wide, Gf2CircuitWide, Gf2OutputWide, Gf2XorOpWide};
+use super::gf2_window_sat::window_sat_reduce_wide;
 use super::gf2_xor::SplitMix64;
 
 pub(crate) use commute::xzl_commute_search_wide;
@@ -492,6 +494,8 @@ pub(crate) fn synthesize_wide_v3_boost(
     let rows = matrix.len();
     let (cols, row_masks) = parse_matrix_u128(matrix);
     let mut pool: Vec<Gf2CircuitWide> = vec![base_wide];
+    // Inject verified algebraic structural seeds (GF(2^8) Horner, input-xtime, Hadamard-Karatsuba).
+    pool.extend(seed_structured_gf2(matrix, opts));
 
     let fast_budget = opts.num_trials < 12;
     if opts.max_depth.is_none() && rows == cols && (49..=128).contains(&cols) {
@@ -526,9 +530,22 @@ pub(crate) fn synthesize_wide_v3_boost(
             ));
         }
     }
-    if fast_budget && pool.len() > 3 {
-        pool.truncate(3);
-    }
+    // Keep best unique seeds deterministically so structured seeds are never truncated away.
+    let mut indexed_pool: Vec<(usize, Gf2CircuitWide)> = pool.into_iter().enumerate().collect();
+    indexed_pool.sort_by_key(|(idx, c)| (c.xor_count, c.max_depth(), *idx));
+    let tiny_budget = opts.num_trials <= 4;
+    let keep_n = if tiny_budget {
+        2
+    } else if fast_budget {
+        3
+    } else {
+        6
+    };
+    let pool: Vec<Gf2CircuitWide> = indexed_pool
+        .into_iter()
+        .take(keep_n)
+        .map(|(_, c)| c)
+        .collect();
 
     let opt_pool = par_eval_indexed(pool.len(), opts.parallel && pool.len() >= 2, |pi| {
         let p0 = wide_4_to_3_pass(&pool[pi], opts.max_depth);
@@ -540,9 +557,25 @@ pub(crate) fn synthesize_wide_v3_boost(
                     .seed
                     .wrapping_add(((pi + 1) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)),
                 parallel: false,
-                max_rounds: if fast_budget { 1 } else { 3 },
-                ripup_probes: if fast_budget {
+                max_rounds: if tiny_budget {
+                    1
+                } else if fast_budget {
+                    if cols <= 64 {
+                        3
+                    } else {
+                        1
+                    }
+                } else {
+                    3
+                },
+                ripup_probes: if tiny_budget {
                     8
+                } else if fast_budget {
+                    if cols <= 64 {
+                        24
+                    } else {
+                        8
+                    }
                 } else if cols <= 80 {
                     48
                 } else {
@@ -557,30 +590,66 @@ pub(crate) fn synthesize_wide_v3_boost(
         accept_wide(c, opts.max_depth, &mut best, &mut best_n);
     }
     let mut winner = wide_4_to_3_pass(&best.expect("wide pool non-empty"), opts.max_depth);
-    if !fast_budget && opts.try_transpose && rows <= 128 && cols <= 128 && opts.max_depth.is_none()
+    let sat_w = window_sat_reduce_wide(&winner, opts.max_depth, opts.parallel);
+    if opts.max_depth.is_none_or(|md| sat_w.max_depth() <= md) && is_better_wide(&sat_w, &winner) {
+        winner = wide_4_to_3_pass(&sat_w, opts.max_depth);
+    }
+    if opts.try_transpose
+        && rows <= 128
+        && cols <= 128
+        && opts.max_depth.is_none()
+        && (!fast_budget || (cols <= 64 && !tiny_budget))
     {
-        for r in 0..4 {
+        let outer_rounds = if fast_budget { 2 } else { 4 };
+        let lns_probes = if fast_budget { 16 } else { 96 };
+        for r in 0..outer_rounds {
             let before = winner.xor_count;
             let rseed = opts.seed ^ (0xA5A5_1234u64.wrapping_mul((r + 1) as u64));
-            let p_lns = wide_4_to_3_pass(
-                &multi_cone_lns_wide(&winner, None, rseed, 96, opts.parallel),
-                None,
-            );
-            if is_better_wide(&p_lns, &winner) {
-                winner = p_lns;
+            if !fast_budget {
+                let p_lns = wide_4_to_3_pass(
+                    &multi_cone_lns_wide(&winner, None, rseed, lns_probes, opts.parallel),
+                    None,
+                );
+                if is_better_wide(&p_lns, &winner) {
+                    winner = p_lns;
+                }
             }
-            // Parallel neutral basis kicks + algebraic 4->3 + small LNS + guided Tellegen ping-pong!
-            let kicks = par_eval_indexed(8, opts.parallel, |ki| {
+            // Parallel neutral basis kicks + algebraic 4->3 + fast window MITM + guided Tellegen ping-pong!
+            let n_kicks = if fast_budget { 4 } else { 8 };
+            let kicks = par_eval_indexed(n_kicks, opts.parallel, |ki| {
                 let kseed = rseed ^ (0xBF58_476D_1CE4_E5B9u64.wrapping_mul((ki + 1) as u64));
                 let kicked = neutral_basis_kick_wide(&winner, kseed, 4 + (ki % 5));
                 let mut opt = wide_4_to_3_pass(&kicked, None);
-                if ki < 4 {
+                if cols <= 64 {
+                    opt = optimize_gf2_wide_v3(
+                        &opt,
+                        Gf2RewriteV3Options {
+                            max_depth: None,
+                            seed: kseed ^ 0x3333,
+                            parallel: false,
+                            max_rounds: 1,
+                            ripup_probes: 0,
+                        },
+                    );
+                } else if ki < 4 {
                     opt = wide_4_to_3_pass(
                         &multi_cone_lns_wide(&opt, None, kseed ^ 0x3333, 24, false),
                         None,
                     );
                 }
-                let dual = wide_4_to_3_pass(&transpose_gf2_guided_wide(&opt, ki as u64), None);
+                let mut dual = wide_4_to_3_pass(&transpose_gf2_guided_wide(&opt, ki as u64), None);
+                if cols <= 64 {
+                    dual = optimize_gf2_wide_v3(
+                        &dual,
+                        Gf2RewriteV3Options {
+                            max_depth: None,
+                            seed: kseed ^ 0x7777,
+                            parallel: false,
+                            max_rounds: 1,
+                            ripup_probes: 0,
+                        },
+                    );
+                }
                 let back = wide_4_to_3_pass(&transpose_gf2_guided_wide(&dual, 0), None);
                 if is_better_wide(&back, &opt) {
                     back
@@ -593,19 +662,27 @@ pub(crate) fn synthesize_wide_v3_boost(
                     winner = c;
                 }
             }
-            let dual = wide_4_to_3_pass(&transpose_gf2_guided_wide(&winner, r as u64), None);
-            let d_lns = wide_4_to_3_pass(
-                &multi_cone_lns_wide(&dual, None, rseed ^ 0xDEAD, 96, opts.parallel),
-                None,
-            );
-            let back = wide_4_to_3_pass(&transpose_gf2_guided_wide(&d_lns, 0), None);
-            if is_better_wide(&back, &winner) {
-                winner = back;
+            if !fast_budget {
+                let dual = wide_4_to_3_pass(&transpose_gf2_guided_wide(&winner, r as u64), None);
+                let d_lns = wide_4_to_3_pass(
+                    &multi_cone_lns_wide(&dual, None, rseed ^ 0xDEAD, lns_probes, opts.parallel),
+                    None,
+                );
+                let back = wide_4_to_3_pass(&transpose_gf2_guided_wide(&d_lns, 0), None);
+                if is_better_wide(&back, &winner) {
+                    winner = back;
+                }
             }
             if winner.xor_count == before {
                 break;
             }
         }
+    }
+    let sat_final = window_sat_reduce_wide(&winner, opts.max_depth, opts.parallel);
+    if opts.max_depth.is_none_or(|md| sat_final.max_depth() <= md)
+        && is_better_wide(&sat_final, &winner)
+    {
+        winner = wide_4_to_3_pass(&sat_final, opts.max_depth);
     }
     winner
 }
