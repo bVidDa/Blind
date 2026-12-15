@@ -615,6 +615,47 @@ pub unsafe extern "C" fn blind_pool_attach_disk_ex(
     .unwrap_or(-1)
 }
 
+unsafe fn hunt_frontier_batch_impl(
+    start: u64,
+    count: u64,
+    probes_json: *const c_char,
+    max_steps: u64,
+    threads: u32,
+    primes_only: bool,
+) -> *mut c_char {
+    if start == 0 {
+        return err_json("start must be >= 1");
+    }
+    let probes: Vec<Vec<u64>> = if probes_json.is_null() {
+        Vec::new()
+    } else {
+        let s = match read_cstr(probes_json) {
+            Ok(v) => v.trim(),
+            Err(e) => return err_json(e),
+        };
+        if s.is_empty() || s == "null" {
+            Vec::new()
+        } else {
+            match serde_json::from_str::<Vec<Vec<u64>>>(s) {
+                Ok(v) => v,
+                Err(e) => return err_json(format!("invalid probes_json: {e}")),
+            }
+        }
+    };
+    let report = blind_core::l0::simd_census::hunt_frontier_batch_filtered(
+        start,
+        count,
+        &probes,
+        max_steps,
+        threads as usize,
+        primes_only,
+    );
+    match serde_json::to_string(&serde_json::json!({ "ok": true, "report": report })) {
+        Ok(s) => to_c_string(s),
+        Err(e) => err_json(format!("serialize error: {e}")),
+    }
+}
+
 /// OPT-11: Run multithreaded SIMD L0 census + parallel Rust frontier hunter over `[start, start + count)`.
 /// `probes_json` may be null/empty/`"null"` for default probes, or a JSON array of `u64` arrays.
 /// `threads == 0` auto-detects available parallelism.
@@ -631,38 +672,37 @@ pub unsafe extern "C" fn blind_hunt_frontier_batch_json(
     threads: u32,
 ) -> *mut c_char {
     catch_unwind(AssertUnwindSafe(|| {
-        if start == 0 {
-            return err_json("start must be >= 1");
-        }
-        let probes: Vec<Vec<u64>> = if probes_json.is_null() {
-            Vec::new()
-        } else {
-            let s = match read_cstr(probes_json) {
-                Ok(v) => v.trim(),
-                Err(e) => return err_json(e),
-            };
-            if s.is_empty() || s == "null" {
-                Vec::new()
-            } else {
-                match serde_json::from_str::<Vec<Vec<u64>>>(s) {
-                    Ok(v) => v,
-                    Err(e) => return err_json(format!("invalid probes_json: {e}")),
-                }
-            }
-        };
-        let report = blind_core::l0::simd_census::hunt_frontier_batch(
-            start,
-            count,
-            &probes,
-            max_steps,
-            threads as usize,
-        );
-        match serde_json::to_string(&serde_json::json!({ "ok": true, "report": report })) {
-            Ok(s) => to_c_string(s),
-            Err(e) => err_json(format!("serialize error: {e}")),
-        }
+        hunt_frontier_batch_impl(start, count, probes_json, max_steps, threads, false)
     }))
     .unwrap_or_else(|_| err_json("panic in blind_hunt_frontier_batch_json"))
+}
+
+/// v2.8.0: Run multithreaded SIMD L0 census + parallel Rust frontier hunter with optional
+/// `primes_only` (`classify_prime_sieve_l0`) filter.
+///
+/// # Safety
+/// `probes_json` (if non-null) must be a valid NUL-terminated UTF-8 C string.
+/// Caller must free the returned non-null C string with `blind_free_cstr`.
+#[no_mangle]
+pub unsafe extern "C" fn blind_hunt_frontier_batch_filtered_json(
+    start: u64,
+    count: u64,
+    probes_json: *const c_char,
+    max_steps: u64,
+    threads: u32,
+    primes_only: u8,
+) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        hunt_frontier_batch_impl(
+            start,
+            count,
+            probes_json,
+            max_steps,
+            threads,
+            primes_only != 0,
+        )
+    }))
+    .unwrap_or_else(|_| err_json("panic in blind_hunt_frontier_batch_filtered_json"))
 }
 
 #[cfg(test)]

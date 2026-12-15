@@ -536,6 +536,22 @@ pub unsafe extern "C" fn blind_census_json_ext(
             "pids_per_sec": report.pids_per_sec,
             "classes": classes,
         });
+        if !report.hierarchy_breakdown.is_empty() {
+            let hier: Vec<serde_json::Value> = report
+                .hierarchy_breakdown
+                .into_iter()
+                .map(|h| {
+                    serde_json::json!({
+                        "class": h.label,
+                        "count": h.count,
+                        "percentage": h.percentage,
+                        "total_percentage": h.total_percentage,
+                        "samples": h.samples,
+                    })
+                })
+                .collect();
+            resp["hierarchy_breakdown"] = serde_json::Value::Array(hier);
+        }
         if let Some(q) = report.quotient {
             let d0_ratio = if q.d0_unique_matrices > 0 {
                 (q.d0_total as f64) / (q.d0_unique_matrices as f64)

@@ -12,7 +12,7 @@ use blind_core::d0::{
     synthesize_matrix_dag as core_synth_matrix_dag, synthesize_signed_matrix as core_synth_signed,
     LeafMatrix, MatrixSynthesis, NatMatrix,
 };
-use blind_core::l0::simd_census::hunt_frontier_batch as core_hunt_frontier_batch;
+use blind_core::l0::simd_census::hunt_frontier_batch_filtered as core_hunt_frontier_batch_filtered;
 use blind_core::PoolStats;
 use blind_ir::{lower_tree, prune_dead_at_cut, CompactOp};
 use blind_store::LoadStats;
@@ -587,6 +587,19 @@ pub(crate) fn census(
         classes.append(cd)?;
     }
     out.set_item("classes", classes)?;
+    if !report.hierarchy_breakdown.is_empty() {
+        let hier = PyList::empty(py);
+        for h in &report.hierarchy_breakdown {
+            let hd = PyDict::new(py);
+            hd.set_item("class", &h.label)?;
+            hd.set_item("count", h.count)?;
+            hd.set_item("percentage", h.percentage)?;
+            hd.set_item("total_percentage", h.total_percentage)?;
+            hd.set_item("samples", &h.samples)?;
+            hier.append(hd)?;
+        }
+        out.set_item("hierarchy_breakdown", hier)?;
+    }
     if let Some(q) = &report.quotient {
         let qd = PyDict::new(py);
         let ratio = |tot: u64, uniq: u64| {
@@ -905,7 +918,7 @@ pub(crate) fn parse_batch_inputs(
 }
 
 #[pyfunction]
-#[pyo3(signature = (start, count, *, probe_inputs=None, max_steps=None, threads=None))]
+#[pyo3(signature = (start, count, *, probe_inputs=None, max_steps=None, threads=None, primes_only=false))]
 pub(crate) fn hunt_frontier_batch(
     py: Python<'_>,
     start: &Bound<'_, PyAny>,
@@ -913,6 +926,7 @@ pub(crate) fn hunt_frontier_batch(
     probe_inputs: Option<&Bound<'_, PyAny>>,
     max_steps: Option<&Bound<'_, PyAny>>,
     threads: Option<&Bound<'_, PyAny>>,
+    primes_only: bool,
 ) -> PyResult<Py<PyAny>> {
     let start_u64 = py_to_nonneg_u64(start, "start")?;
     if start_u64 == 0 {
@@ -944,7 +958,14 @@ pub(crate) fn hunt_frontier_batch(
         }
     }
     let report = py.allow_threads(|| {
-        core_hunt_frontier_batch(start_u64, count_u64, &probes, max_steps_u64, threads_usize)
+        core_hunt_frontier_batch_filtered(
+            start_u64,
+            count_u64,
+            &probes,
+            max_steps_u64,
+            threads_usize,
+            primes_only,
+        )
     });
     let s = serde_json::to_string(&report)
         .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("serialize error: {e}")))?;

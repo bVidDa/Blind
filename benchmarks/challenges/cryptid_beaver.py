@@ -316,7 +316,7 @@ def _run_family_a(
     lean790_ok = ("theorem never_zero" in lean790) and ("sorry" not in lean790)
     ok790 = (
         out1 == [3, 0, 0, 1] and out2 == [1, 0, 2, 0] and grid_ok
-        and "GeneralHierarchical" in _classes(inf790, "sub_class")
+        and "CountdownTimerClosedL0" in _classes(inf790, "sub_class")
         and ax790 == "PeriodicOrbit" and lean790_ok
     )
     cases.append(_case(

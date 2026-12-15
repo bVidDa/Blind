@@ -4,6 +4,7 @@ use blind_bigint::Nat;
 use blind_codec::{decode as codec_decode, Limits};
 use blind_core::l0::prime_decompose_level3 as core_prime_decompose_level3;
 use blind_core::l0::prime_frontier::hunt_prime_frontier as core_hunt_prime_frontier;
+use blind_core::l0::simd_census::hunt_frontier_batch_filtered as core_hunt_frontier_batch_filtered;
 use blind_ir::{
     asymptotic_conjugacy_l0, classify_prime_sieve_l0, lower_tree, prime_factorize_l0,
     PrimeSieveClass,
@@ -363,4 +364,73 @@ pub fn build_prime_atlas_report(req: &Value, profile: PrimeAtlasProfile) -> Resu
     let (_, limits_lbl) = parse_limits_str(limits_raw)?;
     let atlas = PrimeAtlas::build_range(p0, count, limits_lbl);
     Ok(prime_atlas_to_json(&atlas, p0, count, profile))
+}
+
+/// Multithreaded SIMD L0 census + frontier hunter with optional `primes_only` filter.
+pub fn hunt_frontier_batch_report(req: &Value) -> Result<Value, String> {
+    let start = match req.get("start") {
+        Some(Value::Number(n)) => n
+            .as_u64()
+            .filter(|&v| v >= 1)
+            .ok_or_else(|| "start must be an integer >= 1".to_string())?,
+        Some(Value::String(s)) => s
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .filter(|&v| v >= 1)
+            .ok_or_else(|| "start must be an integer >= 1".to_string())?,
+        _ => return Err("missing required field 'start'".to_string()),
+    };
+    let count = req
+        .get("count")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| "missing required nonnegative integer field 'count'".to_string())?;
+    let max_steps = match req.get("max_steps") {
+        None | Some(Value::Null) => 5_000,
+        Some(v) => v
+            .as_u64()
+            .ok_or_else(|| "max_steps must be a nonnegative integer".to_string())?,
+    };
+    let threads = match req.get("threads") {
+        None | Some(Value::Null) => 0usize,
+        Some(v) => {
+            let t = v
+                .as_u64()
+                .ok_or_else(|| "threads must be a nonnegative integer".to_string())?;
+            if t > u32::MAX as u64 {
+                return Err("threads must fit in u32".to_string());
+            }
+            t as usize
+        }
+    };
+    let primes_only = match req.get("primes_only") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err("primes_only must be a boolean".to_string()),
+    };
+    let mut probes: Vec<Vec<u64>> = Vec::new();
+    if let Some(arr) = req
+        .get("probe_inputs")
+        .or_else(|| req.get("probes"))
+        .filter(|v| !v.is_null())
+    {
+        let outer = arr
+            .as_array()
+            .ok_or_else(|| "probe_inputs must be an array of integer arrays".to_string())?;
+        for row_v in outer {
+            let row = row_v
+                .as_array()
+                .ok_or_else(|| "probe_inputs entries must be integer arrays".to_string())?
+                .iter()
+                .map(|x| {
+                    x.as_u64()
+                        .ok_or_else(|| "probe values must be nonnegative u64 integers".to_string())
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            probes.push(row);
+        }
+    }
+    let report =
+        core_hunt_frontier_batch_filtered(start, count, &probes, max_steps, threads, primes_only);
+    serde_json::to_value(&report).map_err(|e| format!("serialize error: {e}"))
 }

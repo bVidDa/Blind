@@ -6,7 +6,7 @@ use blind_codec::{decode, encode, Limits, Node, Row};
 use blind_core::census::classify_region_engine;
 use blind_core::hierarchy::hier_prove::region_ops_count;
 use blind_core::its::{verify_its_report, ItsSpec};
-use blind_core::l0::simd_census::hunt_frontier_batch;
+use blind_core::l0::simd_census::hunt_frontier_batch_filtered;
 use blind_core::proof_cert::{
     export_lean4_parametric_theorem, export_lean4_region_theorem, export_lean4_split_bundle,
     verify_proof_region_certificate, ProofAxiom,
@@ -62,7 +62,8 @@ pub(crate) fn research_tools_schema() -> Vec<Value> {
                 "max_steps": { "type": "integer", "minimum": 1, "maximum": 20000, "default": 5000 },
                 "threads": { "type": "integer", "minimum": 0, "default": 0 },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 100 },
-                "offset": { "type": "integer", "minimum": 0, "default": 0 }
+                "offset": { "type": "integer", "minimum": 0, "default": 0 },
+                "primes_only": { "type": "boolean", "default": false }
             }}
         }),
         json!({
@@ -801,7 +802,12 @@ pub(crate) fn handle_hunt_frontier(args: &Value) -> Result<Value, String> {
         }
     }
 
-    let report = hunt_frontier_batch(start, count, &probes, max_steps, threads);
+    let primes_only = args
+        .get("primes_only")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let report =
+        hunt_frontier_batch_filtered(start, count, &probes, max_steps, threads, primes_only);
     let general_l0_pids: Vec<u64> = report
         .general_l0_pids
         .iter()

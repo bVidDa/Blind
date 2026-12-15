@@ -719,7 +719,7 @@ fn handle_census(args: &Value) -> Result<Value, String> {
             })
         })
         .collect();
-    Ok(json!({
+    let mut resp = json!({
         "start": report.start.to_decimal_string(),
         "count": report.count,
         "total_decoded": report.total_decoded,
@@ -730,7 +730,25 @@ fn handle_census(args: &Value) -> Result<Value, String> {
         "offset": offset,
         "limit": limit,
         "classes": classes,
-    }))
+    });
+    if !report.hierarchy_breakdown.is_empty() {
+        resp["hierarchy_breakdown"] = Value::Array(
+            report
+                .hierarchy_breakdown
+                .iter()
+                .map(|h| {
+                    json!({
+                        "class": h.label,
+                        "count": h.count,
+                        "percentage": h.percentage,
+                        "total_percentage": h.total_percentage,
+                        "samples": h.samples,
+                    })
+                })
+                .collect(),
+        );
+    }
+    Ok(resp)
 }
 
 fn handle_synth_matrix(args: &Value) -> Result<Value, String> {
