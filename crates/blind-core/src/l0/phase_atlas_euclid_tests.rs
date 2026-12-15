@@ -199,16 +199,27 @@ fn phase_atlas_euclid_12_named_k2_pids_and_pool_parity() {
     }
 
     // Verify Apéry-zeta(3) modular-band witness on PID 9226:
-    // 100% pointwise closed (`is_pointwise_closed() == true`) via `ModBound`, while preserving
-    // exact rational unsplit band measure `1/576` in `open_density` (true halting density inside
-    // the band is irrational: `zeta(3)/24 + pi^2/48 - 661/2592`).
+    // 100% pointwise closed (`is_pointwise_closed() == true`) via `ModBound`, with exact rational
+    // unsplit irrational-band measure tightened by ineq dedup to `3/2560` (< `1/576`).
     // `(2k, 1, 2k, 1)` classifies as Periodic(1) while `(2k+1, 1, 2k+1, 1)` classifies as Halts!
     let ir9226 = decode_l0_ir(9226);
     let ops9226 = ir9226.flat_ops().unwrap();
     let atlas9226 = build_phase_atlas(ops9226, ir9226.width, 0).expect("9226 atlas");
     assert_eq!(sum_densities(&atlas9226), Rat::one());
     assert!(atlas9226.is_pointwise_closed());
-    assert_eq!(atlas9226.open_density, (Nat::ONE, Nat::from_u64(576)));
+    assert_eq!(
+        atlas9226.open_density,
+        (Nat::from_u64(3), Nat::from_u64(2560))
+    );
+    total_checked += verify_atlas_against_pool(
+        &mut pool,
+        &ir9226,
+        &atlas9226,
+        0,
+        9226 ^ 0xBEEF,
+        200,
+        "PID 9226 sv0",
+    );
     for k in 2u64..=6 {
         let even: Vec<Nat> = [2 * k, 1, 2 * k, 1]
             .into_iter()
@@ -367,6 +378,7 @@ fn phase_atlas_arith_closes_all_771_k2_primes_pointwise_and_pool_parity() {
             exact_zero_open += 1;
         } else if atlas.open_density == (Nat::ONE, Nat::from_u64(576))
             || atlas.open_density == (Nat::from_u64(5), Nat::from_u64(576))
+            || atlas.open_density == (Nat::from_u64(3), Nat::from_u64(2560))
         {
             apery_1_576 += 1;
         } else {
@@ -422,4 +434,123 @@ fn phase_atlas_arith_closes_all_771_k2_primes_pointwise_and_pool_parity() {
     assert_eq!(exact_zero_open, 753, "other_open={non_zero_open:?}");
     assert_eq!(apery_1_576, 18, "other_open={non_zero_open:?}");
     assert!(pts_verified >= 10_000);
+}
+
+#[test]
+fn phase_atlas_k3_300_prime_closure_speed_and_soundness() {
+    use crate::l0::prime_frontier::decode_l0_u64_to_compact;
+    use blind_ir::region_from_flat_ops;
+    use std::time::Instant;
+
+    const EMPTY_OP: CompactOp = CompactOp {
+        sources: [0; 2],
+        guards: [0; 2],
+        targets: [0; 2],
+        nsrc: 0,
+        nguard: 0,
+        ntarget: 0,
+    };
+    const FORMERLY_OPEN_14: &[u64] = &[
+        3302389, 3302774, 3303350, 3303793, 3303980, 3303998, 3307225, 3313468, 3303590, 3303658,
+        3302681, 3302698, 3303118, 3304671,
+    ];
+    let mut buf = [EMPTY_OP; 32];
+    let mut primes = Vec::with_capacity(300);
+    for pid in 3_300_000u64..3_800_000 {
+        let Some((len, w)) = decode_l0_u64_to_compact(pid, &mut buf) else {
+            continue;
+        };
+        if len == 3 && w > 0 && w <= 12 && prime_decompose(&buf[..3], w).is_irreducible_prime {
+            primes.push((pid, w, buf[..3].to_vec()));
+            if primes.len() == 300 {
+                break;
+            }
+        }
+    }
+    assert_eq!(primes.len(), 300);
+
+    let t0 = Instant::now();
+    let mut atlases = Vec::with_capacity(300);
+    for (pid, w, ops) in &primes {
+        let atlas = build_phase_atlas(ops, *w, 0).expect("k3 atlas");
+        assert_eq!(sum_densities(&atlas), Rat::one(), "PID {pid} density sum");
+        atlases.push(atlas);
+    }
+    let elapsed_ms = t0.elapsed().as_millis();
+
+    let mut pool = Pool::default();
+    let (mut closed, mut exact_zero, mut pts_verified) = (0usize, 0usize, 0usize);
+    for ((pid, w, ops), atlas) in primes.iter().zip(&atlases) {
+        let partitioned_closed = atlas.is_pointwise_closed()
+            && !(atlas.regions.is_empty() && atlas.open_density.0 == atlas.open_density.1);
+        if partitioned_closed {
+            closed += 1;
+        }
+        if atlas.open_density.0.is_zero() {
+            exact_zero += 1;
+        }
+        let is_named = FORMERLY_OPEN_14.contains(pid);
+        if is_named {
+            assert!(
+                partitioned_closed,
+                "formerly-open PID {pid} must be pointwise closed"
+            );
+        }
+        let ir = region_from_flat_ops(ops.clone(), *w);
+        let samples = if is_named { 40 } else { 6 };
+        pts_verified += verify_atlas_against_pool(
+            &mut pool,
+            &ir,
+            atlas,
+            0,
+            *pid ^ 0xA5A5_1337,
+            samples,
+            &format!("k3 PID {pid}"),
+        );
+    }
+
+    // Targeted soundness check on half-modulus divisibility PID 3303590 (all coords > 0):
+    // c = x0 + x3 = 4, b = x1 - x0:
+    // (2, 10, 1, 2) -> b=8 (4|8, Periodic), (2, 12, 1, 2) -> b=10 (4!|10 & 4|20, Halts), (2, 11, 1, 2) -> b=9 (4!|18, Periodic).
+    let ir3590 = decode_l0_ir(3303590);
+    let a3590 = build_phase_atlas(ir3590.flat_ops().unwrap(), ir3590.width, 0).unwrap();
+    assert!(a3590.open_density.0.is_zero());
+    for (pt, expect_halt) in [
+        ([2u64, 10, 1, 2], false),
+        ([2, 12, 1, 2], true),
+        ([2, 11, 1, 2], false),
+    ] {
+        let st: Vec<Nat> = pt.into_iter().map(Nat::from_u64).collect();
+        let ev = pool
+            .evaluate(&ir3590, &st, &Nat::from_u64(100), Some(0))
+            .unwrap();
+        assert_eq!(matches!(ev.first_zero, StopResult::Found(_)), expect_halt);
+        assert_eq!(
+            matches!(a3590.classify_state(&st).phase, PhaseKind::Halts { .. }),
+            expect_halt
+        );
+    }
+
+    // Exact 80-prime k=3 past_age Unknown drop check (10/80 -> <= 2/80).
+    let mut age_unk = 0usize;
+    for (_pid, w, ops) in primes.iter().take(80) {
+        let st: Vec<Nat> = (0..*w).map(|i| Nat::from_u64(2 + (i as u64 % 4))).collect();
+        let st2 = blind_ir::past::step_ops_nat(ops, &st);
+        let r = blind_ir::past::compute_past_age(ops, *w, &st2, 64);
+        if r.kind == blind_ir::past::AgeKind::Unknown {
+            age_unk += 1;
+        }
+    }
+    eprintln!(
+        "[k=3 300-prime] closed={closed}/300 exact_zero={exact_zero}/300 build_ms={elapsed_ms} pool_pts={pts_verified} past_age_unk={age_unk}/80"
+    );
+    assert!(
+        closed >= 297,
+        "expected >= 297/300 k=3 closed, got {closed}/300"
+    );
+    assert!(pts_verified >= 1500);
+    assert!(
+        age_unk <= 2,
+        "expected <= 2/80 past_age Unknowns, got {age_unk}/80"
+    );
 }

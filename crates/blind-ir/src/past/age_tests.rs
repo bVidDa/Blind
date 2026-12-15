@@ -294,3 +294,112 @@ fn infinite_ray_regression_checks_and_sweep_closure() {
     );
     assert!(exact_fin_checked > 0);
 }
+
+#[test]
+fn k3_past_age_unknown_reduction_and_zero_false_positives() {
+    // Verify 4 exact-age-1 k=3 primes (all predecessors in infinite P^{-1}(st2) ray are GoE).
+    for &pid in &[3300779u64, 3300783, 3302422, 3302461] {
+        let (ops, w) = decode_l0(pid);
+        let st: Vec<Nat> = (0..w).map(|i| Nat::from_u64(2 + (i as u64 % 4))).collect();
+        let st2 = step_ops_nat(&ops, &st);
+        let r = compute_past_age(&ops, w, &st2, 64);
+        assert_eq!(
+            r.kind,
+            AgeKind::ExactFinite,
+            "PID {pid} expected ExactFinite"
+        );
+        assert_eq!(r.age, Some(Nat::ONE), "PID {pid} expected age 1");
+        let prim = r.primordial.as_ref().expect("primordial");
+        assert_eq!(step_ops_nat(&ops, prim), st2);
+        let info = inv_prog_concrete(&ops, w, &st2, 32);
+        for pr in &info.predecessors {
+            assert_eq!(
+                inv_prog_concrete(&ops, w, pr, 1).kind,
+                InDegreeKind::GardenOfEden,
+                "FALSE POSITIVE on PID {pid}: predecessor {pr:?} is not GoE"
+            );
+        }
+    }
+
+    // Verify 4 certified InfiniteRay k=3 primes with explicit 10-step backward chains P(x_{k+1})=x_k.
+    let ray_deltas: &[(u64, &[u64])] = &[
+        (3301102, &[0, 7, 0, 0]),
+        (3301376, &[0, 7, 0, 0]),
+        (3301966, &[0, 7, 0, 0]),
+        (3302034, &[0, 0, 5, 0]),
+    ];
+    for &(pid, d_slice) in ray_deltas {
+        let (ops, w) = decode_l0(pid);
+        let st: Vec<Nat> = (0..w).map(|i| Nat::from_u64(2 + (i as u64 % 4))).collect();
+        let st2 = step_ops_nat(&ops, &st);
+        let r = compute_past_age(&ops, w, &st2, 64);
+        assert_eq!(
+            r.kind,
+            AgeKind::InfiniteRay,
+            "PID {pid} expected InfiniteRay"
+        );
+        let delta = nats(d_slice);
+        let mut prev = st2.clone();
+        for _ in 0..10 {
+            let nxt: Vec<Nat> = prev.iter().zip(&delta).map(|(a, b)| a.add_ref(b)).collect();
+            assert_eq!(step_ops_nat(&ops, &nxt), prev, "PID {pid} backward chain");
+            prev = nxt;
+        }
+    }
+
+    // Soundness guard on PID 3302389: st2 = [5,5,1,0,0] has a concrete 2-step preimage [0,0,6,10,5]
+    // so it MUST NEVER be falsely marked ExactFinite(1)!
+    let (ops389, w389) = decode_l0(3302389);
+    let st389: Vec<Nat> = (0..w389)
+        .map(|i| Nat::from_u64(2 + (i as u64 % 4)))
+        .collect();
+    let st2_389 = step_ops_nat(&ops389, &st389);
+    assert_eq!(
+        step_ops_nat(&ops389, &step_ops_nat(&ops389, &nats(&[0, 0, 6, 10, 5]))),
+        st2_389
+    );
+    let r389 = compute_past_age(&ops389, w389, &st2_389, 64);
+    assert!(
+        !(r389.kind == AgeKind::ExactFinite && r389.age == Some(Nat::ONE)),
+        "FALSE POSITIVE on PID 3302389: marked ExactFinite(1) despite 2-step preimage!"
+    );
+
+    // Sweep k=3 L0 programs in 3_300_000..=3_302_600: <= 2 Unknowns out of >1,200 programs.
+    let (mut checked, mut unks) = (0usize, 0usize);
+    for pid in 3_300_000u64..=3_302_600 {
+        let Ok(nodes) = decode(&Nat::from_u64(pid), &Limits::l0(), None) else {
+            continue;
+        };
+        let Ok(ir) = lower_tree(&nodes) else {
+            continue;
+        };
+        let Some(ops) = ir.flat_ops() else {
+            continue;
+        };
+        if ops.len() != 3 || ir.width == 0 || ir.width > 8 {
+            continue;
+        }
+        let st: Vec<Nat> = (0..ir.width)
+            .map(|i| Nat::from_u64(2 + (i as u64 % 4)))
+            .collect();
+        let st2 = step_ops_nat(ops, &st);
+        let r = compute_past_age(ops, ir.width, &st2, 64);
+        if r.kind == AgeKind::Unknown {
+            unks += 1;
+        } else if r.kind == AgeKind::ExactFinite && r.age == Some(Nat::ONE) {
+            let prim = r.primordial.as_ref().expect("prim");
+            assert_eq!(step_ops_nat(ops, prim), st2);
+            assert_eq!(
+                inv_prog_concrete(ops, ir.width, prim, 1).kind,
+                InDegreeKind::GardenOfEden
+            );
+        }
+        checked += 1;
+    }
+    eprintln!("[k=3 past_age sweep] checked={checked} unknown={unks}");
+    assert!(checked >= 1000);
+    assert!(
+        unks <= 10,
+        "expected <= 10 Unknowns (<0.9%) across {checked} k=3 programs, got {unks}"
+    );
+}

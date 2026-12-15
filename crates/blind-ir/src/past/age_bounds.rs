@@ -7,8 +7,9 @@ use smallvec::SmallVec;
 
 use crate::ir::CompactOp;
 use crate::past::age::{add_vec, ImageConstraints};
+use crate::past::concrete::inv_prog_concrete;
 
-const ALL_GOE_BOX_BUDGET: usize = 32;
+const ALL_GOE_BOX_BUDGET: usize = 64;
 
 type MinZeroClause = SmallVec<[u32; 4]>;
 type MinZeroClauses = SmallVec<[MinZeroClause; 4]>;
@@ -144,6 +145,65 @@ pub(super) fn all_predecessors_guaranteed_goe(
     )
 }
 
+/// Sound 1-pass reverse box propagation proving `[lo, hi] ∩ P(N^W) = ∅` (every state in the box is GoE).
+fn is_box_guaranteed_goe(
+    ops: &[CompactOp],
+    constraints: &ImageConstraints,
+    min_zero_after: &[MinZeroClauses],
+    lo: &[Nat],
+    hi: &[Option<Nat>],
+) -> bool {
+    if constraints.is_lower_bound_guaranteed_goe(ops, lo) {
+        return true;
+    }
+    let mut cur_lo = lo.to_vec();
+    let mut cur_hi = hi.to_vec();
+    for j in (0..ops.len()).rev() {
+        if !tighten_post_prefix(constraints, min_zero_after, j, &mut cur_lo, &mut cur_hi) {
+            return true;
+        }
+        let op = &ops[j];
+        if op.nsrc == 0 {
+            continue;
+        }
+        let srcs = op.src_slice();
+        let guards = op.guard_slice();
+        let tgts = op.target_slice();
+        let target_zero = tgts
+            .iter()
+            .any(|&t| cur_hi[t as usize].as_ref().is_some_and(Nat::is_zero));
+        if target_zero
+            && srcs.iter().all(|&s| !cur_lo[s as usize].is_zero())
+            && guards.iter().all(|&g| !cur_lo[g as usize].is_zero())
+        {
+            return true;
+        }
+        let guard_zero = guards.iter().any(|&g| {
+            !srcs.contains(&g)
+                && !tgts.contains(&g)
+                && cur_hi[g as usize].as_ref().is_some_and(Nat::is_zero)
+        });
+        if target_zero || guard_zero {
+            continue;
+        }
+        for &s in srcs {
+            let si = s as usize;
+            if tgts.contains(&s) {
+                cur_lo[si] = Nat::ZERO;
+            }
+            cur_hi[si] = None;
+        }
+        for &t in tgts {
+            let ti = t as usize;
+            cur_lo[ti] = Nat::ZERO;
+            if srcs.contains(&t) {
+                cur_hi[ti] = None;
+            }
+        }
+    }
+    false
+}
+
 fn walk_box_all_goe(
     ops: &[CompactOp],
     constraints: &ImageConstraints,
@@ -160,7 +220,7 @@ fn walk_box_all_goe(
 
     let step_down = |x_lo: &[Nat], x_hi: &[Option<Nat>], b: &mut usize| -> bool {
         if idx == 0 {
-            constraints.is_lower_bound_guaranteed_goe(ops, x_lo)
+            is_box_guaranteed_goe(ops, constraints, min_zero_after, x_lo, x_hi)
         } else {
             let (mut n_lo, mut n_hi) = (x_lo.to_vec(), x_hi.to_vec());
             if !tighten_post_prefix(constraints, min_zero_after, idx - 1, &mut n_lo, &mut n_hi) {
@@ -297,6 +357,53 @@ fn walk_box_all_goe(
         }
     };
 
+    let eval_interval_or_split = |base_lo: &[Nat],
+                                  base_hi: &[Option<Nat>],
+                                  d_lo: &Nat,
+                                  d_hi: &Option<Nat>,
+                                  forced_mask: u8,
+                                  src_pair: Option<(usize, usize)>,
+                                  b: &mut usize|
+     -> bool {
+        let run_sub = |sub_lo: &Nat, sub_hi: &Option<Nat>, b: &mut usize| -> bool {
+            let (mut x_lo, mut x_hi) = (base_lo.to_vec(), base_hi.to_vec());
+            apply_targets(&mut x_lo, &mut x_hi, sub_lo, sub_hi, forced_mask);
+            match src_pair {
+                None => {
+                    let s = op.sources[0] as usize;
+                    x_lo[s] = sub_lo.clone();
+                    x_hi[s] = sub_hi.clone();
+                }
+                Some((sm, bg)) => {
+                    x_lo[sm] = sub_lo.clone();
+                    x_hi[sm] = sub_hi.clone();
+                    x_lo[bg] = x_lo[bg].add_ref(sub_lo);
+                    x_hi[bg] = opt_nat_add(&x_hi[bg], sub_hi);
+                }
+            }
+            step_down(&x_lo, &x_hi, b)
+        };
+        if run_sub(d_lo, d_hi, b) {
+            return true;
+        }
+        let Some(hi_d) = d_hi else {
+            return false;
+        };
+        if d_lo >= hi_d {
+            return false;
+        }
+        if !run_sub(d_lo, &Some(d_lo.clone()), b) || !run_sub(hi_d, &Some(hi_d.clone()), b) {
+            return false;
+        }
+        let mid_lo = d_lo.add_u64(1);
+        if let Some(mid_hi) = hi_d.sub_checked(&Nat::ONE) {
+            if mid_lo <= mid_hi && !run_sub(&mid_lo, &Some(mid_hi), b) {
+                return false;
+            }
+        }
+        true
+    };
+
     if !op.is_delta() {
         let s = op.sources[0] as usize;
         if !act_lo[s].is_zero() {
@@ -306,32 +413,84 @@ fn walk_box_all_goe(
         let Some((d_lo, d_hi, forced_mask)) = transfer_bounds(&act_lo, &act_hi) else {
             return true;
         };
-        apply_targets(&mut act_lo, &mut act_hi, &d_lo, &d_hi, forced_mask);
-        act_lo[s] = d_lo;
-        act_hi[s] = d_hi;
-        step_down(&act_lo, &act_hi, budget)
+        eval_interval_or_split(&act_lo, &act_hi, &d_lo, &d_hi, forced_mask, None, budget)
     } else {
         let (a, b) = (op.sources[0] as usize, op.sources[1] as usize);
         for &(sm, bg) in &[(a, b), (b, a)] {
             if !act_lo[sm].is_zero() {
                 continue;
             }
-            let (mut x_lo, mut x_hi) = (act_lo.clone(), act_hi.clone());
+            let (x_lo, mut x_hi) = (act_lo.clone(), act_hi.clone());
             x_hi[sm] = Some(Nat::ZERO);
             let Some((d_lo, d_hi, forced_mask)) = transfer_bounds(&x_lo, &x_hi) else {
                 continue;
             };
-            apply_targets(&mut x_lo, &mut x_hi, &d_lo, &d_hi, forced_mask);
-            x_lo[sm] = d_lo.clone();
-            x_hi[sm] = d_hi.clone();
-            x_lo[bg] = x_lo[bg].add_ref(&d_lo);
-            x_hi[bg] = opt_nat_add(&x_hi[bg], &d_hi);
-            if !step_down(&x_lo, &x_hi, budget) {
+            if !eval_interval_or_split(
+                &x_lo,
+                &x_hi,
+                &d_lo,
+                &d_hi,
+                forced_mask,
+                Some((sm, bg)),
+                budget,
+            ) {
                 return false;
             }
         }
         true
     }
+}
+
+fn sub_nonneg_nz(a: &[Nat], b: &[Nat]) -> Option<Vec<Nat>> {
+    let mut diff = Vec::with_capacity(a.len());
+    let mut any_nz = false;
+    for (ai, bi) in a.iter().zip(b.iter()) {
+        let d = ai.sub_checked(bi)?;
+        any_nz |= !d.is_zero();
+        diff.push(d);
+    }
+    any_nz.then_some(diff)
+}
+
+/// Soundly certify an unbounded backward ray from `u` using sampled predecessors `preds`
+/// (and 1-step lookahead from non-GoE predecessors, plus exact coordinate-step probes).
+pub(super) fn try_certify_ray_from_preds(
+    ops: &[CompactOp],
+    width: usize,
+    u: &[Nat],
+    preds: &[Vec<Nat>],
+) -> bool {
+    for pr in preds {
+        if let Some(delta) = sub_nonneg_nz(pr, u) {
+            if certify_unbounded_backward_ray(ops, u, &delta) {
+                return true;
+            }
+        }
+    }
+    for pr in preds.iter().take(16) {
+        let info2 = inv_prog_concrete(ops, width, pr, 16);
+        for pr2 in &info2.predecessors {
+            if let Some(delta) = sub_nonneg_nz(pr2, pr) {
+                if certify_unbounded_backward_ray(ops, pr, &delta) {
+                    return true;
+                }
+            }
+        }
+    }
+    let mut delta = vec![Nat::ZERO; width];
+    for v in 0..width {
+        for uv in u {
+            if uv.is_zero() {
+                continue;
+            }
+            delta[v] = uv.clone();
+            if certify_unbounded_backward_ray(ops, u, &delta) {
+                return true;
+            }
+        }
+        delta[v] = Nat::ZERO;
+    }
+    false
 }
 
 /// Certify an infinite acyclic backward ray `y_k = u + k * delta` (`delta >= 0, delta != 0`)
