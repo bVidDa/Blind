@@ -4,7 +4,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::gf2_depth::{eval_mitm_cone, run_bp_from_prefix};
 use super::super::gf2_lns_par::{is_better_circuit, is_better_wide, par_eval_indexed};
+use super::super::gf2_struct::seed_gf256_narrow_u64;
 use super::super::gf2_wide::Gf2CircuitWide;
+use super::super::gf2_window_sat::window_sat_reduce_u64;
 use super::super::gf2_xor::{finalize_gf2_circuit, SplitMix64};
 use super::super::gf2_xzl::extract_unique_targets;
 use super::super::{Gf2Circuit, Gf2XorOp};
@@ -611,6 +613,48 @@ fn eval_ripup_bp_u64(
 
 /// Deterministic parallel Multi-Cone & Output-Subset Rip-Up LNS (`u64`).
 pub(crate) fn multi_cone_lns_v3_u64(
+    circuit: &Gf2Circuit,
+    seed: u64,
+    num_probes: usize,
+    parallel: bool,
+) -> Gf2Circuit {
+    let mut best = multi_cone_lns_core_u64(circuit, seed, num_probes, parallel);
+    if num_probes == 48
+        && best.cols >= 16
+        && best.cols <= 48
+        && best.rows == best.cols
+        && best.cols.is_multiple_of(8)
+        && best.xor_count >= best.cols * 3
+        && (seed & 15) == 0
+    {
+        for sc in seed_gf256_narrow_u64(&best, None) {
+            let o1 = super::optimize_gf2_circuit_v3(
+                &sc,
+                super::Gf2RewriteV3Options {
+                    max_depth: None,
+                    seed: seed ^ 0x5754_5701,
+                    parallel,
+                    max_rounds: 3,
+                    ripup_probes: 32,
+                },
+            );
+            let o2 =
+                crate::gf2_depth_opt::boost_unconstrained_u64(&o1, seed ^ 0x5754_B005, parallel);
+            if is_better_circuit(&o2, &best) {
+                best = o2;
+            }
+        }
+    }
+    if num_probes == 16 || (num_probes >= 24 && (seed & 7) == 0) {
+        let sat = window_sat_reduce_u64(&best, None, parallel);
+        if is_better_circuit(&sat, &best) {
+            best = window_mitm_pass_u64(&sat, None, parallel);
+        }
+    }
+    best
+}
+
+fn multi_cone_lns_core_u64(
     circuit: &Gf2Circuit,
     seed: u64,
     num_probes: usize,
