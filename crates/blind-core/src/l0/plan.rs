@@ -1,3 +1,6 @@
+use core::mem::size_of;
+use std::sync::{Arc, Mutex};
+
 use blind_bigint::{BitBudget, Nat};
 use blind_ir::decompose::{
     post_pass1_mz_inv, resolve_unguarded_linear_pass, strip_readonly_guards,
@@ -9,6 +12,7 @@ use blind_ir::{
 use smallvec::SmallVec;
 
 use crate::d0::{MaskKey, NatMatrix};
+use crate::l0::cone_unroll::{compile_cone_branch_plan, ConeBranchPlan};
 use crate::l0::grading::GradingPlan;
 use crate::l0::periodic_block::PeriodicBlockPlan;
 use crate::literal::{check_state_budget, try_step_ops_u64};
@@ -29,20 +33,18 @@ pub enum L0PlanExt {
     Wave18(Box<Wave18Plan>),
 }
 
-/// Precompiled dormant-delta D0 trigger cone and non-delta subprogram.
+/// Precompiled dormant-delta D0 trigger cone (lazily compiled on first dormant pass).
 #[derive(Clone, Debug)]
 pub struct DormantPlan {
-    pub delta_cone: Vec<CompactOp>,
+    pub delta_cone: Box<[CompactOp]>,
     pub triggers: Option<SmallVec<[u64; 8]>>,
-    pub d0_sub_ops: Vec<CompactOp>,
-    pub d0_sub_hash: IrHash,
 }
 
 /// Precompiled pass-1 must-zero simplification plan for passes `k >= 2`.
 #[derive(Clone, Debug)]
 pub enum PostPass1 {
-    LinearAfterOne(NatMatrix),
-    ReducedOps(Vec<CompactOp>),
+    LinearAfterOne(Box<NatMatrix>),
+    ReducedOps(Box<[CompactOp]>),
 }
 
 /// Precompiled static structural plan for an L0 component with delta ops.
@@ -50,7 +52,8 @@ pub enum PostPass1 {
 pub struct DeltaPlan {
     pub topology: L0Topology,
     pub post_pass1: Option<PostPass1>,
-    pub dormant: DormantPlan,
+    pub dormant: Option<Box<DormantPlan>>,
+    pub cone_plan: Option<Option<Arc<Mutex<ConeBranchPlan>>>>,
     pub pair_capable: bool,
     pub returns_capable: bool,
     pub ext: L0PlanExt,
@@ -62,20 +65,20 @@ pub enum L0PlanKind {
     Empty,
     PureD0(IrHash),
     GuardedD0(IrHash),
-    LinearPass(NatMatrix),
-    Delta(DeltaPlan),
+    LinearPass(Box<NatMatrix>),
+    Delta(Box<DeltaPlan>),
 }
 
 /// First-class input-independent compiled execution plan for a flat L0 component.
 #[derive(Clone, Debug)]
 pub struct L0Plan {
     pub width: usize,
-    pub raw_ops: Vec<CompactOp>,
-    pub pruned_ops: Vec<CompactOp>,
+    pub pruned_ops: Box<[CompactOp]>,
+    /// Populated only when guard stripping / pruning changed `raw_ops`.
+    pub raw_ops_override: Option<Box<[CompactOp]>>,
     pub stripped_guard_mask: u64,
-    pub stripped_guards: SmallVec<[u16; 8]>,
-    pub op_req_masks: Vec<u64>,
-    pub op_tgt_masks: Vec<u64>,
+    pub stripped_guards: Box<[u16]>,
+    pub op_masks: Box<[(u64, u64)]>,
     pub kind: L0PlanKind,
 }
 
@@ -111,23 +114,21 @@ impl L0Plan {
             }
             cur = prune_dead_at_cut(&stripped, width);
         }
-        let (op_req_masks, op_tgt_masks) = if width <= 64 {
-            let req = cur
-                .iter()
+        let op_masks: Box<[(u64, u64)]> = if width <= 64 {
+            cur.iter()
                 .map(|op| {
-                    op.src_slice()
+                    let req = op
+                        .src_slice()
                         .iter()
                         .chain(op.guard_slice())
-                        .fold(0u64, |m, &v| m | (1u64 << v))
+                        .fold(0u64, |m, &v| m | (1u64 << v));
+                    let tgt = op.target_slice().iter().fold(0u64, |m, &v| m | (1u64 << v));
+                    (req, tgt)
                 })
-                .collect();
-            let tgt = cur
-                .iter()
-                .map(|op| op.target_slice().iter().fold(0u64, |m, &v| m | (1u64 << v)))
-                .collect();
-            (req, tgt)
+                .collect::<Vec<_>>()
+                .into_boxed_slice()
         } else {
-            (Vec::new(), Vec::new())
+            Box::default()
         };
         let deltas = cur.iter().filter(|op| op.is_delta()).count();
         let kind = if cur.is_empty() {
@@ -140,23 +141,17 @@ impl L0Plan {
                 L0PlanKind::PureD0(h)
             }
         } else if let Some(rows) = resolve_unguarded_linear_pass(&cur, width, &vec![false; width]) {
-            L0PlanKind::LinearPass(nat_matrix_from_rows(rows, width))
+            L0PlanKind::LinearPass(Box::new(nat_matrix_from_rows(rows, width)))
         } else {
             let (mz_inv, tail_ops) = post_pass1_mz_inv(&cur, width);
             let post_pass1 = if tail_ops.len() < cur.len() {
-                Some(PostPass1::ReducedOps(tail_ops))
+                Some(PostPass1::ReducedOps(tail_ops.into_boxed_slice()))
             } else {
-                resolve_unguarded_linear_pass(&tail_ops, width, &mz_inv)
-                    .map(|rows| PostPass1::LinearAfterOne(nat_matrix_from_rows(rows, width)))
+                resolve_unguarded_linear_pass(&tail_ops, width, &mz_inv).map(|rows| {
+                    PostPass1::LinearAfterOne(Box::new(nat_matrix_from_rows(rows, width)))
+                })
             };
             let topology = classify_l0_topology(&cur, width);
-            let delta_cone = build_delta_cone(&cur, width);
-            let triggers = extract_triggers(&delta_cone, width);
-            // The retained D0 subprogram has an exact size, even just above
-            // a power of two where growing a Vec would leave many empty slots.
-            let mut d0_sub_ops = Vec::with_capacity(cur.len() - deltas);
-            d0_sub_ops.extend(cur.iter().copied().filter(|op| !op.is_delta()));
-            let d0_sub_hash = region_from_flat_ops(d0_sub_ops.clone(), width).ir_hash;
             let (pair_capable, returns_capable) = if matches!(topology, L0Topology::GeneralL0) {
                 (
                     find_synchronized_pair(&cur, width).is_some(),
@@ -165,38 +160,46 @@ impl L0Plan {
             } else {
                 (false, false)
             };
-            L0PlanKind::Delta(DeltaPlan {
+            L0PlanKind::Delta(Box::new(DeltaPlan {
                 topology,
                 post_pass1,
-                dormant: DormantPlan {
-                    delta_cone,
-                    triggers,
-                    d0_sub_ops,
-                    d0_sub_hash,
-                },
+                dormant: None,
+                cone_plan: None,
                 pair_capable,
                 returns_capable,
                 ext: L0PlanExt::None,
-            })
+            }))
         };
+        let raw_ops_override = (cur != raw_ops).then(|| raw_ops.into_boxed_slice());
         Self {
             width,
-            raw_ops,
-            pruned_ops: cur,
+            pruned_ops: cur.into_boxed_slice(),
+            raw_ops_override,
             stripped_guard_mask,
-            stripped_guards,
-            op_req_masks,
-            op_tgt_masks,
+            stripped_guards: stripped_guards.into_vec().into_boxed_slice(),
+            op_masks,
             kind,
         }
     }
 
+    #[inline]
+    #[must_use]
+    pub fn raw_ops(&self) -> &[CompactOp] {
+        self.raw_ops_override.as_deref().unwrap_or(&self.pruned_ops)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn pruned_ops(&self) -> &[CompactOp] {
+        &self.pruned_ops
+    }
+
     #[must_use]
     pub fn approx_bytes(&self) -> usize {
-        let op_sz = core::mem::size_of::<CompactOp>();
+        let op_sz = size_of::<CompactOp>();
         let kind_bytes = match &self.kind {
             L0PlanKind::Empty | L0PlanKind::PureD0(_) | L0PlanKind::GuardedD0(_) => 0,
-            L0PlanKind::LinearPass(m) => m.approx_bytes(),
+            L0PlanKind::LinearPass(m) => size_of::<NatMatrix>() + m.approx_bytes(),
             L0PlanKind::Delta(dp) => {
                 let topo_b = match &dp.topology {
                     L0Topology::FiniteSupply { finite_vars } => finite_vars.capacity() * 4,
@@ -206,38 +209,79 @@ impl L0Plan {
                     _ => 0,
                 };
                 let pp1_b = match &dp.post_pass1 {
-                    Some(PostPass1::LinearAfterOne(m)) => m.approx_bytes(),
-                    Some(PostPass1::ReducedOps(ops)) => ops.capacity() * op_sz,
+                    Some(PostPass1::LinearAfterOne(m)) => size_of::<NatMatrix>() + m.approx_bytes(),
+                    Some(PostPass1::ReducedOps(ops)) => ops.len() * op_sz,
                     None => 0,
+                };
+                let dorm_b = dp
+                    .dormant
+                    .as_deref()
+                    .map_or(0, |d| size_of::<DormantPlan>() + d.delta_cone.len() * op_sz);
+                let cone_b = if let Some(Some(m)) = &dp.cone_plan {
+                    let b = size_of::<ConeBranchPlan>();
+                    m.lock().map_or(b, |c| {
+                        b + c.leaves.len() * 128 + c.sink_vars.capacity() * size_of::<usize>()
+                    })
+                } else {
+                    0
                 };
                 let ext_b = match &dp.ext {
                     L0PlanExt::None => 0,
                     L0PlanExt::Wave18(w18) => {
-                        core::mem::size_of::<Wave18Plan>()
-                            + w18.periodic.quotient.core_ops.capacity() * op_sz
-                            + w18
-                                .periodic
-                                .quotient
-                                .disjoint_components
-                                .iter()
-                                .map(|c| c.ops.capacity() * op_sz + 64)
-                                .sum::<usize>()
-                            + w18
-                                .grading
-                                .as_ref()
-                                .map_or(0, |g| g.layers.len() * 128 + 64)
+                        let q = &w18.periodic.quotient;
+                        let dc: usize = q
+                            .disjoint_components
+                            .iter()
+                            .map(|c| c.ops.capacity() * op_sz + 64)
+                            .sum();
+                        let g = w18.grading.as_ref();
+                        let gb = g.map_or(0, |gr| gr.layers.len() * 128 + 64);
+                        size_of::<Wave18Plan>() + q.core_ops.capacity() * op_sz + dc + gb
                     }
                 };
-                topo_b
-                    + pp1_b
-                    + ext_b
-                    + (dp.dormant.delta_cone.capacity() + dp.dormant.d0_sub_ops.capacity()) * op_sz
+                size_of::<DeltaPlan>() + topo_b + pp1_b + dorm_b + cone_b + ext_b
             }
         };
-        core::mem::size_of::<Self>()
-            + (self.raw_ops.capacity() + self.pruned_ops.capacity()) * op_sz
-            + (self.op_req_masks.capacity() + self.op_tgt_masks.capacity()) * 8
+        let raw_b = self
+            .raw_ops_override
+            .as_ref()
+            .map_or(0, |r| r.len() * op_sz);
+        size_of::<Self>()
+            + self.pruned_ops.len() * op_sz
+            + raw_b
+            + self.stripped_guards.len() * 2
+            + self.op_masks.len() * 16
             + kind_bytes
+    }
+
+    /// Fast `u64` bitmask reachability check for `width <= 64`.
+    #[inline]
+    #[must_use]
+    pub(crate) fn all_ops_reachable_mask(&self, mut reach: u64) -> bool {
+        if (reach & self.stripped_guard_mask) != self.stripped_guard_mask {
+            return false;
+        }
+        #[inline]
+        fn sweep<'a>(reach: &mut u64, edges: impl Iterator<Item = &'a (u64, u64)>) -> Option<bool> {
+            let prev = *reach;
+            let mut blocked = 0;
+            for &(req, tgt) in edges {
+                let missing = req & !*reach;
+                blocked |= missing;
+                if missing == 0 {
+                    *reach |= tgt;
+                }
+            }
+            (blocked == 0 || *reach == prev).then_some(blocked == 0)
+        }
+        loop {
+            if let Some(done) = sweep(&mut reach, self.op_masks.iter()) {
+                return done;
+            }
+            if let Some(done) = sweep(&mut reach, self.op_masks.iter().rev()) {
+                return done;
+            }
+        }
     }
 
     /// Fast register-only soundness & reachability check: returns `true` iff every stripped
@@ -247,41 +291,11 @@ impl L0Plan {
     #[must_use]
     pub fn all_ops_reachable(&self, state: &[Nat]) -> bool {
         if self.width <= 64 {
-            let mut reach = state
+            let reach = state
                 .iter()
                 .enumerate()
                 .fold(0u64, |m, (i, v)| m | (u64::from(!v.is_zero()) << i));
-            if (reach & self.stripped_guard_mask) != self.stripped_guard_mask {
-                return false;
-            }
-            // A complete sweep enabling every op proves reachability even
-            // if it added bits. A stuck sweep with a blocked op proves the
-            // opposite. Alternate directions to cover descending D0 cycles.
-            let edges = self.op_req_masks.iter().zip(&self.op_tgt_masks);
-            #[inline]
-            fn sweep<'a>(
-                reach: &mut u64,
-                edges: impl Iterator<Item = (&'a u64, &'a u64)>,
-            ) -> Option<bool> {
-                let prev = *reach;
-                let mut blocked = 0;
-                for (&req, &tgt) in edges {
-                    let missing = req & !*reach;
-                    blocked |= missing;
-                    if missing == 0 {
-                        *reach |= tgt;
-                    }
-                }
-                (blocked == 0 || *reach == prev).then_some(blocked == 0)
-            }
-            loop {
-                if let Some(done) = sweep(&mut reach, edges.clone()) {
-                    return done;
-                }
-                if let Some(done) = sweep(&mut reach, edges.clone().rev()) {
-                    return done;
-                }
-            }
+            return self.all_ops_reachable_mask(reach);
         }
         if self
             .stripped_guards
@@ -316,6 +330,35 @@ impl L0Plan {
         any_delta_can_fire_ops(&self.pruned_ops, self.width, mask)
     }
 
+    /// Lazily compile and cache [`DormantPlan`] on first dormant-delta phase.
+    pub fn ensure_dormant_plan(&mut self) -> Option<&DormantPlan> {
+        let L0PlanKind::Delta(ref mut dp) = self.kind else {
+            return None;
+        };
+        let d = dp.dormant.get_or_insert_with(|| {
+            let delta_cone = build_delta_cone(&self.pruned_ops, self.width);
+            let triggers = extract_triggers(&delta_cone, self.width);
+            Box::new(DormantPlan {
+                delta_cone: delta_cone.into_boxed_slice(),
+                triggers,
+            })
+        });
+        Some(d)
+    }
+
+    /// Lazily compile and cache [`ConeBranchPlan`] (positive and negative) at most once.
+    pub fn ensure_cone_plan(&mut self) -> Option<&Arc<Mutex<ConeBranchPlan>>> {
+        let L0PlanKind::Delta(ref mut dp) = self.kind else {
+            return None;
+        };
+        dp.cone_plan
+            .get_or_insert_with(|| {
+                compile_cone_branch_plan(&self.pruned_ops, self.width)
+                    .map(|p| Arc::new(Mutex::new(p)))
+            })
+            .as_ref()
+    }
+
     /// Lazily compile and cache [`L0PlanExt::Wave18`] (`PeriodicBlockPlan` + `GradingPlan`)
     /// at most once inside this `L0Plan`.
     pub fn ensure_wave18_plan(&mut self) -> Option<&Wave18Plan> {
@@ -337,23 +380,27 @@ impl L0Plan {
     }
 }
 
+#[inline]
+pub(crate) fn any_delta_can_fire_mask(ops: &[CompactOp], mut pos: u64) -> bool {
+    for op in ops {
+        if !op.guard_slice().iter().all(|&g| ((pos >> g) & 1) != 0) {
+            continue;
+        }
+        if op.is_delta() {
+            if ((pos >> op.sources[0]) & 1) != 0 && ((pos >> op.sources[1]) & 1) != 0 {
+                return true;
+            }
+        } else if ((pos >> op.sources[0]) & 1) != 0 {
+            pos &= !(1u64 << op.sources[0]);
+            op.target_slice().iter().for_each(|&t| pos |= 1u64 << t);
+        }
+    }
+    false
+}
+
 pub(crate) fn any_delta_can_fire_ops(ops: &[CompactOp], width: usize, entry: &MaskKey) -> bool {
     if width <= 64 {
-        let mut pos = entry.words[0];
-        for op in ops {
-            if !op.guard_slice().iter().all(|&g| ((pos >> g) & 1) != 0) {
-                continue;
-            }
-            if op.is_delta() {
-                if ((pos >> op.sources[0]) & 1) != 0 && ((pos >> op.sources[1]) & 1) != 0 {
-                    return true;
-                }
-            } else if ((pos >> op.sources[0]) & 1) != 0 {
-                pos &= !(1u64 << op.sources[0]);
-                op.target_slice().iter().for_each(|&t| pos |= 1u64 << t);
-            }
-        }
-        return false;
+        return any_delta_can_fire_mask(ops, entry.words[0]);
     }
     let mut pos = entry.clone();
     for op in ops {

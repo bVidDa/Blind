@@ -34,6 +34,7 @@ pub mod phase_atlas;
 pub mod phase_atlas_arith;
 mod phase_atlas_euclid;
 pub mod phase_atlas_export;
+pub mod pisano_accel;
 pub mod plan;
 pub mod poly_roots;
 pub mod positive_fir;

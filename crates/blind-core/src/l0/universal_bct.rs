@@ -12,7 +12,7 @@
 //! - `P_reg = P - 1` cyclic reload trick (`[P] [p, rc] -> [X, rd]; [rd] [p] -> [P]`) that folds
 //!   the first quotient step directly into `([X, p], [], [C, u])`.
 
-use crate::literal::step_ops_nat;
+use crate::literal::{step_ops_nat, try_step_ops_u64};
 use crate::Pool;
 use blind_bigint::Nat;
 use blind_codec::{decode, encode, Limits, Node, Row};
@@ -444,6 +444,59 @@ impl UniversalBctL0 {
         let mut bct_steps = 0usize;
         let mut seen_step0 = self.is_halted(&state);
         let mut at_boundary = true;
+
+        if self.width == BCT_NUM_RAW_VARS && state.iter().all(|v| v.to_u64().is_some()) {
+            let mut u = [0u64; BCT_NUM_RAW_VARS];
+            for (d, s) in u.iter_mut().zip(&state) {
+                *d = s.to_u64().unwrap();
+            }
+            let vo = &self.var_of;
+            let (vp, vrc, vrm, vrd, vu, vf) = (
+                vo[BCT_RAW_P_TOK as usize],
+                vo[BCT_RAW_RC as usize],
+                vo[BCT_RAW_RM as usize],
+                vo[BCT_RAW_RD as usize],
+                vo[BCT_RAW_U as usize],
+                vo[BCT_RAW_F as usize],
+            );
+            let halted_u = |s: &[u64; BCT_NUM_RAW_VARS]| {
+                s[vp] == 1 && (s[v_m] | s[vrc] | s[vrd] | s[vu] | s[vf] | s[v_x]) == 0
+            };
+            let active_u = |s: &[u64; BCT_NUM_RAW_VARS]| {
+                s[vu] == 1
+                    && s[vrc] == 1
+                    && s[v_x] != 0
+                    && (s[vf] | s[v_c] | s[vrm] | s[vrd] | s[vp]) == 0
+            };
+            while passes < max_passes && !halted_u(&u) {
+                if bct_steps >= max_bct_steps && (seen_step0 && at_boundary || max_bct_steps == 0) {
+                    break;
+                }
+                let saved = u;
+                if !try_step_ops_u64(&self.ops, &mut u) {
+                    u = saved;
+                    break;
+                }
+                passes += 1;
+                if halted_u(&u) {
+                    (bct_steps, at_boundary) = (bct_steps + 1, true);
+                    break;
+                }
+                if active_u(&u) {
+                    if !seen_step0 {
+                        seen_step0 = true;
+                    } else {
+                        bct_steps += 1;
+                    }
+                    at_boundary = true;
+                } else {
+                    at_boundary = false;
+                }
+            }
+            for (d, &s) in state.iter_mut().zip(&u) {
+                *d = Nat::from_u64(s);
+            }
+        }
 
         while passes < max_passes && !self.is_halted(&state) {
             if bct_steps >= max_bct_steps && (seen_step0 && at_boundary || max_bct_steps == 0) {
