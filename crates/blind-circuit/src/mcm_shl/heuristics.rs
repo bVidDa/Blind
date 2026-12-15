@@ -425,20 +425,222 @@ fn synthesize_decompose_beam(
     None
 }
 
-/// Portfolio upper-bound heuristic synthesizer (strictly left-shift, deterministic).
-pub(super) fn synthesize_upper_bound(req_odds: &[i64], max_shift: u32) -> Vec<RawOp> {
-    let hcub = synthesize_hcub(req_odds, max_shift);
-    let lb = req_odds.len();
-    if hcub.len() <= lb {
-        return hcub;
-    }
-    let max_target = req_odds.iter().copied().max().unwrap_or(1);
-    if max_shift >= 1 && max_target <= (i64::MAX / 4) && req_odds.len() <= 6 {
-        if let Some(beam) = synthesize_decompose_beam(req_odds, max_shift, hcub.len()) {
-            if beam.len() < hcub.len() {
-                return beam;
+/// Computes odd fundamentals linking pairs of remaining targets `(t_i, t_j)`.
+fn collect_pair_diffs(rem: &[i64], max_shift: u32, cap: i64) -> FxHashMap<i64, u32> {
+    let (mut diffs, s_lim) = (FxHashMap::default(), max_shift.min(4));
+    for (i, &ti) in rem.iter().enumerate() {
+        for &tj in &rem[i + 1..] {
+            for s in 0..=s_lim {
+                let a_sh = (ti as i128) << s;
+                for val in [(tj as i128 - a_sh).abs(), tj as i128 + a_sh] {
+                    let tz = val.trailing_zeros();
+                    if val > 1 && tz <= max_shift {
+                        let odd = val >> tz;
+                        if odd > 1 && odd <= cap as i128 {
+                            *diffs.entry(odd as i64).or_insert(0) += 1;
+                        }
+                    }
+                }
             }
         }
     }
-    hcub
+    diffs
+}
+
+fn score_beam_state(
+    basis: &[i64],
+    basis_set: &FxHashSet<i64>,
+    rem: &[i64],
+    cfg: SearchCfg,
+) -> usize {
+    let succ_set: FxHashSet<i64> = gen_lshift_succs(basis, basis_set, cfg)
+        .into_iter()
+        .map(|(v, _)| v)
+        .collect();
+    let (mut hits, mut loc) = (0usize, FxHashSet::default());
+    for &t in rem {
+        loc.clear();
+        backward_1_candidates(basis, basis_set, t, cfg, false, None, &mut loc);
+        if loc.iter().any(|w| succ_set.contains(w)) {
+            hits += 1;
+        }
+    }
+    hits
+}
+
+/// Multi-target Steiner-beam Hcub synthesizer: searches over Steiner node choices with
+/// cascading `absorb_lshift_targets`, exhaustive Round-0 seeding, common target-pair
+/// difference sharing, and diverse `(absorbed, dist2)` beam retention.
+fn synthesize_steiner_beam(
+    req_odds: &[i64],
+    max_shift: u32,
+    upper_bound: usize,
+) -> Option<Vec<RawOp>> {
+    const BEAM_ABSORB: usize = 16;
+    const BEAM_DIST2: usize = 6;
+    const EXTRA_NON_BWD: usize = 12;
+
+    let lb = req_odds.len();
+    if max_shift == 0 || !(2..=24).contains(&lb) || upper_bound <= lb {
+        return None;
+    }
+    let max_target = req_odds.iter().copied().max().unwrap_or(1);
+    if max_target > (1i64 << 28) {
+        return None;
+    }
+    let cfg = SearchCfg {
+        max_shift,
+        val_cap: search_value_cap(max_target, max_shift),
+    };
+
+    let (mut init_b, mut init_s) = (vec![1i64], FxHashSet::default());
+    init_s.insert(1i64);
+    let (mut init_r, mut init_o) = (req_odds.to_vec(), Vec::new());
+    absorb_lshift_targets(
+        &mut init_b,
+        &mut init_s,
+        &mut init_r,
+        &mut init_o,
+        max_shift,
+    );
+    if init_r.is_empty() {
+        return (init_o.len() < upper_bound).then_some(init_o);
+    }
+
+    let max_rounds = (upper_bound - lb - 1).min(5);
+    if max_rounds == 0 {
+        return None;
+    }
+    type BeamState = (Vec<i64>, FxHashSet<i64>, Vec<i64>, Vec<RawOp>);
+    let (mut beam, mut best): (Vec<BeamState>, Option<Vec<RawOp>>) =
+        (vec![(init_b, init_s, init_r, init_o)], None);
+
+    for round in 0..max_rounds {
+        let cur_best_len = best.as_ref().map_or(upper_bound, Vec::len);
+        if lb + round + 1 >= cur_best_len {
+            break;
+        }
+        let mut next_map: FxHashMap<Vec<i64>, (usize, usize, usize, BeamState)> =
+            FxHashMap::default();
+        for (basis, basis_set, rem, ops) in &beam {
+            let succs = gen_lshift_succs(basis, basis_set, cfg);
+            let (mut bwd_hits, mut loc) = (FxHashMap::default(), FxHashSet::default());
+            for &t in rem {
+                loc.clear();
+                backward_1_candidates(basis, basis_set, t, cfg, false, None, &mut loc);
+                for &w in &loc {
+                    *bwd_hits.entry(w).or_insert(0u32) += 1;
+                }
+            }
+            let pair_diffs = collect_pair_diffs(rem, max_shift, cfg.val_cap);
+            let (mut cands, mut extra) = (Vec::new(), Vec::new());
+            let exhaustive_round0 = round == 0 && succs.len() <= 64;
+            for &(w, op_w) in &succs {
+                if exhaustive_round0 || bwd_hits.contains_key(&w) {
+                    cands.push((w, op_w));
+                } else if let Some(&pd) = pair_diffs.get(&w) {
+                    extra.push((pd as u64 * 100, w, op_w));
+                }
+            }
+            extra.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            cands.extend(
+                extra
+                    .into_iter()
+                    .take(EXTRA_NON_BWD)
+                    .map(|(_, w, o)| (w, o)),
+            );
+
+            let mut expanded = Vec::new();
+            for (w, op_w) in cands {
+                let (mut nb, mut ns, mut nr, mut no) =
+                    (basis.clone(), basis_set.clone(), rem.clone(), ops.clone());
+                nb.push(w);
+                ns.insert(w);
+                no.push(op_w);
+                absorb_lshift_targets(&mut nb, &mut ns, &mut nr, &mut no, max_shift);
+                let limit = best.as_ref().map_or(upper_bound, Vec::len);
+                if nr.is_empty() {
+                    if no.len() < limit {
+                        best = Some(no);
+                    }
+                    continue;
+                }
+                if no.len() + nr.len() >= limit {
+                    continue;
+                }
+                let mut key = nb.clone();
+                key.sort_unstable();
+                if !next_map.contains_key(&key) {
+                    let bh = (bwd_hits.get(&w).copied().unwrap_or(0)
+                        + pair_diffs.get(&w).copied().unwrap_or(0))
+                        as usize;
+                    expanded.push((nr.len(), bh, key, (nb, ns, nr, no)));
+                }
+            }
+            expanded.sort_unstable_by(|a, b| {
+                (a.0, usize::MAX - a.1)
+                    .cmp(&(b.0, usize::MAX - b.1))
+                    .then_with(|| a.2.cmp(&b.2))
+            });
+            if !exhaustive_round0 {
+                expanded.truncate(12);
+            }
+            for (nr_len, _, key, st) in expanded {
+                if let std::collections::hash_map::Entry::Vacant(e) = next_map.entry(key) {
+                    let d2 = score_beam_state(&st.0, &st.1, &st.2, cfg);
+                    let no_len = st.3.len();
+                    e.insert((nr_len, d2, no_len, st));
+                }
+            }
+        }
+        if best.is_some() || next_map.is_empty() {
+            break;
+        }
+        let mut all: Vec<_> = next_map.into_iter().collect();
+        all.sort_unstable_by(|a, b| {
+            (a.1 .0, usize::MAX - a.1 .1, a.1 .2)
+                .cmp(&(b.1 .0, usize::MAX - b.1 .1, b.1 .2))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        let rest = if all.len() > BEAM_ABSORB {
+            all.split_off(BEAM_ABSORB)
+        } else {
+            Vec::new()
+        };
+        let mut next_beam: Vec<BeamState> = all.into_iter().map(|x| x.1 .3).collect();
+        let mut rest = rest;
+        rest.sort_unstable_by(|a, b| {
+            (usize::MAX - a.1 .1, a.1 .0, a.1 .2)
+                .cmp(&(usize::MAX - b.1 .1, b.1 .0, b.1 .2))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        next_beam.extend(rest.into_iter().take(BEAM_DIST2).map(|x| x.1 .3));
+        beam = next_beam;
+    }
+    best
+}
+
+/// Portfolio upper-bound heuristic synthesizer (strictly left-shift, deterministic).
+pub(super) fn synthesize_upper_bound(req_odds: &[i64], max_shift: u32) -> Vec<RawOp> {
+    let mut best = synthesize_hcub(req_odds, max_shift);
+    let lb = req_odds.len();
+    if best.len() <= lb {
+        return best;
+    }
+    let max_target = req_odds.iter().copied().max().unwrap_or(1);
+    if max_shift >= 1 && max_target <= (i64::MAX / 4) && req_odds.len() <= 6 {
+        if let Some(beam) = synthesize_decompose_beam(req_odds, max_shift, best.len()) {
+            if beam.len() < best.len() {
+                best = beam;
+            }
+        }
+    }
+    if best.len() > lb {
+        if let Some(sbeam) = synthesize_steiner_beam(req_odds, max_shift, best.len()) {
+            if sbeam.len() < best.len() {
+                best = sbeam;
+            }
+        }
+    }
+    best
 }

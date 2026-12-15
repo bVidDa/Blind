@@ -19,6 +19,7 @@
 //!   zero-Mathlib Lean 4.36.0 MCM circuit equivalence proof exporter (`namespace BlindCircuit`).
 
 pub mod certify_external;
+pub mod cmm;
 mod gf2_depth;
 mod gf2_depth_opt;
 pub mod gf2_lns_par;
@@ -32,6 +33,7 @@ mod gf2_window_sat;
 pub mod gf2_xor;
 mod gf2_xzl;
 pub mod lean4_circuit;
+pub mod lean4_cmm;
 pub mod lean4_mcm;
 pub mod mcm_shl;
 
@@ -41,6 +43,7 @@ pub use certify_external::{
     certify_aes_mixcolumns_92_xor, certify_gf2_circuit, ExternalCertResult,
     AES_MIXCOLUMNS_92_XOR_OPS, AES_MIXCOLUMNS_92_XOR_OUTPUTS, FIPS197_AES_MIXCOLUMNS_ROWS,
 };
+pub use cmm::{synthesize_cmm_shl, verify_cmm_circuit, CmmCircuit, CmmOp, CmmOptions, CmmOutput};
 pub use gf2_lns_par::optimize_gf2_circuit_par;
 pub use gf2_metrics::{compute_gf2_metrics_wide, Gf2HardwareMetrics};
 pub use gf2_opt::{
@@ -57,8 +60,9 @@ pub use gf2_wide::{
 };
 pub use gf2_xor::synthesize_gf2_xor;
 pub use lean4_circuit::{export_gf2_circuit_lean4, export_gf2_wide_circuit_lean4};
+pub use lean4_cmm::{export_cmm_circuit_lean4, export_cmm_circuit_lean4_named};
 pub use lean4_mcm::{export_mcm_circuit_lean4, export_mcm_circuit_lean4_named};
-pub use mcm_shl::synthesize_mcm_shl;
+pub use mcm_shl::{synthesize_mcm_shl, synthesize_mcm_shl_with_options};
 
 /// A single signed shift-add/sub gate:
 /// `r_dst = (r_lhs << lhs_shift) + sign * (r_rhs << rhs_shift)`.
