@@ -1,5 +1,6 @@
 use crate::d0::leaf_matrix::compile_leaf_matrix;
 use crate::d0::matrix::NatMatrix;
+use crate::hierarchy::countdown_timer::is_countdown_timer_closed_l0;
 use crate::hierarchy::lift::HierarchyClass;
 use crate::hierarchy::macro_lower::is_macro_lowerable;
 use crate::hierarchy::partial_auto::{
@@ -65,7 +66,7 @@ pub(super) fn is_bounded_macro_l0(ir: &RegionIr) -> bool {
     calls > 0
 }
 
-pub(super) const HIER_SUB_SLOTS: usize = 8;
+pub(super) const HIER_SUB_SLOTS: usize = 9;
 pub(super) const HIER_SUB_VARIANTS: [(HierarchyClass, &str); HIER_SUB_SLOTS] = [
     (HierarchyClass::PureD0Tree, "PureD0Tree"),
     (HierarchyClass::AutonomousCalls, "AutonomousCalls"),
@@ -79,6 +80,10 @@ pub(super) const HIER_SUB_VARIANTS: [(HierarchyClass, &str); HIER_SUB_SLOTS] = [
     (
         HierarchyClass::GeneralHierarchical,
         "FinitePrefixController",
+    ),
+    (
+        HierarchyClass::GeneralHierarchical,
+        "CountdownTimerClosedL0",
     ),
     (HierarchyClass::GeneralHierarchical, "GeneralHierarchical"),
 ];
@@ -96,7 +101,8 @@ pub(super) fn hierarchy_sub_slot(ir: &RegionIr, cls: HierarchyClass) -> usize {
         HierarchyClass::GeneralHierarchical if is_partial_auto_extractable(ir) => 4,
         HierarchyClass::GeneralHierarchical if is_idempotent_call_region(ir) => 5,
         HierarchyClass::GeneralHierarchical if is_finite_prefix_controller_region(ir) => 6,
-        HierarchyClass::GeneralHierarchical => 7,
+        HierarchyClass::GeneralHierarchical if is_countdown_timer_closed_l0(ir) => 7,
+        HierarchyClass::GeneralHierarchical => 8,
     }
 }
 
@@ -104,7 +110,7 @@ pub(super) fn hierarchy_label_rank(label: &str) -> usize {
     HIER_SUB_VARIANTS
         .iter()
         .position(|&(_, l)| l == label)
-        .unwrap_or(7)
+        .unwrap_or(HIER_SUB_SLOTS - 1)
 }
 
 pub(super) const L0_FRONTIER_LABELS: [&str; 7] = [

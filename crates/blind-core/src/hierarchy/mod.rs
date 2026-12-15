@@ -1,6 +1,7 @@
 pub mod call_split;
 pub mod clocks;
 pub mod compositional_prove;
+pub mod countdown_timer;
 mod eval_pass;
 pub mod hier_prove;
 pub mod hoist_eval;
@@ -23,6 +24,7 @@ pub use compositional_prove::{
     CallSummaryEntry, CallSummaryKind, DeadCallReason, Depth1CensusSummary, DivModSummary,
     HierItsSummaryCert, SingleStepMode,
 };
+pub use countdown_timer::{is_countdown_timer_closed_l0, try_eval_countdown_timer_closed_l0};
 pub use hier_prove::{
     prove_never_region_certificate, region_has_reachable_consumer, region_ops_count,
     region_support_closure, verify_proof_region_certificate,
@@ -396,6 +398,15 @@ fn eval_single_component(
         if let Some(res) =
             path_expr::try_eval_path_expr(pool, region, initial, steps, stop_variable)?
         {
+            return Ok(res);
+        }
+        if let Some(res) = countdown_timer::try_eval_countdown_timer_closed_l0(
+            pool,
+            region,
+            initial,
+            steps,
+            stop_variable,
+        )? {
             return Ok(res);
         }
     }
