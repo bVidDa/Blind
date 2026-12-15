@@ -292,6 +292,7 @@ impl BddBuilder {
                 }
             }
         }
+        out_nodes.shrink_to_fit();
         let canon_root = remap[root];
         let hash = compute_leaf_matrix_hash(self.width, canon_root, &out_nodes);
         LeafMatrix {

@@ -340,7 +340,23 @@ impl Pool {
                     self.dirty_summaries.remove(&h);
                     bytes
                 }
-                EvictKey::Decomp(h) => evict_m!(self.decomp_cache, h),
+                EvictKey::Decomp(h) => {
+                    if self.decomp_cache.get(&h).is_none_or(|e| e.last_used != ts) {
+                        continue;
+                    }
+                    if let Some(e) = self.decomp_cache.remove(&h) {
+                        if let CachedDecomp::Multi(d) = e.value {
+                            for p in &d.parts {
+                                if Arc::strong_count(&p.region) <= 1 {
+                                    self.sub_ir_intern.remove(&p.region.ir_hash);
+                                }
+                            }
+                        }
+                        e.bytes
+                    } else {
+                        0
+                    }
+                }
                 EvictKey::Ir(h) => {
                     if self.ir_cache.get(&h).is_none_or(|e| e.last_used != ts) {
                         continue;
@@ -486,6 +502,11 @@ impl Pool {
                 .retain(|&(kind, hash)| kind != 1 || mats.contains_key(&MatrixHash(hash)));
             pruned |= self.reverse_matrix_pids.len() < before;
         }
+        if self.sub_ir_intern.len() > self.decomp_cache.len() * 2 + 128 {
+            let before = self.sub_ir_intern.len();
+            self.sub_ir_intern.retain(|_, w| w.strong_count() > 0);
+            pruned |= self.sub_ir_intern.len() < before;
+        }
         pruned
     }
 
@@ -511,6 +532,7 @@ impl Pool {
             || map_is_bloated(&self.reverse_leaf_pids)
             || map_is_bloated(&self.reverse_matrix_pids)
             || set_is_bloated(&self.canonical_sub_irs)
+            || map_is_bloated(&self.sub_ir_intern)
             || set_is_bloated(&self.dirty_irs)
             || set_is_bloated(&self.dirty_d0_links)
             || set_is_bloated(&self.dirty_reverse_pids)
@@ -532,6 +554,8 @@ impl Pool {
         self.hier_cache.shrink_to_fit();
         self.d0_sub_links.shrink_to_fit();
         self.canonical_sub_irs.shrink_to_fit();
+        self.sub_ir_intern.retain(|_, w| w.strong_count() > 0);
+        self.sub_ir_intern.shrink_to_fit();
         self.partial_auto_plans.shrink_to_fit();
         self.reverse_matrix_pids.shrink_to_fit();
         self.reverse_leaf_pids.shrink_to_fit();

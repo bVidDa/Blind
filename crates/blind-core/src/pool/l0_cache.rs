@@ -272,10 +272,12 @@ struct DeltaLoopState {
     cone_tried: bool,
     param_tried: bool,
     pisano_tried: bool,
+    stride_tried: bool,
     dyn_jumps: usize,
     nofit_streak: u32,
     w18_attempts: u8,
     param_attempts: u8,
+    dormant_resets: u8,
 }
 
 impl DeltaLoopState {
@@ -288,15 +290,14 @@ impl DeltaLoopState {
     }
     fn on_dormant(&mut self, jumped: bool) {
         self.dyn_jumps = 0;
-        if jumped {
+        if jumped && self.dormant_resets < 4 {
+            self.dormant_resets += 1;
             (self.fast_tried, self.poly_cooldown, self.nofit_streak) = (false, 0, 0);
-            (self.w18_tried, self.param_tried) = (false, false);
         } else if self.nofit_streak < 4 {
-            (self.fast_tried, self.w18_tried, self.param_tried) = (false, false, false);
-        } else {
-            self.w18_tried &= self.w18_attempts >= 2;
-            self.param_tried &= self.param_attempts >= 2;
+            self.fast_tried = false;
         }
+        self.w18_tried = self.w18_attempts >= 2;
+        self.param_tried = self.param_attempts >= 2;
     }
 }
 
@@ -698,25 +699,27 @@ impl Pool {
         ls: &mut DeltaLoopState,
     ) -> Result<Option<EvalResult>, EvalError> {
         let (ops, w, bgt) = (&plan.pruned_ops, plan.width, self.config.bit_budget);
-        if run_w18 && !ls.w18_tried {
-            (ls.w18_tried, ls.w18_attempts) = (true, ls.w18_attempts.saturating_add(1));
-            if let Some(t) = self.eval_wave18_cached(h, plan, dp, st, rem, sv)? {
-                return Ok(Some(t));
-            }
-        }
         if !ls.pisano_tried {
             ls.pisano_tried = true;
             if let Some(t) = try_eval_pisano_macro(ops, w, st, rem, sv, &bgt)? {
                 return Ok(Some(t));
             }
         }
+        if !ls.stride_tried {
+            ls.stride_tried = true;
+            if let Some(t) = try_eval_periodic_stride(ops, w, st, rem, sv, &bgt)? {
+                return Ok(Some(t));
+            }
+        }
+        if run_w18 && !ls.w18_tried {
+            (ls.w18_tried, ls.w18_attempts) = (true, ls.w18_attempts.saturating_add(1));
+            if let Some(t) = self.eval_wave18_cached(h, plan, dp, st, rem, sv)? {
+                return Ok(Some(t));
+            }
+        }
         if !ls.param_tried {
             (ls.param_tried, ls.param_attempts) = (true, ls.param_attempts.saturating_add(1));
-            for f in [
-                try_eval_positive_regime,
-                try_eval_parametric_l0,
-                try_eval_periodic_stride,
-            ] {
+            for f in [try_eval_positive_regime, try_eval_parametric_l0] {
                 if let Some(t) = f(ops, w, st, rem, sv, &bgt)? {
                     return Ok(Some(t));
                 }

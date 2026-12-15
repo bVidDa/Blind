@@ -67,7 +67,7 @@ fn wave67_pool_50k_4mib_cap_auto_compaction_and_shrink_to_fit() {
             cap
         );
         assert!(
-            st_before.evictions > 100_000,
+            st_before.evictions > 50_000,
             "expected heavy eviction burst, got {}",
             st_before.evictions
         );

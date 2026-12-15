@@ -132,13 +132,18 @@ pub fn eval_region_with_pool(
     }
     let res = if let Some(r) = hoist_eval::run(pool, region, initial, steps, stop_variable)? {
         Ok(r)
-    } else if region.flat_ops().is_some_and(|ops| ops.len() <= 2) {
-        let decomp = decompose_region(region);
-        if decomp.parts.len() <= 1 && decomp.write_only_sinks.is_empty() {
+    } else if region.flat_ops().is_some_and(|ops| ops.len() <= 4) {
+        if pool.is_singleton_decomp(&region.ir_hash) {
             eval_single_component(pool, region, initial, steps, stop_variable)
         } else {
-            pool.register_canonical_decomp(&region.ir_hash, &decomp);
-            eval_decomposed::<false>(pool, &decomp, initial, steps, stop_variable, &budget)
+            let decomp = decompose_region(region);
+            if decomp.parts.len() <= 1 && decomp.write_only_sinks.is_empty() {
+                pool.mark_singleton_decomp(&region.ir_hash);
+                eval_single_component(pool, region, initial, steps, stop_variable)
+            } else {
+                pool.register_canonical_decomp(&region.ir_hash, &decomp);
+                eval_decomposed::<false>(pool, &decomp, initial, steps, stop_variable, &budget)
+            }
         }
     } else if let Some(decomp) = pool.get_or_decompose(region) {
         eval_decomposed::<false>(pool, &decomp, initial, steps, stop_variable, &budget)

@@ -167,6 +167,11 @@ impl Pool {
                 entry.value.flags |= super::budget::IR_FLAG_SINGLETON_DECOMP;
                 return None;
             }
+            if region.width <= 1
+                || (!region.has_calls && region.flat_ops().is_some_and(|o| o.len() <= 1))
+            {
+                return None;
+            }
             let bytes = decomp_singleton_bytes();
             self.tracked_bytes += bytes;
             self.decomp_cache.insert(
@@ -187,6 +192,15 @@ impl Pool {
         for p in &mut decomp.parts {
             if let Some(existing) = self.ir_cache.get(&p.region.ir_hash) {
                 p.region = Arc::clone(&existing.value.ir);
+            } else if let Some(existing) = self
+                .sub_ir_intern
+                .get(&p.region.ir_hash)
+                .and_then(std::sync::Weak::upgrade)
+            {
+                p.region = existing;
+            } else {
+                self.sub_ir_intern
+                    .insert(p.region.ir_hash, Arc::downgrade(&p.region));
             }
             p.local_to_parent.shrink_to_fit();
             p.additive_local_sinks.shrink_to_fit();

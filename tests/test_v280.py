@@ -152,6 +152,22 @@ class TestBlindV280(unittest.TestCase):
             f"expected < 1,200 B/PID on 2,000 L0 analyze, got {bytes_per_pid:.1f} B/PID",
         )
 
+        # Wave 1 eval compaction: 2,000 L0 + eval(1000) <= 2.2 KB/PID & 2,000 Canonical <= 2.6 KB/PID
+        for label, lim, cap_b in [
+            ("L0", l0, 2_200.0),
+            ("Canonical", bt.Limits(), 2_600.0),
+        ]:
+            p_eval = bt.Pool(max_ram_bytes=256 * 1024 * 1024)
+            for pid in range(10_000_001, 10_002_001):
+                prog = p_eval.analyze(pid, limits=lim)
+                prog.evaluate([3 + i for i in range(prog.width)], steps=1_000)
+            b_per_pid = p_eval.stats()["tracked_bytes"] / 2_000.0
+            self.assertLessEqual(
+                b_per_pid,
+                cap_b,
+                f"2,000 {label} + eval(1000) used {b_per_pid:.1f} B/PID (> {cap_b:.0f})",
+            )
+
         # Evaluate a few D0/L0 PIDs and verify DiskStore v5 save -> load round-trip
         sample_pids = [10_000_001, 10_000_017, 10_022_894]
         expected: dict[int, list[int]] = {}
@@ -305,6 +321,16 @@ class TestBlindV280(unittest.TestCase):
                 bt.prove_never(pid, init, 0, limits=l0),
                 f"false positive Never proof on halting PID {pid} {init}",
             )
+
+        # PID 70,641,659 Stride-17 warm eval(T=50,000) < 0.5 ms
+        pool = bt.Pool()
+        p70s = pool.analyze(70_641_659, limits=l0)
+        _ = p70s.evaluate([3, 5, 7, 11, 13], steps=50_000)
+        t_s0 = time.perf_counter()
+        r70s = p70s.evaluate([3, 5, 7, 11, 13], steps=50_000)
+        s_ms = (time.perf_counter() - t_s0) * 1000.0
+        self.assertEqual(r70s.steps, 50_000)
+        self.assertLess(s_ms, 0.5, f"PID 70,641,659 warm T=50k took {s_ms:.3f} ms (>= 0.5 ms)")
 
         # hunt_frontier_batch(..., primes_only=True) backward compat & filtering
         r_default = bt.hunt_frontier_batch(1, 5_000, max_steps=500, threads=1)

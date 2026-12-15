@@ -311,10 +311,13 @@ fn l0_plan_cache_eviction_and_recook_under_tight_ram() {
     for k in 0u32..40 {
         let a = 2 + (k % 5);
         let b = 2 + ((k / 5) % 6);
+        let c = 3 + ((k / 3) % 5);
         let ops = vec![
             CompactOp::from_slices(&[0, 1], &[], &[a, b]),
             CompactOp::from_slices(&[a], &[], &[1]),
-            CompactOp::from_slices(&[b], &[0], &[8]),
+            CompactOp::from_slices(&[b], &[0], &[c]),
+            CompactOp::from_slices(&[c], &[], &[a]),
+            CompactOp::from_slices(&[b], &[], &[8]),
         ];
         let ir = region_from_flat_ops(ops, 9);
         let mut x = vec![Nat::ZERO; 9];

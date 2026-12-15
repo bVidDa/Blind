@@ -78,7 +78,6 @@ pub struct L0Plan {
     pub raw_ops_override: Option<Box<[CompactOp]>>,
     pub stripped_guard_mask: u64,
     pub stripped_guards: Box<[u16]>,
-    pub op_masks: Box<[(u64, u64)]>,
     pub kind: L0PlanKind,
 }
 
@@ -114,22 +113,6 @@ impl L0Plan {
             }
             cur = prune_dead_at_cut(&stripped, width);
         }
-        let op_masks: Box<[(u64, u64)]> = if width <= 64 {
-            cur.iter()
-                .map(|op| {
-                    let req = op
-                        .src_slice()
-                        .iter()
-                        .chain(op.guard_slice())
-                        .fold(0u64, |m, &v| m | (1u64 << v));
-                    let tgt = op.target_slice().iter().fold(0u64, |m, &v| m | (1u64 << v));
-                    (req, tgt)
-                })
-                .collect::<Vec<_>>()
-                .into_boxed_slice()
-        } else {
-            Box::default()
-        };
         let deltas = cur.iter().filter(|op| op.is_delta()).count();
         let kind = if cur.is_empty() {
             L0PlanKind::Empty
@@ -177,7 +160,6 @@ impl L0Plan {
             raw_ops_override,
             stripped_guard_mask,
             stripped_guards: stripped_guards.into_vec().into_boxed_slice(),
-            op_masks,
             kind,
         }
     }
@@ -250,7 +232,6 @@ impl L0Plan {
             + self.pruned_ops.len() * op_sz
             + raw_b
             + self.stripped_guards.len() * 2
-            + self.op_masks.len() * 16
             + kind_bytes
     }
 
@@ -262,23 +243,32 @@ impl L0Plan {
             return false;
         }
         #[inline]
-        fn sweep<'a>(reach: &mut u64, edges: impl Iterator<Item = &'a (u64, u64)>) -> Option<bool> {
+        fn sweep<'a>(reach: &mut u64, ops: impl Iterator<Item = &'a CompactOp>) -> Option<bool> {
             let prev = *reach;
             let mut blocked = 0;
-            for &(req, tgt) in edges {
+            for op in ops {
+                let mut req = 0u64;
+                for &v in op.src_slice() {
+                    req |= 1u64 << v;
+                }
+                for &v in op.guard_slice() {
+                    req |= 1u64 << v;
+                }
                 let missing = req & !*reach;
                 blocked |= missing;
                 if missing == 0 {
-                    *reach |= tgt;
+                    for &v in op.target_slice() {
+                        *reach |= 1u64 << v;
+                    }
                 }
             }
             (blocked == 0 || *reach == prev).then_some(blocked == 0)
         }
         loop {
-            if let Some(done) = sweep(&mut reach, self.op_masks.iter()) {
+            if let Some(done) = sweep(&mut reach, self.pruned_ops.iter()) {
                 return done;
             }
-            if let Some(done) = sweep(&mut reach, self.op_masks.iter().rev()) {
+            if let Some(done) = sweep(&mut reach, self.pruned_ops.iter().rev()) {
                 return done;
             }
         }

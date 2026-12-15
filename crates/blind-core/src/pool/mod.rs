@@ -58,6 +58,7 @@ pub struct Pool {
     /// Sub-region D0 links & canonical flags not resident in `ir_cache` (empty on flat L0).
     d0_sub_links: FxHashMap<IrHash, (MatrixHash, SupportHash)>,
     canonical_sub_irs: FxHashSet<IrHash>,
+    sub_ir_intern: FxHashMap<IrHash, std::sync::Weak<RegionIr>>,
     partial_auto_plans: FxHashMap<IrHash, PartialAutoCacheEntry>,
     reverse_matrix_pids: FxHashMap<MatrixHash, Nat>,
     reverse_leaf_pids: FxHashMap<LeafMatrixHash, Nat>,
@@ -114,6 +115,7 @@ impl Pool {
             hier_cache: FxHashMap::default(),
             d0_sub_links: FxHashMap::default(),
             canonical_sub_irs: FxHashSet::default(),
+            sub_ir_intern: FxHashMap::default(),
             partial_auto_plans: FxHashMap::default(),
             reverse_matrix_pids: FxHashMap::default(),
             reverse_leaf_pids: FxHashMap::default(),
@@ -184,6 +186,20 @@ impl Pool {
     fn tick(&mut self) -> u64 {
         self.clock = self.clock.wrapping_add(1);
         self.clock
+    }
+
+    #[inline]
+    pub(crate) fn is_singleton_decomp(&self, hash: &IrHash) -> bool {
+        self.ir_cache
+            .get(hash)
+            .is_some_and(|e| e.value.is_singleton_decomp())
+    }
+
+    #[inline]
+    pub(crate) fn mark_singleton_decomp(&mut self, hash: &IrHash) {
+        if let Some(e) = self.ir_cache.get_mut(hash) {
+            e.value.flags |= budget::IR_FLAG_SINGLETON_DECOMP;
+        }
     }
 
     #[inline]
@@ -543,12 +559,14 @@ mod tests {
         let (hot_x, t50) = ([Nat::ONE, Nat::ONE, Nat::ZERO], Nat::from_u64(50));
         let expected = pool.evaluate(&hot_ir, &hot_x, &t50, None).unwrap().values;
         for step in 0..40u32 {
-            let (a, b) = (1 + (step % 7), 1 + ((step / 7) % 6));
+            let (a, b, c) = (1 + (step % 7), 1 + ((step / 7) % 6), 2 + (step % 5));
             let cold = region_from_flat_ops(
                 vec![
                     CompactOp::from_slices(&[0], &[], &[a]),
+                    CompactOp::from_slices(&[a], &[], &[b]),
+                    CompactOp::from_slices(&[b], &[], &[c]),
+                    CompactOp::from_slices(&[c], &[], &[0]),
                     CompactOp::from_slices(&[a], &[], &[8]),
-                    CompactOp::from_slices(&[b], &[], &[0]),
                 ],
                 9,
             );
