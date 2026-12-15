@@ -33,95 +33,109 @@ pub fn has_deltas_anywhere(region: &RegionIr) -> bool {
 #[must_use]
 pub fn compute_written_vars(region: &RegionIr) -> Vec<bool> {
     let mut written = vec![false; region.width];
-    for v in region.ports.writes() {
-        written[v as usize] = true;
-    }
+    region
+        .ports
+        .writes()
+        .for_each(|v| written[v as usize] = true);
     written
 }
 
 pub(crate) fn has_no_duplicates(slice: &[u32]) -> bool {
-    let mut seen = FxHashSet::default();
-    seen.reserve(slice.len());
-    slice.iter().all(|&v| seen.insert(v))
+    let mut mask = 0u64;
+    for &v in slice {
+        if v >= 64 {
+            let mut seen = FxHashSet::with_capacity_and_hasher(slice.len(), Default::default());
+            return slice.iter().all(|&x| seen.insert(x));
+        }
+        if (mask >> v) & 1 != 0 {
+            return false;
+        }
+        mask |= 1u64 << v;
+    }
+    true
 }
 
-pub(crate) fn collect_item_vars(item: &RegionItem, width: usize) -> Vec<bool> {
-    let mut t = vec![false; width];
+#[inline]
+fn for_each_item_var(item: &RegionItem, mut f: impl FnMut(u32)) {
     match item {
-        RegionItem::FlatBlock(ops) => {
-            for op in ops {
-                for &v in op
-                    .src_slice()
-                    .iter()
-                    .chain(op.guard_slice())
-                    .chain(op.target_slice())
-                {
-                    t[v as usize] = true;
-                }
-            }
-        }
+        RegionItem::FlatBlock(ops) => ops.iter().for_each(|op| {
+            let it = op.src_slice().iter().chain(op.guard_slice());
+            it.chain(op.target_slice()).for_each(|&v| f(v));
+        }),
         RegionItem::CallNode {
             timer,
             guard,
             counter,
-            local_to_parent,
+            local_to_parent: l,
             ..
         } => {
-            t[*timer as usize] = true;
-            for &v in guard.iter().chain(counter.iter()).chain(local_to_parent) {
-                t[v as usize] = true;
-            }
+            f(*timer);
+            guard.iter().chain(counter).chain(l).for_each(|&v| f(v));
         }
     }
+}
+
+#[inline]
+fn item_var_mask_u64(item: &RegionItem) -> u64 {
+    let mut m = 0u64;
+    for_each_item_var(item, |v| m |= 1u64 << v);
+    m
+}
+
+pub(crate) fn collect_item_vars(item: &RegionItem, width: usize) -> Vec<bool> {
+    let mut t = vec![false; width];
+    for_each_item_var(item, |v| t[v as usize] = true);
     t
 }
 
-/// Classify a `RegionIr` into its structural sub-engine class.
-#[must_use]
-pub fn classify_hierarchy_kind(region: &RegionIr) -> HierarchyClass {
-    if !has_deltas_anywhere(region) {
-        return HierarchyClass::PureD0Tree;
+#[inline]
+fn scan_reservoirs(region: &RegionIr, mut on_d: impl FnMut(u32), mut on_nr: impl FnMut(u32)) {
+    for item in &region.items {
+        match item {
+            RegionItem::FlatBlock(ops) => ops.iter().for_each(|op| {
+                op.target_slice().iter().for_each(|&t| on_nr(t));
+                if op.is_delta() {
+                    on_d(op.sources[0]);
+                    on_d(op.sources[1]);
+                } else if op.nsrc == 1 {
+                    on_nr(op.sources[0]);
+                }
+            }),
+            RegionItem::CallNode { .. } => for_each_item_var(item, &mut on_nr),
+        }
     }
-    let wr = compute_written_vars(region);
-    let ivs: Vec<_> = region
-        .items
-        .iter()
-        .map(|it| collect_item_vars(it, region.width))
-        .collect();
-    let has_auto = region.items.iter().enumerate().any(|(i, it)| {
-        let RegionItem::CallNode {
-            timer,
-            guard,
-            counter,
-            local_to_parent: l2p,
-            ..
-        } = it
-        else {
-            return false;
-        };
-        guard.is_none_or(|g| !wr[g as usize])
-            && call_wiring_ok(*timer, *counter, l2p)
-            && l2p.iter().all(|&p| {
-                !wr[p as usize]
-                    || ivs
-                        .iter()
-                        .enumerate()
-                        .all(|(j, vs)| j == i || !vs[p as usize])
-            })
-    });
-    if has_auto {
+}
+
+#[inline]
+fn pure_reservoir_mask_u64(region: &RegionIr) -> u64 {
+    let (mut in_d, mut non_r) = (0u64, 0u64);
+    scan_reservoirs(region, |v| in_d |= 1u64 << v, |v| non_r |= 1u64 << v);
+    in_d & !non_r
+}
+
+#[inline(always)]
+fn classify_with<W: Fn(u32) -> bool + Copy, S: Fn(u32) -> bool, R: Fn(u32) -> bool>(
+    region: &RegionIr,
+    is_wr: W,
+    is_sh: S,
+    mk_res: impl FnOnce() -> (bool, R),
+) -> HierarchyClass {
+    if region.items.iter().any(|it| {
+        matches!(it, RegionItem::CallNode { timer, guard, counter, local_to_parent: l, .. }
+            if guard.is_none_or(|g| !is_wr(g)) && call_wiring_ok(*timer, *counter, l)
+                && l.iter().all(|&p| !is_sh(p)))
+    }) {
         return HierarchyClass::AutonomousCalls;
     }
-    let (res, is_res) = find_pure_reservoirs(region);
+    let (res_ok, is_res) = mk_res();
     let ctl = region.has_calls
-        && res.len() <= 1
+        && res_ok
         && region.items.iter().all(|it| match it {
             RegionItem::FlatBlock(ops) => ops.iter().all(|op| {
-                op.guard_slice().iter().all(|&g| !wr[g as usize])
-                    && (!op.is_delta()
-                        || is_res[op.sources[0] as usize] != is_res[op.sources[1] as usize])
+                op.guard_slice().iter().all(|&g| !is_wr(g))
+                    && (!op.is_delta() || is_res(op.sources[0]) != is_res(op.sources[1]))
             }),
-            RegionItem::CallNode { .. } => call_ok(it, &wr, false),
+            RegionItem::CallNode { .. } => call_ok(it, is_wr, false),
         });
     if ctl {
         HierarchyClass::ConstantTimerLinear
@@ -130,44 +144,48 @@ pub fn classify_hierarchy_kind(region: &RegionIr) -> HierarchyClass {
     }
 }
 
-fn find_pure_reservoirs(region: &RegionIr) -> (Vec<usize>, Vec<bool>) {
-    let w = region.width;
-    let (mut in_d, mut non_r) = (vec![false; w], vec![false; w]);
-    for item in &region.items {
-        match item {
-            RegionItem::FlatBlock(ops) => {
-                for op in ops {
-                    for &t in op.target_slice() {
-                        non_r[t as usize] = true;
-                    }
-                    if op.is_delta() {
-                        for &s in op.src_slice() {
-                            in_d[s as usize] = true;
-                        }
-                    } else if op.nsrc == 1 {
-                        non_r[op.sources[0] as usize] = true;
-                    }
-                }
-            }
-            RegionItem::CallNode {
-                timer,
-                guard,
-                counter,
-                local_to_parent,
-                ..
-            } => {
-                non_r[*timer as usize] = true;
-                for &v in guard.iter().chain(counter.iter()).chain(local_to_parent) {
-                    non_r[v as usize] = true;
-                }
+/// Classify a `RegionIr` into its structural sub-engine class.
+#[must_use]
+pub fn classify_hierarchy_kind(region: &RegionIr) -> HierarchyClass {
+    if !has_deltas_anywhere(region) {
+        return HierarchyClass::PureD0Tree;
+    }
+    if region.width <= 64 {
+        let (wr, mut once, mut multi) = (region.ports.writes_mask, 0u64, 0u64);
+        for it in &region.items {
+            let m = item_var_mask_u64(it);
+            (multi, once) = (multi | (once & m), once | m);
+        }
+        let bit = |m: u64| move |v: u32| (m >> v) & 1 != 0;
+        return classify_with(region, bit(wr), bit(wr & multi), || {
+            let rm = pure_reservoir_mask_u64(region);
+            (rm.count_ones() <= 1, bit(rm))
+        });
+    }
+    let (w, wr) = (region.width, compute_written_vars(region));
+    let (mut once, mut multi) = (vec![false; w], vec![false; w]);
+    for it in &region.items {
+        for (v, &b) in collect_item_vars(it, w).iter().enumerate() {
+            if b {
+                (multi[v], once[v]) = (multi[v] | once[v], true);
             }
         }
     }
-    let res: Vec<usize> = (0..w).filter(|&v| in_d[v] && !non_r[v]).collect();
-    let is_res = (0..w).map(|v| in_d[v] && !non_r[v]).collect();
-    (res, is_res)
+    classify_with(
+        region,
+        |v| wr[v as usize],
+        |v| wr[v as usize] && multi[v as usize],
+        || {
+            let (mut d, mut nr) = (vec![false; w], vec![false; w]);
+            scan_reservoirs(region, |v| d[v as usize] = true, |v| nr[v as usize] = true);
+            let r: Vec<bool> = (0..w).map(|v| d[v] && !nr[v]).collect();
+            let ok = r.iter().filter(|&&b| b).count() <= 1;
+            (ok, move |v| r[v as usize])
+        },
+    )
 }
 
+#[inline]
 fn call_wiring_ok(t: u32, c: Option<u32>, l2p: &[u32]) -> bool {
     !l2p.contains(&t) && c.is_none_or(|cv| !l2p.contains(&cv) && cv != t) && has_no_duplicates(l2p)
 }
@@ -190,13 +208,11 @@ fn child_tree_ok(r: &RegionIr, guarded: bool) -> bool {
             }))
 }
 
-fn call_ok(item: &RegionItem, wr: &[bool], guarded: bool) -> bool {
+fn call_ok(item: &RegionItem, is_wr: impl Fn(u32) -> bool, guarded: bool) -> bool {
     matches!(
         item,
         RegionItem::CallNode { timer: t, guard: g, counter: c, child, local_to_parent: l }
-            if g.is_none_or(|gv| !wr[gv as usize])
-                && child_tree_ok(child, guarded)
-                && call_wiring_ok(*t, *c, l)
+            if g.is_none_or(|gv| !is_wr(gv)) && child_tree_ok(child, guarded) && call_wiring_ok(*t, *c, l)
     )
 }
 
@@ -225,11 +241,15 @@ fn try_eval_l1_inner(
 ) -> Result<Option<EvalResult>, EvalError> {
     let b = pool.config().bit_budget;
     b.check_matrix_dims(region.width, region.width)?;
+    let w = region.width;
     let wr = compute_written_vars(region);
-    let (res_vars, is_res) = find_pure_reservoirs(region);
-    let mut vals: Vec<Option<Nat>> = initial.iter().cloned().map(Some).collect();
+    let rm = pure_reservoir_mask_u64(region);
+    let res_vars: Vec<usize> = (0..w).filter(|&v| (rm >> v) & 1 != 0).collect();
+    let is_res: Vec<bool> = (0..w).map(|v| (rm >> v) & 1 != 0).collect();
+    let mut vals: Vec<_> = initial.iter().cloned().map(Some).collect();
+    let mut u0 = initial.to_vec();
     for &f in &res_vars {
-        vals[f] = None;
+        (vals[f], u0[f]) = (None, Nat::ZERO);
     }
     let Some((mat, debits, timers)) = build_model_inner(
         region,
@@ -241,10 +261,6 @@ fn try_eval_l1_inner(
     else {
         return Ok(None);
     };
-    let mut u0 = initial.to_vec();
-    for &f in &res_vars {
-        u0[f] = Nat::ZERO;
-    }
     let u0_opt: Vec<Option<Nat>> = u0.iter().cloned().map(Some).collect();
     if !verify_timers(&timers, &mat, &u0_opt, &b)? {
         if peel && steps > &Nat::ONE {
@@ -252,7 +268,12 @@ fn try_eval_l1_inner(
             step_region_with_pool(pool, region, &mut p1)?;
             check_state_budget(&p1, &b)?;
             if stop.is_some_and(|sv| p1[sv].is_zero()) {
-                return Ok(Some(found_res(p1, Nat::ONE)));
+                return Ok(Some(mk_res(
+                    p1,
+                    Nat::ONE,
+                    StopResult::Found(Nat::ONE),
+                    true,
+                )));
             }
             let rem1 = steps.sub_u64_checked(1).unwrap();
             if let Some(t) = try_eval_l1_inner(pool, region, &p1, &rem1, stop, false)? {
@@ -267,25 +288,20 @@ fn try_eval_l1_inner(
         .filter(|(f, r)| !initial[*f].is_zero() && r.iter().any(|v| !v.is_zero()))
         .collect();
     if active.is_empty() {
-        let fz = if let Some(sv) = stop {
+        let mut fz = StopResult::Never;
+        if let Some(sv) = stop {
             let (_, sh, _) = pool.intern_matrix_and_support(mat.clone());
             let mut sg = pool.get_support(&sh).unwrap().clone();
             match sg.first_zero(&MaskKey::from_state(initial), sv) {
                 StopResult::Found(t) if &t <= steps => {
-                    let vals = pool.eval_matrix_power_cached(&mat, initial, &t)?;
-                    return Ok(Some(found_res(vals, t)));
+                    let v = pool.eval_matrix_power_cached(&mat, initial, &t)?;
+                    return Ok(Some(mk_res(v, t.clone(), StopResult::Found(t), true)));
                 }
-                known => known,
+                known => fz = known,
             }
-        } else {
-            StopResult::Never
-        };
-        return Ok(Some(EvalResult {
-            values: pool.eval_matrix_power_cached(&mat, initial, steps)?,
-            steps: steps.clone(),
-            first_zero: fz,
-            terminated: false,
-        }));
+        }
+        let v = pool.eval_matrix_power_cached(&mat, initial, steps)?;
+        return Ok(Some(mk_res(v, steps.clone(), fz, false)));
     }
     let (ares, adeb): (Vec<_>, Vec<_>) = active.into_iter().unzip();
     eval_semigroup(
@@ -315,19 +331,6 @@ type BuiltModel = (NatMatrix, Vec<Vec<Nat>>, Vec<(Vec<Nat>, Nat)>);
 type TreePass = (NatMatrix, Vec<(Vec<Nat>, Nat)>);
 type L1Ctx<'a> = (&'a [Nat], &'a [bool], &'a [usize], &'a [bool]);
 
-fn map_row_through(
-    tr: &[Nat],
-    basis: &[Vec<Nat>],
-    w: usize,
-    b: &BitBudget,
-) -> Result<Vec<Nat>, EvalError> {
-    let mut out = vec![Nat::ZERO; w];
-    for (i, w_i) in tr.iter().enumerate() {
-        add_scaled(&mut out, &basis[i], w_i, b)?;
-    }
-    Ok(out)
-}
-
 fn build_model_inner(
     region: &RegionIr,
     vals: &[Option<Nat>],
@@ -338,12 +341,9 @@ fn build_model_inner(
     if depth > 6 {
         return Ok(None);
     }
-    let w = region.width;
-    let nr = l1.map_or(0, |c| c.2.len());
+    let (w, nr) = (region.width, l1.map_or(0, |c| c.2.len()));
     let mut rows = vec![Nat::ZERO; w * w];
-    for i in 0..w {
-        rows[i * w + i] = Nat::ONE;
-    }
+    (0..w).for_each(|i| rows[i * w + i] = Nat::ONE);
     let (mut debits, mut timers) = (vec![vec![Nat::ZERO; w]; nr], Vec::new());
 
     for item in &region.items {
@@ -351,14 +351,11 @@ fn build_model_inner(
             RegionItem::FlatBlock(ops) => {
                 for op in ops {
                     if let Some((initial, wr, _, _)) = l1 {
-                        if op.guard_slice().iter().any(|&g| wr[g as usize]) {
+                        let gs = op.guard_slice();
+                        if gs.iter().any(|&g| wr[g as usize]) {
                             return Ok(None);
                         }
-                        if op
-                            .guard_slice()
-                            .iter()
-                            .any(|&g| initial[g as usize].is_zero())
-                        {
+                        if gs.iter().any(|&g| initial[g as usize].is_zero()) {
                             continue;
                         }
                     }
@@ -400,7 +397,7 @@ fn build_model_inner(
                 local_to_parent: l2p,
             } => {
                 if let Some((initial, wr, _, _)) = l1 {
-                    if !call_ok(item, wr, true) {
+                    if !call_ok(item, |v| wr[v as usize], true) {
                         return Ok(None);
                     }
                     if guard.is_some_and(|g| initial[g as usize].is_zero()) {
@@ -440,7 +437,10 @@ fn build_model_inner(
                             return Ok(None);
                         };
                         for (c_tr, c_bv) in c_timers {
-                            let root_tr = map_row_through(&c_tr, &entry, w, b)?;
+                            let mut root_tr = vec![Nat::ZERO; w];
+                            for (i, w_i) in c_tr.iter().enumerate() {
+                                add_scaled(&mut root_tr, &entry[i], w_i, b)?;
+                            }
                             if eval_const_dot(&root_tr, vals, b)?.is_none() {
                                 return Ok(None);
                             }
@@ -515,17 +515,13 @@ pub(crate) fn eval_pure_d0_tree_matrix(
         try_macro_lower_child_flat_direct(region).filter(|ops| !ops.iter().any(CompactOp::is_delta))
     {
         if !ops.iter().any(|o| o.nguard > 0) {
-            return Ok(Some((
-                NatMatrix::from_d0_ops(&ops, region.width).pow(b_nat, b)?,
-                Vec::new(),
-            )));
+            let m = NatMatrix::from_d0_ops(&ops, region.width).pow(b_nat, b)?;
+            return Ok(Some((m, Vec::new())));
         }
-        let Some((m, rel_consts)) =
-            eval_guarded_d0_const_matrix(&ops, region.width, vals, b_nat, b)
-        else {
+        let Some((m, rc)) = eval_guarded_d0_const_matrix(&ops, region.width, vals, b_nat, b) else {
             return Ok(None);
         };
-        let t_rows = rel_consts
+        let t_rows = rc
             .into_iter()
             .map(|(li, v)| {
                 let mut row = vec![Nat::ZERO; region.width];
@@ -621,12 +617,7 @@ fn eval_semigroup(
     let mut sv_u_never = false;
     if u1.as_slice() == u0 {
         if deb1.iter().all(Nat::is_zero) {
-            return Ok(Some(EvalResult {
-                values: state,
-                steps: steps.clone(),
-                first_zero: StopResult::Never,
-                terminated: false,
-            }));
+            return Ok(Some(mk_res(state, steps.clone(), StopResult::Never, false)));
         }
         let mq = deb1
             .iter()
@@ -652,7 +643,7 @@ fn eval_semigroup(
                 StopResult::UpTo(_) => {}
             }
         }
-        let dim = w + nr;
+        let (dim, mut aug0) = (w + nr, u0.to_vec());
         let mut aug = vec![Nat::ZERO; dim * dim];
         for r in 0..w {
             aug[r * dim..][..w].clone_from_slice(&m_mat.data[r * w..][..w]);
@@ -661,7 +652,6 @@ fn eval_semigroup(
             aug[(w + ri) * dim..][..w].clone_from_slice(&deb_rows[ri]);
             aug[(w + ri) * dim + w + ri] = Nat::ONE;
         }
-        let mut aug0 = u0.to_vec();
         aug0.resize(dim, Nat::ZERO);
         let mut pows = Vec::new();
         if deb1.iter().enumerate().all(|(ri, d)| d <= &state[res[ri]]) {
@@ -686,10 +676,12 @@ fn eval_semigroup(
             for (pm, p2) in pows.iter().rev() {
                 let nk = ck.add_ref(p2);
                 if nk <= eff_rem {
-                    let cand = pm.mul_vec(&cur, b).ok();
-                    if let Some(v) = cand.filter(|v| (0..nr).all(|i| v[w + i] <= avail[i])) {
-                        ck = nk;
-                        cur = v;
+                    if let Some(v) = pm
+                        .mul_vec(&cur, b)
+                        .ok()
+                        .filter(|v| (0..nr).all(|i| v[w + i] <= avail[i]))
+                    {
+                        (ck, cur) = (nk, v);
                     }
                 }
             }
@@ -698,10 +690,10 @@ fn eval_semigroup(
                 for (ri, &f) in res.iter().enumerate() {
                     state[f] = initial[f].sub_checked(&cur[w + ri]).unwrap();
                 }
-                done = done.add_ref(&ck);
-                rem = rem.sub_checked(&ck).unwrap();
+                (done, rem) = (done.add_ref(&ck), rem.sub_checked(&ck).unwrap());
                 if stop.is_some_and(|sv| state[sv].is_zero()) {
-                    return Ok(Some(found_res(state, done)));
+                    let d = done.clone();
+                    return Ok(Some(mk_res(state, done, StopResult::Found(d), true)));
                 }
             }
         }
@@ -720,11 +712,10 @@ fn eval_semigroup(
         }
         step_region_with_pool(pool, region, &mut state)?;
         check_state_budget(&state, b)?;
-        done = done.add_u64(1);
-        rem = rem.sub_u64_checked(1).unwrap();
-        bsteps += 1;
+        (done, rem, bsteps) = (done.add_u64(1), rem.sub_u64_checked(1).unwrap(), bsteps + 1);
         if stop.is_some_and(|sv| state[sv].is_zero()) {
-            return Ok(Some(found_res(state, done)));
+            let d = done.clone();
+            return Ok(Some(mk_res(state, done, StopResult::Found(d), true)));
         }
         if !rem.is_zero() && res.iter().any(|&f| state[f].is_zero()) {
             if let Some(tail) = try_eval_l1_inner(pool, region, &state, &rem, stop, true)? {
@@ -740,20 +731,15 @@ fn eval_semigroup(
         }
         Some(_) => StopResult::UpTo(done.clone()),
     };
-    Ok(Some(EvalResult {
-        values: state,
-        steps: done,
-        first_zero: fz,
-        terminated: false,
-    }))
+    Ok(Some(mk_res(state, done, fz, false)))
 }
 
-fn found_res(values: Vec<Nat>, steps: Nat) -> EvalResult {
+fn mk_res(values: Vec<Nat>, steps: Nat, first_zero: StopResult, terminated: bool) -> EvalResult {
     EvalResult {
         values,
-        steps: steps.clone(),
-        first_zero: StopResult::Found(steps),
-        terminated: true,
+        steps,
+        first_zero,
+        terminated,
     }
 }
 

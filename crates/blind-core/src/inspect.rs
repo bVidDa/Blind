@@ -10,6 +10,7 @@ use crate::d0::{
     classify_guarded_d0_ops_growth, compile_edge_dd, compile_leaf_matrix, LeafMatrixHash,
     MatrixHash, NatMatrix, SemigroupGrowth, SupportMatrix,
 };
+use crate::hierarchy::countdown_timer::is_countdown_timer_closed_l0;
 use crate::hierarchy::lift::{classify_hierarchy_kind, HierarchyClass};
 use crate::hierarchy::macro_lower::{is_macro_lowerable, try_macro_lower_child_flat_direct};
 use crate::hierarchy::partial_auto::{
@@ -639,6 +640,8 @@ fn classify_sub_class(ir: &RegionIr, pruned_flat: Option<&[CompactOp]>) -> Optio
                     "PartialAutonomousCalls".into()
                 } else if is_finite_prefix_controller_region(ir) {
                     "FinitePrefixController".into()
+                } else if is_countdown_timer_closed_l0(ir) {
+                    "CountdownTimerClosedL0".into()
                 } else {
                     "GeneralHierarchical".into()
                 }
