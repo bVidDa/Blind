@@ -23,6 +23,9 @@ use std::cell::RefCell;
 use super::EngineClass;
 
 const CORE_CACHE_CAP: usize = 32768;
+const FULL_GENERAL_CACHE_CAP: usize = 32768;
+
+type FullGeneralL0Key = (Vec<CompactOp>, usize, bool);
 
 #[derive(Clone, Copy)]
 enum CoreL0Memo {
@@ -33,6 +36,8 @@ enum CoreL0Memo {
 
 thread_local! {
     static CORE_L0_CACHE: RefCell<FxHashMap<Vec<CompactOp>, CoreL0Memo>> =
+        RefCell::new(FxHashMap::default());
+    static FULL_GENERAL_L0_CACHE: RefCell<FxHashMap<FullGeneralL0Key, (EngineClass, Option<usize>)>> =
         RefCell::new(FxHashMap::default());
 }
 
@@ -170,9 +175,42 @@ pub(super) fn classify_region_engine_with_l0_slot(ir: &RegionIr) -> (EngineClass
         L0Topology::GeneralL0 => {
             let pruned = prune_dead_at_cut(ops, ir.width);
             let had_dead = pruned.len() < ops.len();
-            let (cops, cwidth) = canonicalize_l0_ops(&pruned, ir.width, true);
-            classify_general_l0_compact(&cops, cwidth, had_dead)
+            classify_general_l0_from_pruned_with_slot(&pruned, ir.width, had_dead)
         }
+    }
+}
+
+fn classify_general_l0_from_pruned_with_slot(
+    pruned: &[CompactOp],
+    width: usize,
+    had_dead: bool,
+) -> (EngineClass, Option<usize>) {
+    let (cops, cwidth) = canonicalize_l0_ops(pruned, width, true);
+    let key = (cops, cwidth, had_dead);
+    if let Some(hit) = FULL_GENERAL_L0_CACHE.with(|c| c.borrow().get(&key).copied()) {
+        return hit;
+    }
+    let res = classify_general_l0_compact(&key.0, key.1, key.2);
+    FULL_GENERAL_L0_CACHE.with(|c| {
+        let mut m = c.borrow_mut();
+        if m.len() >= FULL_GENERAL_CACHE_CAP {
+            m.clear();
+        }
+        m.insert(key, res);
+    });
+    res
+}
+
+impl EngineClass {
+    /// Exact classification of an already-pruned `GeneralL0` flat instruction slice,
+    /// reusing the canonicalized full-result TLS cache.
+    #[must_use]
+    pub(crate) fn classify_general_l0_from_pruned(
+        pruned: &[CompactOp],
+        width: usize,
+        had_dead: bool,
+    ) -> Self {
+        classify_general_l0_from_pruned_with_slot(pruned, width, had_dead).0
     }
 }
 

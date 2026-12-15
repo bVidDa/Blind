@@ -19,11 +19,14 @@ use blind_ir::{classify_prime_sieve_l0, lower_tree, PrimeSieveClass};
 use serde::Serialize;
 use std::time::Instant;
 
-use crate::census::{classify_region_engine, EngineClass};
+use crate::census::EngineClass;
 use crate::l0::fast_census::{
-    classify_decoded_l0_stack, decode_roles_stack, try_classify_l0_u64_fast, StackOp, MAX_STACK_OPS,
+    decode_roles_stack, try_classify_l0_u64_fast, StackOp, MAX_STACK_OPS,
 };
 use crate::l0::relay_fusion::{classify_pid_l0_monotonicity, classify_stack_ops_monotonicity};
+use crate::l0::simd_census_stack::{
+    classify_decoded_l0_stack_exact, classify_slow_exact, sweep_scalar_slice_incl,
+};
 use crate::pool::Pool;
 use crate::proof_cert::prove_never_certificate;
 use crate::types::StopResult;
@@ -47,7 +50,7 @@ pub struct SimdCensusSummary {
     pub zero_test_count: u64,
 }
 
-const fn class_slot(cls: EngineClass) -> usize {
+pub(super) const fn class_slot(cls: EngineClass) -> usize {
     match cls {
         EngineClass::TrivialNoOp => 0,
         EngineClass::PureD0Unguarded => 1,
@@ -218,21 +221,8 @@ fn decode_tail_for_q(q: u64, w0: u32) -> Option<DecodedTail> {
     })
 }
 
-/// Exact fallback classification for rare complex PIDs (`SynchronizedPair`, `PostPass1`, `GradedKerFace`,
-/// `ConeClosed`, `GeneralL0`, or `width > 64`).
-fn classify_slow_exact(pid: u64) -> EngineClass {
-    let lim = Limits::l0();
-    let Ok(nodes) = decode(&Nat::from_u64(pid), &lim, None) else {
-        return EngineClass::GeneralL0;
-    };
-    let Ok(ir) = lower_tree(&nodes) else {
-        return EngineClass::GeneralL0;
-    };
-    classify_region_engine(&ir)
-}
-
 #[inline]
-fn is_frontier_class(cls: EngineClass) -> bool {
+pub(super) fn is_frontier_class(cls: EngineClass) -> bool {
     matches!(
         cls,
         EngineClass::SynchronizedPairL0
@@ -346,13 +336,12 @@ fn sweep_q_blocks(
                         continue;
                     }
                     let pid = base_pid + (sid as u64);
-                    let cls = classify_decoded_l0_stack(
+                    let cls = classify_decoded_l0_stack_exact(
                         &tail.ops[..tail.len],
                         tail.width,
                         true,
                         tail.has_guards || op0.nguard > 0,
-                    )
-                    .unwrap_or_else(|| classify_slow_exact(pid));
+                    );
                     record(pid, cls);
                 }
                 continue;
@@ -412,37 +401,14 @@ fn sweep_q_blocks(
                     continue;
                 }
                 let pid = base_pid + (sid as u64);
-                let cls = classify_decoded_l0_stack(
+                let cls = classify_decoded_l0_stack_exact(
                     &tail.ops[..tail.len],
                     tail.width,
                     true,
                     tail.has_guards || op0.nguard > 0,
-                )
-                .unwrap_or_else(|| classify_slow_exact(pid));
+                );
                 record(pid, cls);
             }
-        }
-    }
-    (counts, mono_count, frontier)
-}
-
-fn sweep_scalar_slice(
-    start: u64,
-    end: u64,
-    collect_frontier: bool,
-) -> ([u64; NUM_CLASSES], u64, Vec<(u64, EngineClass)>) {
-    let mut counts = [0u64; NUM_CLASSES];
-    let mut mono_count = 0u64;
-    let mut frontier = Vec::new();
-    for pid in start..end {
-        if classify_pid_l0_monotonicity(pid).is_monotone() {
-            mono_count += 1;
-        }
-        let cls =
-            try_classify_l0_u64_fast(pid, None, None).unwrap_or_else(|| classify_slow_exact(pid));
-        counts[class_slot(cls)] += 1;
-        if collect_frontier && is_frontier_class(cls) {
-            frontier.push((pid, cls));
         }
     }
     (counts, mono_count, frontier)
@@ -482,21 +448,19 @@ fn run_l0_simd_census_internal(
         );
     }
 
-    let end = start.saturating_add(count);
+    let end_incl = start.saturating_add(count - 1);
     let first_q = (start - 1).div_ceil(ALPHA_LEN);
-    let aligned_start = first_q.saturating_mul(ALPHA_LEN).saturating_add(1).min(end);
-    let last_q = if end > aligned_start {
-        (end - 1) / ALPHA_LEN
+    let last_q = (end_incl / ALPHA_LEN).max(first_q);
+    let (mut total_counts, mut total_mono, mut total_frontier) = if last_q > first_q {
+        let aligned_start = first_q * ALPHA_LEN + 1;
+        if aligned_start > start {
+            sweep_scalar_slice_incl(start, aligned_start - 1, collect_frontier)
+        } else {
+            ([0u64; NUM_CLASSES], 0, Vec::new())
+        }
     } else {
-        first_q
+        sweep_scalar_slice_incl(start, end_incl, collect_frontier)
     };
-    let aligned_end = last_q
-        .saturating_mul(ALPHA_LEN)
-        .saturating_add(1)
-        .max(aligned_start);
-
-    let (mut total_counts, mut total_mono, mut total_frontier) =
-        sweep_scalar_slice(start, aligned_start, collect_frontier);
 
     let merge_counts = |dst: &mut [u64; NUM_CLASSES], src: &[u64; NUM_CLASSES]| {
         for i in 0..NUM_CLASSES {
@@ -520,15 +484,30 @@ fn run_l0_simd_census_internal(
             total_mono += m;
             total_frontier.extend(f);
         } else {
-            let chunk = total_q.div_ceil(n_threads as u64);
+            let next_q = std::sync::atomic::AtomicU64::new(first_q);
+            let tile = (total_q / (n_threads as u64 * 64)).clamp(16, 64);
             let mut partials = Vec::with_capacity(n_threads);
             std::thread::scope(|s| {
                 let handles: Vec<_> = (0..n_threads)
-                    .map_while(|ti| {
-                        let qs = first_q + (ti as u64) * chunk;
-                        (qs < last_q).then(|| {
-                            let qe = (qs + chunk).min(last_q);
-                            s.spawn(move || sweep_q_blocks(qs, qe, use_avx2, collect_frontier))
+                    .map(|_| {
+                        let next_q = &next_q;
+                        s.spawn(move || {
+                            let (mut c_acc, mut m_acc, mut f_acc) =
+                                ([0u64; NUM_CLASSES], 0u64, Vec::new());
+                            loop {
+                                let qs = next_q.fetch_add(tile, Ordering::Relaxed);
+                                if qs >= last_q {
+                                    break;
+                                }
+                                let qe = qs.saturating_add(tile).min(last_q);
+                                let (c, m, f) = sweep_q_blocks(qs, qe, use_avx2, collect_frontier);
+                                for i in 0..NUM_CLASSES {
+                                    c_acc[i] += c[i];
+                                }
+                                m_acc += m;
+                                f_acc.extend(f);
+                            }
+                            (c_acc, m_acc, f_acc)
                         })
                     })
                     .collect();
@@ -542,13 +521,13 @@ fn run_l0_simd_census_internal(
                 total_frontier.extend(f);
             }
         }
-    }
-
-    if aligned_end < end {
-        let (c, m, f) = sweep_scalar_slice(aligned_end, end, collect_frontier);
-        merge_counts(&mut total_counts, &c);
-        total_mono += m;
-        total_frontier.extend(f);
+        let aligned_end = last_q * ALPHA_LEN;
+        if aligned_end < end_incl {
+            let (c, m, f) = sweep_scalar_slice_incl(aligned_end + 1, end_incl, collect_frontier);
+            merge_counts(&mut total_counts, &c);
+            total_mono += m;
+            total_frontier.extend(f);
+        }
     }
 
     let elapsed_secs = t0.elapsed().as_secs_f64();
