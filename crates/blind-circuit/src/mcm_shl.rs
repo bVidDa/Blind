@@ -101,18 +101,16 @@ fn checked_shl_pos(val: i128, shift: u32) -> Option<i128> {
 /// By Reitwiesner's theorem, `csd_weight(n)` is the minimum number of signed powers of 2 summing
 /// to `n`, hence strictly subadditive under shift-add/sub:
 /// `csd_weight(odd((u << sa) ± (v << sb))) <= csd_weight(u) + csd_weight(v)`.
+/// Computed in O(1) via Reitwiesner's bitwise NAF identity `((n + (n >> 1)) ^ (n >> 1)).count_ones()`.
 #[inline]
-pub(crate) fn csd_weight(mut n: u64) -> u32 {
-    let mut w = 0u32;
-    while n > 0 {
-        if (n & 1) == 1 {
-            w += 1;
-            n = if (n & 3) == 3 { (n >> 1) + 1 } else { n >> 1 };
-        } else {
-            n >>= 1;
-        }
+pub(crate) fn csd_weight(n: u64) -> u32 {
+    if n < (1u64 << 63) {
+        let xh = n >> 1;
+        ((n + xh) ^ xh).count_ones()
+    } else {
+        let xh = (n as u128) >> 1;
+        (((n as u128) + xh) ^ xh).count_ones()
     }
-    w
 }
 
 /// Strictly admissible lower bound `ceil(log2(max_rem_csd / max_basis_csd))` in pure integers.
@@ -181,6 +179,47 @@ fn find_lshift_op_for_target(basis: &[i64], target: i64, max_shift: u32) -> Opti
         }
     }
     None
+}
+
+/// Checks if odd `target > 0` is reachable in 1 Voronenko-Püschel A-op using `new_w`
+/// combined with either itself or an element of `basis` (O(|basis| * max_shift)).
+fn can_make_a_op_with_new(basis: &[i64], new_w: i64, target: i64, max_shift: u32) -> bool {
+    let w = new_w as u128;
+    let t = target as u128;
+    let s_max = max_shift.min(MAX_SAFE_SHIFT);
+
+    for s in 1..=s_max {
+        let Some(w_sh) = w.checked_shl(s) else { break };
+        if w_sh + w == t || w_sh - w == t {
+            return true;
+        }
+        if w_sh - w > t {
+            break;
+        }
+    }
+
+    for &a_val in basis {
+        let a = a_val as u128;
+        if odd_part_u128(a + w) == t {
+            return true;
+        }
+        let diff = a.abs_diff(w);
+        if diff > 0 && odd_part_u128(diff) == t {
+            return true;
+        }
+        for (x, y) in [(w, a), (a, w)] {
+            for s in 1..=s_max {
+                let Some(x_sh) = x.checked_shl(s) else { break };
+                if x_sh + y == t || x_sh.abs_diff(y) == t {
+                    return true;
+                }
+                if x_sh > t + y {
+                    break;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Checks if odd `target > 0` is reachable in 1 Voronenko-Püschel A-op (with free right shift).
@@ -355,48 +394,59 @@ fn backward_1_candidates(
     let s_max = cfg.max_shift.min(MAX_SAFE_SHIFT);
     let cap = cfg.val_cap as i128;
     let max_w_csd = csd_filter.map_or(u32::MAX, |(m, _)| m);
+    let target_csd = csd_filter.map_or(0, |(_, tc)| tc);
 
-    let mut add = |w: i128| {
+    let mut add_with_min = |w: i128, min_w_csd: u32| {
         if w > 1 && w <= cap && (w & 1) == 1 {
             let wi = w as i64;
-            if !basis_set.contains(&wi)
-                && (max_w_csd == u32::MAX || csd_weight(wi as u64) <= max_w_csd)
-            {
-                out.insert(wi);
+            if !basis_set.contains(&wi) {
+                if max_w_csd == u32::MAX && min_w_csd == 0 {
+                    out.insert(wi);
+                } else {
+                    let wc = csd_weight(wi as u64);
+                    if wc <= max_w_csd && wc >= min_w_csd {
+                        out.insert(wi);
+                    }
+                }
             }
         }
     };
 
+    let min_self_csd = target_csd.div_ceil(2);
     for s in 1..=s_max {
         let p = 1i128 << s;
         if p - 1 > t {
             break;
         }
         if t % (p + 1) == 0 {
-            add(t / (p + 1));
+            add_with_min(t / (p + 1), min_self_csd);
         }
         if p > 1 && t % (p - 1) == 0 {
-            add(t / (p - 1));
+            add_with_min(t / (p - 1), min_self_csd);
         }
     }
 
     for &a_val in basis {
-        if let Some((mw, tc)) = csd_filter {
-            if mw.saturating_add(csd_weight(a_val as u64)) < tc {
+        let min_w_csd = if let Some((mw, tc)) = csd_filter {
+            let a_csd = csd_weight(a_val as u64);
+            if mw.saturating_add(a_csd) < tc {
                 continue;
             }
-        }
+            tc.saturating_sub(a_csd)
+        } else {
+            0
+        };
         let a = a_val as i128;
         let sum = t + a;
         let tz_sum = sum.trailing_zeros();
         if tz_sum >= 1 && (allow_rshift || tz_sum <= s_max) {
-            add(sum >> tz_sum);
+            add_with_min(sum >> tz_sum, min_w_csd);
         }
         let diff = (t - a).abs();
         if diff > 0 {
             let tz_diff = diff.trailing_zeros();
             if tz_diff >= 1 && (allow_rshift || tz_diff <= s_max) {
-                add(diff >> tz_diff);
+                add_with_min(diff >> tz_diff, min_w_csd);
             }
         }
 
@@ -404,10 +454,10 @@ fn backward_1_candidates(
             let Some(a_sh) = checked_shl_pos(a, s) else {
                 break;
             };
-            add(t + a_sh);
+            add_with_min(t + a_sh, min_w_csd);
             let d = (t - a_sh).abs();
             if d > 0 {
-                add(d);
+                add_with_min(d, min_w_csd);
             }
             if a_sh > cap + t {
                 break;
@@ -415,17 +465,20 @@ fn backward_1_candidates(
         }
 
         if allow_rshift {
-            for r in 1..=(s_max + 2).min(MAX_SAFE_SHIFT) {
+            let max_basis = basis.iter().copied().max().unwrap_or(1) as i128;
+            let succ_cap = checked_shl_pos(max_basis, s_max)
+                .map_or(cap, |sh| sh.saturating_add(max_basis).min(cap));
+            for r in 1..=MAX_SAFE_SHIFT {
                 let Some(t_sh) = checked_shl_pos(t, r) else {
                     break;
                 };
-                if t_sh > cap + a {
+                if t_sh > succ_cap + a {
                     break;
                 }
-                add(t_sh + a);
+                add_with_min(t_sh + a, min_w_csd);
                 let d = (t_sh - a).abs();
                 if d > 0 {
-                    add(d);
+                    add_with_min(d, min_w_csd);
                 }
             }
         }
@@ -564,12 +617,13 @@ fn finalize_circuit(
     }
 }
 
-/// Synthesizes an MCM circuit with explicit control over root-level parallelism
-/// (guaranteed bit-for-bit identical between `parallel = true` and `parallel = false`).
-pub fn synthesize_mcm_shl_with_parallel(
+/// Synthesizes an MCM circuit with full control over exact search budget and root-level
+/// parallelism (guaranteed bit-for-bit identical between `parallel = true` and `parallel = false`).
+pub fn synthesize_mcm_shl_with_options(
     targets: &[i64],
     max_shift: u32,
     max_ops: Option<usize>,
+    max_nodes: Option<usize>,
     parallel: bool,
 ) -> McmCircuit {
     let mut odd_set: FxHashSet<i64> = FxHashSet::default();
@@ -599,14 +653,20 @@ pub fn synthesize_mcm_shl_with_parallel(
         max_shift,
         val_cap: search_value_cap(max_target, max_shift),
     };
-    let default_exact_cap = (req_odds.len() + 3).max(lb).min(7);
+    let gap = best_ops.len().saturating_sub(lb);
+    let default_exact_cap = if req_odds.len() <= 6 {
+        (req_odds.len() + 5).max(lb + 2)
+    } else {
+        lb + 3
+    };
     let search_cap = max_ops
         .map(|m| m.min(best_ops.len().saturating_sub(1)))
         .unwrap_or_else(|| default_exact_cap.min(best_ops.len().saturating_sub(1)));
 
     let mut proved_below = lb;
-    let can_exact =
-        (1..=28).contains(&max_shift) && max_target <= (1i64 << 28) && req_odds.len() <= 6;
+    let can_exact = (1..=28).contains(&max_shift)
+        && max_target <= (1i64 << 28)
+        && (req_odds.len() <= 6 || (req_odds.len() <= 16 && (gap <= 4 || max_nodes.is_some())));
 
     if can_exact && search_cap >= lb {
         let target_bits = 64 - (max_target as u64).leading_zeros();
@@ -620,27 +680,41 @@ pub fn synthesize_mcm_shl_with_parallel(
             cfg,
             metas: &metas,
             meta_map: &meta_map,
+            max_nodes,
         };
         let a_ctx = SearchCtx {
             cfg: a_cfg,
             metas: &metas,
             meta_map: &meta_map,
+            max_nodes,
         };
 
         for budget in lb..=search_cap {
-            let (sol, completed) = search_exact_lshift(&req_odds, budget, l_ctx, parallel);
+            if prove_no_a_op_within(&req_odds, budget, a_ctx, parallel) {
+                proved_below = budget + 1;
+                continue;
+            }
+            let (sol, _completed) = search_exact_lshift(&req_odds, budget, l_ctx, parallel);
             if let Some(ops) = sol {
                 best_ops = ops;
                 break;
-            }
-            if completed && prove_no_a_op_within(&req_odds, budget, a_ctx, parallel) {
-                proved_below = budget + 1;
             }
         }
     }
 
     let proved_optimal = best_ops.len() <= proved_below;
     finalize_circuit(targets, max_shift, &best_ops, proved_optimal)
+}
+
+/// Synthesizes an MCM circuit with explicit control over root-level parallelism
+/// (guaranteed bit-for-bit identical between `parallel = true` and `parallel = false`).
+pub fn synthesize_mcm_shl_with_parallel(
+    targets: &[i64],
+    max_shift: u32,
+    max_ops: Option<usize>,
+    parallel: bool,
+) -> McmCircuit {
+    synthesize_mcm_shl_with_options(targets, max_shift, max_ops, None, parallel)
 }
 
 /// Synthesizes a Multiple Constant Multiplication (MCM) circuit with free left shifts

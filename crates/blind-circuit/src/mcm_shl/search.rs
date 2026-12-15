@@ -3,10 +3,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::*;
 
-const TT_CAP: usize = 262_144;
-const LSHIFT_TOTAL_BUDGET: usize = 120_000;
-const AOP_TOTAL_BUDGET: usize = 160_000;
-const MIN_CHILD_BUDGET: usize = 6_000;
+const TT_CAP: usize = 524_288;
+const LSHIFT_TOTAL_BUDGET: usize = 400_000;
+const AOP_TOTAL_BUDGET: usize = 2_400_000;
+const MIN_CHILD_BUDGET: usize = 48_000;
 
 /// Precomputed CSD metadata for one required positive odd target.
 #[derive(Debug, Clone)]
@@ -22,6 +22,7 @@ pub(super) struct SearchCtx<'a> {
     pub cfg: SearchCfg,
     pub metas: &'a [TargetMeta],
     pub meta_map: &'a FxHashMap<i64, usize>,
+    pub max_nodes: Option<usize>,
 }
 
 /// Mutable per-branch IDA* / A-op state (transposition table + node budget).
@@ -52,26 +53,26 @@ impl<'a, K: Eq + std::hash::Hash> BranchState<'a, K> {
     }
 }
 
-/// Exact collision-free canonical key for small odd bases (used in optimality proofs).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct ExactBasisKey {
-    vals: [i64; 12],
-    len: u8,
+/// Exact collision-free canonical key for odd bases of any length (used in optimality proofs).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum ExactBasisKey {
+    Small([i64; 24], u8),
+    Wide(Vec<i64>),
 }
 
 impl ExactBasisKey {
     #[inline]
-    fn from_slice(basis: &[i64]) -> Option<Self> {
-        if basis.len() > 12 {
-            return None;
+    fn from_slice(basis: &[i64]) -> Self {
+        if basis.len() <= 24 {
+            let mut vals = [0i64; 24];
+            vals[..basis.len()].copy_from_slice(basis);
+            vals[..basis.len()].sort_unstable();
+            Self::Small(vals, basis.len() as u8)
+        } else {
+            let mut vals = basis.to_vec();
+            vals.sort_unstable();
+            Self::Wide(vals)
         }
-        let mut vals = [0i64; 12];
-        vals[..basis.len()].copy_from_slice(basis);
-        vals[..basis.len()].sort_unstable();
-        Some(Self {
-            vals,
-            len: basis.len() as u8,
-        })
     }
 }
 
@@ -100,23 +101,21 @@ fn hash_basis_u64(basis: &[i64]) -> u64 {
 
 /// Precomputes CSD weights and `(2^s +/- 1)` divisors for all required odd targets.
 pub(super) fn build_target_metas(req_odds: &[i64]) -> (Vec<TargetMeta>, FxHashMap<i64, usize>) {
-    let mut metas = Vec::with_capacity(req_odds.len());
-    let mut map = FxHashMap::default();
+    let (mut metas, mut map) = (Vec::with_capacity(req_odds.len()), FxHashMap::default());
     for (idx, &t) in req_odds.iter().enumerate() {
-        let ti = t as i128;
-        let mut div_map: FxHashMap<i64, u32> = FxHashMap::default();
+        let (ti, mut div_map) = (t as i128, FxHashMap::<i64, u32>::default());
         for s in 1..=MAX_SAFE_SHIFT {
             let p = 1i128 << s;
             if p - 1 > ti {
                 break;
             }
-            for (denom, ok) in [(p + 1, true), (p - 1, s >= 2)] {
-                if ok && ti % denom == 0 {
-                    let w = (ti / denom) as i64;
+            for (d, ok) in [(p + 1, true), (p - 1, s >= 2)] {
+                if ok && ti % d == 0 {
+                    let w = (ti / d) as i64;
                     if w > 1 && (w & 1) == 1 {
                         div_map
                             .entry(w)
-                            .and_modify(|ms| *ms = (*ms).min(s))
+                            .and_modify(|m| *m = (*m).min(s))
                             .or_insert(s);
                     }
                 }
@@ -136,7 +135,6 @@ pub(super) fn build_target_metas(req_odds: &[i64]) -> (Vec<TargetMeta>, FxHashMa
     (metas, map)
 }
 
-/// Strictly admissible CSD impossibility check for a single remaining target at `rem_budget >= 1`.
 #[inline]
 pub(super) fn single_target_csd_impossible(
     max_b: u32,
@@ -157,21 +155,17 @@ pub(super) fn single_target_csd_impossible(
     let max_two = 3u64
         .saturating_mul(m)
         .saturating_mul(1u64 << (rem_budget - 2).min(30));
-    if (meta.csd as u64) > max_two {
-        return !meta
+    (meta.csd as u64) > max_two
+        && !meta
             .divisors
             .iter()
-            .any(|&(_, wc, _)| (wc as u64) <= max_single);
-    }
-    false
+            .any(|&(_, wc, _)| (wc as u64) <= max_single)
 }
 
-/// Strictly admissible lower bound on ops needed from initial basis `{1}` for `req_odds`.
 pub(super) fn admissible_root_lb(req_odds: &[i64], metas: &[TargetMeta]) -> usize {
-    let mut lb = req_odds.len();
-    for m in metas {
-        lb = lb.max(csd_ops_lb(1, m.csd));
-    }
+    let mut lb = metas
+        .iter()
+        .fold(req_odds.len(), |acc, m| acc.max(csd_ops_lb(1, m.csd)));
     if metas.len() == 1 {
         while lb < 64 && single_target_csd_impossible(1, &metas[0], lb) {
             lb += 1;
@@ -215,8 +209,7 @@ fn collect_bwd_set(
     ctx: SearchCtx<'_>,
     allow_rshift: bool,
 ) -> FxHashSet<i64> {
-    let mut out = FxHashSet::default();
-    let max_w_csd = max_b_csd.saturating_mul(2);
+    let (mut out, max_w_csd) = (FxHashSet::default(), max_b_csd.saturating_mul(2));
     for &target in rem {
         let meta = &ctx.metas[ctx.meta_map[&target]];
         if allow_rshift {
@@ -240,16 +233,16 @@ fn collect_bwd_set(
 }
 
 /// Deterministic parallel/sequential driver returning the lowest-index `Some(T)` and completeness.
-fn par_find_first<T, F>(n: usize, parallel: bool, stop_on_any: bool, f: F) -> (Option<T>, bool)
-where
-    T: Send,
-    F: Fn(usize) -> (Option<T>, bool) + Sync,
-{
+fn par_find_first<T: Send, F: Fn(usize) -> (Option<T>, bool) + Sync>(
+    n: usize,
+    parallel: bool,
+    stop_on_any: bool,
+    f: F,
+) -> (Option<T>, bool) {
     #[cfg(not(target_arch = "wasm32"))]
     if parallel && n > 1 {
         let nw = std::thread::available_parallelism()
-            .map(|p| p.get())
-            .unwrap_or(1)
+            .map_or(1, |p| p.get())
             .min(n)
             .max(1);
         if nw > 1 {
@@ -261,14 +254,11 @@ where
             let mut slots: Vec<Option<(Option<T>, bool)>> = (0..n).map(|_| None).collect();
             let f_ref = &f;
             std::thread::scope(|s| {
-                let handles: Vec<_> = (0..nw)
+                let hs: Vec<_> = (0..nw)
                     .map(|_| {
                         s.spawn(|| {
                             let mut local = Vec::new();
-                            loop {
-                                if stop_on_any && stop.load(Ordering::Relaxed) {
-                                    break;
-                                }
+                            while !(stop_on_any && stop.load(Ordering::Relaxed)) {
                                 let idx = cursor.fetch_add(1, Ordering::Relaxed);
                                 if idx >= n || idx >= best_idx.load(Ordering::Relaxed) {
                                     break;
@@ -286,7 +276,7 @@ where
                         })
                     })
                     .collect();
-                for h in handles {
+                for h in hs {
                     for (idx, res) in h.join().expect("mcm search worker panicked") {
                         slots[idx] = Some(res);
                     }
@@ -304,7 +294,6 @@ where
     }
     #[cfg(target_arch = "wasm32")]
     let _ = (parallel, stop_on_any);
-
     let mut all_complete = true;
     for idx in 0..n {
         let (sol, complete) = f(idx);
@@ -329,7 +318,6 @@ fn idfs_lshift_inner(
         return None;
     }
     st.nodes_left -= 1;
-
     let (mut cb, mut cs, mut cr, mut co) = (
         basis.to_vec(),
         basis_set.clone(),
@@ -350,18 +338,19 @@ fn idfs_lshift_inner(
     if rem_budget <= cr.len() || rem_csd_impossible(max_b, &cr, st.ctx, rem_budget) {
         return None;
     }
-
     let (key, rb_u8) = (hash_basis_u64(&cb), rem_budget.min(u8::MAX as usize) as u8);
     if st.tt.get(&key).is_some_and(|&failed| failed >= rb_u8) {
         return None;
     }
-
     let bwd = collect_bwd_set(&cb, &cs, &cr, max_b, st.ctx, false);
     if rem_budget == cr.len() + 1 {
-        let mut cands: Vec<i64> = bwd.into_iter().collect();
-        cands.sort_unstable();
-        for w in cands {
-            if let Some(op_w) = find_lshift_op_for_target(&cb, w, max_shift) {
+        if !bwd.is_empty() {
+            let mut hits: Vec<_> = gen_lshift_succs(&cb, &cs, st.ctx.cfg)
+                .into_iter()
+                .filter(|(w, _)| bwd.contains(w))
+                .collect();
+            hits.sort_unstable_by_key(|&(w, _)| w);
+            for (w, op_w) in hits {
                 let (mut nb, mut ns, mut nr, mut no) =
                     (cb.clone(), cs.clone(), cr.clone(), co.clone());
                 nb.push(w);
@@ -376,7 +365,6 @@ fn idfs_lshift_inner(
         st.record_tt(key, rb_u8);
         return None;
     }
-
     let mut succs = gen_lshift_succs(&cb, &cs, st.ctx.cfg);
     succs.sort_unstable_by_key(|&(v, _)| {
         (
@@ -385,7 +373,6 @@ fn idfs_lshift_inner(
             v,
         )
     });
-
     let mut exhausted = false;
     for (w, op_w) in succs {
         if rem_csd_impossible(max_b.max(csd_weight(w as u64)), &cr, st.ctx, rem_budget - 1) {
@@ -418,9 +405,13 @@ pub(super) fn search_exact_lshift(
     ctx: SearchCtx<'_>,
     parallel: bool,
 ) -> (Option<Vec<RawOp>>, bool) {
-    let (mut cb, mut cs) = (vec![1i64], FxHashSet::default());
+    let (mut cb, mut cs, mut cr, mut co) = (
+        vec![1i64],
+        FxHashSet::default(),
+        req_odds.to_vec(),
+        Vec::new(),
+    );
     cs.insert(1i64);
-    let (mut cr, mut co) = (req_odds.to_vec(), Vec::new());
     absorb_lshift_targets(&mut cb, &mut cs, &mut cr, &mut co, ctx.cfg.max_shift);
     if co.len() > budget {
         return (None, true);
@@ -434,11 +425,16 @@ pub(super) fn search_exact_lshift(
         return (None, true);
     }
     if rem_budget == cr.len() + 1 {
-        let mut st = BranchState::new(ctx, LSHIFT_TOTAL_BUDGET);
-        let sol = idfs_lshift_inner(&cb, &cs, &cr, &co, rem_budget, &mut st);
-        return (sol, st.nodes_left > 0);
+        let total = ctx.max_nodes.unwrap_or(LSHIFT_TOTAL_BUDGET);
+        if total == 0 {
+            return (None, false);
+        }
+        let mut st = BranchState::new(ctx, total);
+        return (
+            idfs_lshift_inner(&cb, &cs, &cr, &co, rem_budget, &mut st),
+            st.nodes_left > 0,
+        );
     }
-
     let bwd = collect_bwd_set(&cb, &cs, &cr, max_b, ctx, false);
     let mut succs: Vec<_> = gen_lshift_succs(&cb, &cs, ctx.cfg)
         .into_iter()
@@ -453,23 +449,154 @@ pub(super) fn search_exact_lshift(
             v,
         )
     });
-    if succs.is_empty() {
-        return (None, true);
-    }
-    let child_budget = (LSHIFT_TOTAL_BUDGET / succs.len()).max(MIN_CHILD_BUDGET);
-    par_find_first(succs.len(), parallel, false, |idx| {
+    let (child_budget, n_search, truncated) = match ctx.max_nodes {
+        _ if succs.is_empty() => return (None, true),
+        Some(0) => return (None, false),
+        Some(limit) if limit < succs.len() => (1usize, limit, true),
+        Some(limit) => (limit / succs.len(), succs.len(), false),
+        None => (
+            (LSHIFT_TOTAL_BUDGET / succs.len()).max(MIN_CHILD_BUDGET),
+            succs.len(),
+            false,
+        ),
+    };
+    let (sol, all_complete) = par_find_first(n_search, parallel, false, |idx| {
         let (w, op_w) = succs[idx];
         let (mut nb, mut ns, mut no) = (cb.clone(), cs.clone(), co.clone());
         nb.push(w);
         ns.insert(w);
         no.push(op_w);
         let mut st = BranchState::new(ctx, child_budget);
-        let sol = idfs_lshift_inner(&nb, &ns, &cr, &no, rem_budget - 1, &mut st);
-        (sol, st.nodes_left > 0)
+        (
+            idfs_lshift_inner(&nb, &ns, &cr, &no, rem_budget - 1, &mut st),
+            st.nodes_left > 0,
+        )
+    });
+    (sol, all_complete && !truncated)
+}
+
+fn visit_a_op_succs<F: FnMut(i64) -> bool>(
+    cb: &[i64],
+    cfg: SearchCfg,
+    min_pair_csd: u32,
+    mut visit: F,
+) -> bool {
+    let (s_max, cap) = (cfg.max_shift.min(MAX_SAFE_SHIFT), cfg.val_cap as u128);
+    let cb_csd: Vec<u32> = if min_pair_csd > 0 {
+        cb.iter().map(|&v| csd_weight(v as u64)).collect()
+    } else {
+        Vec::new()
+    };
+    let mut emit = |v: u128| v > 1 && v <= cap && visit(v as i64);
+    for (i, &a_val) in cb.iter().enumerate() {
+        let (a, a_csd) = (a_val as u128, if min_pair_csd > 0 { cb_csd[i] } else { 0 });
+        for (j, &b_val) in cb.iter().enumerate().skip(i) {
+            if min_pair_csd > 0 && a_csd.saturating_add(cb_csd[j]) < min_pair_csd {
+                continue;
+            }
+            let b = b_val as u128;
+            let diff = a.abs_diff(b);
+            if emit(odd_part_u128(a + b)) || (diff > 0 && emit(odd_part_u128(diff))) {
+                return true;
+            }
+            for (x, y) in if a_val == b_val {
+                [(a, b), (0, 0)]
+            } else {
+                [(a, b), (b, a)]
+            } {
+                if x == 0 {
+                    continue;
+                }
+                for s in 1..=s_max {
+                    let Some(x_sh) = x.checked_shl(s) else { break };
+                    let d = x_sh.abs_diff(y);
+                    if emit(x_sh + y) || (d > 0 && emit(d)) {
+                        return true;
+                    }
+                    if x_sh > cap + y {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Strictly admissible streaming Gustafsson A-distance 1 MITM leaf check (`rem_budget == cr.len() + 1`).
+fn a_op_leaf_mitm(
+    cb: &[i64],
+    cs: &FxHashSet<i64>,
+    cr: &[i64],
+    max_b: u32,
+    ctx: SearchCtx<'_>,
+) -> bool {
+    let max_shift = ctx.cfg.max_shift;
+    let mut min_pair_csd = 0u32;
+    if cr.len() == 1 {
+        let meta = &ctx.metas[ctx.meta_map[&cr[0]]];
+        let max_w_csd = max_b.saturating_mul(2);
+        if meta.csd > max_b.saturating_mul(3) {
+            return meta.divisors.iter().any(|&(w, wc, ms)| {
+                wc <= max_w_csd
+                    && ms <= max_shift
+                    && w <= ctx.cfg.val_cap
+                    && can_make_a_op(cb, w, max_shift)
+            });
+        }
+        let has_div = meta
+            .divisors
+            .iter()
+            .any(|&(_, wc, ms)| wc <= max_w_csd && ms <= max_shift);
+        min_pair_csd = if has_div {
+            meta.csd.div_ceil(2).min(meta.csd.saturating_sub(max_b))
+        } else {
+            meta.csd.saturating_sub(max_b)
+        };
+    }
+    let bwd = collect_bwd_set(cb, cs, cr, max_b, ctx, true);
+    if bwd.is_empty() {
+        return false;
+    }
+    let mut tested_multi: FxHashSet<i64> = FxHashSet::default();
+    visit_a_op_succs(cb, ctx.cfg, min_pair_csd, |wi| {
+        if !bwd.contains(&wi) {
+            return false;
+        }
+        if cr.len() == 1 {
+            can_make_a_op_with_new(cb, wi, cr[0], max_shift)
+        } else if tested_multi.insert(wi) {
+            let (mut nb, mut ns, mut nr) = (cb.to_vec(), cs.clone(), cr.to_vec());
+            nb.push(wi);
+            ns.insert(wi);
+            absorb_a_op_targets(&mut nb, &mut ns, &mut nr, max_shift);
+            nr.is_empty()
+        } else {
+            false
+        }
     })
 }
 
-/// Exact impossibility check in the A-op relaxation (with free right-shift), using exact TT & CSD.
+fn gen_a_op_succs_min_csd(
+    cb: &[i64],
+    cs: &FxHashSet<i64>,
+    cfg: SearchCfg,
+    min_csd: u32,
+) -> Vec<(i64, u32)> {
+    let (mut seen, mut out) = (FxHashSet::default(), Vec::new());
+    visit_a_op_succs(cb, cfg, if min_csd <= 1 { 0 } else { min_csd }, |vi| {
+        if !cs.contains(&vi) && seen.insert(vi) {
+            let wc = csd_weight(vi as u64);
+            if wc >= min_csd {
+                out.push((vi, wc));
+            }
+        }
+        false
+    });
+    out.sort_unstable_by_key(|&(w, _)| w);
+    out
+}
+
 fn exists_a_op_inner(
     basis: &[i64],
     basis_set: &FxHashSet<i64>,
@@ -481,7 +608,6 @@ fn exists_a_op_inner(
         return Err(());
     }
     st.nodes_left -= 1;
-
     let (mut cb, mut cs, mut cr) = (basis.to_vec(), basis_set.clone(), rem.to_vec());
     let (len_before, max_shift) = (cb.len(), st.ctx.cfg.max_shift);
     absorb_a_op_targets(&mut cb, &mut cs, &mut cr, max_shift);
@@ -497,33 +623,58 @@ fn exists_a_op_inner(
     if rem_budget <= cr.len() || rem_csd_impossible(max_b, &cr, st.ctx, rem_budget) {
         return Ok(false);
     }
-
     let (exact_key, rb_u8) = (
         ExactBasisKey::from_slice(&cb),
         rem_budget.min(u8::MAX as usize) as u8,
     );
-    if exact_key.is_some_and(|k| st.tt.get(&k).is_some_and(|&f| f >= rb_u8)) {
+    if st.tt.get(&exact_key).is_some_and(|&f| f >= rb_u8) {
         return Ok(false);
     }
-
     if rem_budget == cr.len() + 1 {
-        for w in collect_bwd_set(&cb, &cs, &cr, max_b, st.ctx, true) {
-            if can_make_a_op(&cb, w, max_shift) {
-                let (mut nb, mut ns, mut nr) = (cb.clone(), cs.clone(), cr.clone());
-                nb.push(w);
-                ns.insert(w);
-                absorb_a_op_targets(&mut nb, &mut ns, &mut nr, max_shift);
-                if nr.is_empty() {
+        if a_op_leaf_mitm(&cb, &cs, &cr, max_b, st.ctx) {
+            return Ok(true);
+        }
+        st.record_tt(exact_key, rb_u8);
+        return Ok(false);
+    }
+    if cr.len() == 1 && rem_budget == 3 {
+        let t = cr[0];
+        let meta = &st.ctx.metas[st.ctx.meta_map[&t]];
+        let mut min_next_csd = 1u32;
+        if single_target_csd_impossible(max_b, meta, 2) {
+            let (mut c, lim) = (max_b + 1, max_b.saturating_mul(2));
+            while c <= lim && single_target_csd_impossible(c, meta, 2) {
+                c += 1;
+            }
+            if c > lim {
+                st.record_tt(exact_key, rb_u8);
+                return Ok(false);
+            }
+            min_next_csd = c;
+        }
+        for (w, wc) in gen_a_op_succs_min_csd(&cb, &cs, st.ctx.cfg, min_next_csd) {
+            if st.nodes_left == 0 {
+                return Err(());
+            }
+            st.nodes_left -= 1;
+            if can_make_a_op_with_new(&cb, w, t, max_shift) {
+                return Ok(true);
+            }
+            cb.push(w);
+            cs.insert(w);
+            let ck = ExactBasisKey::from_slice(&cb);
+            if !st.tt.get(&ck).is_some_and(|&f| f >= 2) {
+                if a_op_leaf_mitm(&cb, &cs, &cr, max_b.max(wc), st.ctx) {
                     return Ok(true);
                 }
+                st.record_tt(ck, 2);
             }
+            cs.remove(&w);
+            cb.pop();
         }
-        if let Some(k) = exact_key {
-            st.record_tt(k, rb_u8);
-        }
+        st.record_tt(exact_key, rb_u8);
         return Ok(false);
     }
-
     for w in gen_a_op_succs(&cb, &cs, st.ctx.cfg) {
         if rem_csd_impossible(max_b.max(csd_weight(w as u64)), &cr, st.ctx, rem_budget - 1) {
             continue;
@@ -537,9 +688,7 @@ fn exists_a_op_inner(
             return Ok(true);
         }
     }
-    if let Some(k) = exact_key {
-        st.record_tt(k, rb_u8);
-    }
+    st.record_tt(exact_key, rb_u8);
     Ok(false)
 }
 
@@ -567,31 +716,109 @@ pub(super) fn prove_no_a_op_within(
         return true;
     }
     if rem_budget == cr.len() + 1 {
-        let mut st = BranchState::new(ctx, AOP_TOTAL_BUDGET);
-        return matches!(
-            exists_a_op_inner(&cb, &cs, &cr, rem_budget, &mut st),
-            Ok(false)
-        );
+        let total = ctx.max_nodes.unwrap_or(AOP_TOTAL_BUDGET);
+        return total > 0
+            && matches!(
+                exists_a_op_inner(&cb, &cs, &cr, rem_budget, &mut BranchState::new(ctx, total)),
+                Ok(false)
+            );
     }
-
     let succs: Vec<i64> = gen_a_op_succs(&cb, &cs, ctx.cfg)
         .into_iter()
         .filter(|&w| !rem_csd_impossible(max_b.max(csd_weight(w as u64)), &cr, ctx, rem_budget - 1))
         .collect();
-    if succs.is_empty() {
-        return true;
-    }
-    let child_budget = (AOP_TOTAL_BUDGET / succs.len()).max(MIN_CHILD_BUDGET);
-    let (counterexample, _) = par_find_first(succs.len(), parallel, true, |idx| {
+    let child_budget = match ctx.max_nodes {
+        _ if succs.is_empty() => return true,
+        Some(limit) if limit < succs.len() => return false,
+        Some(limit) => limit / succs.len(),
+        None => (AOP_TOTAL_BUDGET / succs.len()).max(MIN_CHILD_BUDGET),
+    };
+    let root_succs = &succs;
+    let (cex, _) = par_find_first(succs.len(), parallel, true, |idx| {
         let (mut nb, mut ns) = (cb.clone(), cs.clone());
-        nb.push(succs[idx]);
-        ns.insert(succs[idx]);
+        nb.push(root_succs[idx]);
+        ns.insert(root_succs[idx]);
         let mut st = BranchState::new(ctx, child_budget);
+        if rem_budget >= 3 && idx > 0 {
+            let rb_sym = (rem_budget - 2).min(u8::MAX as usize) as u8;
+            let mut sym_b = nb.clone();
+            sym_b.push(0);
+            let last = sym_b.len() - 1;
+            for &prev_w in &root_succs[..idx] {
+                sym_b[last] = prev_w;
+                st.record_tt(ExactBasisKey::from_slice(&sym_b), rb_sym);
+            }
+        }
         let not_proved = !matches!(
             exists_a_op_inner(&nb, &ns, &cr, rem_budget - 1, &mut st),
             Ok(false)
         );
         (not_proved.then_some(()), true)
     });
-    counterexample.is_none()
+    cex.is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::verify_mcm_circuit;
+
+    const FIR_12B: [i64; 10] = [381, 629, 955, 1347, 1781, 2233, 2679, 3095, 3459, 3751];
+    const FIR_10T_CERT: [i64; 10] = [3, 5, 7, 9, 15, 19, 27, 45, 75, 113];
+
+    #[test]
+    fn scm_699829_proved_optimal_and_deterministic() {
+        let t0 = std::time::Instant::now();
+        let par = synthesize_mcm_shl_with_options(&[699_829], 24, None, None, true);
+        let ms = t0.elapsed().as_millis();
+        verify_mcm_circuit(&par).unwrap();
+        assert_eq!(
+            par,
+            synthesize_mcm_shl_with_options(&[699_829], 24, None, None, false)
+        );
+        println!(
+            "[mcm] SCM 699829: ops={}, proved_optimal={}, par={ms}ms",
+            par.op_count, par.proved_optimal
+        );
+        assert!(par.op_count == 6 && par.proved_optimal);
+        for tiny in [0, 1, 5, 25] {
+            let lim = synthesize_mcm_shl_with_options(&[699_829], 24, None, Some(tiny), true);
+            verify_mcm_circuit(&lim).unwrap();
+            assert!(!lim.proved_optimal);
+        }
+    }
+
+    #[test]
+    fn fir12b_and_adversarial_admissibility() {
+        let t0 = std::time::Instant::now();
+        let par = synthesize_mcm_shl_with_options(&FIR_12B, 12, None, None, true);
+        let ms = t0.elapsed().as_millis();
+        verify_mcm_circuit(&par).unwrap();
+        assert_eq!(
+            par,
+            synthesize_mcm_shl_with_options(&FIR_12B, 12, None, None, false)
+        );
+        println!(
+            "[mcm] FIR-12b: ops={}, proved_optimal={}, time={ms}ms",
+            par.op_count, par.proved_optimal
+        );
+        assert!(par.op_count <= 15);
+        let (metas, meta_map) = build_target_metas(&FIR_12B);
+        let a_ctx = SearchCtx {
+            cfg: SearchCfg {
+                max_shift: 14,
+                val_cap: i64::MAX / 4,
+            },
+            metas: &metas,
+            meta_map: &meta_map,
+            max_nodes: None,
+        };
+        assert!(prove_no_a_op_within(&FIR_12B, 13, a_ctx, true));
+        let lim = synthesize_mcm_shl_with_options(&FIR_12B, 12, None, Some(5), true);
+        verify_mcm_circuit(&lim).unwrap();
+        assert!(!lim.proved_optimal);
+        let cert = synthesize_mcm_shl_with_options(&FIR_10T_CERT, 12, None, None, true);
+        verify_mcm_circuit(&cert).unwrap();
+        assert!(cert.proved_optimal && cert.op_count == 10);
+    }
 }
