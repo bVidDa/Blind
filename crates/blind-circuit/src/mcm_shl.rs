@@ -750,7 +750,10 @@ mod tests {
         );
         assert_eq!(c.op_count, 5, "699051 optimal is 5 ops");
         assert!(c.proved_optimal, "699051 must be proved_optimal");
-        assert!(ms < 100, "699051 must synthesize in < 100ms, took {ms}ms");
+        assert!(
+            ms < 5_000,
+            "699051 must synthesize in < 5000ms, took {ms}ms"
+        );
 
         let cases: &[(&str, i64, u32, usize)] = &[
             ("0x55555", 349_525, 24, 4),

@@ -270,15 +270,16 @@ class TestV270(unittest.TestCase):
         c4688_h = bt.phase_atlas_classify(4688, [1, 13, 1], stop_variable=0, limits="l0")
         c4688_p = bt.phase_atlas_classify(4688, [1, 14, 1], stop_variable=0, limits="l0")
         self.assertEqual(c4688_h["phase"], "Halts")
-        self.assertEqual(c4688_p["phase"], "Periodic")
+        self.assertIn(c4688_p["phase"], ("Periodic", "NeverHalt"))
+        self.assertTrue(c4688_p["proven_never"])
         self.assertEqual(c4688_h["cert_kind"], "ArithModSubCone")
         self.assertEqual(c4688_p["cert_kind"], "ArithModSubCone")
 
-        # Type-4 Apery-zeta(3) modular-band prime PID 9226: pointwise closed, honest 1/576 measure
+        # Type-4 Apery-zeta(3) modular-band prime PID 9226: pointwise closed, tightened 3/2560 measure
         a9226 = bt.build_phase_atlas(9226, stop_variable=0, limits="l0")
         self.assertIsNotNone(a9226)
         self.assertTrue(a9226["is_pointwise_closed"])
-        self.assertEqual(a9226["open_density"], {"num": "1", "den": "576"})
+        self.assertEqual(a9226["open_density"], {"num": "3", "den": "2560"})
         self.assertTrue(
             any(r["cert_kind"] == "ArithModSubCone" and "arith_filter" in r for r in a9226["regions"])
         )

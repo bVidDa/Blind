@@ -545,6 +545,7 @@ fn run_l0_simd_census_internal(
         .collect();
     class_counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
 
+    total_frontier.sort_unstable_by_key(|&(p, _)| p);
     let frontier_pids = total_frontier.iter().map(|&(p, _)| p).collect();
     (
         SimdCensusSummary {
@@ -883,10 +884,8 @@ pub fn hunt_frontier_batch_filtered(
     primes_only: bool,
 ) -> SimdHuntReport {
     let t0 = Instant::now();
-    let (mut census, mut frontier_items) =
+    let (census, frontier_items) =
         run_l0_simd_census_internal(start, count, (threads > 0).then_some(threads), true);
-    frontier_items.sort_unstable_by_key(|&(pid, _)| pid);
-    census.frontier_pids = frontier_items.iter().map(|&(pid, _)| pid).collect();
     #[cfg(not(target_arch = "wasm32"))]
     let n_threads = if threads > 0 {
         threads

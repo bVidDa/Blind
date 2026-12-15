@@ -1,10 +1,12 @@
 //! Hardware & cryptographic SLP circuit synthesis and certification JSON dispatch.
 
 use blind_circuit::{
-    certify_aes_mixcolumns_92_xor, certify_gf2_circuit, export_gf2_wide_circuit_lean4,
-    export_mcm_circuit_lean4, synthesize_gf2_v3, synthesize_gf2_xor, synthesize_gf2_xor_v2,
-    synthesize_mcm_shl, verify_gf2_circuit, verify_gf2_circuit_wide, verify_mcm_circuit,
-    Gf2OutputWide, Gf2SynthOptions, Gf2XorOpWide,
+    certify_aes_mixcolumns_92_xor, certify_gf2_circuit, compute_gf2_metrics_wide,
+    export_cmm_circuit_lean4, export_gf2_wide_circuit_lean4, export_mcm_circuit_lean4,
+    synthesize_cmm_shl, synthesize_gf2_v3, synthesize_gf2_xor, synthesize_gf2_xor_v2,
+    synthesize_mcm_shl_with_options, verify_cmm_circuit, verify_gf2_circuit,
+    verify_gf2_circuit_wide, verify_mcm_circuit, CmmOptions, Gf2OutputWide, Gf2SynthOptions,
+    Gf2XorOpWide,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -40,8 +42,17 @@ pub fn synthesize_mcm_shl_v2_report(req: &Value) -> Result<Value, String> {
                 as usize,
         ),
     };
+    let max_nodes = match req.get("max_nodes") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_u64()
+                .ok_or_else(|| "max_nodes must be a nonnegative integer".to_string())?
+                as usize,
+        ),
+    };
     let emit_lean4 = req.get("lean4").and_then(Value::as_bool).unwrap_or(false);
-    let circuit = synthesize_mcm_shl(&targets, max_shift_u64 as u32, max_ops);
+    let circuit =
+        synthesize_mcm_shl_with_options(&targets, max_shift_u64 as u32, max_ops, max_nodes, true);
     verify_mcm_circuit(&circuit).map_err(|e| format!("MCM verification failed: {e}"))?;
     let mut resp = json!({
         "targets": circuit.targets,
@@ -56,6 +67,95 @@ pub fn synthesize_mcm_shl_v2_report(req: &Value) -> Result<Value, String> {
             map.insert(
                 "lean4".to_string(),
                 Value::String(export_mcm_circuit_lean4(&circuit)),
+            );
+        }
+    }
+    Ok(resp)
+}
+
+fn parse_cmm_matrix(val: &Value) -> Result<Vec<Vec<i64>>, String> {
+    let rows = val
+        .as_array()
+        .ok_or_else(|| "matrix must be a 2D array of i64 integers".to_string())?;
+    let mut mat = Vec::with_capacity(rows.len());
+    let mut expected_cols: Option<usize> = None;
+    for (r_idx, row_v) in rows.iter().enumerate() {
+        let row_arr = row_v
+            .as_array()
+            .ok_or_else(|| format!("matrix[{r_idx}] must be an array of i64 integers"))?;
+        if let Some(cols) = expected_cols {
+            if row_arr.len() != cols {
+                return Err(format!(
+                    "matrix row {r_idx} has len {}, expected {cols}",
+                    row_arr.len()
+                ));
+            }
+        } else {
+            expected_cols = Some(row_arr.len());
+        }
+        let mut row = Vec::with_capacity(row_arr.len());
+        for (c_idx, item) in row_arr.iter().enumerate() {
+            let v = item
+                .as_i64()
+                .ok_or_else(|| format!("matrix[{r_idx}][{c_idx}] must be an i64 integer"))?;
+            row.push(v);
+        }
+        mat.push(row);
+    }
+    Ok(mat)
+}
+
+/// Synthesize and verify a multi-input Constant Matrix Multiplication (CMM) shift-add/sub SLP
+/// with optional standalone O(k) Lean 4.37.0 equivalence proof.
+pub fn synthesize_cmm_shl_report(req: &Value) -> Result<Value, String> {
+    let mat_v = req
+        .get("matrix")
+        .ok_or_else(|| "missing required 2D i64 array field 'matrix'".to_string())?;
+    let matrix = parse_cmm_matrix(mat_v)?;
+    let max_shift_u64 = match req.get("max_shift") {
+        None | Some(Value::Null) => 12u64,
+        Some(v) => v
+            .as_u64()
+            .ok_or_else(|| "max_shift must be an integer in 0..=61".to_string())?,
+    };
+    if max_shift_u64 > 61 {
+        return Err(format!("max_shift must be <= 61 (got {max_shift_u64})"));
+    }
+    let max_depth = match req.get("max_depth") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_u64()
+                .ok_or_else(|| "max_depth must be a nonnegative integer".to_string())?
+                as usize,
+        ),
+    };
+    let emit_lean4 = req
+        .get("lean4")
+        .or_else(|| req.get("emit_lean4"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let opts = CmmOptions {
+        max_shift: max_shift_u64 as u32,
+        max_depth,
+    };
+    let circuit = synthesize_cmm_shl(&matrix, opts);
+    verify_cmm_circuit(&matrix, &circuit).map_err(|e| format!("CMM verification failed: {e}"))?;
+    let mut resp = json!({
+        "rows": circuit.rows,
+        "cols": circuit.cols,
+        "matrix": circuit.matrix,
+        "max_shift": circuit.max_shift,
+        "ops": circuit.ops,
+        "output_map": circuit.output_map,
+        "op_count": circuit.op_count,
+        "depth": circuit.depth,
+        "verified": true,
+    });
+    if emit_lean4 {
+        if let Value::Object(ref mut map) = resp {
+            map.insert(
+                "lean4".to_string(),
+                Value::String(export_cmm_circuit_lean4(&circuit)),
             );
         }
     }
@@ -263,6 +363,7 @@ pub fn synthesize_gf2_v3_report(req: &Value) -> Result<Value, String> {
     let circuit = synthesize_gf2_v3(&matrix, opts);
     verify_gf2_circuit_wide(&matrix, &circuit)
         .map_err(|e| format!("internal circuit verification failed: {e}"))?;
+    let metrics = compute_gf2_metrics_wide(&circuit);
     let lean4 = emit_lean4.then(|| export_gf2_wide_circuit_lean4(&matrix, &circuit));
     let ops: Vec<[usize; 3]> = circuit.ops.iter().map(|o| [o.dst, o.lhs, o.rhs]).collect();
     let outputs: Vec<Option<usize>> = circuit.output_map.iter().map(|o| o.reg).collect();
@@ -271,6 +372,8 @@ pub fn synthesize_gf2_v3_report(req: &Value) -> Result<Value, String> {
         "cols": circuit.cols,
         "xor_count": circuit.xor_count,
         "depth": circuit.max_depth(),
+        "sxor_count": metrics.sxor_count,
+        "xor3_count": metrics.xor3_count,
         "proved_optimal": circuit.proved_optimal,
         "verified": true,
         "ops": ops,

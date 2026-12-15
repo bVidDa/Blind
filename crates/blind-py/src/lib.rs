@@ -645,6 +645,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(verify::verify_multiloc_its, m)?)?;
     m.add_function(wrap_pyfunction!(verify::decide_bb_tm, m)?)?;
     m.add_function(wrap_pyfunction!(circuit::synthesize_mcm_shl, m)?)?;
+    m.add_function(wrap_pyfunction!(circuit::synthesize_cmm_shl, m)?)?;
     m.add_function(wrap_pyfunction!(circuit::synthesize_gf2_xor, m)?)?;
     m.add_function(wrap_pyfunction!(circuit::certify_gf2_circuit, m)?)?;
     m.add_function(wrap_pyfunction!(circuit::synthesize_gf2_v3, m)?)?;

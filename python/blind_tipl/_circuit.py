@@ -17,21 +17,52 @@ def synthesize_mcm_shl(
     *,
     max_shift: int = 12,
     max_ops: int | None = None,
+    max_nodes: int | None = None,
     lean4: bool = False,
 ) -> dict:
     t_list = [_check_i64(v, "targets") for v in targets]
     ms = _check_int(max_shift, "max_shift", 0)
     if ms > 61:
         raise ValueError(f"max_shift must be <= 61 (got {ms})")
-    mops = -1 if max_ops is None else _check_int(max_ops, "max_ops", 0)
-    flags = 1 if lean4 else 0
-    nat = get_native()
-    fn = nat.lib.blind_synthesize_mcm_shl_v2_json
-    if fn.argtypes is None:
-        fn.argtypes = [ctypes.c_char_p, ctypes.c_uint32, ctypes.c_int64, ctypes.c_uint32]
-        fn.restype = ctypes.c_void_p
-    ptr = fn(json.dumps(t_list).encode("utf-8"), ms, mops, flags)
-    return nat.take_json(ptr)["report"]
+    payload: dict[str, Any] = {
+        "targets": t_list,
+        "max_shift": ms,
+        "lean4": bool(lean4),
+    }
+    if max_ops is not None:
+        payload["max_ops"] = _check_int(max_ops, "max_ops", 0)
+    if max_nodes is not None:
+        payload["max_nodes"] = _check_int(max_nodes, "max_nodes", 0)
+    return _call_json_query("blind_synthesize_mcm_shl_query_json", payload)
+
+
+def synthesize_cmm_shl(
+    matrix: Iterable[Iterable[int]],
+    *,
+    max_shift: int = 12,
+    max_depth: int | None = None,
+    lean4: bool = False,
+) -> dict[str, Any]:
+    mat: list[list[int]] = []
+    expected_cols: int | None = None
+    for r_idx, row in enumerate(matrix):
+        out_row = [_check_i64(v, f"matrix[{r_idx}]") for v in row]
+        if expected_cols is None:
+            expected_cols = len(out_row)
+        elif len(out_row) != expected_cols:
+            raise ValueError(f"matrix row {r_idx} has len {len(out_row)}, expected {expected_cols}")
+        mat.append(out_row)
+    ms = _check_int(max_shift, "max_shift", 0)
+    if ms > 61:
+        raise ValueError(f"max_shift must be <= 61 (got {ms})")
+    payload: dict[str, Any] = {
+        "matrix": mat,
+        "max_shift": ms,
+        "lean4": bool(lean4),
+    }
+    if max_depth is not None:
+        payload["max_depth"] = _check_int(max_depth, "max_depth", 0)
+    return _call_json_query("blind_synthesize_cmm_shl_json", payload)
 
 
 def synthesize_gf2_xor(

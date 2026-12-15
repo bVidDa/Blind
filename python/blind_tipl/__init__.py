@@ -7,7 +7,7 @@ from collections.abc import Iterable
 
 from ._bridge import DEFAULT_MAX_INSTRUCTIONS, FORMAT_ID, Call, _check_int
 
-__version__ = "2.8.0"
+__version__ = "2.9.0"
 
 __all__ = [
     "__version__",
@@ -94,6 +94,7 @@ __all__ = [
     "save_quotient_disk",
     "search_sequence",
     "simd_census_l0",
+    "synthesize_cmm_shl",
     "synthesize_gf2_v3",
     "synthesize_gf2_xor",
     "synthesize_leaf_matrix",
@@ -194,6 +195,7 @@ if _core_mod is not None:
     save_prime_atlas_disk = _core_mod.save_prime_atlas_disk
     save_quotient_disk = _core_mod.save_quotient_disk
     simd_census_l0 = _core_mod.simd_census_l0
+    synthesize_cmm_shl = _core_mod.synthesize_cmm_shl
     synthesize_gf2_v3 = _core_mod.synthesize_gf2_v3
     synthesize_gf2_xor = _core_mod.synthesize_gf2_xor
     synthesize_leaf_matrix = _core_mod.synthesize_leaf_matrix
@@ -237,6 +239,7 @@ else:
     )
     from ._circuit import (
         certify_gf2_circuit,
+        synthesize_cmm_shl,
         synthesize_gf2_v3,
         synthesize_gf2_xor,
         synthesize_mcm_shl,

@@ -1,9 +1,9 @@
 //! Hardware & cryptographic SLP circuit synthesis and certification C ABI surface.
 
 use blind_dispatch::circuit::{
-    certify_gf2_circuit_report, synthesize_gf2_v3_report, synthesize_gf2_xor_report,
-    synthesize_gf2_xor_v2_json, synthesize_mcm_shl_report, synthesize_mcm_shl_v2_report,
-    Gf2V2Profile,
+    certify_gf2_circuit_report, synthesize_cmm_shl_report, synthesize_gf2_v3_report,
+    synthesize_gf2_xor_report, synthesize_gf2_xor_v2_json, synthesize_mcm_shl_report,
+    synthesize_mcm_shl_v2_report, Gf2V2Profile,
 };
 use core::ffi::c_char;
 use serde_json::{json, Value};
@@ -62,6 +62,35 @@ pub unsafe extern "C" fn blind_synthesize_mcm_shl_v2_json(
         });
         synthesize_mcm_shl_v2_report(&req)
     })
+}
+
+/// Query-JSON MCM/SHL SLP synthesizer supporting `targets`, `max_shift`, `max_ops`,
+/// `max_nodes`, and `lean4`.
+///
+/// # Safety
+/// `query_json` must be a valid NUL-terminated UTF-8 JSON string.
+#[no_mangle]
+pub unsafe extern "C" fn blind_synthesize_mcm_shl_query_json(
+    query_json: *const c_char,
+) -> *mut c_char {
+    dispatch_cstr_report(
+        query_json,
+        "blind_synthesize_mcm_shl_query_json",
+        synthesize_mcm_shl_v2_report,
+    )
+}
+
+/// Synthesize and independently verify a multi-input Constant Matrix Multiplication (CMM) SLP.
+///
+/// # Safety
+/// `query_json` must be a valid NUL-terminated UTF-8 JSON string.
+#[no_mangle]
+pub unsafe extern "C" fn blind_synthesize_cmm_shl_json(query_json: *const c_char) -> *mut c_char {
+    dispatch_cstr_report(
+        query_json,
+        "blind_synthesize_cmm_shl_json",
+        synthesize_cmm_shl_report,
+    )
 }
 
 /// Synthesize and independently verify a `GF(2)` linear-layer XOR Straight-Line Program (`cols <= 64`).

@@ -1,11 +1,14 @@
 //! Hardware & cryptographic circuit synthesis PyO3 bindings (`blind-circuit`):
-//! `synthesize_mcm_shl`, `synthesize_gf2_xor`, `certify_gf2_circuit`, `synthesize_gf2_v3`.
+//! `synthesize_mcm_shl`, `synthesize_cmm_shl`, `synthesize_gf2_xor`, `certify_gf2_circuit`,
+//! `synthesize_gf2_v3`.
 
 use blind_circuit::{
-    certify_gf2_circuit as core_certify_gf2, export_gf2_wide_circuit_lean4,
-    export_mcm_circuit_lean4, synthesize_gf2_v3 as core_synth_gf2_v3, synthesize_gf2_xor_v2,
-    synthesize_mcm_shl as core_synthesize_mcm_shl, verify_gf2_circuit_wide, verify_mcm_circuit,
-    Gf2OutputWide, Gf2SynthOptions, Gf2XorOpWide,
+    certify_gf2_circuit as core_certify_gf2, compute_gf2_metrics_wide, export_cmm_circuit_lean4,
+    export_gf2_wide_circuit_lean4, export_mcm_circuit_lean4,
+    synthesize_cmm_shl as core_synthesize_cmm_shl, synthesize_gf2_v3 as core_synth_gf2_v3,
+    synthesize_gf2_xor_v2, synthesize_mcm_shl_with_options as core_synthesize_mcm_shl_with_options,
+    verify_cmm_circuit, verify_gf2_circuit_wide, verify_mcm_circuit, CmmOptions, Gf2OutputWide,
+    Gf2SynthOptions, Gf2XorOpWide,
 };
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -62,16 +65,39 @@ fn extract_gf2_matrix(obj: &Bound<'_, PyAny>) -> PyResult<Vec<Vec<u8>>> {
     Ok(mat)
 }
 
+fn extract_i64_matrix(obj: &Bound<'_, PyAny>) -> PyResult<Vec<Vec<i64>>> {
+    let mut mat: Vec<Vec<i64>> = Vec::new();
+    let mut expected_cols: Option<usize> = None;
+    for (r_idx, row_res) in obj.try_iter()?.enumerate() {
+        let row_obj = row_res?;
+        let row = extract_i64_vec(&row_obj, &format!("matrix[{r_idx}]"))?;
+        if let Some(cols) = expected_cols {
+            if row.len() != cols {
+                return Err(PyValueError::new_err(format!(
+                    "matrix row {r_idx} has len {}, expected {cols}",
+                    row.len()
+                )));
+            }
+        } else {
+            expected_cols = Some(row.len());
+        }
+        mat.push(row);
+    }
+    Ok(mat)
+}
+
 fn run_mcm_shl_report(
     targets: &[i64],
     max_shift: u32,
     max_ops: Option<usize>,
+    max_nodes: Option<usize>,
     emit_lean4: bool,
 ) -> Result<Value, String> {
     if max_shift > 61 {
         return Err(format!("max_shift must be <= 61 (got {max_shift})"));
     }
-    let circuit = core_synthesize_mcm_shl(targets, max_shift, max_ops);
+    let circuit =
+        core_synthesize_mcm_shl_with_options(targets, max_shift, max_ops, max_nodes, true);
     verify_mcm_circuit(&circuit).map_err(|e| format!("MCM verification failed: {e}"))?;
     let mut resp = json!({
         "targets": circuit.targets,
@@ -86,6 +112,43 @@ fn run_mcm_shl_report(
             map.insert(
                 "lean4".to_string(),
                 Value::String(export_mcm_circuit_lean4(&circuit)),
+            );
+        }
+    }
+    Ok(resp)
+}
+
+fn run_cmm_shl_report(
+    matrix: &[Vec<i64>],
+    max_shift: u32,
+    max_depth: Option<usize>,
+    emit_lean4: bool,
+) -> Result<Value, String> {
+    if max_shift > 61 {
+        return Err(format!("max_shift must be <= 61 (got {max_shift})"));
+    }
+    let opts = CmmOptions {
+        max_shift,
+        max_depth,
+    };
+    let circuit = core_synthesize_cmm_shl(matrix, opts);
+    verify_cmm_circuit(matrix, &circuit).map_err(|e| format!("CMM verification failed: {e}"))?;
+    let mut resp = json!({
+        "rows": circuit.rows,
+        "cols": circuit.cols,
+        "matrix": circuit.matrix,
+        "max_shift": circuit.max_shift,
+        "ops": circuit.ops,
+        "output_map": circuit.output_map,
+        "op_count": circuit.op_count,
+        "depth": circuit.depth,
+        "verified": true,
+    });
+    if emit_lean4 {
+        if let Value::Object(ref mut map) = resp {
+            map.insert(
+                "lean4".to_string(),
+                Value::String(export_cmm_circuit_lean4(&circuit)),
             );
         }
     }
@@ -171,18 +234,38 @@ fn run_gf2_xor_json(
 
 /// Synthesize and independently verify a Multiple Constant Multiplication (MCM) shift-add/sub SLP circuit.
 #[pyfunction]
-#[pyo3(signature = (targets, *, max_shift=12, max_ops=None, lean4=false))]
+#[pyo3(signature = (targets, *, max_shift=12, max_ops=None, max_nodes=None, lean4=false))]
 pub(crate) fn synthesize_mcm_shl(
     py: Python<'_>,
     targets: &Bound<'_, PyAny>,
     max_shift: u32,
     max_ops: Option<&Bound<'_, PyAny>>,
+    max_nodes: Option<&Bound<'_, PyAny>>,
     lean4: bool,
 ) -> PyResult<Py<PyAny>> {
     let t_vec = extract_i64_vec(targets, "targets")?;
     let mops = extract_opt_usize(max_ops, "max_ops")?;
+    let mnodes = extract_opt_usize(max_nodes, "max_nodes")?;
     let report = py
-        .allow_threads(|| run_mcm_shl_report(&t_vec, max_shift, mops, lean4))
+        .allow_threads(|| run_mcm_shl_report(&t_vec, max_shift, mops, mnodes, lean4))
+        .map_err(PyValueError::new_err)?;
+    value_to_py(py, &report)
+}
+
+/// Synthesize and independently verify a multi-input Constant Matrix Multiplication (CMM) SLP circuit.
+#[pyfunction]
+#[pyo3(signature = (matrix, *, max_shift=12, max_depth=None, lean4=false))]
+pub(crate) fn synthesize_cmm_shl(
+    py: Python<'_>,
+    matrix: &Bound<'_, PyAny>,
+    max_shift: u32,
+    max_depth: Option<&Bound<'_, PyAny>>,
+    lean4: bool,
+) -> PyResult<Py<PyAny>> {
+    let mat = extract_i64_matrix(matrix)?;
+    let mdepth = extract_opt_usize(max_depth, "max_depth")?;
+    let report = py
+        .allow_threads(|| run_cmm_shl_report(&mat, max_shift, mdepth, lean4))
         .map_err(PyValueError::new_err)?;
     value_to_py(py, &report)
 }
@@ -341,6 +424,7 @@ pub(crate) fn synthesize_gf2_v3(
             opts.validate_depth(&rows_mat)?;
             let circuit = core_synth_gf2_v3(&rows_mat, opts);
             verify_gf2_circuit_wide(&rows_mat, &circuit)?;
+            let metrics = compute_gf2_metrics_wide(&circuit);
             let lean4 = emit_lean4.then(|| export_gf2_wide_circuit_lean4(&rows_mat, &circuit));
             let ops: Vec<[usize; 3]> = circuit.ops.iter().map(|o| [o.dst, o.lhs, o.rhs]).collect();
             let outputs: Vec<Option<usize>> = circuit.output_map.iter().map(|o| o.reg).collect();
@@ -349,6 +433,8 @@ pub(crate) fn synthesize_gf2_v3(
                 "cols": circuit.cols,
                 "xor_count": circuit.xor_count,
                 "depth": circuit.max_depth(),
+                "sxor_count": metrics.sxor_count,
+                "xor3_count": metrics.xor3_count,
                 "proved_optimal": circuit.proved_optimal,
                 "verified": true,
                 "ops": ops,
