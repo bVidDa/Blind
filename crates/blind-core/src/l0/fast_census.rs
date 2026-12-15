@@ -478,19 +478,32 @@ pub fn try_classify_l0_u64_fast(
     classify_decoded_l0_stack(&ops[..n_ops], total as usize, has_deltas, has_guards)
 }
 
-/// Fast zero-heap classifier on an already-decoded slice of `StackOp`s (`width <= 64`).
+/// Outcome of zero-heap stack classification: either an exact covered class, or the already-pruned
+/// stack ops (`width <= 64`, `ops <= 32`) ready for direct `GeneralL0` sub-classification.
+#[allow(clippy::large_enum_variant)]
+pub(super) enum StackClassifyOutcome {
+    Classified(EngineClass),
+    GeneralL0 {
+        pruned: [StackOp; MAX_STACK_OPS],
+        plen: usize,
+        had_dead: bool,
+    },
+}
+
+/// Fast zero-heap classifier on an already-decoded slice of `StackOp`s (`width <= 64`),
+/// returning the pruned stack ops on `GeneralL0` fallthrough to avoid re-decoding.
 #[inline]
-pub(super) fn classify_decoded_l0_stack(
+pub(super) fn classify_decoded_l0_stack_or_pruned(
     ops: &[StackOp],
     width: usize,
     has_deltas: bool,
     has_guards: bool,
-) -> Option<EngineClass> {
+) -> StackClassifyOutcome {
     if ops.is_empty() || width == 0 {
-        return Some(EngineClass::TrivialNoOp);
+        return StackClassifyOutcome::Classified(EngineClass::TrivialNoOp);
     }
     if !has_deltas {
-        return Some(d0_cls(has_guards));
+        return StackClassifyOutcome::Classified(d0_cls(has_guards));
     }
 
     let mut pruned = [StackOp::default(); MAX_STACK_OPS];
@@ -507,10 +520,10 @@ pub(super) fn classify_decoded_l0_stack(
         }
     }
     if delta_op_mask == 0 {
-        return Some(d0_cls(any_guard));
+        return StackClassifyOutcome::Classified(d0_cls(any_guard));
     }
     if (delta_src_mask & target_mask) == 0 {
-        return Some(EngineClass::NonrenewableL0);
+        return StackClassifyOutcome::Classified(EngineClass::NonrenewableL0);
     }
 
     let (mut full_adj, mut full_preds) = ([0u64; MAX_STACK_VARS], [0u64; MAX_STACK_VARS]);
@@ -546,8 +559,31 @@ pub(super) fn classify_decoded_l0_stack(
     let acyclic = wmask & !cyclic_nodes_u64(&full_adj, &full_preds, active_full);
     let strict_finite = expand_finite_mask(wmask & !target_mask, acyclic, &writers_of, pops);
     if (delta_src_mask & !strict_finite) == 0 {
-        return Some(EngineClass::FiniteSupplyL0);
+        return StackClassifyOutcome::Classified(EngineClass::FiniteSupplyL0);
     }
     let rl = |fm| try_resource_loop_stack(pops, delta_op_mask, fm, &d0_adj, &d0_preds, active_d0);
-    rl(strict_finite).or_else(|| rl(expand_finite_mask(strict_finite, wmask, &writers_of, pops)))
+    if let Some(cls) = rl(strict_finite)
+        .or_else(|| rl(expand_finite_mask(strict_finite, wmask, &writers_of, pops)))
+    {
+        return StackClassifyOutcome::Classified(cls);
+    }
+    StackClassifyOutcome::GeneralL0 {
+        pruned,
+        plen,
+        had_dead: plen < ops.len(),
+    }
+}
+
+/// Fast zero-heap classifier on an already-decoded slice of `StackOp`s (`width <= 64`).
+#[inline]
+pub(super) fn classify_decoded_l0_stack(
+    ops: &[StackOp],
+    width: usize,
+    has_deltas: bool,
+    has_guards: bool,
+) -> Option<EngineClass> {
+    match classify_decoded_l0_stack_or_pruned(ops, width, has_deltas, has_guards) {
+        StackClassifyOutcome::Classified(cls) => Some(cls),
+        StackClassifyOutcome::GeneralL0 { .. } => None,
+    }
 }
