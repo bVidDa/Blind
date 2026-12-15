@@ -12,7 +12,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 
 use crate::ir::{CompactOp, RegionIr};
-use crate::past::age_bounds::{all_predecessors_guaranteed_goe, certify_unbounded_backward_ray};
+use crate::past::age_bounds::{
+    all_predecessors_guaranteed_goe, certify_unbounded_backward_ray, try_certify_ray_from_preds,
+};
 use crate::past::concrete::{inv_prog_concrete, step_ops_nat, InDegreeKind};
 use crate::past::hier_past::{inv_region_concrete, MAX_PAST_NESTING_DEPTH};
 
@@ -596,6 +598,7 @@ fn find_certified_leap(
 enum SpineStep {
     Goe,
     FixedCycle,
+    InfiniteRay,
     Unknown,
     Primordial(Vec<Nat>),
     Spine(Vec<Vec<Nat>>),
@@ -626,6 +629,9 @@ fn partition_spine_step(
                     .into_iter()
                     .next()
                     .map_or(SpineStep::Unknown, SpineStep::Primordial);
+            }
+            if try_certify_ray_from_preds(ops, width, u, &info.predecessors) {
+                return SpineStep::InfiniteRay;
             }
             SpineStep::Unknown
         }
@@ -658,14 +664,20 @@ fn partition_spine_step(
             };
 
             let mut spine = Vec::new();
-            for p in candidates {
-                if constraints.is_guaranteed_goe_state(ops, &p) {
+            for p in &candidates {
+                if constraints.is_guaranteed_goe_state(ops, p) {
                     continue;
                 }
-                match inv_prog_concrete(ops, width, &p, 1).kind {
+                match inv_prog_concrete(ops, width, p, 1).kind {
                     InDegreeKind::GardenOfEden => {}
-                    InDegreeKind::InfiniteRay | InDegreeKind::Finite => spine.push(p),
-                    InDegreeKind::Unknown => return SpineStep::Unknown,
+                    InDegreeKind::InfiniteRay | InDegreeKind::Finite => spine.push(p.clone()),
+                    InDegreeKind::Unknown => {
+                        return if try_certify_ray_from_preds(ops, width, u, &candidates) {
+                            SpineStep::InfiniteRay
+                        } else {
+                            SpineStep::Unknown
+                        };
+                    }
                 }
             }
             if spine.is_empty() {
@@ -673,6 +685,8 @@ fn partition_spine_step(
                     .into_iter()
                     .next()
                     .map_or(SpineStep::Unknown, SpineStep::Primordial)
+            } else if try_certify_ray_from_preds(ops, width, u, &spine) {
+                SpineStep::InfiniteRay
             } else {
                 SpineStep::Spine(spine)
             }
@@ -701,25 +715,18 @@ fn explore_flat_branch(
         }
         *steps_budget -= 1;
 
-        match partition_spine_step(ops, width, constraints, &cur) {
+        let step = partition_spine_step(ops, width, constraints, &cur);
+        match step {
             SpineStep::Goe => {
                 return AgeResult::finite(depth, Some(cur), accel_total.clone(), *spine_total)
             }
-            SpineStep::FixedCycle => {
-                return AgeResult::terminal(
-                    AgeKind::InfiniteCycle,
-                    Some(1),
-                    accel_total.clone(),
-                    *spine_total,
-                )
-            }
-            SpineStep::Unknown => {
-                return AgeResult::terminal(
-                    AgeKind::Unknown,
-                    None,
-                    accel_total.clone(),
-                    *spine_total,
-                )
+            SpineStep::FixedCycle | SpineStep::InfiniteRay | SpineStep::Unknown => {
+                let (kind, per) = match step {
+                    SpineStep::FixedCycle => (AgeKind::InfiniteCycle, Some(1)),
+                    SpineStep::InfiniteRay => (AgeKind::InfiniteRay, None),
+                    _ => (AgeKind::Unknown, None),
+                };
+                return AgeResult::terminal(kind, per, accel_total.clone(), *spine_total);
             }
             SpineStep::Primordial(prim) => {
                 *spine_total += 1;

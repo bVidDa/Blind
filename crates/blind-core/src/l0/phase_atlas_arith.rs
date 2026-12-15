@@ -13,7 +13,7 @@ use super::ehrhart::{core_cone_to_past_cone, LinearHalfspace, Rat};
 use super::ehrhart_decomp::polytope_volume_and_witness_decomp;
 use super::phase_atlas::classify::AtlasCtx;
 use super::phase_atlas_euclid::{
-    cone_with_ineq, eval_exit_cone, id_core_masked, image_enters_cone_exact, step_one_pass,
+    cone_with_ineq, eval_exit_cone, find_entry_leaf, id_core_masked, step_one_pass,
 };
 use super::{PhaseCertKind, PhaseKind};
 
@@ -197,7 +197,7 @@ impl ArithFilter {
     /// Approximate heap bytes owned by this filter for `PhaseAtlas::approx_bytes`.
     #[must_use]
     pub fn approx_heap_bytes(&self) -> usize {
-        let sv = |c: &SmallVec<[i64; 8]>| if c.spilled() { c.capacity() * 8 } else { 0 };
+        let sv = |c: &SmallVec<[i64; 8]>| usize::from(c.spilled()) * c.capacity() * 8;
         match self {
             Self::LinearCongruence { coeffs: c, .. } => sv(c),
             Self::LinearDivisibility {
@@ -224,36 +224,36 @@ impl ArithFilter {
         match self {
             Self::LinearCongruence {
                 coeffs,
-                modulus,
-                remainder,
-                negated,
+                modulus: m,
+                remainder: r,
+                negated: n,
             } => Self::LinearCongruence {
                 coeffs: proj_c(coeffs, w, map),
-                modulus: *modulus,
-                remainder: *remainder,
-                negated: *negated,
+                modulus: *m,
+                remainder: *r,
+                negated: *n,
             },
             Self::LinearDivisibility {
-                dividend,
-                divisor,
-                negated,
+                dividend: a,
+                divisor: b,
+                negated: n,
             } => Self::LinearDivisibility {
-                dividend: proj_c(dividend, w, map),
-                divisor: proj_c(divisor, w, map),
-                negated: *negated,
+                dividend: proj_c(a, w, map),
+                divisor: proj_c(b, w, map),
+                negated: *n,
             },
             Self::ModBound {
-                dividend,
-                divisor,
-                bound,
-                strict_lo,
-                negated,
+                dividend: a,
+                divisor: b,
+                bound: c,
+                strict_lo: s,
+                negated: n,
             } => Self::ModBound {
-                dividend: proj_c(dividend, w, map),
-                divisor: proj_c(divisor, w, map),
-                bound: proj_c(bound, w, map),
-                strict_lo: *strict_lo,
-                negated: *negated,
+                dividend: proj_c(a, w, map),
+                divisor: proj_c(b, w, map),
+                bound: proj_c(c, w, map),
+                strict_lo: *s,
+                negated: *n,
             },
             Self::And(ps) => Self::And(ps.iter().map(|p| p.project_from_flat(w, map)).collect()),
         }
@@ -271,9 +271,19 @@ pub(super) struct ArithSubRegion {
 enum DrainResult {
     Uniform(PhaseKind),
     Div(LinExpr, LinExpr, PhaseKind, PhaseKind),
+    DivFrac(LinExpr, LinExpr, i64, PhaseKind, PhaseKind, PhaseKind),
     Band(LinExpr, LinExpr, LinExpr, bool, PhaseKind, PhaseKind),
+    MidBand(LinExpr, LinExpr, LinExpr, PhaseKind, PhaseKind),
     Split(LinExpr),
     Open,
+}
+
+fn scale_expr(e: &LinExpr, m: i64, k: usize) -> Option<LinExpr> {
+    let mut c = [0i64; MAX_CORE_VARS];
+    for (slot, &v) in c.iter_mut().zip(&e.c).take(k) {
+        *slot = v.checked_mul(m)?;
+    }
+    Some(LinExpr { c })
 }
 
 fn past_to_core_cone(pc: &PastCone, ctx: &AtlasCtx<'_>) -> Option<Cone> {
@@ -329,6 +339,16 @@ fn eval_p(ctx: &AtlasCtx<'_>, cone: &Cone) -> Option<PhaseKind> {
     eval_exit_cone(ctx, cone).to_phase()
 }
 
+#[inline]
+fn eval_gt(ctx: &AtlasCtx<'_>, base: &Cone, e: LinExpr) -> Option<PhaseKind> {
+    eval_p(ctx, &cone_with_ineq(base, e, true)?)
+}
+
+#[inline]
+fn eval_eq(ctx: &AtlasCtx<'_>, base: &Cone, e: LinExpr) -> Option<PhaseKind> {
+    eval_p(ctx, &base.with_eq_zero(e)?)
+}
+
 fn eval_top_open(
     ctx: &AtlasCtx<'_>,
     base: &Cone,
@@ -338,8 +358,8 @@ fn eval_top_open(
     sx: LinExpr,
 ) -> Option<DrainResult> {
     let k = base.k;
-    let f_top = eval_p(ctx, &base.with_eq_zero(yv.sub(&sy, k)?)?)?;
-    let f_open = eval_p(ctx, &cone_with_ineq(base, sy.sub(&yv, k)?, true)?)?;
+    let f_top = eval_eq(ctx, base, yv.sub(&sy, k)?)?;
+    let f_open = eval_gt(ctx, base, sy.sub(&yv, k)?)?;
     Some(if f_top == f_open {
         DrainResult::Uniform(f_open)
     } else {
@@ -348,8 +368,7 @@ fn eval_top_open(
 }
 
 fn build_base(cone: &Cone, ye: &[LinExpr], dc: &Cone, delta: &[LinExpr]) -> Option<Cone> {
-    let k = cone.k;
-    let mut lb = Cone::from_masks(k, dc.zero_mask, 0);
+    let (k, mut lb) = (cone.k, Cone::from_masks(cone.k, dc.zero_mask, 0));
     for (i, di) in delta.iter().enumerate().take(k) {
         if (dc.zero_mask >> i) & 1 == 0
             && matches!(dc.classify_sign(di), Sign::Zero | Sign::Pos | Sign::NonNeg)
@@ -364,6 +383,24 @@ fn build_base(cone: &Cone, ye: &[LinExpr], dc: &Cone, delta: &[LinExpr]) -> Opti
             Sign::Zero | Sign::Pos | Sign::NonNeg
         ) {
             lb = cone_with_ineq(&lb, iq, st)?;
+        }
+    }
+    for i in 0..k {
+        for j in (i + 1)..k {
+            if ((dc.zero_mask >> i) | (dc.zero_mask >> j)) & 1 != 0
+                || !dc.exprs_equal(&delta[i], &delta[j])
+            {
+                continue;
+            }
+            let diff = LinExpr::unit(i).sub(&LinExpr::unit(j), k)?;
+            lb = match cone.classify_sign(&diff.compose(ye, k)?) {
+                Sign::Pos => cone_with_ineq(&lb, diff, true)?,
+                Sign::NonNeg => cone_with_ineq(&lb, diff, false)?,
+                Sign::Neg => cone_with_ineq(&lb, diff.neg(k)?, true)?,
+                Sign::NonPos => cone_with_ineq(&lb, diff.neg(k)?, false)?,
+                Sign::Zero => lb.with_eq_zero(diff)?,
+                Sign::Unknown => lb,
+            };
         }
     }
     Some(lb)
@@ -394,41 +431,90 @@ fn verify_thr(dc: &Cone, lb: &Cone, dvs: &[usize], sy: &LinExpr, sv_c: usize) ->
 
 fn analyze_single(
     ctx: &AtlasCtx<'_>,
+    cone: &Cone,
     ye: &[LinExpr],
     lb: &Cone,
     i: usize,
     sy: LinExpr,
+    delta: &[LinExpr],
 ) -> Option<DrainResult> {
     let (k, yi, sx, nx) = (lb.k, LinExpr::unit(i), sy.compose(ye, lb.k)?, ye[i]);
     let base = cone_with_ineq(&cone_with_ineq(lb, yi, true)?, sy.sub(&yi, k)?, false)?;
     if let Some(res) = eval_top_open(ctx, &base, yi, sy, nx, sx) {
         return Some(res);
     }
-    if sy.c[..k].iter().any(|&v| v % 2 != 0) {
-        return None;
-    }
-    let mut hc = [0i64; MAX_CORE_VARS];
-    for j in 0..k {
-        hc[j] = sy.c[j] / 2;
-    }
-    let (hy, open) = (
-        LinExpr { c: hc },
-        cone_with_ineq(&base, sy.sub(&yi, k)?, true)?,
-    );
-    let (f_top, hx) = (
-        eval_p(ctx, &base.with_eq_zero(yi.sub(&sy, k)?)?)?,
-        hy.compose(ye, k)?,
-    );
-    let f_lo = eval_p(ctx, &cone_with_ineq(&open, hy.sub(&yi, k)?, true)?)?;
-    let f_mid = eval_p(ctx, &open.with_eq_zero(yi.sub(&hy, k)?)?)?;
-    let f_hi = eval_p(ctx, &cone_with_ineq(&open, yi.sub(&hy, k)?, true)?)?;
-    (f_lo == f_hi && f_hi == f_top).then(|| {
-        if f_mid == f_top {
-            DrainResult::Uniform(f_top)
-        } else {
-            DrainResult::Div(nx.sub(&hx, k).unwrap_or(nx), sx, f_mid, f_top)
+    let open = cone_with_ineq(&base, sy.sub(&yi, k)?, true)?;
+    let f_top = eval_eq(ctx, &base, yi.sub(&sy, k)?)?;
+    let y2 = scale_expr(&yi, 2, k)?;
+    if let (Some(f_lo), Some(f_mid), Some(f_hi)) = (
+        eval_gt(ctx, &open, sy.sub(&y2, k)?),
+        eval_eq(ctx, &open, y2.sub(&sy, k)?),
+        eval_gt(ctx, &open, y2.sub(&sy, k)?),
+    ) {
+        if f_lo == f_hi {
+            return Some(if f_mid == f_lo && f_top == f_lo {
+                DrainResult::Uniform(f_lo)
+            } else if f_mid == f_top {
+                DrainResult::Div(scale_expr(&nx, 2, k)?, sx, f_top, f_lo)
+            } else {
+                DrainResult::DivFrac(nx, sx, 2, f_top, f_mid, f_lo)
+            });
         }
-    })
+    }
+    if let (Some(y3), Some(s2)) = (scale_expr(&yi, 3, k), scale_expr(&sy, 2, k)) {
+        let mid_c = cone_with_ineq(&open, y3.sub(&sy, k)?, true)
+            .and_then(|c| cone_with_ineq(&c, s2.sub(&y3, k)?, true));
+        if let (Some(f0), Some(fm1), Some(f1), Some(fm2), Some(f2)) = (
+            eval_gt(ctx, &open, sy.sub(&y3, k)?),
+            eval_eq(ctx, &open, y3.sub(&sy, k)?),
+            mid_c.and_then(|c| eval_p(ctx, &c)),
+            eval_eq(ctx, &open, y3.sub(&s2, k)?),
+            eval_gt(ctx, &open, y3.sub(&s2, k)?),
+        ) {
+            if f0 == f1 && f1 == f2 && fm1 == fm2 {
+                return Some(if fm1 == f0 && f_top == f0 {
+                    DrainResult::Uniform(f0)
+                } else if fm1 == f_top {
+                    DrainResult::Div(scale_expr(&nx, 3, k)?, sx, f_top, f0)
+                } else {
+                    DrainResult::DivFrac(nx, sx, 3, f_top, fm1, f0)
+                });
+            }
+        }
+    }
+    for j in 0..k {
+        if j == i || !delta[j].is_zero(k) {
+            continue;
+        }
+        let (yj, gap_x) = (LinExpr::unit(j), sx.sub(&ye[j], k)?);
+        if !matches!(cone.classify_sign(&ye[j]), Sign::Pos)
+            || !matches!(cone.classify_sign(&gap_x), Sign::Pos)
+        {
+            continue;
+        }
+        let Some(ob) = cone_with_ineq(&open, sy.sub(&yj, k)?, true) else {
+            continue;
+        };
+        let (Some(f_lo), Some(f_mid), Some(f_hi)) = (
+            eval_gt(ctx, &ob, yj.sub(&yi, k)?),
+            eval_eq(ctx, &ob, yi.sub(&yj, k)?),
+            eval_gt(ctx, &ob, yi.sub(&yj, k)?),
+        ) else {
+            continue;
+        };
+        return Some(if f_lo == f_mid && f_mid == f_hi && f_hi == f_top {
+            DrainResult::Uniform(f_lo)
+        } else if f_lo == f_mid && f_mid == f_top && f_hi != f_top {
+            DrainResult::Band(nx, sx, ye[j], false, f_top, f_hi)
+        } else if f_lo == f_mid && f_hi == f_top && f_lo != f_hi {
+            DrainResult::Band(nx, sx, ye[j], true, f_lo, f_hi)
+        } else if f_lo == f_top && f_mid == f_hi && f_lo != f_hi {
+            DrainResult::Band(nx.neg(k)?, sx, gap_x, true, f_hi, f_lo)
+        } else {
+            continue;
+        });
+    }
+    None
 }
 
 fn analyze_pair(
@@ -443,10 +529,7 @@ fn analyze_pair(
     let (k, sx) = (cone.k, sy.compose(ye, cone.k)?);
     let mut dx = ye[i1].sub(&ye[i2], k)?;
     match cone.classify_sign(&dx) {
-        Sign::Unknown | Sign::NonNeg | Sign::NonPos => {
-            let c = dx.mask_zeros(cone.zero_mask, k).normalize(k);
-            return (!c.is_zero(k)).then_some(DrainResult::Split(c));
-        }
+        Sign::Unknown | Sign::NonNeg | Sign::NonPos => return split_if_nz(cone, dx),
         Sign::Neg => {
             core::mem::swap(&mut i1, &mut i2);
             dx = dx.neg(k)?;
@@ -462,10 +545,7 @@ fn analyze_pair(
     let gx = dx.sub(&sx, k)?;
     let gap_y = y1.sub(&y2, k)?.sub(&sy, k)?;
     match cone.classify_sign(&gx) {
-        Sign::Unknown | Sign::NonNeg | Sign::NonPos => {
-            let c = gx.mask_zeros(cone.zero_mask, k).normalize(k);
-            return (!c.is_zero(k)).then_some(DrainResult::Split(c));
-        }
+        Sign::Unknown | Sign::NonNeg | Sign::NonPos => return split_if_nz(cone, gx),
         Sign::Zero | Sign::Pos => {
             let b0 = cone_with_ineq(&cone_with_ineq(lb, y2, true)?, sy.sub(&y2, k)?, false)?;
             let b = if matches!(cone.classify_sign(&gx), Sign::Zero) {
@@ -483,37 +563,69 @@ fn analyze_pair(
         y2.add(&sy, k)?.sub(&y1, k)?,
         true,
     )?;
-    let (f_top, f_mid) = (
-        eval_p(ctx, &b.with_eq_zero(y2.sub(&sy, k)?)?)?,
-        eval_p(ctx, &b.with_eq_zero(y1.sub(&sy, k)?)?)?,
+    let (f_top, f_mid, f_lo) = (
+        eval_eq(ctx, &b, y2.sub(&sy, k)?)?,
+        eval_eq(ctx, &b, y1.sub(&sy, k)?)?,
+        eval_gt(ctx, &b, sy.sub(&y1, k)?)?,
     );
-    let f_lo = eval_p(ctx, &cone_with_ineq(&b, sy.sub(&y1, k)?, true)?)?;
-    let f_hi = eval_p(
-        ctx,
-        &cone_with_ineq(
-            &cone_with_ineq(&b, sy.sub(&y2, k)?, true)?,
-            y1.sub(&sy, k)?,
-            true,
-        )?,
+    let b_hi = cone_with_ineq(
+        &cone_with_ineq(&b, sy.sub(&y2, k)?, true)?,
+        y1.sub(&sy, k)?,
+        true,
     )?;
-    if f_lo == f_mid && f_mid == f_hi && f_hi == f_top {
-        Some(DrainResult::Uniform(f_lo))
-    } else if f_lo == f_hi && f_hi == f_top && f_mid != f_lo {
-        Some(DrainResult::Div(ye[i1], sx, f_mid, f_lo))
-    } else if f_lo == f_hi && f_hi == f_mid && f_top != f_lo {
-        Some(DrainResult::Div(ye[i2], sx, f_top, f_lo))
-    } else if f_lo == f_mid && f_hi == f_top && f_lo != f_hi {
-        Some(DrainResult::Band(
-            ye[i2],
-            sx,
-            sx.sub(&dx, k)?,
-            true,
-            f_lo,
-            f_hi,
-        ))
-    } else {
-        None
+    if let Some(f_hi) = eval_p(ctx, &b_hi) {
+        return Some(if f_lo == f_mid && f_mid == f_hi && f_hi == f_top {
+            DrainResult::Uniform(f_lo)
+        } else if f_lo == f_hi && f_hi == f_top && f_mid != f_lo {
+            DrainResult::Div(ye[i1], sx, f_mid, f_lo)
+        } else if f_lo == f_hi && f_hi == f_mid && f_top != f_lo {
+            DrainResult::Div(ye[i2], sx, f_top, f_lo)
+        } else if f_lo == f_mid && f_hi == f_top && f_lo != f_hi {
+            DrainResult::Band(ye[i2], sx, sx.sub(&dx, k)?, true, f_lo, f_hi)
+        } else if f_lo == f_top && f_mid == f_hi && f_lo != f_mid {
+            DrainResult::Band(ye[i2].neg(k)?, sx, dx, true, f_mid, f_lo)
+        } else {
+            return None;
+        });
     }
+    let h2x = scale_expr(&dx, 2, k)?.sub(&sx, k)?;
+    match cone.classify_sign(&h2x) {
+        Sign::Unknown | Sign::NonNeg | Sign::NonPos => split_if_nz(cone, h2x),
+        Sign::Neg | Sign::Zero => {
+            let h2y = scale_expr(&y1.sub(&y2, k)?, 2, k)?.sub(&sy, k)?;
+            let f_hi = if matches!(cone.classify_sign(&h2x), Sign::Zero) {
+                eval_eq(ctx, &b_hi, h2y)?
+            } else {
+                eval_gt(ctx, &b_hi, h2y.neg(k)?)?
+            };
+            (f_lo == f_mid && f_mid == f_hi && f_hi == f_top).then_some(DrainResult::Uniform(f_lo))
+        }
+        Sign::Pos => {
+            let pivot = scale_expr(&y2, 2, k)?.sub(&y1, k)?;
+            let (f_hi1, f_hie, f_hi2) = (
+                eval_gt(ctx, &b_hi, pivot.neg(k)?)?,
+                eval_eq(ctx, &b_hi, pivot)?,
+                eval_gt(ctx, &b_hi, pivot)?,
+            );
+            if f_lo == f_mid && f_mid == f_top && f_top == f_hie && f_hie == f_hi2 && f_hi1 != f_lo
+            {
+                Some(DrainResult::MidBand(
+                    ye[i2],
+                    sx,
+                    sx.sub(&dx, k)?,
+                    f_lo,
+                    f_hi1,
+                ))
+            } else {
+                None
+            }
+        }
+    }
+}
+
+fn split_if_nz(cone: &Cone, e: LinExpr) -> Option<DrainResult> {
+    let c = e.mask_zeros(cone.zero_mask, cone.k).normalize(cone.k);
+    (!c.is_zero(cone.k)).then_some(DrainResult::Split(c))
 }
 
 fn try_drain_at(
@@ -522,25 +634,7 @@ fn try_drain_at(
     ye: &[LinExpr],
     sv_c: usize,
 ) -> Option<DrainResult> {
-    let (k, mut zm, mut pm) = (cone.k, 0u8, 0u8);
-    for (i, e) in ye.iter().enumerate().take(k) {
-        match cone.classify_sign(e) {
-            Sign::Zero => zm |= 1 << i,
-            Sign::Pos => pm |= 1 << i,
-            _ => {}
-        }
-    }
-    let y_id = id_core_masked(k, zm);
-    let yls = step_one_pass(
-        ctx,
-        Cone::from_masks(k, zm, pm),
-        y_id.clone(),
-        vec![LinExpr::ZERO; ctx.sink_vars.len()],
-        16,
-    )?;
-    let dl = yls
-        .iter()
-        .find(|gl| image_enters_cone_exact(cone, ye, &gl.cone))?;
+    let (k, (y_id, dl)) = (cone.k, find_entry_leaf(ctx, cone, ye)?);
     let (dc, mut delta, mut dvs) = (
         &dl.cone,
         SmallVec::<[LinExpr; MAX_CORE_VARS]>::with_capacity(k),
@@ -565,12 +659,15 @@ fn try_drain_at(
     if dvs.len() == 2 && !dc.exprs_equal(&delta[dvs[0]], &delta[dvs[1]]) {
         return None;
     }
+    if !dvs.iter().all(|&v| (dc.zero_mask >> v) & 1 == 0) {
+        return None;
+    }
     let lb = build_base(cone, ye, dc, &delta)?;
     if !verify_thr(dc, &lb, &dvs, &sy, sv_c) {
         return None;
     }
     if dvs.len() == 1 {
-        analyze_single(ctx, ye, &lb, dvs[0], sy)
+        analyze_single(ctx, cone, ye, &lb, dvs[0], sy, &delta)
     } else {
         analyze_pair(ctx, cone, ye, &lb, dvs[0], dvs[1], sy)
     }
@@ -589,10 +686,7 @@ fn analyze_drain(ctx: &AtlasCtx<'_>, cone: &Cone) -> Option<DrainResult> {
                     exact_bound: Some(t0 as u64),
                 }))
             }
-            Sign::NonNeg => {
-                let c = cur[sv_c].mask_zeros(cone.zero_mask, k).normalize(k);
-                return (!c.is_zero(k)).then_some(DrainResult::Split(c));
-            }
+            Sign::NonNeg => return split_if_nz(cone, cur[sv_c]),
             Sign::Pos => {}
             _ => return None,
         }
@@ -748,54 +842,69 @@ pub(super) fn refine_open_region_arith(
             cert_kind: k,
             arith_filter: f,
         };
+        let mut push_m =
+            |c, p, d, f| out.push(mk(c, p, d, PhaseCertKind::ArithModSubCone, Some(f)));
+        let mk_div = |a: &LinExpr, b: &LinExpr, negated| ArithFilter::LinearDivisibility {
+            dividend: to_global(a, ctx),
+            divisor: to_global(b, ctx),
+            negated,
+        };
+        let mk_mb =
+            |a: &LinExpr, b: &LinExpr, bd: &LinExpr, strict_lo, negated| ArithFilter::ModBound {
+                dividend: to_global(a, ctx),
+                divisor: to_global(b, ctx),
+                bound: to_global(bd, ctx),
+                strict_lo,
+                negated,
+            };
         match res {
             DrainResult::Uniform(p) => {
                 out.push(mk(pc, p, vol, PhaseCertKind::EuclideanReflect, None))
             }
             DrainResult::Div(n, d, pd, pn) => {
-                let (nc, dc) = (to_global(&n, ctx), to_global(&d, ctx));
-                let f = |neg| {
-                    Some(ArithFilter::LinearDivisibility {
-                        dividend: nc.clone(),
-                        divisor: dc.clone(),
-                        negated: neg,
-                    })
-                };
-                out.push(mk(
+                push_m(pc.clone(), pd, Rat::zero(), mk_div(&n, &d, false));
+                push_m(pc, pn, vol, mk_div(&n, &d, true));
+            }
+            DrainResult::DivFrac(n, d, m, p_top, p_mid, p_open) => {
+                let nm = scale_expr(&n, m, start.k)?;
+                push_m(pc.clone(), p_top, Rat::zero(), mk_div(&n, &d, false));
+                push_m(
                     pc.clone(),
-                    pd,
+                    p_mid,
                     Rat::zero(),
-                    PhaseCertKind::ArithModSubCone,
-                    f(false),
-                ));
-                out.push(mk(pc, pn, vol, PhaseCertKind::ArithModSubCone, f(true)));
+                    ArithFilter::And(vec![mk_div(&n, &d, true), mk_div(&nm, &d, false)]),
+                );
+                push_m(pc, p_open, vol, mk_div(&nm, &d, true));
+            }
+            DrainResult::MidBand(n, d, b, p_out, p_mid) => {
+                let nn = n.neg(start.k)?;
+                irr = irr.add(&vol);
+                push_m(
+                    pc.clone(),
+                    p_out,
+                    Rat::zero(),
+                    mk_mb(&n, &d, &b, true, false),
+                );
+                push_m(
+                    pc.clone(),
+                    p_out,
+                    Rat::zero(),
+                    mk_mb(&nn, &d, &b, false, false),
+                );
+                push_m(
+                    pc,
+                    p_mid,
+                    Rat::zero(),
+                    ArithFilter::And(vec![
+                        mk_mb(&n, &d, &b, true, true),
+                        mk_mb(&nn, &d, &b, false, true),
+                    ]),
+                );
             }
             DrainResult::Band(n, d, b, sl, pi, po) => {
                 irr = irr.add(&vol);
-                let (nc, dc, bc) = (to_global(&n, ctx), to_global(&d, ctx), to_global(&b, ctx));
-                let f = |neg| {
-                    Some(ArithFilter::ModBound {
-                        dividend: nc.clone(),
-                        divisor: dc.clone(),
-                        bound: bc.clone(),
-                        strict_lo: sl,
-                        negated: neg,
-                    })
-                };
-                out.push(mk(
-                    pc.clone(),
-                    pi,
-                    Rat::zero(),
-                    PhaseCertKind::ArithModSubCone,
-                    f(false),
-                ));
-                out.push(mk(
-                    pc,
-                    po,
-                    Rat::zero(),
-                    PhaseCertKind::ArithModSubCone,
-                    f(true),
-                ));
+                push_m(pc.clone(), pi, Rat::zero(), mk_mb(&n, &d, &b, sl, false));
+                push_m(pc, po, Rat::zero(), mk_mb(&n, &d, &b, sl, true));
             }
             DrainResult::Split(_) | DrainResult::Open => {
                 out.push(mk(pc, PhaseKind::Open, vol, PhaseCertKind::Open, None))
