@@ -424,8 +424,7 @@ class TestBlindV290(unittest.TestCase):
         d_pyo3 = json.loads(r_pyo3.stdout)
         d_ct = json.loads(r_ct.stdout)
         self.assertEqual(d_pyo3, d_ct)
-        self.assertEqual(d_pyo3["version"], "2.9.0")
-        self.assertEqual(bt.__version__, "2.9.0")
+        self.assertEqual(d_pyo3["version"], bt.__version__)
 
 
 if __name__ == "__main__":

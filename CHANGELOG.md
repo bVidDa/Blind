@@ -3,15 +3,31 @@
 All notable changes to **Blind** are documented in this file.
 Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
-## Unreleased
+## [2.9.1] - 2026-12-16
 
-- Hierarchical polynomial induction now keeps a valid minimum through initial ties when the Newton coefficients prove a weak order. Zero guards retain their strict checks. Constant factors avoid polynomial resampling.
-- L0 resource loops and finite supplies reuse the compiled topology after checked steps if all operations remain reachable. Otherwise the evaluator reduces the current program again.
-- The L0 SIMD census and frontier hunt clip requests at the last 64-bit PID. Counts and throughput reflect the programs actually processed.
-- The standalone Pisano accelerator checks the initial state, including STOP at step zero. Pool reuses its existing checks.
-- CMM handles signed 64-bit boundary coefficients with a signed binary fallback. With a depth target, `max_depth` and `depth_limit_met` accompany the result. `verified` concerns arithmetic equivalence.
-- Atlas reports distinguish `all_regions_resolved` from `is_pointwise_closed`. The latter requires a certificate of coverage. On an uncovered L0 boundary, a query can certify halting or periodicity by checked `LiteralReplay` within 32 passes. An unresolved query remains open.
-- Rust callers of `ArithFilter::density_factor` now receive `Option<(u64, u64)>`. A cone-dependent or unproved density returns `None`. Congruences use the image of the linear form modulo the modulus. Dependent filters use a bounded joint period.
+Correctness & Boundary-Case Maintenance Release (7 verified fixes integrated from `codex-1` + `v2.9.1` version bump across all crates & Python bindings):
+
+- Hierarchical polynomial induction (`crates/blind-core/src/hierarchy/{inductive.rs, l2_compose.rs}`) now keeps a valid minimum through initial ties when the Newton coefficients prove a weak order. Zero guards retain their strict checks. Constant factors avoid polynomial resampling.
+- L0 resource loops and finite supplies (`crates/blind-core/src/l0/resources.rs`, `pool/l0_cache.rs`) reuse the compiled topology after checked steps if all operations remain reachable. Otherwise the evaluator reduces the current program again.
+- The L0 SIMD census and frontier hunt (`crates/blind-core/src/l0/{simd_census.rs, simd_census_stack.rs}`) clip requests at the last 64-bit PID (`u64::MAX`). Counts and throughput reflect the programs actually processed.
+- The standalone Pisano accelerator (`crates/blind-core/src/l0/pisano_accel.rs`, `pool/l0_cache.rs`) checks the initial state, including `STOP` at step zero, width, and `BitBudget`. `Pool` reuses its existing initial checks.
+- CMM (`crates/blind-circuit/src/cmm/{mod.rs, synth.rs}`, `blind-dispatch/src/circuit.rs`, `blind-py/src/circuit.rs`) handles signed 64-bit boundary coefficients (`|x| >= 2^62`) with a signed binary fallback. With a depth target, `max_depth` and `depth_limit_met` accompany the result (`verified` concerns arithmetic equivalence).
+- Atlas reports (`crates/blind-core/src/l0/phase_atlas.rs`, `blind-dispatch/src/phase_atlas.rs`, `blind-py/src/past.rs`, `python/blind_tipl/_past.py`) distinguish `all_regions_resolved` from `is_pointwise_closed` (which requires a coverage certificate). On an uncovered L0 boundary, a query can certify halting or periodicity by checked `LiteralReplay` within 32 passes; an unresolved query remains open.
+- Rust callers of `ArithFilter::density_factor` (`crates/blind-core/src/l0/phase_atlas_arith.rs`) now receive `Option<(u64, u64)>`. Cone-dependent or unproved densities return `None`; congruences use `gcd(coeffs, modulus)` and dependent filters use a bounded joint period.
+- **Version Bump:** Bumped workspace crates (`Cargo.toml`), `pyproject.toml`, and `blind_tipl.__version__` to **`2.9.1`**, preserving 100% PyO3 == `BLIND_FORCE_CTYPES=1` parity and `DiskStore v5` compatibility.
+
+## [2.9.0] - 2026-12-15
+
+Four-Wave Structural Synthesis, Multi-Input CMM, 64-Bit Census & `k = 3` Atlas Release:
+
+- **Wave 1 — `GF(2^8)` Structural Seeds, Block Decomposition, Exact Window SAT Reducer & Hardware Metrics (`crates/blind-circuit/src/gf2_*`, `blind-dispatch`, `blind-py`, `blind-ffi`):**
+  - Added Union-Find bipartite block/Kronecker decomposition, `GF(2^8)` structural seeding portfolio (bit-plane Horner, input-`xtime`, Hadamard–Karatsuba) feeding `gf2_wide_lns`, exact `u8` window SAT/MITM reduction, and `s-XOR` / `XOR3` hardware metrics across AES, Whirlpool `64x64`, Khazad `64x64`, ARIA `128x128`, and Camellia `64x64` with Lean 4 certification.
+- **Wave 2 — Exact MCM MITM/TT Upgrade, Multi-Input `CMM` Synthesizer & O(k) Lean 4 `CMM` Exporter (`crates/blind-circuit/src/{mcm_shl*, cmm/*, lean4_cmm.rs}`, `blind-dispatch`, `blind-py`, `blind-ffi`, `python/blind_tipl`):**
+  - Expanded `ExactBasisKey` up to 24 fundamentals, added distance-1/2 MITM tables and configurable node budgets in `mcm_shl` (certifying `SCM 699829` and `FIR-12b`), added multi-input constant matrix multiplication (`synthesize_cmm`), and added an O(k) term-mode Lean 4 `CMM` certificate exporter.
+- **Wave 3 — Zero-Redecode 64-Bit `simd_census` & Period-2 / Modular `PassLinearInvariant` (`crates/blind-core/src/l0/{simd_census*, pass_polyhedron*}`):**
+  - Eliminated redundant decode passes in `simd_census` on 64-bit PID ranges and extended `PassLinearInvariant` with period-2 and modular-guard support for cryptid elimination.
+- **Wave 4 — `k = 3` `PhaseAtlas` Closure/Speedup & `past_age` `Unknown` Reduction (`crates/blind-core/src/l0/phase_atlas*`, `crates/blind-ir/src/past/*`):**
+  - Accelerated `k = 3` `PhaseAtlas` closure and reduced `past_age` `Unknown` classifications while preserving `DiskStore v5` compatibility and 100% PyO3 == `BLIND_FORCE_CTYPES=1` parity (`tests/test_v290.py`).
 
 ## [2.8.0] - 2026-12-15
 
