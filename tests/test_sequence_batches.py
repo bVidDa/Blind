@@ -3,17 +3,26 @@
 from concurrent.futures import ThreadPoolExecutor
 import unittest
 
-from benchmarks.challenges.oeis_synthesis import OEIS_CATALOG
 from blind_tipl import synthesize_sequence, synthesize_sequences
 
 FIB = (1, 1, 2, 3, 5, 8, 13, 21)
 LUCAS = (2, 1, 3, 4, 7, 11, 18, 29)
+CLASSICAL_PREFIXES = (
+    (0, 1, 1, 2, 3, 5, 8, 13, 21, 34),
+    (0, 1, 2, 5, 12, 29, 70, 169, 408, 985),
+    (0, 1, 1, 3, 5, 11, 21, 43, 85, 171),
+    (0, 0, 1, 1, 2, 4, 7, 13, 24, 44, 81),
+    (1, 2, 4, 8, 16, 32, 64, 128),
+    (0, 1, 3, 6, 10, 15, 21, 28, 36, 45),
+    (0, 1, 4, 9, 16, 25, 36, 49, 64, 81),
+    (1, 1, 1, 2, 2, 3, 4, 5, 7, 9, 12, 16),
+)
 
 
 class SequenceBatchTests(unittest.TestCase):
     def test_complete_descriptors_across_budgets_and_evictions(self):
         big = tuple(x * (2**137 + 1) for x in LUCAS)
-        rows = [FIB, LUCAS, big, (), (1, 2), *(e.prefix for e in OEIS_CATALOG), FIB, big]
+        rows = [FIB, LUCAS, big, (), (1, 2), *CLASSICAL_PREFIXES, FIB, big]
         expected = [synthesize_sequence(row) for row in rows]
         self.assertEqual(expected[0]["pid"], expected[1]["pid"])
         self.assertNotEqual(expected[0]["initial_state"], expected[1]["initial_state"])

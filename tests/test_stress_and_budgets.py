@@ -1,8 +1,7 @@
-"""Wave 5 & Wave 8 stress & differential audit: 15,000+ eval fuzz campaign, .xd large-scale oracles, BitBudget FFI, and v2/v3 WAL attach/flush."""
+"""Stress & differential audit: 15,000+ eval fuzz campaign, large-scale TIPL oracles, BitBudget FFI, and WAL attach/flush."""
 
 from __future__ import annotations
 
-import math
 import random
 import tempfile
 import time
@@ -11,9 +10,6 @@ from pathlib import Path
 
 import blind_tipl as ba
 from blind_tipl._native import find_library
-from blind_tipl.compiler import CompileError, compile_expression, compile_programs, evaluate_expression, run_script
-from blind_tipl.compiler.programs import read_definitions
-from blind_tipl.compiler.syntax import Tokens
 from blind_tipl.oracle import oracle_decode, oracle_evaluate, tree_width
 
 HORIZONS = (1, 5, 19, 73)
@@ -33,26 +29,6 @@ def _find_delta_pair(tree: tuple) -> tuple[int, int] | None:
             if s0 != s1:
                 return (s0, s1)
     return None
-
-
-def _stern_brocot_oracle(a: int, b: int) -> tuple[int, int, int]:
-    steps = 0
-    f1 = 0
-    f2 = 0
-    while a != b:
-        if a > b:
-            q = (a - 1) // b
-            steps += q + f1
-            f1 = 0
-            f2 += q
-            a -= q * b
-        else:
-            q = (b - 1) // a
-            steps += q + f2
-            f2 = 0
-            f1 += q
-            b -= q * a
-    return (steps, a, b)
 
 
 class StressAndBudgetsTests(unittest.TestCase):
@@ -295,38 +271,28 @@ class StressAndBudgetsTests(unittest.TestCase):
                     )
                     total_evals += 1
 
-            # 3. Direct PID-backed .xd interpreter vs compile_expression parity
-            xd_progs = compile_programs(
-                """
-                program $id(x) { 0=[r] (x||r) }
-                program $add(a, b) { 0=[r] (a||r) (b||r) }
-                program $mul(a, b) { 0=[r] [a (b||r, t) (t||b)] }
-                program $pair(a, b) { 0=[x, y] (a||x) (b||y) }
-                program $divmod(n, d) {
-                    0=[q, rem] 1=[one, go] (n||rem, t)
-                    [t|go (rem, d||u) (one||ok, b) (b||one) (ok|d|z) (u|d|rem, da) (u||d) (da||d) (go||z) (ok||go, q)]
-                }
-                """
+            # 3. Direct native TIPL `compile_tipl_source` parity vs literal oracle
+            tipl_sources = (
+                "(0) -> (1)",
+                "(0, 1) -> (2)",
+                "CALL (0) { (1) -> (2, 3); (3) -> (1) }",
+                "CALL (0) { (1) -> (2, 3); (3) -> (1); (4) -> (1, 5); (5) -> (4) }",
+                "(0) | (1) -> (2); (2) -> (0)",
             )
-            xd_globs = {"$g": (7, 3), "$h": (11, 2)}
-            for _ in range(30):
-                a, b, d = rng.randint(0, 25), rng.randint(0, 25), rng.randint(1, 9)
-                exprs = (
-                    f"$add({a}, {b})",
-                    f"$mul({a}, {b})",
-                    f"$divmod($add($mul({a}, 3), {b}), {d})",
-                    f"$pair($id({a}), $divmod({a}, {d}).1)",
-                    f"$add($g.0, $mul($h.1, {a}))",
-                )
-                for expr in exprs:
-                    for ao in (False, True):
-                        compiled = compile_expression(
-                            expr, xd_progs, globals=xd_globs, all_outputs=ao
-                        ).evaluate(pool)
-                        direct = evaluate_expression(
-                            expr, xd_progs, pool, globals=xd_globs, all_outputs=ao
+            compiled_tipl = [
+                (int(ba.compile_tipl_source(src, limits="canonical", reduce_l1=False)["pid"]), src)
+                for src in tipl_sources
+            ]
+            for pid, _ in compiled_tipl:
+                tree = oracle_decode(pid, can)
+                prog = pool.analyze(pid, limits=can)
+                w = tree_width(tree)
+                for _ in range(30):
+                    x0 = tuple(rng.randint(0, 6) for _ in range(w))
+                    for sv in (None, 0):
+                        self._assert_matches_oracle(
+                            pool, pid, can, x0, 5, sv, tree=tree, prog=prog
                         )
-                        self.assertEqual(direct, compiled, f".xd parity mismatch {expr!r}")
                         total_evals += 1
 
             # 4. L2 deep hierarchical programs (remaining to reach >= 15,200 total evaluations)
@@ -358,40 +324,32 @@ class StressAndBudgetsTests(unittest.TestCase):
         self.assertGreaterEqual(total_evals, 15_000)
         self.assertLess(elapsed, 3.0, f"15k+ differential fuzz too slow: {elapsed:.2f}s")
 
-    def test_xd_large_scale_and_oracles(self) -> None:
-        arith_progs = read_definitions(
-            Tokens((REPO_ROOT / "examples" / "arithmetic.xd").read_text(encoding="utf-8"), "arithmetic.xd")
+    def test_tipl_large_scale_and_oracles(self) -> None:
+        mul_pid = int(
+            ba.compile_tipl_source(
+                "CALL (0) { (1) -> (2, 3); (3) -> (1) }", limits="canonical", reduce_l1=False
+            )["pid"]
         )
-        binv_progs = read_definitions(
-            Tokens(
-                (REPO_ROOT / "examples" / "binomial_inverse.xd").read_text(encoding="utf-8"),
-                "binomial_inverse.xd",
-            )
+        tri_pid = int(
+            ba.compile_tipl_source(
+                "CALL (0) { (1) -> (2, 3); (3) -> (1); (4) -> (1, 5); (5) -> (4) }",
+                limits="canonical",
+                reduce_l1=False,
+            )["pid"]
         )
-        sb_progs = read_definitions(
-            Tokens(
-                (REPO_ROOT / "examples" / "stern_brocot.xd").read_text(encoding="utf-8"),
-                "stern_brocot.xd",
-            )
-        )
-
         with ba.Pool() as pool:
-            # $stern_brocot_steps(10^9, 7) and non-trivial coprime pair
-            sb = sb_progs["$stern_brocot_steps"]
-            for a, b in ((10**9, 7), (100_000_000, 61_803_399)):
-                self.assertEqual(sb.evaluate(pool, (a, b)), _stern_brocot_oracle(a, b))
+            p_mul = pool.analyze(mul_pid)
+            for a, b in ((10**9, 97), (10**12 + 12345, 997)):
+                self.assertEqual(p_mul.apply((a, b, 0, 0), steps=1)[2], a * b)
 
-            # $divmod(10^12, 97)
-            dm = arith_progs["$divmod"]
-            for n, d in ((10**12, 97), (10**12 + 12345, 997)):
-                self.assertEqual(dm.evaluate(pool, (n, d)), divmod(n, d))
+            p_tri = pool.analyze(tri_pid)
+            for n in (100_000, 5_000_000):
+                self.assertEqual(p_tri.apply((n, 1, 0, 0, 1, 0), steps=1)[2], (n * (n + 1)) // 2)
 
-            # $binomial_inv2(5 * 10^9)
-            binv = binv_progs["$binomial_inv2"]
-            for n in (5 * 10**9, 5_000_000_000 + 12345):
-                k = (math.isqrt(1 + 8 * n) - 1) // 2
-                rem = n - (k * (k + 1)) // 2
-                self.assertEqual(binv.evaluate(pool, (n,)), (k, rem))
+            p1771 = pool.analyze(1771, limits=ba.Limits(max_depth=0))
+            res = p1771.evaluate((1, 3, 10**12), steps=10**12, stop_variable=2)
+            self.assertTrue(res.terminated)
+            self.assertEqual(res.steps, 250_000_000_000)
 
     def test_attach_flush_disk_pid_index_zero_decode(self) -> None:
         l0 = ba.Limits(max_depth=0)
@@ -443,50 +401,17 @@ class StressAndBudgetsTests(unittest.TestCase):
                 self.assertEqual(st2["ir_misses"], 0)
                 self.assertEqual(p2.flush_disk(), 0)
 
-    def test_xd_edge_cases_and_nested_programs(self) -> None:
-        with ba.Pool() as pool:
-            # Empty / comment-only scripts yield nothing cleanly.
-            self.assertEqual(list(run_script("", pool)), [])
-            self.assertEqual(list(run_script("# comment only\n   \n", pool)), [])
-
-            # Constant literals including 0 and multi-argument chains.
-            self.assertEqual(list(run_script("0\n1\n42\n", pool)), [(0,), (1,), (42,)])
-
-            # Zero inputs, multi-output returns, globals, and nested calls.
-            src = """
-            # Edge-case program definitions
-            program $id(x) {
-                0=[r]
-                (x||r)
-            }
-            program $add(a, b) {
-                0=[r]
-                (a||r)
-                (b||r)
-            }
-            program $dbl(x) {
-                0=[y]
-                (x||y, z)
-                (z||y)
-            }
-            $z = $add(0, 0)
-            $z
-            $id(0)
-            $dbl($add($z, 9))
-            $add($dbl(4), $id(5))
-            """
-            out = list(run_script(src, pool))
-            self.assertEqual(out, [(0,), (0,), (18,), (13,)])
-
-            # CompileError on empty body, undefined program, and arity mismatch.
-            progs = compile_programs("program $inc(x) { 0=[x] (c||x) }")
-            self.assertIn("$inc", progs)
-            with self.assertRaises(CompileError):
-                compile_programs("program $empty(x) { 0=[x] }")
-            with self.assertRaises(CompileError):
-                list(run_script("$missing(1)", pool))
-            with self.assertRaises(CompileError):
-                list(run_script("program $f(x) { 0=[r] (x||r) }\n$f(1, 2)", pool))
+    def test_compile_tipl_source_edge_cases(self) -> None:
+        rep = ba.compile_tipl_source("CALL (0) { (1) -> () }", limits="canonical", reduce_l1=True)
+        self.assertEqual(rep["pid"], "19")
+        self.assertEqual(rep["l1_reduction"]["regime"], "IdempotentPreGuard")
+        for bad in ("", "CALL (0) { (1) -> () }"):
+            if bad == "":
+                with self.assertRaises(ValueError):
+                    ba.compile_tipl_source(bad, limits="canonical", reduce_l1=False)
+            else:
+                with self.assertRaises(ValueError):
+                    ba.compile_tipl_source(bad, limits="l0", reduce_l1=False)
 
     def test_stop_date_does_not_replace_over_budget_state(self) -> None:
         # PID 293 moves 0 to 1 and copies 2 to both 3 and 4.
@@ -526,24 +451,6 @@ class StressAndBudgetsTests(unittest.TestCase):
             init_huge[idx0] = 1 << 70
             with self.assertRaisesRegex(ValueError, r"bit limit exceeded"):
                 prog.evaluate(init_huge, steps=1)
-
-            # Also verify .xd script surfaces budget exceedance as CompileError.
-            xd_src = """
-            program $pow2(n) {
-                0=[x]
-                1=[c]
-                (c||x)
-                [n
-                    (x||a, b)
-                    (a||x)
-                    (b||x)
-                ]
-            }
-            $pow2(30)
-            """
-            with self.assertRaises(CompileError) as ctx:
-                list(run_script(xd_src, pool))
-            self.assertIn("bit limit exceeded", str(ctx.exception))
 
     def test_ram_and_disk_roundtrip_stress(self) -> None:
         l0 = ba.Limits(max_depth=0)

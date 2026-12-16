@@ -10,11 +10,6 @@ mod prove_cmd;
 mod repl;
 mod search_cmd;
 mod store_cmd;
-mod ui;
-mod ui_common;
-mod ui_lab;
-mod ui_studio;
-mod ui_table;
 
 use blind_bigint::Nat;
 use blind_codec::{decode, translate, Limits, Node};
@@ -57,8 +52,6 @@ enum Commands {
     SynthMatrix(SynthMatrixArgs),
     /// Compile canonical ROBDD LeafMatrix for a flat D0 PID (and optionally resynthesize)
     LeafMatrix(LeafMatrixArgs),
-    /// Launch local loopback-only web UI for matrix/LeafMatrix synthesis and DB reverse lookup
-    Ui(ui::UiArgs),
     /// Simulation-free structural PID radiograph (sublanguage, roles, SCC DAG, mortality)
     Inspect(inspect_cmd::InspectArgs),
     /// Deterministic quotient sequence search & algorithmic probability atlas
@@ -336,7 +329,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Commands::SynthMatrix(a) => run_synth_matrix(a)?,
         Commands::LeafMatrix(a) => run_leaf_matrix(a)?,
-        Commands::Ui(a) => ui::run_ui(a)?,
         Commands::SearchSeq(a) => search_cmd::run_search_seq(a)?,
         Commands::Mcp(a) => mcp::run_mcp(a)?,
         Commands::Prove(a) => prove_cmd::run_prove_cmd(a)?,

@@ -40,14 +40,14 @@ function Invoke-Step {
 }
 
 $SerialCoreFilters = @(
-    "wave26_algebraic_ring",
-    "wave21_hier_comp",
+    "d0_algebraic_ring",
+    "hierarchy_comp_accel",
     "wave52_birkhoff_b4_deg9_and_deg10_tipl_synthesis",
-    "wave55_hier_hoist",
+    "hierarchy_hoist",
     "l0_pair_phases",
     "l0_res_fast",
     "hierarchy_l2_compose",
-    "hierarchy_wave20"
+    "hierarchy_fast_eval"
 )
 
 if ($Mode -eq "Quick") {
@@ -59,10 +59,13 @@ if ($Mode -eq "Quick") {
     }
 } else {
     if (-not $SkipBuild) {
-        Invoke-Step "Cargo build --release --workspace + sync _core.pyd" {
+        Invoke-Step "Cargo build --release --workspace + sync _core.pyd & blind_ffi.dll" {
             cargo build --release --workspace
             if ($LASTEXITCODE -ne 0) { return }
+            cargo build --release -p blind-py --features extension-module
+            if ($LASTEXITCODE -ne 0) { return }
             Copy-Item -LiteralPath target\release\_core.dll -Destination python\blind_tipl\_core.pyd -Force
+            Copy-Item -LiteralPath target\release\blind_ffi.dll -Destination python\blind_tipl\blind_ffi.dll -Force
         }
     }
 

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from suites import (
     run_d0_core,
-    run_hierarchy_xd,
+    run_hierarchy_tipl,
     run_l0_deltas,
     run_mnemotechnics,
     run_throughput_corpus,
@@ -37,7 +37,7 @@ def main() -> int:
     rows = []
     rows.extend(run_d0_core(rounds))
     rows.extend(run_l0_deltas(rounds))
-    rows.extend(run_hierarchy_xd(rounds))
+    rows.extend(run_hierarchy_tipl(rounds))
     rows.extend(run_mnemotechnics(rounds))
     rows.extend(run_throughput_corpus(rounds))
 

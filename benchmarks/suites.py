@@ -12,9 +12,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 
 import blind_tipl as ba
-from blind_tipl.compiler import run_script
-from blind_tipl.compiler.programs import read_definitions
-from blind_tipl.compiler.syntax import Tokens
 from blind_tipl.oracle import oracle_decode, oracle_evaluate
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -244,37 +241,45 @@ def run_l0_deltas(rounds: int) -> list[dict]:
     return results
 
 
-def run_hierarchy_xd(rounds: int) -> list[dict]:
+def run_hierarchy_tipl(rounds: int) -> list[dict]:
     results = []
     with ba.Pool() as pool:
-        for fname in ("arithmetic.xd", "binomial_inverse.xd", "stern_brocot.xd", "counter_machine.xd"):
-            p = REPO_ROOT / "examples" / fname
-            src = p.read_text(encoding="utf-8")
-            # Warm compile once to measure execution, and full script parse+eval separately
-            if fname == "arithmetic.xd":
-                progs = read_definitions(Tokens(src, fname))
-                divmod_prog = progs["$divmod"]
-                assert divmod_prog.evaluate(pool, (1_000_000_000, 7)) == (142_857_142, 6)
-                m_div = _bench_fn(lambda dm=divmod_prog: dm.evaluate(pool, (1_000_000_000, 7)), rounds)
-                results.append({"suite": "hierarchy_xd", "case": "xd_divmod_1e9_7", **m_div})
-            if fname == "binomial_inverse.xd":
-                progs = read_definitions(Tokens(src, fname))
-                tri = progs["$triangular"]
-                assert tri.evaluate(pool, (1000,)) == (500500,)
-                m = _bench_fn(lambda tr=tri: tr.evaluate(pool, (100_000,)), rounds)
-                results.append({"suite": "hierarchy_xd", "case": "xd_triangular_100k", **m})
-                binv = progs["$binomial_inv2"]
-                assert binv.evaluate(pool, (5_000_000_000,)) == (99_999, 50_000)
-                m_binv = _bench_fn(lambda bv=binv: bv.evaluate(pool, (5_000_000_000,)), rounds)
-                results.append({"suite": "hierarchy_xd", "case": "xd_binomial_inv2_5e9", **m_binv})
-            if fname == "stern_brocot.xd":
-                progs = read_definitions(Tokens(src, fname))
-                sb = progs["$stern_brocot_steps"]
-                assert sb.evaluate(pool, (1_000_000_000, 7)) == (285_714_291, 1, 1)
-                m_sb = _bench_fn(lambda sbp=sb: sbp.evaluate(pool, (1_000_000_000, 7)), rounds)
-                results.append({"suite": "hierarchy_xd", "case": "xd_stern_brocot_1e9_7", **m_sb})
-            m_script = _bench_fn(lambda s=src, pt=p: list(run_script(s, pool, path=pt)), rounds)
-            results.append({"suite": "hierarchy_xd", "case": f"script_{fname}", **m_script})
+        # 1. Native TIPL CALL multiplication (a * b) compiled via compile_tipl_source
+        mul_src = "CALL (0) { (1) -> (2, 3); (3) -> (1) }"
+        mul_rep = ba.compile_tipl_source(mul_src, limits="canonical", reduce_l1=False)
+        p_mul = pool.analyze(int(mul_rep["pid"]))
+        res_mul = p_mul.apply((100_000, 7, 0, 0), steps=1)
+        assert res_mul[2] == 700_000
+        m_mul = _bench_fn(lambda: p_mul.apply((100_000, 7, 0, 0), steps=1), rounds)
+        results.append({"suite": "hierarchy_tipl", "case": "tipl_call_mul_100k_7", **m_mul})
+
+        # 2. Triangular sum via nested CALL (depth 1): x0=n, x1=1, x2=acc, x3=tmp, x4=1, x5=tmp2
+        tri_src = "CALL (0) { (1) -> (2, 3); (3) -> (1); (4) -> (1, 5); (5) -> (4) }"
+        tri_rep = ba.compile_tipl_source(tri_src, limits="canonical", reduce_l1=False)
+        p_tri = pool.analyze(int(tri_rep["pid"]))
+        res_tri = p_tri.apply((1000, 1, 0, 0, 1, 0), steps=1)
+        assert res_tri[2] == 500_500
+        m_tri = _bench_fn(lambda: p_tri.apply((100_000, 1, 0, 0, 1, 0), steps=1), rounds)
+        results.append({"suite": "hierarchy_tipl", "case": "tipl_call_triangular_100k", **m_tri})
+
+        # 3. CountdownTimerClosedL0 hierarchical PID 7,900,273 at x ~ 10^5, T = 10^5
+        p_ct = pool.analyze(7_900_273)
+        init_ct = tuple(100_000 if i == 0 else (i + 1) for i in range(p_ct.width))
+        m_ct = _bench_fn(lambda: p_ct.apply(init_ct, steps=100_000), rounds)
+        results.append({"suite": "hierarchy_tipl", "case": "hier_countdown_pid7900273_T1e5", **m_ct})
+
+        # 4. Canonical depth-2 PID 415 at T = 10^6
+        p415 = pool.analyze(415)
+        init_415 = tuple(i + 2 for i in range(p415.width))
+        m_415 = _bench_fn(lambda: p415.apply(init_415, steps=1_000_000), rounds)
+        results.append({"suite": "hierarchy_tipl", "case": "hier_depth2_pid415_T1e6", **m_415})
+
+        # 5. compile_tipl_source + L1->L0 symbolic reduction throughput
+        m_cmp = _bench_fn(
+            lambda: ba.compile_tipl_source("CALL (0) { (1) -> () }", limits="canonical", reduce_l1=True),
+            rounds,
+        )
+        results.append({"suite": "hierarchy_tipl", "case": "compile_tipl_source_l1_reduce", **m_cmp})
     return results
 
 
