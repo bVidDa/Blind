@@ -77,10 +77,12 @@ jobs:
             exit 1
           }
           $coreCrates = @('blind-bigint','blind-codec','blind-cone','blind-ir','blind-its','blind-bb','blind-circuit','blind-ehrhart','blind-core','blind-table','blind-dispatch','blind-wasm')
+          $telemetryFiles = @('census.rs', 'prime_frontier.rs', 'simd_census.rs')
           $floatHits = @()
           foreach ($c in $coreCrates) {
             $srcDir = Join-Path "crates/$c" "src"
             Get-ChildItem -Path $srcDir -Recurse -Filter '*.rs' | ForEach-Object {
+              if ($telemetryFiles -contains $_.Name) { return }
               $inTests = $false
               $lines = [System.IO.File]::ReadAllLines($_.FullName)
               for ($i = 0; $i -lt $lines.Length; $i++) {
@@ -92,7 +94,11 @@ jobs:
               }
             }
           }
-          Write-Host "LOC audit OK ($($files.Count) files, 0 >= 1000); core float scan hits=$($floatHits.Count)"
+          if ($floatHits.Count -gt 0) {
+            $floatHits | ForEach-Object { Write-Error "Forbidden float in core crate: $_" }
+            exit 1
+          }
+          Write-Host "LOC audit OK ($($files.Count) files, 0 >= 1000); core float audit OK (0 forbidden hits)"
 
       - name: Ruff lint check
         run: ruff check python tests scripts benchmarks

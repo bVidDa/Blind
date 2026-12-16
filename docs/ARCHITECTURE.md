@@ -1,6 +1,6 @@
 # Architecture (`ARCHITECTURE.md`)
 
-**Blind-TIPL (`v3.0.0`)** is organized as an acyclic 16-crate Rust workspace separating **Bijective Encoding (`pid-tree-v1`)**, **Canonical IR & Backward Inversion ($P^{-1}$)**, **Exact Execution & Formal Proof Synthesis**, **Tiered Mnemotechnics (RAM + SQLite WAL v5)**, **Shared JSON Dispatch**, and **Independent Satellite Research Crates**.
+**Blind-TIPL (`v3.0.1`)** is organized as an acyclic 16-crate Rust workspace separating **Bijective Encoding (`pid-tree-v1`)**, **Canonical IR & Backward Inversion ($P^{-1}$)**, **Exact Execution & Formal Proof Synthesis**, **Tiered Mnemotechnics (RAM + SQLite WAL v5)**, **Shared JSON Dispatch**, and **Independent Satellite Research Crates**.
 
 `Blind-TIPL` is a pure leaf repository with zero dependencies on `Limb-TILC` or `Pimp-PLIM`. The `.xd` scripting language lives in [`Pimp-PLIM`](https://github.com/bVidDa/Plim), and the sole browser UI surface is the decoupled static demo in [`web/blind-wasm-demo/`](../web/blind-wasm-demo/).
 

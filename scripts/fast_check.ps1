@@ -110,7 +110,7 @@ if ($Mode -eq "Quick") {
             if ($LASTEXITCODE -ne 0) { return }
             ruff check python tests scripts benchmarks
         }
-        Invoke-Step "Lean 4.36.0 full kernel corpus (>= 155/155)" {
+        Invoke-Step "Lean 4.37.0 full kernel corpus (>= 155/155)" {
             $env:PYTHONPATH = "$RepoRoot\python;$RepoRoot"
             python -B scripts/lean4_v240_corpus.py
         }

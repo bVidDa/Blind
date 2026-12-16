@@ -274,9 +274,7 @@ fn simd_census_filtered_primes_only_and_64b_screening() {
 #[test]
 #[ignore]
 fn dump_v280_lean4_and_bench_64b_1m() {
-    let scratch = std::path::PathBuf::from(
-        r"C:\Users\bvidd\.gemini\antigravity\brain\a0822934-e327-4617-95d5-dc34f295dbe9\scratch",
-    );
+    let scratch = std::env::temp_dir().join("blind_v280_lean4");
     std::fs::create_dir_all(&scratch).unwrap();
     for (fname, pid, probe) in [
         (

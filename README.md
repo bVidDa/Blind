@@ -1,4 +1,4 @@
-# Blind-TIPL (`v3.0.0`)
+# Blind-TIPL (`v3.0.1`)
 
 **Blind-TIPL** is an exact, zero-float execution, backward-inversion, and formal verification engine for **TIPL** (*The Integer Programming Language*). Every positive integer $p \in \mathbb{N}^+$ decodes bijectively via `pid-tree-v1` to a deterministic counter-machine AST over $\mathbb{N}^W$ composed of guarded/unguarded delta transfers and nested `CALL` loops. All fast evaluators, `PhaseAtlas` partitions, and non-halting certificates preserve bit-exact equivalence with the literal step-by-step semantics and export standalone proofs checked by **Lean 4.37.0** without `sorry`, custom axioms, or Mathlib.
 
@@ -6,14 +6,14 @@
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
-│  Pimp-PLIM  (v0.5.0) — Unified .xd language & dual-engine compiler      │
+│  Pimp-PLIM  (v0.5.1) — Unified .xd language & dual-engine compiler      │
 │  github.com/bVidDa/Plim · EID / FID / PEID / PFID · pimp-rpc-1          │
 │  Pure-β functions + loops fused into Blind PIDs & Limb LIDs · Lean 4    │
 └───────────────────┬─────────────────────────────────┬───────────────────┘
                     │ depends on                      │ depends on
                     ▼                                 ▼
 ┌────────────────────────────────────┐  ┌─────────────────────────────────┐
-│  Blind-TIPL  (v3.0.0)              │  │  Limb-TILC  (v1.0.0)            │
+│  Blind-TIPL  (v3.0.1)              │  │  Limb-TILC  (v1.0.1)            │
 │  github.com/bVidDa/Blind           │  │  github.com/bVidDa/Limb         │
 │  Bijective counter machines (PID)  │  │  Bijective pure-β λ-calc (LID)  │
 │  PhaseAtlas · La Gran Tabla · ITS  │  │  BLC 4..=42 · Ω_λ · BB_λ · Golf │

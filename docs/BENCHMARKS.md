@@ -593,7 +593,7 @@ Measured on merged `master` (`blind.exe` release build + `python benchmarks/run.
 
 ### Head-to-Head: Blind v0.5.0 vs Blind-A3 v8 (`compare_a3.py --mode full`, 22/22 Parity OK)
 
-Executed read-only against `C:\Users\bvidd\Documents\Claude\Source\Blind-A3` (`22/22` matched cases with `100%` exact parity; **Geometric mean speedup A4/A3: `1.82x`**):
+Executed read-only against a sibling `../Blind-A3` checkout (`22/22` matched cases with `100%` exact parity; **Geometric mean speedup A4/A3: `1.82x`**):
 
 | Suite | Case | Blind p50 (us) | Blind-A3 p50 (us) | Speedup A4/A3 | Status |
 |---|---|---:|---:|---:|---|

@@ -1,6 +1,13 @@
 # Changelog
 
-All notable releases of **Blind-TIPL** are summarized below. Measured performance baselines live in [`docs/BENCHMARKS.md`](BENCHMARKS.md).
+All notable releases of **Blind-TIPL** are summarized below. Measured performance baselines live in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+
+## [3.0.1] - 2026-12-16
+
+Pre-publication Hygiene & CI Hardening Hotfix:
+
+- **Hardened CI Zero-Float Gate:** Updated `.github/workflows/ci.yml` so core `f32`/`f64` scanning explicitly scopes telemetry reporting fields (`census.rs`, `prime_frontier.rs`, `simd_census.rs`) and fails (`exit 1`) on any other core floating-point usage.
+- **Removed Local Machine Paths & Fixed Links:** Replaced developer-local paths in `axioms_pisano_census.rs` (`std::env::temp_dir()`), `benchmarks/cone_vs_cdd.py`, `docs/BENCHMARKS.md`, and `docs/research/TIPL_FRONTIER_V2.md`; fixed relative link to `docs/BENCHMARKS.md` in `CHANGELOG.md`; updated Lean `4.36.0` display strings to `4.37.0` in `scripts/lean4_v240_corpus.py` and `scripts/fast_check.ps1`.
 
 ## [3.0.0] - 2026-12-16
 

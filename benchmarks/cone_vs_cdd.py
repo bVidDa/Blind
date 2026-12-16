@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from functools import lru_cache
+import os
 import random
 import sys
 import time
@@ -110,7 +111,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--legacy-parent",
-        default=r"C:\Users\bvidd\Documents\Claude\Carpeta\src",
+        default=os.environ.get("BLIND_LEGACY_PARENT", "../legacy_pid_system"),
         help="Parent directory containing `legacy_pid_system`.",
     )
     parser.add_argument("--max-steps", type=int, default=14)

@@ -243,7 +243,7 @@ Define $BB_{\text{TIPL}}(b; x_0)$ as the maximum finite halting step (`first_zer
 ## 4. Reproducibility & Verification Checklist
 
 ```powershell
-Set-Location C:\Users\bvidd\Documents\Claude\Source\Blind
+Set-Location <path-to-Blind>
 $env:PYTHONPATH = "python"
 ruff check scripts\tipl_frontier_v2.py
 python scripts\tipl_frontier_v2.py

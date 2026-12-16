@@ -119,10 +119,10 @@ def run_v240_corpus(
     jobs: int | None = None,
     verbose: bool = True,
 ) -> dict[str, Any]:
-    """Execute the full unified v2.4.0 Lean 4.36.0 corpus against live `lean.exe`."""
+    """Execute the full unified v2.4.0 Lean 4.37.0 corpus against live `lean`."""
     lean_bin = find_lean_executable()
     if lean_bin is None:
-        raise FileNotFoundError("Lean 4.36.0 executable not found on PATH or ~/.elan/bin")
+        raise FileNotFoundError("Lean 4.37.0 executable not found on PATH or ~/.elan/bin")
     ver_proc = subprocess.run([str(lean_bin), "--version"], capture_output=True, encoding="utf-8")
     if ver_proc.returncode != 0 or not ver_proc.stdout.strip():
         raise RuntimeError(f"lean --version failed: {ver_proc.stderr.strip() or ver_proc.returncode}")

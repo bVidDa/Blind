@@ -236,7 +236,7 @@ def run_verification(
     """Run real-kernel Lean 4 verification across the Blind certificate corpus."""
     lean_bin = find_lean_executable()
     if lean_bin is None:
-        raise FileNotFoundError("Lean 4.36.0 executable not found on PATH")
+        raise FileNotFoundError("Lean 4.37.0 executable not found on PATH")
     ver_proc = subprocess.run([str(lean_bin), "--version"], capture_output=True, encoding="utf-8")
     if ver_proc.returncode or not ver_proc.stdout.strip():
         raise RuntimeError(f"lean --version failed: {ver_proc.stderr.strip() or ver_proc.returncode}")
