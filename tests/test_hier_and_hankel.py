@@ -152,7 +152,7 @@ class TestWave52V180(unittest.TestCase):
         return os.environ.get("BLIND_FORCE_CTYPES") != "1"
 
     def test_version_and_exports(self) -> None:
-        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+(-[A-Za-z0-9.]+)?", ba.__version__), ba.__version__)
+        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+(-?[A-Za-z0-9.]+)?", ba.__version__), ba.__version__)
         for sym in (
             "build_universal_l0",
             "fuse_relays",
@@ -469,7 +469,10 @@ class TestWave52V180(unittest.TestCase):
                     },
                 },
             )
-            self.assertEqual(init["result"]["serverInfo"]["version"], ba.__version__)
+            self.assertEqual(
+                init["result"]["serverInfo"]["version"].replace("-rc", "rc"),
+                ba.__version__.replace("-rc", "rc"),
+            )
 
             listed = _send_rpc(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
             names = {t["name"] for t in listed["result"]["tools"]}

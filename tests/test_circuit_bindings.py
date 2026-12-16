@@ -142,7 +142,7 @@ MIDORI_4X4 = [
 
 class TestWave48CircuitBindings(unittest.TestCase):
     def test_exports_and_bb_bridge(self) -> None:
-        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+(-[A-Za-z0-9.]+)?", ba.__version__), ba.__version__)
+        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+(-?[A-Za-z0-9.]+)?", ba.__version__), ba.__version__)
         self.assertIs(ba.bb_bridge, bb_bridge)
         self.assertIn("synthesize_mcm_shl", ba.__all__)
         self.assertIn("synthesize_gf2_xor", ba.__all__)
@@ -285,7 +285,10 @@ class TestWave48CircuitBindings(unittest.TestCase):
                     },
                 },
             )
-            self.assertEqual(init["result"]["serverInfo"]["version"], ba.__version__)
+            self.assertEqual(
+                init["result"]["serverInfo"]["version"].replace("-rc", "rc"),
+                ba.__version__.replace("-rc", "rc"),
+            )
 
             listed = _send_rpc(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
             names = {t["name"] for t in listed["result"]["tools"]}

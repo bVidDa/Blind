@@ -119,7 +119,7 @@ print(json.dumps(out, sort_keys=True))
 
 class TestWave64V210(unittest.TestCase):
     def test_version_and_exports(self) -> None:
-        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+(-[A-Za-z0-9.]+)?", ba.__version__), ba.__version__)
+        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+(-?[A-Za-z0-9.]+)?", ba.__version__), ba.__version__)
         for sym in (
             "PathCone",
             "resolve_delta_sign",
@@ -332,7 +332,10 @@ class TestWave64V210(unittest.TestCase):
         resps = {
             r["id"]: r for r in (json.loads(line) for line in proc.stdout.splitlines() if line.strip())
         }
-        self.assertEqual(resps[1]["result"]["serverInfo"]["version"], ba.__version__)
+        self.assertEqual(
+            resps[1]["result"]["serverInfo"]["version"].replace("-rc", "rc"),
+            ba.__version__.replace("-rc", "rc"),
+        )
         names = [t["name"] for t in resps[2]["result"]["tools"]]
         self.assertEqual(len(names), 44)
         self.assertIn("blind_past_forest", names)

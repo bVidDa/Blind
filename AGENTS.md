@@ -1,52 +1,50 @@
-# AGENTS.md — Constitution & Anti-Loop Governance
+# AGENTS.md — Operational Constitution for `Blind-TIPL`
 
-This repository is engineered to stay clean, mathematically exact, and auditable across human authors and multiple AI collaborators. **Read this document completely before proposing or implementing any change.**
-
----
-
-## 1. Sacred Invariants (Never Break)
-
-1. **`pid-tree-v1` is immutable.** The bijection between $\mathbb{N}^+$ and ASTs in `docs/FORMAT.md` must never be altered. Any codec optimization must preserve bit-for-bit parity with `python/blind_tipl/oracle.py` and every vector in `docs/FORMAT.md`.
-2. **`.xd` language compatibility is preserved.** Textual trees, `program $f(...)`, expressions, scripts, and sandboxed `import` semantics in `docs/XD_LANGUAGE.md` must remain compatible.
-3. **Exactness over $\mathbb{N}^W$ is non-negotiable.** Never use floats for state arithmetic or root-finding. Every fast path must produce bit-identical states and `StopResult` (`Found(t)` / `UpTo(t)` / `Never`) to the literal step-by-step interpreter.
-4. **Never promote a heuristic to `Never`.** `StopResult::Never` may only be returned with a sound mathematical proof (e.g., closed D0 support orbit without zeros, write-only / unconsumed variable starting $> 0$, proven invariant lower bound). When unsure, return `UpTo(horizon)`.
-5. **Single native engine.** All production execution, analysis, and caching live in Rust (`crates/`). Python (`python/blind_tipl/`) is **only** a thin FFI wrapper, the `.xd` compiler frontend, the benchmark harness, and a minimal (<300 LOC) literal reference oracle. Never build a second production solver in Python.
+`Blind-TIPL` (`github.com/bVidDa/Blind`) is the pure-leaf TIPL counter-machine engine in the `Blind-TIPL` / `Limb-TILC` / `Pimp-PLIM` ecosystem. **Read this file before changing code.**
 
 ---
 
-## 2. Hard Complexity & Hygiene Rules
+## 1. Sacred Invariants (Never Violate)
 
-- **Max file size:** No source file may exceed **1,000 lines of code** (`LOC`). Split cleanly by orthogonal responsibility before crossing this ceiling.
-- **Zero compiler/linter warnings:** `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` must pass before commit.
-- **No repo clutter:**
-  - Never commit build scripts (`build_*.ps1`), one-off root scripts (`benchmark_*.py`, `audit_*.py`), vendored C tarballs, or benchmark JSON dumps to Git.
-  - Keep disk caches (`*.sqlite*`) out of Git.
-- **Deletion rule:** If a new general abstraction supersedes N specialized shortcuts, **delete all N shortcuts in the same PR/commit**. Healthy repositories delete dead complexity; they do not accumulate museums of micro-patches.
-
----
-
-## 3. Anti-Feedback-Loop Protocol (Mandatory for All AI Agents)
-
-Previous iterations fell into an infinite micro-optimization loop chasing synthetic 64-bit PID censuses. To prevent that permanently:
-
-1. **No self-assigned "Next Candidates" chains.** Finish the requested task cleanly. You may suggest *at most 3* high-leverage architectural proposals at the end of a report, but **never start an unapproved optimization round** on your own.
-2. **North Star Workloads over random censuses.** Optimization work must target `benchmarks/suites.py` (`d0_core`, `l0_deltas`, `hierarchy_xd`, `mnemotechnics`, `throughput_corpus`) and real `.xd` workloads — **never** a tiny fraction of random 64-bit undecidable tail PIDs.
-3. **Quantitative ROI Gate for any new specialization / solver:**
-   - **Correctness:** 100% pass on `cargo test --workspace` and `tests/` (including full differential oracle suite).
-   - **Performance or Memory Gain:** Must deliver **at least one** of:
-     - `>= 1.20x` geometric mean speedup on a North Star suite, OR
-     - `>= 2.00x` speedup on a targeted algorithmic family, OR
-     - `>= 20%` reduction in peak/retained RAM or SQLite disk footprint/load latency,
-     - **with no regression `> 2%`** on any other North Star suite geomean.
-   - **Complexity ROI:** Rejected if a micro-shortcut adds `> 200 LOC` for sub-microsecond gains on toy inputs.
-4. **Disk persistence rule:** SQLite (`blind-store`) caches **only expensive canonical mathematical facts** (IR lowering, matrix powers/identities, support orbits, regional child summaries). Never persist transient runtime heuristics or engine-internal descriptor versions; bump `SCHEMA_VERSION` (`PRAGMA user_version`) instead of writing perpetual v1→v2→v3 migrators.
+1. **`pid-tree-v1` is immutable.** `blind-codec` (`decode`, `encode`, `translate`) must remain bit-for-bit compatible with `docs/FORMAT.md` and `python/blind_tipl/oracle.py`.
+2. **Exact, zero-float core arithmetic over $\mathbb{N}^W$.** Core mathematical crates (`blind-bigint`, `blind-codec`, `blind-cone`, `blind-ir`, `blind-its`, `blind-bb`, `blind-circuit`, `blind-ehrhart`, `blind-core`, `blind-table`, `blind-dispatch`, `blind-wasm`) must use zero `f32`/`f64` for states, bounds, cones, densities, or proofs. Every accelerator must match the literal step-by-step evaluator bit-for-bit on states and `StopResult`.
+3. **Certificate-backed soundness only.** Never promote a heuristic or bounded check to `StopResult::Never`, `safe`, or `non_halting`. Every proof certificate must pass independent micro-verification and export valid **Lean 4.37.0** (`lean-toolchain`) with `0` `sorry`, `0` custom axioms, and zero Mathlib.
+4. **Pure leaf autonomy & downstream API stability.** `Blind-TIPL` must never depend on `Limb-TILC` or `Pimp-PLIM`. Preserve public symbols consumed downstream in `blind-bigint`, `blind-codec`, `blind-ir`, and `blind-core` (`Nat`, `decode`, `encode`, `Limits`, `Node`, `Row`, `lower_tree`, `RegionIr`, `Pool`, `PoolConfig`, `StopResult`, `proof_cert::*`).
+5. **Strict domain ownership.** Do not reintroduce `.xd` script compilers/examples (owned by `Pimp-PLIM`) or embedded HTTP/Python web UIs (the only UI surface is the static offline `web/blind-wasm-demo/`).
+6. **Single native engine & dual Python parity.** All production solvers live in Rust (`crates/`). `python/blind_tipl/` is a thin wrapper + minimal reference oracle (`oracle.py`). PyO3 (`_core`) and `BLIND_FORCE_CTYPES=1` (`blind_ffi`) must remain 100% behaviorally identical.
 
 ---
 
-## 4. Standard Workflow for Any New Feature or Optimization
+## 2. Complexity, Portability & Anti-Loop Governance
 
-1. **Specify / ADR:** Write or update a brief ADR in `docs/adr/` if changing architecture, IR, or disk schema.
-2. **Implement in Rust:** Keep functions small, prefer `SmallNat` inline arithmetic, avoid unnecessary heap allocations, and respect `BitBudget` and `max_ram_bytes`.
-3. **Differential Check:** Run `python -m unittest discover -s tests -v` to prove 0 discrepancies against `oracle.py`.
-4. **Benchmark & Gate:** Run `python benchmarks/run.py --mode quick` (before & after) and verify the ROI gate in Section 3.
-5. **Clean & Commit:** Verify `cargo fmt --check`, `cargo clippy`, and file LOC limits before committing.
+- **Hard physical LOC cap:** Every `.rs`, `.py`, and `.ps1` source file must remain strictly **`< 1,000` physical lines**. Split cleanly before crossing it.
+- **`wasm32-unknown-unknown` clean:** All 12 pure/dual core and satellite crates (plus `blind-dispatch --features extended` and `blind-store --no-default-features`) must compile cleanly for `wasm32-unknown-unknown`.
+- **Zero warnings & zero clutter:** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `ruff check python tests scripts benchmarks` must pass with zero warnings. Never commit ad-hoc build scripts, SQLite caches (`*.sqlite*`), or benchmark dumps.
+- **Anti-feedback-loop rule:** Never start unapproved micro-optimization loops on random PID censuses. Target reproducible workloads in `benchmarks/suites.py` (`d0_core`, `l0_deltas`, `hierarchy_tipl`, `mnemotechnics`, `throughput_corpus`) or external verifiable theorems/circuits, and respect [`docs/DEAD_ENDS.md`](docs/DEAD_ENDS.md).
+- **Disk schema rule:** `blind-store` (`SCHEMA_VERSION = 5`) persists only canonical mathematical facts; never persist transient heuristic internals.
+
+---
+
+## 3. Workspace Map (16 Crates)
+
+- **Foundations:** `blind-bigint` → `blind-codec` → `blind-ir` (+ `blind-cone`) → `blind-core`
+- **Atlas, Table & Storage:** `blind-table`, `blind-store` (SQLite WAL v5 + `--no-default-features` `wasm32` `PrimeAtlas`/`SequenceAtlas`)
+- **Satellites (`wasm32`-clean):** `blind-its`, `blind-bb`, `blind-circuit`, `blind-ehrhart`
+- **Dispatch & Entrypoints:** `blind-dispatch` → `blind-wasm` (`web/blind-wasm-demo/`), `blind-ffi`, `blind-py` (`blind_tipl._core`), `blind-cli` (`13` subcommands + `blind mcp` `44` tools / `5` resources)
+
+---
+
+## 4. Mandatory Verification Gate Before Commit
+
+```powershell
+$env:RUSTC_WRAPPER = ''
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fast_check.ps1 -Mode Full
+```
+
+Minimum manual checks if running targeted commands:
+1. `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`
+2. `wasm32-unknown-unknown` checks (pure crates, `blind-dispatch --features extended`, `blind-store --no-default-features`)
+3. `cargo test --release --workspace`
+4. `ruff check python tests scripts benchmarks` and `python -B scripts/run_py_tests.py --backend both`
+5. `python -B benchmarks/run.py --mode smoke`
+6. `python -B scripts/lean4_v240_corpus.py` (Lean `4.37.0` from `lean-toolchain`)

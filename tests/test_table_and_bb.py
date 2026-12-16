@@ -103,7 +103,7 @@ def _eval_under_ctypes(code: str) -> Any:
 
 class Wave60V200Tests(unittest.TestCase):
     def test_version_and_v200_exports(self) -> None:
-        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+(-[A-Za-z0-9.]+)?", ba.__version__), ba.__version__)
+        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+(-?[A-Za-z0-9.]+)?", ba.__version__), ba.__version__)
         for sym in (
             "render_table_window",
             "inspect_table_cell",
@@ -342,7 +342,10 @@ class Wave60V200Tests(unittest.TestCase):
             check=True,
         )
         resps = {r["id"]: r for r in (json.loads(line) for line in proc.stdout.splitlines() if line.strip())}
-        self.assertEqual(resps[1]["result"]["serverInfo"]["version"], ba.__version__)
+        self.assertEqual(
+            resps[1]["result"]["serverInfo"]["version"].replace("-rc", "rc"),
+            ba.__version__.replace("-rc", "rc"),
+        )
         names = [t["name"] for t in resps[2]["result"]["tools"]]
         self.assertEqual(len(names), 44)
         for tool in (

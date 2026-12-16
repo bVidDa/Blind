@@ -20,9 +20,12 @@ members = [
 ]
 
 [workspace.package]
-version = "3.0.0-rc1"
+version = "3.0.0-rc2"
 edition = "2021"
+authors = ["David Beteta"]
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/bVidDa/Blind"
+description = "Exact, zero-float execution, inversion, and formal verification engine for The Integer Programming Language (TIPL)."
 
 [workspace.dependencies]
 num-bigint = "0.4"

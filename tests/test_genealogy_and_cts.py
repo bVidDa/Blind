@@ -145,7 +145,7 @@ class TestBlindV240(unittest.TestCase):
     # ------------------------------------------------------------------
 
     def test_01_version_and_v240_exports(self) -> None:
-        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+(-[A-Za-z0-9.]+)?", ba.__version__), ba.__version__)
+        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+(-?[A-Za-z0-9.]+)?", ba.__version__), ba.__version__)
         expected = (
             "render_macro_pyramid",
             "query_programs",

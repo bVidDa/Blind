@@ -3,6 +3,8 @@ name = "blind-ehrhart"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
+repository.workspace = true
 description = "Exact zero-float H-representation Ehrhart polynomial and quasi-polynomial engine using Brion, Barvinok, and orbit symmetry."
 
 [dependencies]

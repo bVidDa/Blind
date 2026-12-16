@@ -4,12 +4,18 @@ build-backend = "maturin"
 
 [project]
 name = "blind-tipl"
-version = "3.0.0-rc1"
-description = "Blind: High-speed, memory-governed execution and mnemotechnics engine for Integer Programming (TIPL)."
+version = "3.0.0rc2"
+description = "Exact, zero-float execution, inversion, and formal verification engine for The Integer Programming Language (TIPL)."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT OR Apache-2.0" }
+authors = [{ name = "David Beteta" }]
+license = "MIT OR Apache-2.0"
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/bVidDa/Blind"
+Repository = "https://github.com/bVidDa/Blind"
+Issues = "https://github.com/bVidDa/Blind/issues"
 
 [project.optional-dependencies]
 dev = ["ruff>=0.6"]

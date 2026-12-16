@@ -51,7 +51,7 @@ def _extract_tool_json(resp: dict) -> dict:
 
 class Wave21To26Tests(unittest.TestCase):
     def test_version_metadata_sync(self) -> None:
-        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+(-[A-Za-z0-9.]+)?", ba.__version__), ba.__version__)
+        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+(-?[A-Za-z0-9.]+)?", ba.__version__), ba.__version__)
         cargo_toml = (REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8")
         m_cargo = re.search(
             r'\[workspace\.package\][^\[]*?version\s*=\s*"([^"]+)"',
@@ -67,7 +67,7 @@ class Wave21To26Tests(unittest.TestCase):
         )
         self.assertIsNotNone(m_py, "missing [project] version in pyproject.toml")
         assert m_cargo is not None and m_py is not None
-        self.assertEqual(m_cargo.group(1), ba.__version__)
+        self.assertEqual(m_cargo.group(1).replace("-rc", "rc"), ba.__version__.replace("-rc", "rc"))
         self.assertEqual(m_py.group(1), ba.__version__)
 
     def test_wave24_compile_tipl_source_and_errors(self) -> None:
@@ -271,7 +271,10 @@ class Wave21To26Tests(unittest.TestCase):
                     },
                 )
                 self.assertEqual(init["result"]["serverInfo"]["name"], "blind")
-                self.assertEqual(init["result"]["serverInfo"]["version"], ba.__version__)
+                self.assertEqual(
+                    init["result"]["serverInfo"]["version"].replace("-rc", "rc"),
+                    ba.__version__.replace("-rc", "rc"),
+                )
 
                 # Notification produces no response
                 assert proc.stdin is not None

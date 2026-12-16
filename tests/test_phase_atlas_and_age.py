@@ -131,7 +131,7 @@ class TestBlindV230(unittest.TestCase):
     # ------------------------------------------------------------------
 
     def test_01_version_and_v230_exports(self) -> None:
-        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+(-[A-Za-z0-9.]+)?", ba.__version__), ba.__version__)
+        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+(-?[A-Za-z0-9.]+)?", ba.__version__), ba.__version__)
         expected = (
             "inverse_search_hier",
             "reduce_l1_to_l0",
