@@ -1,4 +1,4 @@
-# Blind-TIPL (`v3.0.0-rc2`)
+# Blind-TIPL (`v3.0.0`)
 
 **Blind-TIPL** is an exact, zero-float execution, backward-inversion, and formal verification engine for **TIPL** (*The Integer Programming Language*). Every positive integer $p \in \mathbb{N}^+$ decodes bijectively via `pid-tree-v1` to a deterministic counter-machine AST over $\mathbb{N}^W$ composed of guarded/unguarded delta transfers and nested `CALL` loops. All fast evaluators, `PhaseAtlas` partitions, and non-halting certificates preserve bit-exact equivalence with the literal step-by-step semantics and export standalone proofs checked by **Lean 4.37.0** without `sorry`, custom axioms, or Mathlib.
 

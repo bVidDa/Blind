@@ -2,21 +2,14 @@
 
 All notable releases of **Blind-TIPL** are summarized below. Measured performance baselines live in [`docs/BENCHMARKS.md`](BENCHMARKS.md).
 
-## [3.0.0-rc2] - 2026-12-16
+## [3.0.0] - 2026-12-16
 
-Ecosystem Convergence Packaging, Documentation & CI Release Candidate (pure leaf `Blind-TIPL` aligned with `Limb-TILC` and `Pimp-PLIM`):
-
-- **Packaging & Dual Licensing:** Added root `LICENSE-MIT` and `LICENSE-APACHE` (`Copyright (c) 2026 David Beteta`), updated `Cargo.toml` (`3.0.0-rc2`, `repository = "https://github.com/bVidDa/Blind"`) and `pyproject.toml` (`name = "blind-tipl"`, PEP 440 `3.0.0rc2`), and rebuilt `--release` (`_core.pyd`, `blind_ffi.dll`, `blind.exe`) and `web/blind-wasm-demo/blind_wasm.wasm`.
-- **CI & Release Workflows:** Updated `.github/workflows/ci.yml` and `release.yml` to pin Lean `v4.37.0` via `lean-toolchain`, enforce `< 1,000` physical LOC and zero-float core audits, run `scripts/run_py_tests.py --backend both` and `scripts/lean4_v240_corpus.py`, and drop all references to removed UIs, `.xd` scripts, and legacy packaging scripts.
-- **Documentation Refresh:** Rewrote `README.md` (`< 180` lines with official 3-repo ecosystem diagram and reproducible proof table), created `docs/BRIDGE_CONTRACT.md` and `docs/DEAD_ENDS.md`, and refreshed `AGENTS.md`, `docs/ARCHITECTURE.md`, and `CHANGELOG.md`.
-
-## [3.0.0-rc1] - 2026-12-16
-
-Boundary Pruning, Single-UI Posture & Domain Test Consolidation (`-31,296` net LOC):
+Pure-Leaf Ecosystem Release (`Blind-TIPL v3.0.0`, aligned with `Limb-TILC v1.0.0` and `Pimp-PLIM v0.5.0`):
 
 - **Clean `.xd` Handoff to `Pimp-PLIM`:** Removed `python/blind_tipl/compiler/`, `docs/XD_LANGUAGE.md`, `examples/*.xd`, and `tests/test_compiler_xd.py` while retaining `blind_core::tipl_parse::compile_tipl_source` and all `10` core tools in `crates/blind-cli/src/mcp_programs.rs`.
-- **Single Offline UI Posture:** Removed embedded HTTP UIs from `blind-cli` (`ui*` and `blind ui`) and Python duplicates (`observatory*`, `studio_api`, `static/`), preserving `web/blind-wasm-demo/` (rebuilt in `wasm-release`) and migrating API/dispatch assertions to `tests/test_api_dispatch.py` and `dispatch_wasm_json`.
-- **Legacy Pruning & Domain Tests:** Removed `ROADMAP*`, 6 legacy expedition/packaging scripts, `benchmarks/challenges/` (25 synthetic external competition scripts), and 5 obsolete benchmark suites (`benchmarks/run.py` updated to `run_hierarchy_tipl`); renamed 24 Python and 87 Rust test modules by subsystem domain with zero lost assertions; added `lean-toolchain` (`leanprover/lean4:v4.37.0`).
+- **Single Offline UI Posture:** Removed embedded HTTP UIs from `blind-cli` (`ui*` and `blind ui`) and Python duplicates (`observatory*`, `studio_api`, `static/`), preserving the decoupled `web/blind-wasm-demo/` (`wasm-release`) and migrating API/dispatch coverage to `tests/test_api_dispatch.py` and `dispatch_wasm_json`.
+- **Legacy Pruning & Domain Tests (`-31,296` net LOC):** Removed `ROADMAP*`, 6 legacy expedition/packaging scripts, `benchmarks/challenges/` (25 synthetic competition scripts), and 5 obsolete benchmark suites (`benchmarks/run.py` updated to `run_hierarchy_tipl`); renamed 24 Python and 87 Rust test modules by subsystem domain with zero lost assertions; pinned `lean-toolchain` (`leanprover/lean4:v4.37.0`, `141` modules / `163` theorems).
+- **Packaging, Dual Licensing & CI:** Added root `LICENSE-MIT` and `LICENSE-APACHE` (`Copyright (c) 2026 David Beteta`), updated `Cargo.toml` (`3.0.0`, inherited across all 16 crates with `0` warnings) and `pyproject.toml` (`blind-tipl` `3.0.0`), updated `.github/workflows/{ci.yml,release.yml}` for Lean `v4.37.0`, `< 1,000` LOC, zero-float core, and PyO3/`ctypes` parity, and refreshed `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/BRIDGE_CONTRACT.md`, and `docs/DEAD_ENDS.md`.
 
 ## [2.9.1] - 2026-12-16
 
