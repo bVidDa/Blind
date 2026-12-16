@@ -119,6 +119,24 @@ mod tests {
     use crate::l0::simd_census::run_l0_simd_census;
     use std::collections::BTreeMap;
 
+    #[test]
+    fn clipped_tail_reports_only_classified_pids() {
+        for available in [1, 2, 18, 19, 5001] {
+            let start = u64::MAX - (available - 1);
+            let clipped = run_l0_simd_census(start, u64::MAX, Some(2), true);
+            let exact = run_l0_simd_census(start, available, Some(1), true);
+            assert_eq!(clipped.count, available);
+            assert_eq!(clipped.class_counts, exact.class_counts);
+            assert_eq!(clipped.frontier_pids, exact.frontier_pids);
+            assert_eq!(clipped.monotone_count + clipped.zero_test_count, available);
+            assert_eq!(
+                clipped.class_counts.iter().map(|c| c.1).sum::<u64>(),
+                available
+            );
+        }
+        assert_eq!(run_l0_simd_census(u64::MAX, 0, None, false).count, 0);
+    }
+
     fn assert_exact_parity(start: u64, count: u64, label: &str) {
         let simd = run_l0_simd_census(start, count, Some(1), true);
         let (mut scalar_counts, mut scalar_frontier) = (BTreeMap::new(), Vec::new());

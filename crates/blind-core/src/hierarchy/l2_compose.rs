@@ -115,7 +115,18 @@ fn poly_mul_exact(a: &NewtonPoly, b: &NewtonPoly, deg: usize) -> Option<NewtonPo
         return Some(NewtonPoly::zero(deg));
     }
     let td = |p: &NewtonPoly| p.c.iter().rposition(|x| !x.is_zero()).unwrap_or(0);
-    (td(a) + td(b) <= deg).then_some(())?;
+    let (da, db) = (td(a), td(b));
+    (da + db <= deg).then_some(())?;
+    if da == 0 || db == 0 {
+        let (p, s) = if db == 0 { (a, &b.c[0]) } else { (b, &a.c[0]) };
+        let mut out = if *s == Z::ONE {
+            p.clone()
+        } else {
+            np_scale(p, s)
+        };
+        out.c.resize(deg + 1, Z::ZERO);
+        return Some(out);
+    }
     let pts = (0..=deg as u64).map(|k| {
         a.eval(&Nat::from_u64(k))
             .mul_ref(&b.eval(&Nat::from_u64(k)))
@@ -130,8 +141,14 @@ fn check_nonneg(polys: &[NewtonPoly], ks: &mut Option<Nat>, cap: &Nat, ge1: bool
         } else {
             !p.c[0].is_negative()
         };
-        if ok && !p.c[1..].iter().all(Z::is_zero) {
-            shrink_horizon(ks, &if ge1 { np_off(p, &z(-1)) } else { p.clone() }, cap);
+        // This is a lower bound, not a zero test. A nonnegative Newton
+        // tail can only increase the value relative to its initial term.
+        if ok && p.c[1..].iter().any(Z::is_negative) {
+            if ge1 {
+                shrink_horizon(ks, &np_off(p, &z(-1)), cap);
+            } else {
+                shrink_horizon(ks, p, cap);
+            }
         }
         ok
     })
@@ -140,7 +157,9 @@ fn check_nonneg(polys: &[NewtonPoly], ks: &mut Option<Nat>, cap: &Nat, ge1: bool
 fn sub_one_poly(p: &NewtonPoly, ks: &mut Option<Nat>, cap: &Nat) -> Option<NewtonPoly> {
     p.c[0].is_positive().then(|| {
         let r = np_off(p, &z(-1));
-        shrink_horizon(ks, &r, cap);
+        if r.c[1..].iter().any(Z::is_negative) {
+            shrink_horizon(ks, &r, cap);
+        }
         r
     })
 }
@@ -769,4 +788,69 @@ pub(crate) fn try_proj_cycle_multi_phase(
         *t = sd.add_ref(t);
     }
     Ok(Some(res))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn poly(c: [i64; 3]) -> NewtonPoly {
+        NewtonPoly {
+            c: c.into_iter().map(z).collect(),
+        }
+    }
+
+    #[test]
+    fn delta_ties_allow_weak_order_but_guards_require_exact_zero() {
+        let cap = Nat::from_u64(100);
+        for (c, choice) in [([1, 1, 1], 0), ([1, 0, 0], 2), ([1, 0, 1], 0)] {
+            for reverse in [false, true] {
+                let mut state = [poly(c), poly([1, 0, 0]), NewtonPoly::zero(2)];
+                if reverse {
+                    state.swap(0, 1);
+                }
+                let op = CompactOp::from_slices(&[0, 1], &[], &[2]);
+                let mut trace = Vec::new();
+                let mut ks = None;
+                assert!(step_symbolic_ops(
+                    &[op],
+                    &mut state,
+                    &mut ks,
+                    &cap,
+                    Some(&mut trace)
+                ));
+                assert_eq!(trace, [if reverse && choice == 0 { 1 } else { choice }]);
+                assert_eq!(ks, None);
+                assert_eq!(state[2], poly([1, 0, 0]));
+            }
+        }
+        let mut changing = [poly([1, 1, 0]), poly([1, 0, 1]), NewtonPoly::zero(2)];
+        let mut ks = None;
+        let delta = CompactOp::from_slices(&[0, 1], &[], &[2]);
+        assert!(step_symbolic_ops(
+            &[delta],
+            &mut changing,
+            &mut ks,
+            &cap,
+            None
+        ));
+        assert_eq!(ks, Some(Nat::ZERO));
+        let mut state = [poly([1, 0, 0]), poly([0, 1, 0]), NewtonPoly::zero(2)];
+        let mut ks = None;
+        assert!(check_nonneg(&state, &mut ks, &cap, false));
+        assert_eq!(
+            sub_one_poly(&poly([1, 1, 0]), &mut ks, &cap),
+            Some(state[1].clone())
+        );
+        assert_eq!(ks, None);
+        let guarded = CompactOp::from_slices(&[0], &[1], &[2]);
+        assert!(step_symbolic_ops(
+            &[guarded],
+            &mut state,
+            &mut ks,
+            &cap,
+            None
+        ));
+        assert_eq!(ks, Some(Nat::ZERO));
+    }
 }

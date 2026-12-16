@@ -17,14 +17,15 @@ use crate::l0::parametric_util::try_eval_parametric_l0;
 use crate::l0::periodic_block::{try_eval_wave18_l0, try_eval_wave18_with_plan};
 use crate::l0::periodic_stride::try_eval_periodic_stride;
 use crate::l0::phase::eval_l0_collaborative;
-use crate::l0::pisano_accel::try_eval_pisano_macro;
+use crate::l0::pisano_accel::try_eval_pisano_after_initial_check;
 use crate::l0::plan::{
     any_delta_can_fire_mask, any_delta_can_fire_ops, deg2_nonneg_horizon, eval_deg2_i128,
     probe_fast_deg12, DeltaPlan, FastProbe, L0Plan, L0PlanExt, L0PlanKind, PostPass1, Wave18Plan,
 };
 use crate::l0::positive_regime::try_eval_positive_regime;
 use crate::l0::resources::{
-    combine_tail_checked, eval_l0_component, eval_nat_matrix, eval_pure_d0, mk_res, stopped_res,
+    combine_tail_checked, eval_classified_component, eval_l0_component, eval_nat_matrix,
+    eval_pure_d0, mk_res, stopped_res,
 };
 use crate::l0::returns::try_eval_finite_returns;
 use crate::literal::{check_state_budget, step_ops_nat, try_step_ops_u64};
@@ -701,7 +702,7 @@ impl Pool {
         let (ops, w, bgt) = (&plan.pruned_ops, plan.width, self.config.bit_budget);
         if !ls.pisano_tried {
             ls.pisano_tried = true;
-            if let Some(t) = try_eval_pisano_macro(ops, w, st, rem, sv, &bgt)? {
+            if let Some(t) = try_eval_pisano_after_initial_check(ops, w, st, rem, sv, &bgt)? {
                 return Ok(Some(t));
             }
         }
@@ -824,10 +825,23 @@ impl Pool {
                             (false, false, false, 0);
                         continue;
                     }
-                    return fin(
-                        eval_l0_component(ops, w, &st, &rem, sv, &bgt, dyn_en)?,
-                        &done,
-                    );
+                    // The two checked steps may have disabled part of the plan.
+                    // Reuse its topology only if every op remains reachable.
+                    let tail = if plan.all_ops_reachable(&st) {
+                        eval_classified_component(
+                            ops,
+                            w,
+                            &st,
+                            &rem,
+                            sv,
+                            &bgt,
+                            dyn_en,
+                            &dp.topology,
+                        )?
+                    } else {
+                        eval_l0_component(ops, w, &st, &rem, sv, &bgt, dyn_en)?
+                    };
+                    return fin(tail, &done);
                 }
                 L0Topology::GeneralL0 => {
                     if !ls.w18_tried && !matches!(dp.cone_plan, Some(Some(_))) {

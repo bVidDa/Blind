@@ -116,7 +116,12 @@ impl Dag {
                 i64::try_from(if sign == 1 { a + b } else { a - b }).expect("i64")
             })
             .collect();
-        let can = canon_vec(&coeffs);
+        // An empty index disables sign folding in the full-width path.
+        let can = if self.canon.is_empty() {
+            None
+        } else {
+            canon_vec(&coeffs)
+        };
         if let Some((ref cv, tz, sgn)) = can {
             if let Some(&(r, rtz, rsgn)) = self.canon.get(cv) {
                 if rtz == tz && lim.is_none_or(|l| self.depths[r] <= l) {
@@ -520,13 +525,85 @@ fn compact_cmm(
     }
 }
 
+/// Signed binary Horner fallback. A signed digit expansion can temporarily
+/// require +2^63 even when the target fits (e.g. 2^63 - 1). Here every
+/// register is a signed prefix of the row and can never overshoot a target.
+/// Do not fold opposite signs: negating i64::MIN would break this invariant.
+fn full_width(matrix: &[Vec<i64>], opts: CmmOptions) -> CmmCircuit {
+    let cols = matrix[0].len();
+    let mut dag = Dag::new(cols, opts.max_shift);
+    dag.canon.clear();
+    let zero = dag.add(0, 0, 0, 0, -1, None).0;
+    let mut outs = Vec::with_capacity(matrix.len());
+    for row in matrix {
+        let mut bits = row.iter().fold(0u64, |mask, x| mask | x.unsigned_abs());
+        // A single signed power of two only needs output wiring, including
+        // -2^63. The shift cap applies to gate inputs, not free output wires.
+        if bits.is_power_of_two() {
+            let mut active = row.iter().enumerate().filter(|(_, x)| **x != 0);
+            if let Some((j, &x)) = active.next() {
+                if active.next().is_none() {
+                    outs.push(CmmOutput {
+                        target: row.clone(),
+                        reg: Some(j),
+                        shift: bits.trailing_zeros(),
+                        sign: x.signum() as i8,
+                    });
+                    continue;
+                }
+            }
+        }
+        let mut reg = zero;
+        let mut last = 0u32;
+        while bits != 0 {
+            let bit = 63 - bits.leading_zeros();
+            let mask = 1u64 << bit;
+            bits ^= mask;
+            let mut gap = last.saturating_sub(bit);
+            while gap > opts.max_shift {
+                let shift = (gap - 1).min(opts.max_shift);
+                reg = dag.add(reg, shift, reg, shift, 1, None).0;
+                gap -= shift + 1;
+            }
+            for (j, &x) in row.iter().enumerate() {
+                if x.unsigned_abs() & mask != 0 {
+                    reg = if reg == zero && x > 0 {
+                        j
+                    } else {
+                        dag.add(reg, gap, j, 0, x.signum() as i8, None).0
+                    };
+                    gap = 0;
+                }
+            }
+            last = bit;
+        }
+        outs.push(CmmOutput {
+            target: row.clone(),
+            reg: (reg != zero).then_some(reg),
+            shift: last,
+            sign: i8::from(reg != zero),
+        });
+    }
+    compact_cmm(matrix, cols, opts.max_shift, &dag.ops, &outs)
+}
+
 pub(super) fn synthesize_cmm_portfolio(matrix: &[Vec<i64>], opts: CmmOptions) -> CmmCircuit {
+    // Below 2^62 every subset of a CSD expansion fits in signed 64 bits.
+    if matrix
+        .iter()
+        .flatten()
+        .any(|x| x.unsigned_abs() >= (1 << 62))
+    {
+        return full_width(matrix, opts);
+    }
+    let can_factor = matrix.len() >= 2 && matrix[0].len() >= 2;
     [(true, false), (false, false), (true, true)]
         .into_iter()
+        .filter(|&(bf, _)| bf || can_factor)
         .map(|(bf, cm)| synth_mode(matrix, opts, bf, cm))
         .min_by_key(|c| {
             (
-                opts.max_depth.is_some_and(|d| c.depth > d),
+                opts.max_depth.filter(|&d| c.depth > d).map(|_| c.depth),
                 c.op_count,
                 c.depth,
             )

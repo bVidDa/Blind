@@ -240,17 +240,27 @@ impl PhaseAtlas {
         }
     }
 
-    /// Returns `true` iff every region in the atlas has a non-`Open` dynamical phase.
-    ///
-    /// Note: an atlas can be `is_pointwise_closed() == true` while having `open_density > 0`
-    /// when a bounded modular band has a proven non-rational asymptotic halting measure
-    /// (e.g. Apéry's `zeta(3)/24 + pi^2/48 - 661/2592` inside the `1/576` band of PID 9226).
+    /// All recorded regions are classified. Their union may omit boundaries.
+    /// This property is independent of whether the density has a rational form.
+    #[must_use]
+    pub fn all_regions_resolved(&self) -> bool {
+        !self.regions.is_empty() && self.regions.iter().all(|r| r.phase != PhaseKind::Open)
+    }
+
+    /// Sufficient certificate that classify_state resolves every valid input.
+    /// A saturated backward basin handles all misses. Otherwise we conservatively
+    /// require an unfiltered region covering the stop-positive orthant.
     #[must_use]
     pub fn is_pointwise_closed(&self) -> bool {
-        !self
-            .regions
-            .iter()
-            .any(|r| matches!(r.phase, PhaseKind::Open))
+        self.backward_basin.is_some()
+            || self.regions.iter().any(|r| {
+                r.phase != PhaseKind::Open
+                    && r.arith_filter.is_none()
+                    && r.cone.k == self.width
+                    && r.cone.zero_mask == 0
+                    && r.cone.pos_mask & !(1u16 << self.stop_var) == 0
+                    && r.cone.ineqs.is_empty()
+            })
     }
 
     /// Accurate heap + inline memory footprint in bytes for `Pool` budget accounting.

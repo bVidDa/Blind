@@ -259,7 +259,7 @@ class TestV270(unittest.TestCase):
         for pid in (4688, 7622, 7640):
             atlas = bt.build_phase_atlas(pid, stop_variable=0, limits="l0")
             self.assertIsNotNone(atlas)
-            self.assertTrue(atlas["is_pointwise_closed"], f"PID {pid} must be pointwise closed")
+            self.assertTrue(atlas["all_regions_resolved"], f"PID {pid} must resolve every recorded region")
             self.assertEqual(atlas["open_density"]["num"], "0", f"PID {pid} open_density != 0")
             arith_regions = [r for r in atlas["regions"] if r["cert_kind"] == "ArithModSubCone"]
             self.assertGreaterEqual(len(arith_regions), 1)
@@ -275,10 +275,10 @@ class TestV270(unittest.TestCase):
         self.assertEqual(c4688_h["cert_kind"], "ArithModSubCone")
         self.assertEqual(c4688_p["cert_kind"], "ArithModSubCone")
 
-        # Type-4 Apery-zeta(3) modular-band prime PID 9226: pointwise closed, tightened 3/2560 measure
+        # Type-4 Apery-zeta(3) modular-band prime PID 9226: regions resolved, tightened 3/2560 measure
         a9226 = bt.build_phase_atlas(9226, stop_variable=0, limits="l0")
         self.assertIsNotNone(a9226)
-        self.assertTrue(a9226["is_pointwise_closed"])
+        self.assertTrue(a9226["all_regions_resolved"])
         self.assertEqual(a9226["open_density"], {"num": "3", "den": "2560"})
         self.assertTrue(
             any(r["cert_kind"] == "ArithModSubCone" and "arith_filter" in r for r in a9226["regions"])
@@ -287,7 +287,7 @@ class TestV270(unittest.TestCase):
         # Backward compatibility: non-arith polyhedral atlas omits `arith_filter`
         a1771 = bt.build_phase_atlas(1771, stop_variable=0, limits="l0")
         self.assertIsNotNone(a1771)
-        self.assertTrue(a1771["is_pointwise_closed"])
+        self.assertTrue(a1771["all_regions_resolved"])
         self.assertTrue(all("arith_filter" not in r for r in a1771["regions"]))
 
         # DiskStore v5 V2 persistence roundtrip for ArithModSubCone + arith_filter

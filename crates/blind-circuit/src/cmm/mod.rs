@@ -44,7 +44,10 @@ pub struct CmmCircuit {
 /// Configuration options for [`synthesize_cmm_shl`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CmmOptions {
+    /// Maximum shift at a gate input. Output shifts are free wiring.
     pub max_shift: u32,
+    /// Preferred maximum depth. When no candidate fits, return the shallowest
+    /// candidate found. Compare the returned depth to this bound.
     pub max_depth: Option<usize>,
 }
 
@@ -194,6 +197,38 @@ mod tests {
     use super::test_matrices::*;
     use super::*;
     use crate::synthesize_mcm_shl;
+
+    #[test]
+    fn full_width_signed_rows_and_tight_shifts() {
+        for max_shift in [0, 1, 12, 61] {
+            for mat in [
+                vec![vec![-1, i64::MIN]],
+                vec![vec![i64::MAX]],
+                vec![vec![i64::MIN]],
+                vec![
+                    vec![i64::MIN, i64::MIN],
+                    vec![-1, i64::MIN],
+                    vec![0, 0],
+                    vec![i64::MAX, i64::MIN + 1],
+                    vec![1 << 62, -(1 << 62)],
+                ],
+            ] {
+                let circuit = synthesize_cmm_shl(
+                    &mat,
+                    CmmOptions {
+                        max_shift,
+                        max_depth: None,
+                    },
+                );
+                verify_cmm_circuit(&mat, &circuit).unwrap();
+                if mat[0].len() == 1 && mat[0][0] == i64::MIN {
+                    assert_eq!(circuit.op_count, 0);
+                    assert_eq!(circuit.output_map[0].shift, 63);
+                    assert_eq!(circuit.output_map[0].sign, -1);
+                }
+            }
+        }
+    }
 
     #[test]
     fn cmm_vvc_benchmarks_depth_and_edges() {

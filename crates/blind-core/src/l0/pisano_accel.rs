@@ -279,6 +279,27 @@ pub fn try_eval_pisano_macro(
     sv: Option<usize>,
     bgt: &BitBudget,
 ) -> Result<Option<EvalResult>, EvalError> {
+    if init.len() != w || sv.is_some_and(|v| v >= w) {
+        return Err(EvalError::InvalidInput(
+            "invalid Pisano state or stop variable".into(),
+        ));
+    }
+    check_state_budget(init, bgt)?;
+    if sv.is_some_and(|v| init[v].is_zero()) {
+        return Ok(Some(stopped_res(init.to_vec(), Nat::ZERO)));
+    }
+    try_eval_pisano_after_initial_check(ops, w, init, steps, sv, bgt)
+}
+
+/// Pool has already checked the state budget, width and STOP at this boundary.
+pub(crate) fn try_eval_pisano_after_initial_check(
+    ops: &[CompactOp],
+    w: usize,
+    init: &[Nat],
+    steps: &Nat,
+    sv: Option<usize>,
+    bgt: &BitBudget,
+) -> Result<Option<EvalResult>, EvalError> {
     if ops.is_empty()
         || ops.len() > 16
         || w == 0
@@ -370,6 +391,19 @@ mod tests {
     fn eq(a: &EvalResult, b: &EvalResult) {
         assert_eq!(a.values, b.values);
         assert_eq!((&a.steps, a.terminated), (&b.steps, b.terminated));
+    }
+
+    #[test]
+    fn pisano_initial_zero_precedes_the_first_pass() {
+        let ir = dec(2).unwrap();
+        let st = [Nat::ZERO, Nat::from_u64(1)];
+        for horizon in [0, 1, 17, u64::MAX] {
+            let actual = run(ir.flat_ops().unwrap(), &st, horizon, Some(0)).unwrap();
+            assert_eq!(actual.first_zero, StopResult::Found(Nat::ZERO));
+            assert_eq!(actual.steps, Nat::ZERO);
+            assert_eq!(actual.values, st);
+            assert!(actual.terminated);
+        }
     }
 
     #[test]

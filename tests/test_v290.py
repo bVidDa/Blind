@@ -322,12 +322,28 @@ class TestBlindV290(unittest.TestCase):
         self.assertLessEqual(r_dst["op_count"], 107)
         _audit_clean_cmm_lean4(r_dst["lean4"])
 
+    def test_cmm_signed_limits_and_depth_reporting(self) -> None:
+        for cap in (0, 1, 2):
+            c = bt.synthesize_cmm_shl([[1, 1, 1, 1]], max_depth=cap)
+            self.assertTrue(c["verified"])
+            self.assertEqual(c["max_depth"], cap)
+            self.assertEqual(c["depth_limit_met"], cap >= 2)
+        for shift in (0, 12, 61):
+            c = bt.synthesize_cmm_shl([[-1, -(1 << 63)], [(1 << 63) - 1, 1]], max_shift=shift)
+            self.assertTrue(c["verified"])
+
     def test_03_wave3_simd_census64_and_4_cryptids_closed(self) -> None:
         s1 = bt.simd_census_l0(U64_MAX - 5_000, 5_001, threads=1, collect_frontier=True)
         s2 = bt.simd_census_l0(U64_MAX - 5_000, 5_001, threads=None, collect_frontier=True)
         self.assertEqual(s1["count"], 5_001)
         self.assertEqual(s1["frontier_pids"], s2["frontier_pids"])
         self.assertEqual(s1["class_counts"], s2["class_counts"])
+
+        clipped = bt.simd_census_l0(U64_MAX, 1000, threads=1)
+        self.assertEqual(clipped["count"], 1)
+        self.assertEqual(sum(n for _, n in clipped["class_counts"]), 1)
+        self.assertEqual(clipped["monotone_count"] + clipped["zero_test_count"], 1)
+        self.assertEqual(bt.hunt_frontier_batch(U64_MAX, 1000, max_steps=8, threads=1)["count"], 1)
 
         for pid in CRYPTIDS_64B:
             rep = bt.hunt_frontier_batch(pid, 1, max_steps=2000, threads=1)
@@ -341,8 +357,24 @@ class TestBlindV290(unittest.TestCase):
         for pid in K3_FORMERLY_OPEN_PIDS:
             atlas = bt.build_phase_atlas(pid, 0, limits="l0")
             self.assertIsNotNone(atlas, f"PID {pid} atlas must build")
-            self.assertTrue(atlas["is_pointwise_closed"], f"PID {pid} must be pointwise closed")
+            self.assertTrue(atlas["all_regions_resolved"], f"PID {pid} must resolve every recorded region")
             self.assertEqual(atlas["open_density"], {"num": "0", "den": "1"})
+
+        # Strict inequalities omit equality faces even when the open density is zero.
+        boundary = bt.build_phase_atlas(3_302_774, 0, limits="l0")
+        self.assertFalse(boundary["is_pointwise_closed"])
+        for st in ([2, 2, 2, 2], [1, 2, 3, 4], [1, 0, 0, 0]):
+            result = bt.phase_atlas_classify(3_302_774, st, 0, limits="l0")
+            self.assertEqual(result["phase"], "Halts")
+            self.assertIsNone(result["region_index"])
+            self.assertEqual(result["cert_kind"], "LiteralReplay")
+        cycle = bt.phase_atlas_classify(3_303_590, [1, 1, 1, 1], 0, limits="l0")
+        self.assertEqual(cycle["phase"], "Periodic")
+        self.assertEqual(cycle["cert_kind"], "LiteralReplay")
+        self.assertTrue(cycle["proven_never"])
+        overflow = bt.phase_atlas_classify(3_302_774, [1, 1, U64_MAX, 1], 0, limits="l0")
+        self.assertEqual(overflow["phase"], "Open")
+        self.assertFalse(overflow["proven_never"])
 
         pool = bt.Pool()
         _, st_779 = _step_state_l0(pool, 3_300_779)

@@ -774,8 +774,17 @@ pub(crate) fn step_symbolic_ops(
             let s0 = op.sources[0] as usize;
             let s1 = op.sources[1] as usize;
             let diff = cur[s0].sub_ref(&cur[s1]);
-            shrink_horizon(k_safe, &diff, cap);
-            let pick_s0 = !diff.c[0].is_positive();
+            // At a tie either source realizes the minimum. Since C(k,i) >= 0
+            // for natural k, one-sided coefficients certify the same choice
+            // for the whole horizon. A zero guard still needs strict tracking.
+            let pick_s0 = if diff.c[0].is_zero() && diff.c[1..].iter().all(|c| !c.is_negative()) {
+                false
+            } else if diff.c[0].is_zero() && diff.c[1..].iter().all(|c| !c.is_positive()) {
+                true
+            } else {
+                shrink_horizon(k_safe, &diff, cap);
+                !diff.c[0].is_positive()
+            };
             if let Some(tr) = trace.as_deref_mut() {
                 tr.push(if diff.is_identically_zero() {
                     2

@@ -3,6 +3,16 @@
 All notable changes to **Blind** are documented in this file.
 Measured gate numbers and head-to-head comparisons are maintained in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
+## Unreleased
+
+- Hierarchical polynomial induction now keeps a valid minimum through initial ties when the Newton coefficients prove a weak order. Zero guards retain their strict checks. Constant factors avoid polynomial resampling.
+- L0 resource loops and finite supplies reuse the compiled topology after checked steps if all operations remain reachable. Otherwise the evaluator reduces the current program again.
+- The L0 SIMD census and frontier hunt clip requests at the last 64-bit PID. Counts and throughput reflect the programs actually processed.
+- The standalone Pisano accelerator checks the initial state, including STOP at step zero. Pool reuses its existing checks.
+- CMM handles signed 64-bit boundary coefficients with a signed binary fallback. With a depth target, `max_depth` and `depth_limit_met` accompany the result. `verified` concerns arithmetic equivalence.
+- Atlas reports distinguish `all_regions_resolved` from `is_pointwise_closed`. The latter requires a certificate of coverage. On an uncovered L0 boundary, a query can certify halting or periodicity by checked `LiteralReplay` within 32 passes. An unresolved query remains open.
+- Rust callers of `ArithFilter::density_factor` now receive `Option<(u64, u64)>`. A cone-dependent or unproved density returns `None`. Congruences use the image of the linear form modulo the modulus. Dependent filters use a bounded joint period.
+
 ## [2.8.0] - 2026-12-15
 
 Four-Wave Performance, Compaction & Cryptid-Closure Release — **Cache & Pool Memory Compaction (`-59.8%` analyze RAM)**, **Warm L0 Hot-Path Acceleration (`>13,000x` `GradedKerFaceL0`, `>10x` `UniversalBctL0`, O(log T) Pisano Macro-Epochs)**, **`CountdownTimerClosedL0` Hierarchy Acceleration (`100%` 10M `GeneralHierarchical` Collapse & `+22.4%` Census Throughput)**, and **Complete 100M/200M Cryptid Closure (`0` Survivors in 100M, `0` Open Primes in 200M, Axiom 19 `PisanoDoubling` + Live Lean 4.37.0 Proofs)**:

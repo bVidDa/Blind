@@ -169,28 +169,78 @@ impl ArithFilter {
         }
     }
 
-    /// Exact rational asymptotic density factor `(num, den)` (`den > 0`) on a full-dimensional cone.
+    /// Exact density on any full-dimensional cone. None means that a
+    /// cone-independent rational factor is unknown or too expensive to compute.
+    /// In particular, variable divisors and modular bands depend on the cone.
     #[must_use]
-    pub fn density_factor(&self) -> (u64, u64) {
-        match self {
-            Self::LinearCongruence {
-                modulus: m0,
-                negated: neg,
-                ..
-            } => {
-                let m = (*m0).max(1);
-                if *neg {
-                    (m.saturating_sub(1), m)
-                } else {
-                    (1, m)
-                }
+    pub fn density_factor(&self) -> Option<(u64, u64)> {
+        fn gcd(mut a: u64, mut b: u64) -> u64 {
+            while b != 0 {
+                (a, b) = (b, a % b);
             }
-            Self::LinearDivisibility { negated, .. } => (u64::from(*negated), 1),
-            Self::ModBound { .. } => (0, 1),
-            Self::And(ps) => ps.iter().fold((1, 1), |(n, d), p| {
-                let (pn, pd) = p.density_factor();
-                (n.saturating_mul(pn), d.saturating_mul(pd).max(1))
-            }),
+            a
+        }
+        match self {
+            Self::LinearCongruence { modulus: 0, .. } => Some((0, 1)),
+            Self::LinearCongruence {
+                coeffs,
+                modulus,
+                remainder,
+                negated,
+            } => {
+                // The linear form maps onto the subgroup of multiples of g.
+                let g = coeffs
+                    .iter()
+                    .fold(*modulus, |d, c| gcd(d, c.unsigned_abs()));
+                if remainder % g != 0 {
+                    return Some((u64::from(*negated), 1));
+                }
+                let d = modulus / g;
+                Some((if *negated { d - 1 } else { 1 }, d))
+            }
+            Self::And(ps) => {
+                let Some(first) = ps.first() else {
+                    return Some((1, 1));
+                };
+                if ps.iter().all(|p| p == first) {
+                    return first.density_factor();
+                }
+                // Dependent predicates require a joint period. Enumerate only
+                // small fundamental cells, with checked lcm per coordinate.
+                let mut periods = [1u64; blind_ir::past::MAX_PAST_VARS];
+                for p in ps {
+                    let Self::LinearCongruence {
+                        coeffs, modulus, ..
+                    } = p
+                    else {
+                        return None;
+                    };
+                    if *modulus == 0 {
+                        return Some((0, 1));
+                    }
+                    for (i, c) in coeffs.iter().enumerate() {
+                        let period = modulus / gcd(*modulus, c.unsigned_abs());
+                        let d = periods.get_mut(i)?;
+                        *d = d.checked_mul(period / gcd(*d, period))?;
+                    }
+                }
+                let size = periods.iter().try_fold(1u64, |a, b| a.checked_mul(*b))?;
+                if size > 4096 {
+                    return None;
+                }
+                let mut x = [const { Nat::ZERO }; blind_ir::past::MAX_PAST_VARS];
+                let mut hits = 0;
+                for mut k in 0..size {
+                    for (xi, period) in x.iter_mut().zip(periods) {
+                        *xi = Nat::from_u64(k % period);
+                        k /= period;
+                    }
+                    hits += u64::from(self.matches(&x));
+                }
+                let g = gcd(hits, size);
+                Some((hits / g, size / g))
+            }
+            Self::LinearDivisibility { .. } | Self::ModBound { .. } => None,
         }
     }
 

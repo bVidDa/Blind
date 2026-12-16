@@ -151,6 +151,10 @@ pub fn synthesize_cmm_shl_report(req: &Value) -> Result<Value, String> {
         "depth": circuit.depth,
         "verified": true,
     });
+    if let Some(limit) = max_depth {
+        resp["max_depth"] = json!(limit);
+        resp["depth_limit_met"] = json!(circuit.depth <= limit);
+    }
     if emit_lean4 {
         if let Value::Object(ref mut map) = resp {
             map.insert(

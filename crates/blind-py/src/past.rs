@@ -12,8 +12,7 @@ use blind_core::l0::{
     build_phase_atlas as core_build_phase_atlas, emit_lean4_phase_atlas_region,
     emit_smt2_phase_atlas_region, past_forest_profile as core_past_forest_profile,
     try_prove_never_backward_basin, try_prove_never_cone_router,
-    try_prove_never_hier_backward_basin, HierBackwardBasinKind, PhaseAtlas, PhaseCertKind,
-    PhaseKind,
+    try_prove_never_hier_backward_basin, HierBackwardBasinKind, PhaseAtlas,
 };
 use blind_core::proof_cert::hier_past_lean4::emit_lean4_hier_backward_basin;
 use blind_core::proof_cert::{
@@ -36,28 +35,6 @@ use crate::py_util::{
     extract_nat_vec, extract_pid_nat, extract_program, extract_region, extract_u32_seq,
     value_to_py, LimitsArg,
 };
-
-fn phase_label(phase: PhaseKind) -> &'static str {
-    match phase {
-        PhaseKind::Halts { .. } => "Halts",
-        PhaseKind::Periodic { .. } => "Periodic",
-        PhaseKind::Diverges { .. } => "Diverges",
-        PhaseKind::NeverHalt => "NeverHalt",
-        PhaseKind::Open => "Open",
-    }
-}
-
-fn cert_kind_label(kind: PhaseCertKind) -> &'static str {
-    match kind {
-        PhaseCertKind::LinearMatrix => "LinearMatrix",
-        PhaseCertKind::CyclicCone => "CyclicCone",
-        PhaseCertKind::TransientSubCone => "TransientSubCone",
-        PhaseCertKind::EuclideanReflect => "EuclideanReflect",
-        PhaseCertKind::BackwardBasin => "BackwardBasin",
-        PhaseCertKind::Open => "Open",
-        PhaseCertKind::ArithModSubCone => "ArithModSubCone",
-    }
-}
 
 pub(crate) fn phase_atlas_to_json(
     atlas: &PhaseAtlas,
@@ -472,6 +449,8 @@ pub(crate) fn hier_backward_basin_prove(
 }
 
 /// Build the global zero-float `PhaseAtlas` over `N^width` with optional Lean 4 / QF_LIA SMT2 exports.
+/// all_regions_resolved checks recorded regions only. is_pointwise_closed
+/// certifies full coverage. False means coverage is not established.
 #[pyfunction]
 #[pyo3(signature = (pid, stop_variable=0, *, limits=LimitsArg(Limits::l0()), lean4=false, smt2=false))]
 pub(crate) fn build_phase_atlas(
@@ -532,6 +511,8 @@ pub(crate) fn build_phase_atlas(
 }
 
 /// Classify a concrete state in `N^width` against the program's exact `PhaseAtlas`.
+/// On an uncovered L0 boundary, LiteralReplay certifies a halt or repeated
+/// state within 32 passes using checked u64 arithmetic. Otherwise returns Open.
 #[pyfunction]
 #[pyo3(signature = (pid, state, stop_variable=0, *, limits=LimitsArg(Limits::l0())))]
 pub(crate) fn phase_atlas_classify(
@@ -566,13 +547,7 @@ pub(crate) fn phase_atlas_classify(
             None
         };
         if let Some(atlas) = atlas_opt {
-            let res = atlas.classify_state(&state_nat);
-            json!({
-                "phase": phase_label(res.phase),
-                "region_index": res.region_idx,
-                "cert_kind": cert_kind_label(res.cert_kind),
-                "proven_never": res.phase.is_never_halt(),
-            })
+            blind_dispatch::phase_atlas::classify_compact(&atlas, &ir, &state_nat)
         } else {
             json!({
                 "phase": "Open",

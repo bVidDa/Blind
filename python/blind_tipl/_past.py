@@ -173,7 +173,9 @@ def build_phase_atlas(
     lean4: bool = False,
     smt2: bool = False,
 ) -> dict[str, Any] | None:
-    """Build the global zero-float PhaseAtlas over N^width with optional Lean 4 / QF_LIA SMT2 exports."""
+    """Build the global zero-float PhaseAtlas over N^width with optional Lean 4 / QF_LIA SMT2 exports.
+    all_regions_resolved checks recorded regions only. is_pointwise_closed
+    certifies full coverage. False means coverage is not established."""
     return _call_json_query(
         "blind_build_phase_atlas_json",
         {
@@ -193,7 +195,9 @@ def phase_atlas_classify(
     *,
     limits: Any = "l0",
 ) -> dict[str, Any]:
-    """Classify a concrete state in N^width against the program's exact PhaseAtlas."""
+    """Classify a concrete state in N^width against the program's exact PhaseAtlas.
+    On an uncovered L0 boundary, LiteralReplay certifies a halt or repeated
+    state within 32 passes using checked u64 arithmetic. Otherwise returns Open."""
     return _call_json_query(
         "blind_phase_atlas_classify_json",
         {

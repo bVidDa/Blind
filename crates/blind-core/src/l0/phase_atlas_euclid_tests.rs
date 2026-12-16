@@ -141,8 +141,8 @@ fn phase_atlas_euclid_12_named_k2_pids_and_pool_parity() {
         let atlas0 = build_phase_atlas(ops, ir.width, 0).expect("atlas sv=0");
         assert_eq!(sum_densities(&atlas0), Rat::one());
         assert!(
-            atlas0.is_pointwise_closed(),
-            "PID {pid} sv=0 must be pointwise closed via ArithFilter"
+            atlas0.all_regions_resolved(),
+            "PID {pid} sv=0 must be closed over its recorded regions via ArithFilter"
         );
         assert!(
             atlas0.open_density.0.is_zero(),
@@ -199,14 +199,14 @@ fn phase_atlas_euclid_12_named_k2_pids_and_pool_parity() {
     }
 
     // Verify Apéry-zeta(3) modular-band witness on PID 9226:
-    // 100% pointwise closed (`is_pointwise_closed() == true`) via `ModBound`, with exact rational
+    // 100% closed over its recorded regions (`all_regions_resolved() == true`) via `ModBound`, with exact rational
     // unsplit irrational-band measure tightened by ineq dedup to `3/2560` (< `1/576`).
     // `(2k, 1, 2k, 1)` classifies as Periodic(1) while `(2k+1, 1, 2k+1, 1)` classifies as Halts!
     let ir9226 = decode_l0_ir(9226);
     let ops9226 = ir9226.flat_ops().unwrap();
     let atlas9226 = build_phase_atlas(ops9226, ir9226.width, 0).expect("9226 atlas");
     assert_eq!(sum_densities(&atlas9226), Rat::one());
-    assert!(atlas9226.is_pointwise_closed());
+    assert!(atlas9226.all_regions_resolved());
     assert_eq!(
         atlas9226.open_density,
         (Nat::from_u64(3), Nat::from_u64(2560))
@@ -334,7 +334,7 @@ fn phase_atlas_euclid_k2_prime_sweep_1_to_100000() {
 }
 
 #[test]
-fn phase_atlas_arith_closes_all_771_k2_primes_pointwise_and_pool_parity() {
+fn phase_atlas_arith_closes_all_771_k2_prime_regions_and_pool_parity() {
     use crate::l0::prime_frontier::decode_l0_u64_to_compact;
     use blind_ir::region_from_flat_ops;
 
@@ -349,7 +349,7 @@ fn phase_atlas_arith_closes_all_771_k2_primes_pointwise_and_pool_parity() {
     let mut pool = Pool::default();
     let mut buf = [EMPTY_OP; 32];
     let (mut total_k2, mut total_primes) = (0usize, 0usize);
-    let (mut pointwise_closed, mut exact_zero_open, mut apery_1_576) = (0usize, 0usize, 0usize);
+    let (mut regions_resolved, mut exact_zero_open, mut apery_1_576) = (0usize, 0usize, 0usize);
     let mut not_closed = Vec::new();
     let mut non_zero_open = Vec::new();
     let mut pts_verified = 0usize;
@@ -369,8 +369,8 @@ fn phase_atlas_arith_closes_all_771_k2_primes_pointwise_and_pool_parity() {
         total_primes += 1;
         let atlas = build_phase_atlas(ops, w, 0).expect("k2 atlas");
         assert_eq!(sum_densities(&atlas), Rat::one(), "PID {pid} density sum");
-        if atlas.is_pointwise_closed() {
-            pointwise_closed += 1;
+        if atlas.all_regions_resolved() {
+            regions_resolved += 1;
         } else {
             not_closed.push(pid);
         }
@@ -401,6 +401,7 @@ fn phase_atlas_arith_closes_all_771_k2_primes_pointwise_and_pool_parity() {
             }
             let lk = atlas.classify_state(&st);
             if lk.phase == PhaseKind::Open {
+                assert!(!atlas.is_pointwise_closed());
                 continue;
             }
             let ev = pool.evaluate(&ir, &st, &horizon, Some(0)).unwrap();
@@ -426,11 +427,11 @@ fn phase_atlas_arith_closes_all_771_k2_primes_pointwise_and_pool_parity() {
         }
     }
     eprintln!(
-        "[ALL k=2 primes] total_k2={total_k2} primes={total_primes} pointwise_closed={pointwise_closed}/{total_primes} exact_zero_open={exact_zero_open}/{total_primes} apery_1_576={apery_1_576}/{total_primes} pts_verified={pts_verified} not_closed={not_closed:?} other_open={non_zero_open:?}"
+        "[ALL k=2 primes] total_k2={total_k2} primes={total_primes} regions_resolved={regions_resolved}/{total_primes} exact_zero_open={exact_zero_open}/{total_primes} apery_1_576={apery_1_576}/{total_primes} pts_verified={pts_verified} not_closed={not_closed:?} other_open={non_zero_open:?}"
     );
     assert_eq!(total_k2, 30_105);
     assert_eq!(total_primes, 771);
-    assert_eq!(pointwise_closed, 771, "not_closed={not_closed:?}");
+    assert_eq!(regions_resolved, 771, "not_closed={not_closed:?}");
     assert_eq!(exact_zero_open, 753, "other_open={non_zero_open:?}");
     assert_eq!(apery_1_576, 18, "other_open={non_zero_open:?}");
     assert!(pts_verified >= 10_000);
@@ -481,7 +482,7 @@ fn phase_atlas_k3_300_prime_closure_speed_and_soundness() {
     let mut pool = Pool::default();
     let (mut closed, mut exact_zero, mut pts_verified) = (0usize, 0usize, 0usize);
     for ((pid, w, ops), atlas) in primes.iter().zip(&atlases) {
-        let partitioned_closed = atlas.is_pointwise_closed()
+        let partitioned_closed = atlas.all_regions_resolved()
             && !(atlas.regions.is_empty() && atlas.open_density.0 == atlas.open_density.1);
         if partitioned_closed {
             closed += 1;
@@ -493,7 +494,7 @@ fn phase_atlas_k3_300_prime_closure_speed_and_soundness() {
         if is_named {
             assert!(
                 partitioned_closed,
-                "formerly-open PID {pid} must be pointwise closed"
+                "formerly-open PID {pid} must be closed over its recorded regions"
             );
         }
         let ir = region_from_flat_ops(ops.clone(), *w);
@@ -553,4 +554,58 @@ fn phase_atlas_k3_300_prime_closure_speed_and_soundness() {
         age_unk <= 2,
         "expected <= 2/80 past_age Unknowns, got {age_unk}/80"
     );
+}
+
+#[test]
+fn arithmetic_density_joint_period_and_degenerate_forms() {
+    use crate::l0::ArithFilter;
+    let congruence = |c, m, r, negated| ArithFilter::LinearCongruence {
+        coeffs: smallvec::smallvec![c],
+        modulus: m,
+        remainder: r,
+        negated,
+    };
+    let even = congruence(1, 2, 0, false);
+    assert_eq!(congruence(2, 2, 0, false).density_factor(), Some((1, 1)));
+    assert_eq!(congruence(2, 2, 1, false).density_factor(), Some((0, 1)));
+    assert_eq!(congruence(-6, 9, 3, true).density_factor(), Some((2, 3)));
+    assert_eq!(congruence(1, 0, 1, true).density_factor(), Some((0, 1)));
+    for (rhs, expected) in [
+        (even.clone(), (1, 2)),
+        (congruence(1, 2, 1, false), (0, 1)),
+        (congruence(1, 4, 0, false), (1, 4)),
+        (congruence(1, 3, 0, false), (1, 6)),
+    ] {
+        assert_eq!(
+            ArithFilter::And(vec![even.clone(), rhs]).density_factor(),
+            Some(expected)
+        );
+    }
+    assert_eq!(
+        ArithFilter::And(vec![even, congruence(1, u64::MAX, 0, false)]).density_factor(),
+        None
+    );
+    assert_eq!(
+        ArithFilter::LinearDivisibility {
+            dividend: smallvec::smallvec![1],
+            divisor: smallvec::smallvec![1],
+            negated: false
+        }
+        .density_factor(),
+        None
+    );
+}
+
+#[test]
+fn atlas_closure_requires_boundary_coverage() {
+    let ir = decode_l0_ir(3_302_774);
+    let atlas = build_phase_atlas(ir.flat_ops().unwrap(), ir.width, 0).unwrap();
+    assert!(atlas.all_regions_resolved());
+    assert!(!atlas.is_pointwise_closed());
+    assert_eq!(
+        atlas.classify_state(&[const { Nat::ONE }; 4]).phase,
+        PhaseKind::Open
+    );
+    let covered = build_phase_atlas(&[], 2, 0).unwrap();
+    assert!(covered.is_pointwise_closed());
 }

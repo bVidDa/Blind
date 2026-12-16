@@ -37,6 +37,7 @@ const ALPHA_LEN: u64 = 18;
 const NUM_CLASSES: usize = 16;
 
 /// Summary returned by `run_l0_simd_census`.
+/// `count` is the number of PIDs actually classified, clipped at `u64::MAX`.
 #[derive(Clone, Debug, Serialize)]
 pub struct SimdCensusSummary {
     pub start: u64,
@@ -449,6 +450,8 @@ fn run_l0_simd_census_internal(
     }
 
     let end_incl = start.saturating_add(count - 1);
+    // start >= 1, so even the entire positive PID domain fits in u64.
+    let count = end_incl - start + 1;
     let first_q = (start - 1).div_ceil(ALPHA_LEN);
     let last_q = (end_incl / ALPHA_LEN).max(first_q);
     let (mut total_counts, mut total_mono, mut total_frontier) = if last_q > first_q {

@@ -188,6 +188,7 @@ pub fn phase_atlas_to_compact_json(
         "never_density": rat_json(&atlas.never_density),
         "open_density": rat_json(&atlas.open_density),
         "is_pointwise_closed": atlas.is_pointwise_closed(),
+        "all_regions_resolved": atlas.all_regions_resolved(),
         "has_backward_basin": atlas.backward_basin.is_some(),
         "lean4": lean4,
         "smt2": smt2,
@@ -297,15 +298,15 @@ pub fn phase_atlas_report(req: &Value, profile: PhaseAtlasProfile) -> Result<Val
                     return Err(format!("state length {} exceeds width {width}", st.len()));
                 }
                 st.resize(width, Nat::ZERO);
-                let lookup = atlas.classify_state(&st);
-                let (pname, pdet) = phase_kind_parts(lookup.phase);
+                let (phase, region_idx, kind) = classify_point(&atlas, &ir, &st);
+                let (pname, pdet) = phase_kind_parts(phase);
                 Some(json!({
                     "state": st.iter().map(Nat::to_decimal_string).collect::<Vec<_>>(),
                     "phase": pname,
                     "phase_detail": pdet,
-                    "cert_kind": cert_kind_label(lookup.cert_kind),
-                    "region_index": lookup.region_idx,
-                    "proven_never": lookup.phase.is_never_halt(),
+                    "cert_kind": kind,
+                    "region_index": region_idx,
+                    "proven_never": phase.is_never_halt(),
                 }))
             } else {
                 None
@@ -422,6 +423,7 @@ pub fn phase_atlas_report(req: &Value, profile: PhaseAtlasProfile) -> Result<Val
                 "never_density": rat_json(&atlas.never_density),
                 "open_density": rat_json(&atlas.open_density),
                 "is_pointwise_closed": atlas.is_pointwise_closed(),
+                "all_regions_resolved": atlas.all_regions_resolved(),
                 "regions": regions_json,
                 "classification": classification,
                 "lean4": first_lean4,
@@ -431,6 +433,69 @@ pub fn phase_atlas_report(req: &Value, profile: PhaseAtlasProfile) -> Result<Val
             }))
         }
     }
+}
+
+// Cone interiors can leave equality faces uncovered, even at zero open
+// density. Only on an unmatched point, try bounded exact literal replay.
+// Brent checkpoints use constant scratch space. An overflow or an expired
+// budget leaves the query Open. Cached atlas lookups remain unchanged.
+fn boundary_phase(ir: &blind_ir::RegionIr, state: &[Nat], stop: usize) -> Option<PhaseKind> {
+    let ops = ir.flat_ops()?;
+    let mut scratch = [0u64; blind_ir::past::MAX_PAST_VARS];
+    let x = scratch.get_mut(..state.len())?;
+    for (v, n) in x.iter_mut().zip(state) {
+        *v = n.to_u64()?;
+    }
+    let mut checkpoint = [0u64; blind_ir::past::MAX_PAST_VARS];
+    let anchor = &mut checkpoint[..x.len()];
+    let mut start = 0;
+    for t in 1u64..=32 {
+        if t.is_power_of_two() {
+            anchor.copy_from_slice(x);
+            start = t - 1;
+        }
+        if !blind_core::literal::try_step_ops_u64(ops, x) {
+            return None;
+        }
+        if x[stop] == 0 {
+            return Some(PhaseKind::Halts {
+                exact_bound: Some(t),
+            });
+        }
+        if x == anchor {
+            return Some(PhaseKind::Periodic { period: t - start });
+        }
+    }
+    None
+}
+
+fn classify_point(
+    atlas: &PhaseAtlas,
+    ir: &blind_ir::RegionIr,
+    state: &[Nat],
+) -> (PhaseKind, Option<usize>, &'static str) {
+    let res = atlas.classify_state(state);
+    if res.phase == PhaseKind::Open
+        && res.region_idx.is_none()
+        && state.len() == ir.width
+        && atlas.stop_var < ir.width
+    {
+        if let Some(phase) = boundary_phase(ir, state, atlas.stop_var) {
+            return (phase, None, "LiteralReplay");
+        }
+    }
+    (res.phase, res.region_idx, cert_kind_label(res.cert_kind))
+}
+
+/// Shared compact classification for an atlas and its original region.
+pub fn classify_compact(atlas: &PhaseAtlas, ir: &blind_ir::RegionIr, state: &[Nat]) -> Value {
+    let (phase, index, kind) = classify_point(atlas, ir, state);
+    json!({
+        "phase": phase_label(phase),
+        "region_index": index,
+        "cert_kind": kind,
+        "proven_never": phase.is_never_halt(),
+    })
 }
 
 /// Classify a concrete state in `N^width` against the program's exact `PhaseAtlas`.
@@ -471,13 +536,7 @@ pub fn phase_atlas_classify_report(req: &Value) -> Result<Value, String> {
         None
     };
     if let Some(atlas) = atlas_opt {
-        let res = atlas.classify_state(&state);
-        Ok(json!({
-            "phase": phase_label(res.phase),
-            "region_index": res.region_idx,
-            "cert_kind": cert_kind_label(res.cert_kind),
-            "proven_never": res.phase.is_never_halt(),
-        }))
+        Ok(classify_compact(&atlas, &ir, &state))
     } else {
         Ok(json!({
             "phase": "Open",

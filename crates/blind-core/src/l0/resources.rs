@@ -167,7 +167,32 @@ pub fn eval_l0_component(
         );
     }
 
-    match classify_l0_topology(ops, width) {
+    eval_classified_component(
+        ops,
+        width,
+        initial,
+        steps,
+        stop_variable,
+        budget,
+        enable_dynamic,
+        &classify_l0_topology(ops, width),
+    )
+}
+
+/// Caller has checked budget, STOP, positive horizon and reachability after
+/// pruning and stripping read-only guards. The topology describes these ops.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn eval_classified_component(
+    ops: &[CompactOp],
+    width: usize,
+    initial: &[Nat],
+    steps: &Nat,
+    stop_variable: Option<usize>,
+    budget: &BitBudget,
+    enable_dynamic: bool,
+    topology: &L0Topology,
+) -> Result<EvalResult, EvalError> {
+    match topology {
         L0Topology::PureD0 => eval_pure_d0(ops, width, initial, steps, stop_variable, budget),
         L0Topology::Nonrenewable | L0Topology::FiniteSupply { .. } => eval_finite_supply(
             ops,
@@ -178,9 +203,7 @@ pub fn eval_l0_component(
             budget,
             enable_dynamic,
         ),
-        L0Topology::ResourceLoop {
-            ref finite_sources, ..
-        } => eval_resource_loop(
+        L0Topology::ResourceLoop { finite_sources, .. } => eval_resource_loop(
             ops,
             width,
             finite_sources,
