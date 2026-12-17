@@ -9,20 +9,6 @@ use blind_ir::{lower_tree, RegionIr, RegionItem};
 use smallvec::smallvec;
 use std::sync::Arc;
 
-fn find_lean_exe() -> Option<std::path::PathBuf> {
-    if let Ok(out) = std::process::Command::new("lean").arg("--version").output() {
-        if out.status.success() {
-            return Some(std::path::PathBuf::from("lean"));
-        }
-    }
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    let cand = std::path::PathBuf::from(home)
-        .join(".elan")
-        .join("bin")
-        .join(if cfg!(windows) { "lean.exe" } else { "lean" });
-    cand.is_file().then_some(cand)
-}
-
 fn audit_zero_axiom(src: &str, expected_thm: &str, label: &str) {
     assert!(!src.trim().is_empty(), "[{label}] empty Lean 4 output");
     for (lineno, raw) in src.lines().enumerate() {
@@ -46,26 +32,6 @@ fn audit_zero_axiom(src: &str, expected_thm: &str, label: &str) {
     assert!(
         src.contains(expected_thm),
         "[{label}] missing expected theorem `{expected_thm}`:\n{src}"
-    );
-}
-
-fn verify_live_lean4(src: &str, label: &str) {
-    let lean = find_lean_exe().expect("live Lean 4.37.0 (`lean.exe`) must be available");
-    let tmp = std::env::temp_dir().join(format!(
-        "blind_w69_l1_reduce_{label}_{}.lean",
-        std::process::id()
-    ));
-    std::fs::write(&tmp, src).expect("write temp lean file");
-    let out = std::process::Command::new(&lean)
-        .arg(&tmp)
-        .output()
-        .expect("run lean");
-    let _ = std::fs::remove_file(&tmp);
-    assert!(
-        out.status.success(),
-        "[{label}] live Lean 4.37.0 rejected proof!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{src}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr),
     );
 }
 
@@ -149,6 +115,8 @@ fn decode_l1(pid: u64) -> Arc<RegionIr> {
 
 #[test]
 fn wave69_flagship_call_19_20_21_41_and_dead_calls_live_lean4() {
+    let mut batch: Vec<(String, String)> = Vec::new();
+
     // 1. CALL 19: IdempotentPreGuard with orig_to_flat == [1, 0], 0 extra vars.
     let ir19 = decode_l1(19);
     let red19 = reduce_l1_to_l0(&ir19).expect("CALL 19 must reduce");
@@ -159,7 +127,7 @@ fn wave69_flagship_call_19_20_21_41_and_dead_calls_live_lean4() {
     verify_corner_grid(&ir19, &red19, &[0, 1, 2, 5], "call_19");
     let lean19 = emit_lean4_l1_reduce(&ir19, &red19).expect("Lean 4 for CALL 19");
     audit_zero_axiom(&lean19, "theorem l1_reduce_equiv", "call_19");
-    verify_live_lean4(&lean19, "call_19");
+    batch.push(("call_19".into(), lean19));
 
     // 2. CALL 20: genuinely guarded ((2,),(0,1),()); ((0,),(1,),()), NOT L0 25!
     let ir20 = decode_l1(20);
@@ -170,7 +138,7 @@ fn wave69_flagship_call_19_20_21_41_and_dead_calls_live_lean4() {
     verify_corner_grid(&ir20, &red20, &[0, 1, 2, 5], "call_20");
     let lean20 = emit_lean4_l1_reduce(&ir20, &red20).expect("Lean 4 for CALL 20");
     audit_zero_axiom(&lean20, "theorem l1_reduce_equiv", "call_20");
-    verify_live_lean4(&lean20, "call_20");
+    batch.push(("call_20".into(), lean20));
 
     // 3. CALL 21 & CALL 41: exact symbolic reduction, NEVER spurious L0 45!
     for pid in [21u64, 41u64] {
@@ -191,7 +159,7 @@ fn wave69_flagship_call_19_20_21_41_and_dead_calls_live_lean4() {
             "theorem l1_reduce_stuttering_equiv"
         };
         audit_zero_axiom(&lean, thm, &format!("call_{pid}"));
-        verify_live_lean4(&lean, &format!("call_{pid}"));
+        batch.push((format!("call_{pid}"), lean));
     }
 
     // 4. Dead calls: CALL 903, 909, 915, 925 -> DeadCallElim (0 extra vars).
@@ -207,12 +175,20 @@ fn wave69_flagship_call_19_20_21_41_and_dead_calls_live_lean4() {
         verify_corner_grid(&ir, &red, &[0, 1, 2, 5], &format!("call_{pid}"));
         let lean = emit_lean4_l1_reduce(&ir, &red).expect("Lean 4 for dead call");
         audit_zero_axiom(&lean, "theorem l1_reduce_equiv", &format!("call_{pid}"));
-        verify_live_lean4(&lean, &format!("call_{pid}"));
+        batch.push((format!("call_{pid}"), lean));
     }
+
+    let refs: Vec<(&str, &str)> = batch
+        .iter()
+        .map(|(l, s)| (l.as_str(), s.as_str()))
+        .collect();
+    crate::lean_batch::verify_lean4_batch("w69_flagship_l1_reduce", &refs);
 }
 
 #[test]
 fn wave69_all_three_regimes_complex_programs_live_lean4() {
+    let mut batch: Vec<(&str, String)> = Vec::new();
+
     // 1. DeadCallElim via dead guard with pre-op and post-op:
     //    (1||); Call((0, (1,), (2,)), [(3||)]); (0||2)
     let dead_guard_ir = lower_tree(&[
@@ -233,7 +209,7 @@ fn wave69_all_three_regimes_complex_programs_live_lean4() {
     verify_corner_grid(&dead_guard_ir, &r_dg, &[0, 1, 2, 5], "dead_guard");
     let l_dg = emit_lean4_l1_reduce(&dead_guard_ir, &r_dg).expect("lean dead_guard");
     audit_zero_axiom(&l_dg, "theorem l1_reduce_equiv", "dead_guard");
-    verify_live_lean4(&l_dg, "dead_guard");
+    batch.push(("dead_guard", l_dg));
 
     // 2. IdempotentPreGuard (MustZero chain: 2->3; 3->4) + counter 1 + post-op (1||4):
     let chain_ir = lower_tree(&[
@@ -252,7 +228,7 @@ fn wave69_all_three_regimes_complex_programs_live_lean4() {
     verify_corner_grid(&chain_ir, &r_ch, &[0, 1, 2], "idemp_chain");
     let l_ch = emit_lean4_l1_reduce(&chain_ir, &r_ch).expect("lean idemp_chain");
     audit_zero_axiom(&l_ch, "theorem l1_reduce_equiv", "idemp_chain");
-    verify_live_lean4(&l_ch, "idemp_chain");
+    batch.push(("idemp_chain", l_ch));
 
     // 3. IdempotentPreGuard (NoTargetFeedsRead delta body + guarded call + counter):
     //    Call((0, (1,), (2,)), [delta(3, 4) -> ()])
@@ -270,7 +246,7 @@ fn wave69_all_three_regimes_complex_programs_live_lean4() {
     verify_corner_grid(&delta_idemp_ir, &r_di, &[0, 1, 2], "idemp_delta");
     let l_di = emit_lean4_l1_reduce(&delta_idemp_ir, &r_di).expect("lean idemp_delta");
     audit_zero_axiom(&l_di, "theorem l1_reduce_equiv", "idemp_delta");
-    verify_live_lean4(&l_di, "idemp_delta");
+    batch.push(("idemp_delta", l_di));
 
     // 4. StutteringFlatten (unguarded non-idempotent doubling/swap body + counter + post-op):
     //    Call((0, (), (1,)), [(2||3), (3||2)]) — wait: swap with tmp (2||3),(4||2),(3||4)
@@ -296,7 +272,7 @@ fn wave69_all_three_regimes_complex_programs_live_lean4() {
         "theorem l1_reduce_stuttering_equiv",
         "stut_unguarded",
     );
-    verify_live_lean4(&l_su, "stut_unguarded");
+    batch.push(("stut_unguarded", l_su));
 
     // 5. StutteringFlatten (guarded CALL where body MODIFIES guard — e.g., clamped sub a - k*b):
     //    Call((0, (1,), (2,)), [delta(1, 3) -> (4,); (4||3)])
@@ -314,7 +290,10 @@ fn wave69_all_three_regimes_complex_programs_live_lean4() {
     verify_corner_grid(&stut_gd_ir, &r_sg, &[0, 1, 2], "stut_guarded");
     let l_sg = emit_lean4_l1_reduce(&stut_gd_ir, &r_sg).expect("lean stut_guarded");
     audit_zero_axiom(&l_sg, "theorem l1_reduce_stuttering_equiv", "stut_guarded");
-    verify_live_lean4(&l_sg, "stut_guarded");
+    batch.push(("stut_guarded", l_sg));
+
+    let refs: Vec<(&str, &str)> = batch.iter().map(|(l, s)| (*l, s.as_str())).collect();
+    crate::lean_batch::verify_lean4_batch("w69_three_regimes", &refs);
 }
 
 #[test]

@@ -159,9 +159,10 @@ fn wave43_cartesian_factorization_and_order_dp_up_to_d12() {
             "witness must strictly satisfy every fence inequality"
         );
     }
+    let ceiling10 = crate::lean_batch::perf_ceiling_u128(50);
     assert!(
-        dt10.as_millis() < 50,
-        "d=10 order DP took too long: {dt10:?}"
+        dt10.as_millis() < ceiling10,
+        "d=10 order DP took too long: {dt10:?} (ceiling {ceiling10} ms)"
     );
 
     // 5. 10D separable (5 disjoint pairs) -> exact `1/32` in microseconds.
@@ -178,7 +179,7 @@ fn wave43_cartesian_factorization_and_order_dp_up_to_d12() {
         polytope_unit_cube_volume_exact(10, &sep10),
         Some(rat(1, 32))
     );
-    assert!(t1.elapsed().as_millis() < 20);
+    assert!(t1.elapsed().as_millis() < crate::lean_batch::perf_ceiling_u128(20));
 
     // 6. 12D pure chain (`1/12!`) and 12D separable (6 pairs -> `1/64`) + non-zero rhs 1D blocks.
     let chain12: Vec<LinearHalfspace> = (0..11)
@@ -245,7 +246,11 @@ fn wave43_dim_frontier_d6_d7_separable_and_ordered_deltas() {
     );
     // Release latency target: < 500 us (allow small headroom in debug builds).
     if !cfg!(debug_assertions) {
-        assert!(dt_sep6.as_micros() < 5_000, "d6 separable took {dt_sep6:?}");
+        let ceiling = crate::lean_batch::perf_ceiling_u128(5_000);
+        assert!(
+            dt_sep6.as_micros() < ceiling,
+            "d6 separable took {dt_sep6:?} (ceiling {ceiling} us)"
+        );
     }
 
     // 2. `dim_frontier_d6_order`: `_ordered_delta_tree(6)` -> 13 Fibonacci leaves summing to `1/1`.

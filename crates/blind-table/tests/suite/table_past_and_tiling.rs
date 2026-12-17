@@ -220,8 +220,8 @@ fn morton_2_48_10_30_100x100_fate_parametric_cone_tiling_speed_and_oracle() {
 
     #[cfg(not(debug_assertions))]
     assert!(
-        res.stats.elapsed_us < 20_000,
-        "2^48 x 10^30 Morton 100x100 Fate exceeded 20 ms target: {} us",
+        res.stats.elapsed_us < crate::perf_ceiling_u64(20_000),
+        "2^48 x 10^30 Morton 100x100 Fate exceeded target: {} us",
         res.stats.elapsed_us
     );
 }
@@ -373,8 +373,8 @@ fn prime_only_seeker_collects_exact_prime_rows_at_2_28_and_2_48() {
 
         #[cfg(not(debug_assertions))]
         assert!(
-            res.stats.elapsed_us < 50_000,
-            "prime_only seeker at {label} exceeded 50 ms target: {} us",
+            res.stats.elapsed_us < crate::perf_ceiling_u64(50_000),
+            "prime_only seeker at {label} exceeded target: {} us",
             res.stats.elapsed_us
         );
     }
@@ -436,8 +436,8 @@ fn table_mode_past_and_bidirectional_inspector_forward_verified() {
 
     #[cfg(not(debug_assertions))]
     assert!(
-        res.stats.elapsed_us < 15_000,
-        "Gödel Past 64x64 exceeded 15 ms target: {} us",
+        res.stats.elapsed_us < crate::perf_ceiling_u64(15_000),
+        "Gödel Past 64x64 exceeded target: {} us",
         res.stats.elapsed_us
     );
 

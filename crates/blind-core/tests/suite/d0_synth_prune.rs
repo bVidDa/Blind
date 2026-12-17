@@ -237,10 +237,13 @@ fn signed_matrices_exact_parity_and_cyclic_diff_speedup() {
         }
         if name == "signed_cyclic_diff_3x3" {
             #[cfg(not(debug_assertions))]
-            assert!(
-                ms < 60.0,
-                "signed_cyclic_diff_3x3 regressed: {ms:.2} ms (baseline 172 ms)"
-            );
+            {
+                let ceiling = crate::lean_batch::perf_ceiling_f64(60.0);
+                assert!(
+                    ms < ceiling,
+                    "signed_cyclic_diff_3x3 regressed: {ms:.2} ms (ceiling {ceiling:.1} ms)"
+                );
+            }
         }
     }
 }

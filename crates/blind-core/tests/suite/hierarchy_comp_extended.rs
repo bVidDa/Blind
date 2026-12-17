@@ -14,38 +14,12 @@ use blind_core::proof_cert::{
 use blind_ir::lower_tree;
 use blind_its::{ItsCert, ItsLinIneq};
 use smallvec::smallvec;
-use std::io::Write as IoWrite;
-use std::process::{Command, Stdio};
 
 fn nats(xs: &[u64]) -> Vec<Nat> {
     xs.iter().copied().map(Nat::from_u64).collect()
 }
 
-fn lean_executable() -> std::path::PathBuf {
-    let name = if cfg!(windows) { "lean.exe" } else { "lean" };
-    if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths) {
-            let cand = dir.join(name);
-            if cand.is_file() {
-                return cand;
-            }
-        }
-    }
-    for env_key in ["HOME", "USERPROFILE"] {
-        if let Some(home) = std::env::var_os(env_key) {
-            let cand = std::path::PathBuf::from(home)
-                .join(".elan")
-                .join("bin")
-                .join(name);
-            if cand.is_file() {
-                return cand;
-            }
-        }
-    }
-    std::path::PathBuf::from("lean")
-}
-
-fn assert_clean_lean4_and_verify_live(lean_src: &str, label: &str) {
+fn audit_clean_lean4(lean_src: &str, label: &str) {
     for bad in [
         "axiom ",
         "\naxiom",
@@ -68,34 +42,9 @@ fn assert_clean_lean4_and_verify_live(lean_src: &str, label: &str) {
         lean_src.contains("theorem never_zero (t : Nat)"),
         "[{label}] missing theorem never_zero"
     );
-
-    let tmp_dir = std::env::temp_dir();
-    let safe_label: String = label
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    let file_path = tmp_dir.join(format!(
-        "blind_w50_{safe_label}_{}.lean",
-        std::process::id()
-    ));
-    std::fs::write(&file_path, lean_src).expect("write temp lean file");
-    let output = Command::new(lean_executable())
-        .arg(&file_path)
-        .output()
-        .unwrap_or_else(|e| {
-            panic!("[{label}] failed to run Lean 4.37.0 via PATH or ~/.elan/bin: {e}")
-        });
-    let _ = std::fs::remove_file(&file_path);
-    assert!(
-        output.status.success(),
-        "[{label}] live lean failed (exit={:?}):\nstdout:\n{}\nstderr:\n{}\n--- LEAN SRC ---\n{lean_src}",
-        output.status.code(),
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
 }
 
-fn assert_balanced_smt2_and_z3_unsat(smt2: &str, label: &str) {
+fn audit_balanced_smt2(smt2: &str, label: &str) -> usize {
     assert!(smt2.contains("(set-logic LIA)"), "[{label}] missing LIA");
     let n_push = smt2.matches("(push 1)").count();
     let n_chk = smt2.matches("(check-sat)").count();
@@ -117,57 +66,7 @@ fn assert_balanced_smt2_and_z3_unsat(smt2: &str, label: &str) {
         }
     }
     assert_eq!(depth, 0, "[{label}] unbalanced SMT2 parens (depth={depth})");
-
-    let py = r#"
-import sys, z3
-src = sys.stdin.read()
-hdr, blocks, cur = [], [], None
-for ln in src.splitlines():
-    s = ln.strip()
-    if s == "(push 1)":
-        cur = []
-    elif s == "(pop 1)" and cur is not None:
-        blocks.append("\n".join(cur))
-        cur = None
-    elif cur is not None:
-        if not s.startswith("(check-sat)"):
-            cur.append(ln)
-    elif not s.startswith("(set-logic"):
-        hdr.append(ln)
-h = "\n".join(hdr)
-s_hdr = z3.Solver()
-s_hdr.set("timeout", 5000)
-s_hdr.from_string(h)
-hdr_st = str(s_hdr.check())
-out = []
-for b in blocks:
-    sv = z3.Solver()
-    sv.set("timeout", 5000)
-    sv.from_string(h + "\n" + b)
-    out.append(str(sv.check()))
-print(hdr_st + "|" + ",".join(out))
-"#;
-    let mut child = Command::new("python")
-        .arg("-B")
-        .arg("-c")
-        .arg(py)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("[{label}] failed to spawn python z3: {e}"));
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(smt2.as_bytes()).unwrap();
-    }
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "[{label}] python z3 error:\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let res = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let expected = format!("sat|{}", vec!["unsat"; n_push].join(","));
-    assert_eq!(res, expected, "[{label}] Z3 result: {res}\n{smt2}");
+    n_push
 }
 
 #[test]
@@ -192,9 +91,9 @@ fn real_depth1_pids_1000000000023_and_1000000000067_live_lean_and_z3() {
     );
     verify_proof_region_certificate(&ir23, &init23, &cert23).unwrap();
     let smt23 = export_smt2_region_theorem(&ir23, &init23, &cert23).unwrap();
-    assert_balanced_smt2_and_z3_unsat(&smt23, "PID-1000000000023-sv0");
+    let n23 = audit_balanced_smt2(&smt23, "PID-1000000000023-sv0");
     let lean23 = export_lean4_region_theorem(&ir23, &init23, &cert23);
-    assert_clean_lean4_and_verify_live(&lean23, "PID-1000000000023-sv0");
+    audit_clean_lean4(&lean23, "PID-1000000000023-sv0");
 
     // 2. PID 1,000,000,000,067 (width=9, depth=1, DeadCall(TimerZero)) sv=0, sv=2, sv=4
     let pid67 = Nat::from_u64(1_000_000_000_067);
@@ -216,9 +115,9 @@ fn real_depth1_pids_1000000000023_and_1000000000067_live_lean_and_z3() {
     );
     verify_proof_region_certificate(&ir67, &init67, &cert67_0).unwrap();
     let smt67_0 = export_smt2_region_theorem(&ir67, &init67, &cert67_0).unwrap();
-    assert_balanced_smt2_and_z3_unsat(&smt67_0, "PID-1000000000067-sv0");
+    let n67_0 = audit_balanced_smt2(&smt67_0, "PID-1000000000067-sv0");
     let lean67_0 = export_lean4_region_theorem(&ir67, &init67, &cert67_0);
-    assert_clean_lean4_and_verify_live(&lean67_0, "PID-1000000000067-sv0");
+    audit_clean_lean4(&lean67_0, "PID-1000000000067-sv0");
 
     // sv=2 -> also directly certifiable via HierarchicalItsSummary (AND NoReachableConsumer)
     let hi67_2 = try_prove_compositional_hier(&ir67, &init67, 2)
@@ -233,9 +132,9 @@ fn real_depth1_pids_1000000000023_and_1000000000067_live_lean_and_z3() {
     };
     verify_proof_region_certificate(&ir67, &init67, &cert67_2).unwrap();
     let smt67_2 = export_smt2_region_theorem(&ir67, &init67, &cert67_2).unwrap();
-    assert_balanced_smt2_and_z3_unsat(&smt67_2, "PID-1000000000067-sv2");
+    let n67_2 = audit_balanced_smt2(&smt67_2, "PID-1000000000067-sv2");
     let lean67_2 = export_lean4_region_theorem(&ir67, &init67, &cert67_2);
-    assert_clean_lean4_and_verify_live(&lean67_2, "PID-1000000000067-sv2");
+    audit_clean_lean4(&lean67_2, "PID-1000000000067-sv2");
 
     // sv=4 (consumed inside the DeadCall!) -> proved ONLY by HierarchicalItsSummary!
     let cert67_4 = prove_never_region_certificate(&ir67, &init67, 4, Some(&pid67))
@@ -246,9 +145,28 @@ fn real_depth1_pids_1000000000023_and_1000000000067_live_lean_and_z3() {
     ));
     verify_proof_region_certificate(&ir67, &init67, &cert67_4).unwrap();
     let smt67_4 = export_smt2_region_theorem(&ir67, &init67, &cert67_4).unwrap();
-    assert_balanced_smt2_and_z3_unsat(&smt67_4, "PID-1000000000067-sv4");
+    let n67_4 = audit_balanced_smt2(&smt67_4, "PID-1000000000067-sv4");
     let lean67_4 = export_lean4_region_theorem(&ir67, &init67, &cert67_4);
-    assert_clean_lean4_and_verify_live(&lean67_4, "PID-1000000000067-sv4");
+    audit_clean_lean4(&lean67_4, "PID-1000000000067-sv4");
+
+    crate::lean_batch::verify_lean4_batch(
+        "w50_real_depth1_pids",
+        &[
+            ("PID-1000000000023-sv0", &lean23),
+            ("PID-1000000000067-sv0", &lean67_0),
+            ("PID-1000000000067-sv2", &lean67_2),
+            ("PID-1000000000067-sv4", &lean67_4),
+        ],
+    );
+    crate::lean_batch::verify_z3_lia_batch(
+        "w50_real_depth1_pids",
+        &[
+            ("PID-1000000000023-sv0", &smt23, n23),
+            ("PID-1000000000067-sv0", &smt67_0, n67_0),
+            ("PID-1000000000067-sv2", &smt67_2, n67_2),
+            ("PID-1000000000067-sv4", &smt67_4, n67_4),
+        ],
+    );
 }
 
 #[test]
@@ -297,9 +215,9 @@ fn structured_affine_drain_and_divmod_calls_live_lean_and_z3() {
     );
     verify_proof_region_certificate(&ir_aff, &init_aff, &cert_aff).unwrap();
     let smt_aff = export_smt2_region_theorem(&ir_aff, &init_aff, &cert_aff).unwrap();
-    assert_balanced_smt2_and_z3_unsat(&smt_aff, "AffineDrainCall-plus2");
+    let n_aff = audit_balanced_smt2(&smt_aff, "AffineDrainCall-plus2");
     let lean_aff = export_lean4_region_theorem(&ir_aff, &init_aff, &cert_aff);
-    assert_clean_lean4_and_verify_live(&lean_aff, "AffineDrainCall-plus2");
+    audit_clean_lean4(&lean_aff, "AffineDrainCall-plus2");
 
     // 2. Active DivModCall (Exact Conservation: x0 = 2*q + r, with growing counter x5!):
     //    CALL(timer=x0, counter=x5) { x2 -> x1, x4; x3 -> x2; x4 -> x3 }
@@ -341,9 +259,9 @@ fn structured_affine_drain_and_divmod_calls_live_lean_and_z3() {
     );
     verify_proof_region_certificate(&ir_dm, &init_dm, &cert_dm).unwrap();
     let smt_dm = export_smt2_region_theorem(&ir_dm, &init_dm, &cert_dm).unwrap();
-    assert_balanced_smt2_and_z3_unsat(&smt_dm, "DivModCall-conserve-d2");
+    let n_dm = audit_balanced_smt2(&smt_dm, "DivModCall-conserve-d2");
     let lean_dm = export_lean4_region_theorem(&ir_dm, &init_dm, &cert_dm);
-    assert_clean_lean4_and_verify_live(&lean_dm, "DivModCall-conserve-d2");
+    audit_clean_lean4(&lean_dm, "DivModCall-conserve-d2");
 
     // 3. Active DivModCall (Non-cancelling Halving: x0' = x0 / 2 + 1 with growing counter x5!):
     //    CALL(timer=x0, counter=x5) { x2 -> x1, x4; x3 -> x2; x4 -> x3 }
@@ -381,9 +299,26 @@ fn structured_affine_drain_and_divmod_calls_live_lean_and_z3() {
     ));
     verify_proof_region_certificate(&ir_h, &init_h, &cert_h).unwrap();
     let smt_h = export_smt2_region_theorem(&ir_h, &init_h, &cert_h).unwrap();
-    assert_balanced_smt2_and_z3_unsat(&smt_h, "DivModCall-halving");
+    let n_h = audit_balanced_smt2(&smt_h, "DivModCall-halving");
     let lean_h = export_lean4_region_theorem(&ir_h, &init_h, &cert_h);
-    assert_clean_lean4_and_verify_live(&lean_h, "DivModCall-halving");
+    audit_clean_lean4(&lean_h, "DivModCall-halving");
+
+    crate::lean_batch::verify_lean4_batch(
+        "w50_affine_divmod",
+        &[
+            ("AffineDrainCall-plus2", &lean_aff),
+            ("DivModCall-conserve-d2", &lean_dm),
+            ("DivModCall-halving", &lean_h),
+        ],
+    );
+    crate::lean_batch::verify_z3_lia_batch(
+        "w50_affine_divmod",
+        &[
+            ("AffineDrainCall-plus2", &smt_aff, n_aff),
+            ("DivModCall-conserve-d2", &smt_dm, n_dm),
+            ("DivModCall-halving", &smt_h, n_h),
+        ],
+    );
 }
 
 #[test]

@@ -12,20 +12,6 @@ use blind_core::types::StopResult;
 use blind_core::Pool;
 use blind_ir::{lower_tree, RegionIr};
 
-fn find_lean_exe() -> Option<std::path::PathBuf> {
-    if let Ok(out) = std::process::Command::new("lean").arg("--version").output() {
-        if out.status.success() {
-            return Some(std::path::PathBuf::from("lean"));
-        }
-    }
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    let cand = std::path::PathBuf::from(home)
-        .join(".elan")
-        .join("bin")
-        .join(if cfg!(windows) { "lean.exe" } else { "lean" });
-    cand.is_file().then_some(cand)
-}
-
 fn audit_zero_axiom(src: &str, expected_thm: &str, label: &str) {
     assert!(!src.trim().is_empty(), "[{label}] empty Lean 4 output");
     for (lineno, raw) in src.lines().enumerate() {
@@ -49,26 +35,6 @@ fn audit_zero_axiom(src: &str, expected_thm: &str, label: &str) {
     assert!(
         src.contains(expected_thm),
         "[{label}] missing expected theorem `{expected_thm}`:\n{src}"
-    );
-}
-
-fn verify_live_lean4(src: &str, label: &str) {
-    let lean = find_lean_exe().expect("live Lean 4.37.0 (`lean.exe`) must be available");
-    let tmp = std::env::temp_dir().join(format!(
-        "blind_w4_l1_reduce_{label}_{}.lean",
-        std::process::id()
-    ));
-    std::fs::write(&tmp, src).expect("write temp lean file");
-    let out = std::process::Command::new(&lean)
-        .arg(&tmp)
-        .output()
-        .expect("run lean");
-    let _ = std::fs::remove_file(&tmp);
-    assert!(
-        out.status.success(),
-        "[{label}] live Lean 4.37.0 rejected proof!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{src}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr),
     );
 }
 
@@ -113,6 +79,7 @@ fn l1_reduce_v2_guard_relay_and_canonical_1_to_10000() {
     let lim = Limits::default();
 
     // 1. Flagship IdempotentGuardRelay PIDs (107-110, 129, 130 + mixed pre-op 4291, 4313, 8185):
+    let mut batch: Vec<(String, String)> = Vec::new();
     for pid in [107u64, 108, 109, 110, 129, 130, 4291, 4313, 8185] {
         let nodes = decode(&Nat::from_u64(pid), &lim, None).unwrap();
         let ir = lower_tree(&nodes).unwrap();
@@ -138,8 +105,13 @@ fn l1_reduce_v2_guard_relay_and_canonical_1_to_10000() {
         let lean = emit_lean4_l1_reduce(&ir, &red)
             .unwrap_or_else(|| panic!("PID {pid} must emit Lean 4 proof"));
         audit_zero_axiom(&lean, "theorem l1_reduce_equiv", &format!("pid_{pid}"));
-        verify_live_lean4(&lean, &format!("pid_{pid}"));
+        batch.push((format!("pid_{pid}"), lean));
     }
+    let refs: Vec<(&str, &str)> = batch
+        .iter()
+        .map(|(l, s)| (l.as_str(), s.as_str()))
+        .collect();
+    crate::lean_batch::verify_lean4_batch("w4_l1_guard_relay", &refs);
 
     // 2. Full Canonical 1..=10,000 depth-1 coverage & soundness check:
     let (mut total, mut dead, mut pre_g, mut relay, mut stut, mut none) = (0, 0, 0, 0, 0, 0);

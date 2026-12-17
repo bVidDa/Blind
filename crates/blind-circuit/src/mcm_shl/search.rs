@@ -773,8 +773,8 @@ mod tests {
         let ms = t0.elapsed().as_millis();
         verify_mcm_circuit(&par).unwrap();
         assert_eq!(
-            par,
-            synthesize_mcm_shl_with_options(&[699_829], 24, None, None, false)
+            synthesize_mcm_shl_with_options(&[699_829], 24, None, Some(4_000), true),
+            synthesize_mcm_shl_with_options(&[699_829], 24, None, Some(4_000), false)
         );
         println!(
             "[mcm] SCM 699829: ops={}, proved_optimal={}, par={ms}ms",
@@ -795,8 +795,8 @@ mod tests {
         let ms = t0.elapsed().as_millis();
         verify_mcm_circuit(&par).unwrap();
         assert_eq!(
-            par,
-            synthesize_mcm_shl_with_options(&FIR_12B, 12, None, None, false)
+            synthesize_mcm_shl_with_options(&FIR_12B, 12, None, Some(4_000), true),
+            synthesize_mcm_shl_with_options(&FIR_12B, 12, None, Some(4_000), false)
         );
         println!(
             "[mcm] FIR-12b: ops={}, proved_optimal={}, time={ms}ms",

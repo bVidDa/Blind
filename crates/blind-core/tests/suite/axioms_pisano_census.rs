@@ -199,9 +199,9 @@ fn adversarial_zero_false_positives_across_500_halting_l0_programs() {
     let small_primes = [
         2u64, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53,
     ];
-    let mut halted_checked = 0usize;
+    let mut halted_cases: Vec<(u64, Vec<CompactOp>, usize, Vec<Nat>)> = Vec::with_capacity(500);
     let mut pid = 1u64;
-    while halted_checked < 500 && pid < 50_000 {
+    while halted_cases.len() < 500 && pid < 50_000 {
         pid += 1;
         let Ok(nodes) = decode(&Nat::from_u64(pid), &Limits::l0(), None) else {
             continue;
@@ -227,28 +227,41 @@ fn adversarial_zero_false_positives_across_500_halting_l0_programs() {
             }
         }
         if halts {
-            assert!(
-                try_prove_never_pisano_doubling(&ops, ir.width, &init, 0).is_none(),
-                "Pisano false positive on halting PID {pid}"
-            );
-            assert!(
-                try_prove_never_pass_linear(&ops, ir.width, &init, 0).is_none(),
-                "PassLinear false positive on halting PID {pid}"
-            );
-            assert!(
-                try_prove_never_periodic_stride(&ops, ir.width, &init, 0).is_none(),
-                "Stride64 false positive on halting PID {pid}"
-            );
-            halted_checked += 1;
+            halted_cases.push((pid, ops, ir.width, init));
         }
     }
-    assert_eq!(halted_checked, 500);
+    assert_eq!(halted_cases.len(), 500);
+
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(2, 8))
+        .unwrap_or(4);
+    let chunk_size = halted_cases.len().div_ceil(workers);
+    std::thread::scope(|s| {
+        for chunk in halted_cases.chunks(chunk_size) {
+            s.spawn(move || {
+                for (pid, ops, width, init) in chunk {
+                    assert!(
+                        try_prove_never_pisano_doubling(ops, *width, init, 0).is_none(),
+                        "Pisano false positive on halting PID {pid}"
+                    );
+                    assert!(
+                        try_prove_never_pass_linear(ops, *width, init, 0).is_none(),
+                        "PassLinear false positive on halting PID {pid}"
+                    );
+                    assert!(
+                        try_prove_never_periodic_stride(ops, *width, init, 0).is_none(),
+                        "Stride64 false positive on halting PID {pid}"
+                    );
+                }
+            });
+        }
+    });
 }
 
 #[test]
 fn simd_census_filtered_primes_only_and_64b_screening() {
-    let all = hunt_frontier_batch(1, 5_000, &[], 500, 2);
-    let primes = hunt_frontier_batch_filtered(1, 5_000, &[], 500, 2, true);
+    let all = hunt_frontier_batch(1, 5_000, &[], 500, 0);
+    let primes = hunt_frontier_batch_filtered(1, 5_000, &[], 500, 0, true);
     assert_eq!(all.count, 5_000);
     assert_eq!(primes.count, 5_000);
     assert!(primes.general_l0_count <= all.general_l0_count);

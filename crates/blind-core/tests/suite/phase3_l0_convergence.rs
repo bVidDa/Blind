@@ -59,9 +59,10 @@ fn warm_pool_pid_1908943_t1e18_parity_no_hang() {
     assert_eq!(warm2.values, cold.values, "warm2 values mismatch");
     assert_eq!(warm2.steps, cold.steps);
     assert_eq!(warm2.first_zero, StopResult::Never);
+    let ceiling = crate::lean_batch::perf_ceiling_u128(500);
     assert!(
-        elapsed_ms < 500,
-        "warm PID 1908943 at T=10^18 took {elapsed_ms}ms (must be milliseconds)"
+        elapsed_ms < ceiling,
+        "warm PID 1908943 at T=10^18 took {elapsed_ms}ms (ceiling {ceiling}ms)"
     );
 
     // Also verify with dynamic induction disabled on Pool (`!dyn_en` branch).
@@ -105,9 +106,10 @@ fn warm_pool_pid_20598152_periodic_stride_t1e5_fast_and_exact() {
     assert_eq!(warm1.first_zero, StopResult::Never);
     assert_eq!(warm2.values, cold.values);
     assert_eq!(warm2.first_zero, StopResult::Never);
+    let ceiling = crate::lean_batch::perf_ceiling_u128(25);
     assert!(
-        elapsed_ms < 25,
-        "warm PID 20598152 at T=10^5 took {elapsed_ms}ms (expected < 5ms release / < 25ms debug)"
+        elapsed_ms < ceiling,
+        "warm PID 20598152 at T=10^5 took {elapsed_ms}ms (ceiling {ceiling}ms)"
     );
 
     // Also verify analytic formula: prefix t0=4, period p=6, stride d=[0,0,0,0,10].

@@ -41,34 +41,7 @@ fn mk_row(s: &[u32], g: &[u32], t: &[u32]) -> Row {
     Row::new(s, g, t)
 }
 
-fn find_lean_437_exe() -> Option<std::path::PathBuf> {
-    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
-        let pinned = std::path::PathBuf::from(&home)
-            .join(".elan")
-            .join("toolchains")
-            .join("leanprover--lean4---v4.37.0")
-            .join("bin")
-            .join(if cfg!(windows) { "lean.exe" } else { "lean" });
-        if pinned.is_file() {
-            return Some(pinned);
-        }
-        let default = std::path::PathBuf::from(home)
-            .join(".elan")
-            .join("bin")
-            .join(if cfg!(windows) { "lean.exe" } else { "lean" });
-        if default.is_file() {
-            return Some(default);
-        }
-    }
-    if let Ok(out) = std::process::Command::new("lean").arg("--version").output() {
-        if out.status.success() {
-            return Some(std::path::PathBuf::from("lean"));
-        }
-    }
-    None
-}
-
-fn audit_and_verify_lean4(src: &str, required_tokens: &[&str], label: &str) {
+fn audit_lean4_static(src: &str, required_tokens: &[&str], label: &str) {
     assert!(!src.trim().is_empty(), "[{label}] empty Lean 4 output");
     for (lineno, raw) in src.lines().enumerate() {
         let code = raw.split("--").next().unwrap_or("");
@@ -94,20 +67,11 @@ fn audit_and_verify_lean4(src: &str, required_tokens: &[&str], label: &str) {
             "[{label}] missing expected token `{tok}`:\n{src}"
         );
     }
-    let lean = find_lean_437_exe().expect("live Lean 4.37.0 binary must be available");
-    let tmp = std::env::temp_dir().join(format!("blind_v310_{label}_{}.lean", std::process::id()));
-    std::fs::write(&tmp, src).expect("write temp lean file");
-    let out = std::process::Command::new(&lean)
-        .arg(&tmp)
-        .output()
-        .expect("run lean");
-    let _ = std::fs::remove_file(&tmp);
-    assert!(
-        out.status.success(),
-        "[{label}] live Lean 4.37.0 rejected proof!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{src}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr),
-    );
+}
+
+fn audit_and_verify_lean4(src: &str, required_tokens: &[&str], label: &str) {
+    audit_lean4_static(src, required_tokens, label);
+    crate::lean_batch::verify_lean4_batch(label, &[(label, src)]);
 }
 
 fn sum_atlas_densities(atlas: &PhaseAtlas) -> Rat {
@@ -150,7 +114,7 @@ fn v310_hier_sink_slice_closes_flagship_pids_and_l2_atlas() {
         }
     }
     // PID 900 at [2, 1, 1]: KeepCall + CollapseCall -> L1 Periodic(1), live Lean 4.37.0!
-    {
+    let lean900 = {
         let ir900 = lower_tree(&decode(&Nat::from_u64(900), &lim, None).unwrap()).unwrap();
         let init900 = nats(&[2, 1, 1]);
         let ax900 =
@@ -165,12 +129,13 @@ fn v310_hier_sink_slice_closes_flagship_pids_and_l2_atlas() {
         };
         verify_proof_region_certificate(&ir900, &init900, &cert900).expect("verify PID 900");
         let lean900 = export_lean4_region_theorem(&ir900, &init900, &cert900);
-        audit_and_verify_lean4(
+        audit_lean4_static(
             &lean900,
             &["theorem proj_runSteps", "theorem never_zero"],
             "hier_sink_projected_pid900_keepcall",
         );
-    }
+        lean900
+    };
 
     // 2. Canonical L2 `PhaseAtlas(0)` scan across PID 1..=10,000 must be >= 54%!
     let (mut total_l2, mut closed_l2) = (0usize, 0usize);
@@ -239,10 +204,17 @@ fn v310_hier_sink_slice_closes_flagship_pids_and_l2_atlas() {
     };
     verify_proof_region_certificate(&ir_l2, &init, &cert).expect("verify HierSinkProjected");
     let lean_src = export_lean4_region_theorem(&ir_l2, &init, &cert);
-    audit_and_verify_lean4(
+    audit_lean4_static(
         &lean_src,
         &["theorem proj_runSteps", "theorem never_zero"],
         "hier_sink_projected_l2",
+    );
+    crate::lean_batch::verify_lean4_batch(
+        "v310_hier_sink_slice",
+        &[
+            ("hier_sink_projected_pid900_keepcall", &lean900),
+            ("hier_sink_projected_l2", &lean_src),
+        ],
     );
     let smt_src = export_smt2_region_theorem(&ir_l2, &init, &cert).expect("smt2 HierSinkProjected");
     assert!(smt_src.contains("HierSinkProjected"));
@@ -357,7 +329,7 @@ fn v310_l1h1_d0_atlas_mod_congruence_multi_call_reduce_and_decidable_live_lean4(
         }
     }
     let lean_multi = emit_lean4_l1_reduce(&ir_multi, &red).expect("multi-CALL Lean 4");
-    audit_and_verify_lean4(
+    audit_lean4_static(
         &lean_multi,
         &["theorem l1_reduce_equiv"],
         "multi_call_l1_reduce",
@@ -365,7 +337,7 @@ fn v310_l1h1_d0_atlas_mod_congruence_multi_call_reduce_and_decidable_live_lean4(
 
     // 3. Standalone `BlindL1H1D0Decidable` (`|B| = 1` decidability dichotomy) live Lean 4.37.0!
     let dec_src = export_lean4_l1h1_d0_decidable();
-    audit_and_verify_lean4(
+    audit_lean4_static(
         &dec_src,
         &[
             "namespace BlindL1H1D0Decidable",
@@ -377,6 +349,13 @@ fn v310_l1h1_d0_atlas_mod_congruence_multi_call_reduce_and_decidable_live_lean4(
             "theorem l1h1_d0_single_op_body_decidable",
         ],
         "blind_l1h1_d0_decidable",
+    );
+    crate::lean_batch::verify_lean4_batch(
+        "v310_l1h1_d0_and_multi_call",
+        &[
+            ("multi_call_l1_reduce", &lean_multi),
+            ("blind_l1h1_d0_decidable", &dec_src),
+        ],
     );
 }
 
@@ -485,7 +464,7 @@ fn v310_l2_and_l3_tree_multiloc_its_and_chunking_live_lean4() {
     };
     verify_proof_region_certificate(&ir_l2, &init_l2, &cert_l2).expect("verify L2 MultiLocIts");
     let lean_l2 = export_lean4_region_theorem(&ir_l2, &init_l2, &cert_l2);
-    audit_and_verify_lean4(
+    audit_lean4_static(
         &lean_l2,
         &["stepCall_0_comm_adj_1", "theorem never_zero"],
         "l2_tree_multiloc",
@@ -523,7 +502,7 @@ fn v310_l2_and_l3_tree_multiloc_its_and_chunking_live_lean4() {
     };
     verify_proof_region_certificate(&ir_l3, &init_l3, &cert_l3).expect("verify L3 MultiLocIts");
     let lean_l3 = export_lean4_region_theorem(&ir_l3, &init_l3, &cert_l3);
-    audit_and_verify_lean4(
+    audit_lean4_static(
         &lean_l3,
         &[
             "stepCall_0_comm_adj_1",
@@ -566,9 +545,17 @@ fn v310_l2_and_l3_tree_multiloc_its_and_chunking_live_lean4() {
     };
     verify_proof_region_certificate(&ir_chunk, &init_ch, &cert_ch).expect("verify chunked");
     let lean_ch = export_lean4_region_theorem(&ir_chunk, &init_ch, &cert_ch);
-    audit_and_verify_lean4(
+    audit_lean4_static(
         &lean_ch,
         &["ml_post_0_c0", "theorem never_zero"],
         "chunked_flatblock_multiloc",
+    );
+    crate::lean_batch::verify_lean4_batch(
+        "v310_l2_l3_chunked_multiloc",
+        &[
+            ("l2_tree_multiloc", &lean_l2),
+            ("l3_tree_multiloc", &lean_l3),
+            ("chunked_flatblock_multiloc", &lean_ch),
+        ],
     );
 }

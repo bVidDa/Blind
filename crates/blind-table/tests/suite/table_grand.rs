@@ -626,8 +626,8 @@ fn fate_rich_window_100x100_zero_oracle_discrepancies() {
     );
     #[cfg(not(debug_assertions))]
     assert!(
-        res.stats.elapsed_us < 15_000,
-        "Rich Fate 100x100 exceeded 15 ms target: {} us",
+        res.stats.elapsed_us < crate::perf_ceiling_u64(15_000),
+        "Rich Fate 100x100 exceeded target: {} us",
         res.stats.elapsed_us
     );
 }
@@ -910,18 +910,18 @@ fn perf_1000x1000_godel_and_morton_and_100x100_fate() {
     #[cfg(not(debug_assertions))]
     {
         assert!(
-            res_godel.stats.elapsed_us < 150_000,
-            "Gödel 1000x1000 exceeded 150 ms target: {} us",
+            res_godel.stats.elapsed_us < crate::perf_ceiling_u64(150_000),
+            "Gödel 1000x1000 exceeded target: {} us",
             res_godel.stats.elapsed_us
         );
         assert!(
-            res_morton.stats.elapsed_us < 250_000,
-            "Morton 1000x1000 exceeded 250 ms target: {} us",
+            res_morton.stats.elapsed_us < crate::perf_ceiling_u64(250_000),
+            "Morton 1000x1000 exceeded target: {} us",
             res_morton.stats.elapsed_us
         );
         assert!(
-            res_fate.stats.elapsed_us < 15_000,
-            "Fate 100x100 exceeded 15 ms target: {} us",
+            res_fate.stats.elapsed_us < crate::perf_ceiling_u64(15_000),
+            "Fate 100x100 exceeded target: {} us",
             res_fate.stats.elapsed_us
         );
     }

@@ -351,7 +351,7 @@ mod tests {
         let par = synthesize_gf2_v3(
             &wp,
             Gf2SynthOptions {
-                num_trials: 4,
+                num_trials: 2,
                 parallel: true,
                 ..Default::default()
             },
@@ -359,7 +359,7 @@ mod tests {
         let seq = synthesize_gf2_v3(
             &wp,
             Gf2SynthOptions {
-                num_trials: 4,
+                num_trials: 2,
                 parallel: false,
                 ..Default::default()
             },

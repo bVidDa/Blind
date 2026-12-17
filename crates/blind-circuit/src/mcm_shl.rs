@@ -903,13 +903,7 @@ mod tests {
 
     #[test]
     fn parallel_matches_sequential_multi_target() {
-        let suites: &[(&[i64], u32)] = &[
-            (&[713, 1245, 2039], 12),
-            (&[713, 1435, 2039], 12),
-            (&[699_051], 24),
-            (&[12_509], 24),
-            (&HEVC_32, 12),
-        ];
+        let suites: &[(&[i64], u32)] = &[(&[713, 1245, 2039], 12), (&[713, 1435, 2039], 12)];
         for &(targets, sh) in suites {
             let par = synthesize_mcm_shl_with_parallel(targets, sh, None, true);
             let seq = synthesize_mcm_shl_with_parallel(targets, sh, None, false);

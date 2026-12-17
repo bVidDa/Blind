@@ -61,82 +61,6 @@ fn audit_lean4_zero_axiom(src: &str, sv: usize, label: &str) {
     assert!(src.contains(&sig), "[{label}] missing `{sig}`:\n{src}");
 }
 
-fn find_lean_exe() -> Option<std::path::PathBuf> {
-    if let Ok(out) = std::process::Command::new("lean").arg("--version").output() {
-        if out.status.success() {
-            return Some(std::path::PathBuf::from("lean"));
-        }
-    }
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    let cand = std::path::PathBuf::from(home)
-        .join(".elan")
-        .join("bin")
-        .join(if cfg!(windows) { "lean.exe" } else { "lean" });
-    cand.is_file().then_some(cand)
-}
-
-fn verify_live_lean4(src: &str, label: &str) {
-    let lean = find_lean_exe().expect("live Lean 4.37.0 (`lean.exe`) must be available");
-    let tmp = std::env::temp_dir().join(format!(
-        "blind_w62_basin_{label}_{}.lean",
-        std::process::id()
-    ));
-    std::fs::write(&tmp, src).expect("write temp lean file");
-    let out = std::process::Command::new(&lean)
-        .arg(&tmp)
-        .output()
-        .expect("run lean.exe");
-    let _ = std::fs::remove_file(&tmp);
-    assert!(
-        out.status.success(),
-        "[{label}] live Lean 4.37.0 rejected proof!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{src}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr),
-    );
-}
-
-fn verify_live_z3(smt2: &str, label: &str) {
-    let tmp = std::env::temp_dir().join(format!(
-        "blind_w62_basin_{label}_{}.smt2",
-        std::process::id()
-    ));
-    std::fs::write(&tmp, smt2).expect("write temp smt2 file");
-    let script = r#"
-import shutil, subprocess, sys
-src = open(sys.argv[1], encoding="utf-8").read()
-z3_bin = shutil.which("z3")
-if z3_bin:
-    p = subprocess.run([z3_bin, sys.argv[1]], capture_output=True, text=True)
-    if p.returncode != 0:
-        print(p.stdout, p.stderr, file=sys.stderr)
-        sys.exit(p.returncode)
-    lines = [l.strip() for l in p.stdout.splitlines() if l.strip()]
-    assert lines == ["unsat", "unsat", "unsat"], f"unexpected z3 output: {lines}"
-    sys.exit(0)
-import z3
-chunks = src.split("(push 1)")
-header = chunks[0]
-results = []
-for ch in chunks[1:]:
-    body = ch.split("(check-sat)")[0]
-    s = z3.Solver()
-    s.from_string(header + "\n" + body)
-    results.append(str(s.check()))
-assert results == ["unsat", "unsat", "unsat"], f"unexpected z3 results: {results}"
-"#;
-    let out = std::process::Command::new("python")
-        .args(["-c", script, tmp.to_str().unwrap()])
-        .output()
-        .expect("run python z3 verifier");
-    let _ = std::fs::remove_file(&tmp);
-    assert!(
-        out.status.success(),
-        "[{label}] live Z3 rejected SMT2 proof!\nstdout:\n{}\nstderr:\n{}\n--- SMT2 ---\n{smt2}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr),
-    );
-}
-
 fn halts_within(ops: &[CompactOp], init: &[Nat], sv: usize, max_steps: usize) -> Option<usize> {
     if init[sv].is_zero() {
         return Some(0);
@@ -414,6 +338,8 @@ fn wave62_live_lean4_and_z3_three_real_l0_programs() {
     ];
     cases.extend(real_pid_cases);
 
+    let mut lean_batch: Vec<(String, String)> = Vec::with_capacity(cases.len());
+    let mut z3_batch: Vec<(String, String)> = Vec::with_capacity(cases.len());
     for c in cases {
         let cert = ProofCertificate {
             pid: Some(c.pid_str),
@@ -427,28 +353,35 @@ fn wave62_live_lean4_and_z3_three_real_l0_programs() {
         verify_proof_certificate(&c.ops, c.width, &c.init, &cert)
             .unwrap_or_else(|e| panic!("[{}] verify_proof_certificate failed: {e}", c.label));
 
-        // Export & verify LIVE in Lean 4.37.0.
+        // Export & statically audit Lean 4.37.0 proof.
         let lean_src = export_lean4_theorem(&c.ops, c.width, &c.init, &cert);
         audit_lean4_zero_axiom(&lean_src, c.sv, &c.label);
         assert!(lean_src.contains("def inBasin"));
         assert!(lean_src.contains("theorem init_not_in_basin"));
         assert!(lean_src.contains("theorem basin_step_closed"));
-        verify_live_lean4(&lean_src, &c.label);
+        lean_batch.push((c.label.clone(), lean_src));
 
-        // Export & verify LIVE in Z3 (pure LIA, all 3 VCs unsat).
+        // Export & statically audit Z3 (pure LIA, all 3 VCs unsat).
         let smt2_src = export_smt2_theorem(&c.ops, c.width, &c.init, &cert);
         assert!(smt2_src.contains("(set-logic LIA)"));
         assert!(smt2_src.contains("BackwardBasinSaturation"));
-        verify_live_z3(&smt2_src, &c.label);
-
-        eprintln!(
-            "[w62b] {} (pid={:?}): layers={}, cones={}, Lean 4.37.0 PASS, Z3 3x unsat PASS",
-            c.label,
-            cert.pid,
-            c.bb.layers,
-            c.bb.cones.len()
-        );
+        z3_batch.push((c.label, smt2_src));
     }
+
+    let lean_refs: Vec<(&str, &str)> = lean_batch
+        .iter()
+        .map(|(l, s)| (l.as_str(), s.as_str()))
+        .collect();
+    let z3_refs: Vec<(&str, &str)> = z3_batch
+        .iter()
+        .map(|(l, s)| (l.as_str(), s.as_str()))
+        .collect();
+    let ms = crate::lean_batch::verify_lean4_batch("w62b_past_basin", &lean_refs);
+    crate::lean_batch::verify_z3_3unsat_batch("w62b_past_basin", &z3_refs);
+    eprintln!(
+        "[w62b] batched {} BackwardBasinSaturation proofs: Lean 4.37.0 PASS ({ms}ms), Z3 3x unsat PASS",
+        lean_refs.len()
+    );
 }
 
 /// Exact empirical Garden-of-Eden ratio `(goe_count, total_points)` on `[0..=bound]^d`

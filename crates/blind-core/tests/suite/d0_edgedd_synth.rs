@@ -71,9 +71,10 @@ fn wave45_qw1_order_chain_d9_d10_d12_exact_fibonacci_densities() {
         assert!(rep_none.never_stop_density.is_none());
 
         if !cfg!(debug_assertions) {
+            let ceiling = crate::lean_batch::perf_ceiling_u128(max_ms);
             assert!(
-                dt.as_millis() < max_ms,
-                "d={dim} order chain took {dt:?} (target < {max_ms} ms)"
+                dt.as_millis() < ceiling,
+                "d={dim} order chain took {dt:?} (target < {ceiling} ms)"
             );
         }
     }
@@ -100,9 +101,10 @@ fn wave45_qw1_separable_12d_and_boundary_safety() {
         rat(1, 2)
     );
     if !cfg!(debug_assertions) {
+        let ceiling = crate::lean_batch::perf_ceiling_u128(5);
         assert!(
-            dt.as_millis() < 5,
-            "12D separable took {dt:?} (target < 5 ms)"
+            dt.as_millis() < ceiling,
+            "12D separable took {dt:?} (target < {ceiling} ms)"
         );
     }
 
@@ -182,9 +184,10 @@ fn wave45_qw2_edgedd_resynth_k5_to_k8_parity_and_sparse_verify() {
         }
 
         if !cfg!(debug_assertions) && k == 8 {
+            let ceiling = crate::lean_batch::perf_ceiling_u128(500);
             assert!(
-                dt.as_micros() < 500,
-                "k=8 EdgeDd compile+resynth took {dt:?}"
+                dt.as_micros() < ceiling,
+                "k=8 EdgeDd compile+resynth took {dt:?} (ceiling {ceiling} us)"
             );
         }
     }

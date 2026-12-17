@@ -414,9 +414,11 @@ fn wave26_positive_fir_clock_ladder_t2p96_and_pos_fir_h4_t100_under_25us() {
         (fc_ns % 1000) / 10,
     );
     #[cfg(not(debug_assertions))]
-    assert!(
-        avg_ns < 100_000,
-        "pos_fir_h4_T100 warm avg {} ns exceeded 100 us release ceiling",
-        avg_ns
-    );
+    {
+        let ceiling = crate::lean_batch::perf_ceiling_u128(100_000);
+        assert!(
+            avg_ns < ceiling,
+            "pos_fir_h4_T100 warm avg {avg_ns} ns exceeded {ceiling} ns release ceiling"
+        );
+    }
 }

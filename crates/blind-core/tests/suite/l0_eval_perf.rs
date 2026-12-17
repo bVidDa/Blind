@@ -92,9 +92,10 @@ fn opt02_fib_tribonacci_pell_padovan_t2p21_fast_budget() {
             "{name}: expected ValueBitsExceeded, got {err:?}"
         );
         // Must reject via O(1) pre-check without squaring 1M-bit matrices.
+        let ceiling = crate::lean_batch::perf_ceiling_u128(25);
         assert!(
-            elapsed.as_millis() < 25,
-            "{name}: pre-check took {elapsed:?}, expected < 25ms"
+            elapsed.as_millis() < ceiling,
+            "{name}: pre-check took {elapsed:?}, expected < {ceiling}ms"
         );
         // Direct apply_power must also reject via the pre-check.
         let direct_err = mat.apply_power(&x0, steps, &budget).unwrap_err();

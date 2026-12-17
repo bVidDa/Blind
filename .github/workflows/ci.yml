@@ -117,11 +117,11 @@ jobs:
 
       - name: Build release workspace and PyO3 _core extension
         run: |
-          cargo build --release --workspace
-          maturin develop --release
+          cargo build --profile release-fast --workspace --exclude blind-py
+          maturin develop --profile release-fast
 
       - name: Rust release tests
-        run: cargo test --release --workspace
+        run: cargo test --profile release-fast --workspace
 
       - name: Python differential & parity tests (PyO3 + ctypes)
         env:

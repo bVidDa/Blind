@@ -918,9 +918,10 @@ fn wave55_l2_hoist_fib_t2000_x10_speedup_ge_50x() {
         best_hoist_ns / 1_000,
         speedup_x,
     );
+    let min_speedup = crate::lean_batch::perf_min_speedup_u128(50);
     assert!(
-        base_ns >= best_hoist_ns.saturating_mul(50),
-        "expected >= 50x speedup, got {speedup_x}x (base={base_ns}ns, hoisted={best_hoist_ns}ns)"
+        base_ns >= best_hoist_ns.saturating_mul(min_speedup),
+        "expected >= {min_speedup}x speedup, got {speedup_x}x (base={base_ns}ns, hoisted={best_hoist_ns}ns)"
     );
 }
 

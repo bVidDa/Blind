@@ -301,7 +301,13 @@ fn nested_l2_l3_guarded_pure_d0_tree_const_and_poly_parity_1e9() {
     assert_eq!(res.first_zero, StopResult::Never);
     assert_eq!(res.values[pos(0)], Nat::from_u64(1_000_000_002));
     #[cfg(not(debug_assertions))]
-    assert!(us < 250, "expected < 250 us at T=1e9, got {us} us");
+    {
+        let ceiling = crate::lean_batch::perf_ceiling_u128(250);
+        assert!(
+            us < ceiling,
+            "expected < {ceiling} us at T=1e9, got {us} us"
+        );
+    }
 }
 
 #[test]
@@ -339,7 +345,13 @@ fn guarded_d0_periodic_face_growing_timer_parity_1e9() {
     eprintln!("guarded_d0_periodic_face_growing_timer T=1e9: {us} us");
     assert_eq!(res.values[pos(0)], Nat::from_u64(2_000_000_002));
     #[cfg(not(debug_assertions))]
-    assert!(us < 250, "expected < 250 us at T=1e9, got {us} us");
+    {
+        let ceiling = crate::lean_batch::perf_ceiling_u128(250);
+        assert!(
+            us < ceiling,
+            "expected < {ceiling} us at T=1e9, got {us} us"
+        );
+    }
 }
 
 #[test]
@@ -381,7 +393,13 @@ fn cubic_and_quartic_affine_delta_growing_timer_parity_1e9() {
     assert_eq!(res.first_zero, StopResult::Never);
     assert_eq!(res.values[pos(0)], Nat::from_u64(n1e9 + 1));
     #[cfg(not(debug_assertions))]
-    assert!(us < 250, "expected < 250 us at T=1e9, got {us} us");
+    {
+        let ceiling = crate::lean_batch::perf_ceiling_u128(250);
+        assert!(
+            us < ceiling,
+            "expected < {ceiling} us at T=1e9, got {us} us"
+        );
+    }
 }
 
 #[test]

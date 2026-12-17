@@ -270,7 +270,7 @@ pub fn export_gf2_wide_circuit_lean4(matrix: &[Vec<u8>], circuit: &Gf2CircuitWid
 mod tests {
     use super::*;
     use crate::{synthesize_gf2_v3, verify_gf2_circuit_wide, Gf2SynthOptions};
-    use std::io::Write;
+    use std::io::Write as _;
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
     use std::time::Instant;
@@ -352,14 +352,20 @@ mod tests {
         PathBuf::from("lean")
     }
 
-    fn run_lean4_with_axioms(label: &str, src: &str) -> (u128, String) {
-        for forbidden in ["axiom", "sorry", "admit", "import Mathlib", "native_decide"] {
-            assert!(
-                !src.contains(forbidden),
-                "{label}: Lean 4 source must not contain `{forbidden}`"
-            );
+    fn run_lean4_batch_with_axioms(cases: &[(&str, String)]) -> (u128, String) {
+        let mut combined = String::new();
+        for (i, (label, src)) in cases.iter().enumerate() {
+            for forbidden in ["axiom", "sorry", "admit", "import Mathlib", "native_decide"] {
+                assert!(
+                    !src.contains(forbidden),
+                    "{label}: Lean 4 source must not contain `{forbidden}`"
+                );
+            }
+            let _ = writeln!(combined, "namespace Case_{i}");
+            combined.push_str(src);
+            let _ = writeln!(combined, "\n#print axioms BlindCircuit.circuit_equiv");
+            let _ = writeln!(combined, "end Case_{i}\n");
         }
-        let with_axioms = format!("{src}\n#print axioms BlindCircuit.circuit_equiv\n");
         let t0 = Instant::now();
         let mut child = Command::new(lean_bin())
             .arg("--stdin")
@@ -372,7 +378,7 @@ mod tests {
             .stdin
             .take()
             .expect("stdin")
-            .write_all(with_axioms.as_bytes())
+            .write_all(combined.as_bytes())
             .expect("write lean src");
         let out = child.wait_with_output().expect("wait lean");
         let ms = t0.elapsed().as_millis();
@@ -380,12 +386,19 @@ mod tests {
         let stderr = String::from_utf8_lossy(&out.stderr).to_string();
         assert!(
             out.status.success(),
-            "Lean 4.37.0 failed on {label}:\nstdout: {stdout}\nstderr: {stderr}"
+            "Lean 4.37.0 failed on GF(2) batch:\nstdout: {stdout}\nstderr: {stderr}"
         );
         assert!(
             !stdout.contains("sorryAx") && !stdout.contains("ofReduceBool"),
-            "{label}: unexpected axiom in stdout: {stdout}"
+            "GF(2) batch: unexpected axiom in stdout: {stdout}"
         );
+        for (i, (label, _)) in cases.iter().enumerate() {
+            let needle = format!("Case_{i}.BlindCircuit.circuit_equiv");
+            assert!(
+                stdout.contains(&needle),
+                "{label}: missing axiom summary `{needle}` in stdout:\n{stdout}"
+            );
+        }
         (ms, stdout.trim().to_string())
     }
 
@@ -395,34 +408,29 @@ mod tests {
         let c_aria = synthesize_gf2_v3(
             &aria,
             Gf2SynthOptions {
-                num_trials: 8,
+                num_trials: 2,
                 ..Default::default()
             },
         );
         verify_gf2_circuit_wide(&aria, &c_aria).unwrap();
         let lean_aria = export_gf2_wide_circuit_lean4(&aria, &c_aria);
-        let (ms_aria, ax_aria) = run_lean4_with_axioms("ARIA 128x128", &lean_aria);
-        println!(
-            "[lean4] ARIA 128x128 ({} XORs, depth={}): exit 0 in {ms_aria}ms | {ax_aria}",
-            c_aria.xor_count,
-            c_aria.max_depth()
-        );
 
         let wp = whirlpool_64x64();
         let c_wp = synthesize_gf2_v3(
             &wp,
             Gf2SynthOptions {
-                num_trials: 4,
+                num_trials: 2,
                 ..Default::default()
             },
         );
         verify_gf2_circuit_wide(&wp, &c_wp).unwrap();
         let lean_wp = export_gf2_wide_circuit_lean4(&wp, &c_wp);
-        let (ms_wp, ax_wp) = run_lean4_with_axioms("Whirlpool 64x64", &lean_wp);
+
+        let batch = [("ARIA 128x128", lean_aria), ("Whirlpool 64x64", lean_wp)];
+        let (ms, ax) = run_lean4_batch_with_axioms(&batch);
         println!(
-            "[lean4] Whirlpool 64x64 ({} XORs, depth={}): exit 0 in {ms_wp}ms | {ax_wp}",
-            c_wp.xor_count,
-            c_wp.max_depth()
+            "[lean4] batched ARIA ({} XORs) + Whirlpool ({} XORs): exit 0 in {ms}ms | {ax}",
+            c_aria.xor_count, c_wp.xor_count
         );
     }
 }

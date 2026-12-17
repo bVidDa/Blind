@@ -220,8 +220,11 @@ fn wave22_inspect_latency_under_half_ms() {
         pids.len()
     );
     #[cfg(not(debug_assertions))]
-    assert!(
-        avg_us < 500.0,
-        "Pool::inspect exceeded 0.5 ms target: {avg_us:.2} us"
-    );
+    {
+        let ceiling = crate::lean_batch::perf_ceiling_f64(500.0);
+        assert!(
+            avg_us < ceiling,
+            "Pool::inspect exceeded {ceiling:.1} us target: {avg_us:.2} us"
+        );
+    }
 }

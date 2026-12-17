@@ -281,10 +281,17 @@ mod tests {
         PathBuf::from("lean")
     }
 
-    fn run_lean_with_axioms(label: &str, src: &str, thm: &str) -> (u128, String) {
-        let mut with_check = String::with_capacity(src.len() + 64);
-        with_check.push_str(src);
-        with_check.push_str(&format!("\n#print axioms BlindCircuit.{thm}\n"));
+    fn run_lean_batch_with_axioms(cases: &[(&str, String, &str)]) -> (u128, String) {
+        let mut combined = String::new();
+        for (i, (label, src, thm)) in cases.iter().enumerate() {
+            for bad in ["sorry", "axiom", "omega", "native_decide"] {
+                assert!(!src.contains(bad), "{label} contains forbidden {bad}");
+            }
+            let _ = writeln!(combined, "namespace Case_{i}");
+            combined.push_str(src);
+            let _ = writeln!(combined, "\n#print axioms BlindCircuit.{thm}");
+            let _ = writeln!(combined, "end Case_{i}\n");
+        }
 
         let start = Instant::now();
         let mut child = Command::new(lean_executable())
@@ -298,7 +305,7 @@ mod tests {
             .stdin
             .take()
             .expect("lean stdin")
-            .write_all(with_check.as_bytes())
+            .write_all(combined.as_bytes())
             .expect("write lean proof");
         let out = child.wait_with_output().expect("wait for lean");
         let ms = start.elapsed().as_millis();
@@ -306,13 +313,20 @@ mod tests {
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(
             out.status.success(),
-            "lean failed on {label} (exit {:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
+            "lean failed on MCM batch (exit {:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
             out.status.code()
         );
         assert!(
             !stdout.contains("sorryAx"),
-            "{label} must not depend on sorryAx: {stdout}"
+            "MCM batch must not depend on sorryAx: {stdout}"
         );
+        for (i, (label, _, thm)) in cases.iter().enumerate() {
+            let needle = format!("Case_{i}.BlindCircuit.{thm}");
+            assert!(
+                stdout.contains(&needle),
+                "{label}: missing axiom summary `{needle}` in stdout:\n{stdout}"
+            );
+        }
         (ms, stdout.trim().to_string())
     }
 
@@ -352,25 +366,24 @@ mod tests {
         verify_mcm_circuit(&hevc).unwrap();
         assert_eq!(hevc.op_count, 13);
         let lean_hevc = export_mcm_circuit_lean4(&hevc);
-        let (ms_hevc, ax_hevc) = run_lean_with_axioms("HEVC 32-pt", &lean_hevc, "mcm_equiv");
-        println!("[lean4_mcm] HEVC 32-pt (13 ops): exit 0 in {ms_hevc}ms | {ax_hevc}");
 
         // 2. 699051 (5 ops)
         let c699 = synthesize_mcm_shl(&[699_051], 24, None);
         verify_mcm_circuit(&c699).unwrap();
         assert_eq!(c699.op_count, 5);
         let lean_699 = export_mcm_circuit_lean4(&c699);
-        let (ms_699, ax_699) = run_lean_with_axioms("699051", &lean_699, "mcm_equiv");
-        println!("[lean4_mcm] 699051 (5 ops): exit 0 in {ms_699}ms | {ax_699}");
 
         // 3. Edge cases: zeros, negative signs, i64::MIN, i64::MAX
         let edge = synthesize_mcm_shl(&[0, 1, -1, 2, -16, i64::MIN, -713, 1245], 12, None);
         verify_mcm_circuit(&edge).unwrap();
         let lean_edge = export_mcm_circuit_lean4(&edge);
-        let (ms_edge, ax_edge) = run_lean_with_axioms("edge cases", &lean_edge, "mcm_equiv");
-        println!(
-            "[lean4_mcm] edge cases ({} ops): exit 0 in {ms_edge}ms | {ax_edge}",
-            edge.op_count
-        );
+
+        let batch = [
+            ("HEVC 32-pt", lean_hevc, "mcm_equiv"),
+            ("699051", lean_699, "mcm_equiv"),
+            ("edge cases", lean_edge, "mcm_equiv"),
+        ];
+        let (ms, ax) = run_lean_batch_with_axioms(&batch);
+        println!("[lean4_mcm] batched 3 MCM proofs: exit 0 in {ms}ms | {ax}");
     }
 }
