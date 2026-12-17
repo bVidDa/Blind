@@ -23,7 +23,8 @@ for exponent in (63, 64, 128):
     assert cell['state_in'] == [str(1 << exponent), '0'], cell
     assert cell['state_out'] == ['0', '0'], cell
     assert cell['fate'] == {'Halts': 1}, cell
-    assert cell['prime_factor_count'] == len(cell['prime_factors']) == 0, cell
+    assert cell['prime_factor_count'] == len(cell['prime_factors']) == 1, cell
+    assert cell['prime_factors'] == ['19'], cell
     win = ba.render_table_window(19, s, 1, 1, coord='morton', mode='fate', limits='canonical')
     assert (win['codes'], win['magnitudes']) == ([2], [1]), win
 """

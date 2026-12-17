@@ -103,6 +103,7 @@ impl Eq for PrimeAtlas {}
 pub(crate) fn parse_limits_kind(limits_kind: &str) -> (&'static str, Limits) {
     match limits_kind.trim().to_ascii_lowercase().as_str() {
         "d0" => ("d0", Limits::d0()),
+        "l1h1_d0" | "l1h1d0" | "l1_d0" => ("l1h1_d0", Limits::l1h1_d0()),
         "canonical" | "full" | "default" | "unlimited" => ("canonical", Limits::default()),
         _ => ("l0", Limits::l0()),
     }
@@ -112,6 +113,7 @@ fn limits_kind_to_tag(kind: &str) -> u32 {
     match kind {
         "d0" => 1,
         "canonical" => 2,
+        "l1h1_d0" => 3,
         _ => 0,
     }
 }
@@ -121,6 +123,7 @@ fn limits_tag_to_kind(tag: u32) -> Result<&'static str, StoreError> {
         0 => Ok("l0"),
         1 => Ok("d0"),
         2 => Ok("canonical"),
+        3 => Ok("l1h1_d0"),
         other => Err(StoreError::Decode(format!(
             "unknown BLNDPRAT limits tag {other}"
         ))),

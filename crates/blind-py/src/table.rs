@@ -2,8 +2,8 @@
 //! `render_table_window`, `inspect_table_cell`, `render_macro_pyramid`, `trace_genealogy`.
 
 use blind_bigint::Nat;
-use blind_codec::{decode as codec_decode, Limits};
-use blind_ir::{lower_tree, prime_factorize_l0};
+use blind_codec::Limits;
+use blind_dispatch::parse::extract_prime_factor_pids;
 use blind_table::{
     inspect_table_cell as table_inspect_cell, render_macro_pyramid as table_render_macro_pyramid,
     render_table_window as table_render_window, trace_genealogy as table_trace_genealogy,
@@ -15,7 +15,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyBool, PyBytes, PyDict, PyString};
 use serde_json::{json, Value};
 
-use crate::py_util::{encode_l0_ops_pid, json_str_to_py, py_to_u64_dec, value_to_py, StrictUsize};
+use crate::py_util::{json_str_to_py, py_to_u64_dec, value_to_py, StrictUsize};
 
 fn py_to_dec_string(obj: &Bound<'_, PyAny>, name: &str) -> PyResult<String> {
     if obj.is_instance_of::<PyBool>() {
@@ -55,9 +55,10 @@ fn parse_limits_kind(s: &str) -> PyResult<TableLimitsKind> {
     match s.trim().to_ascii_lowercase().as_str() {
         "l0" => Ok(TableLimitsKind::L0),
         "d0" => Ok(TableLimitsKind::D0),
+        "l1h1_d0" | "l1h1d0" | "l1_d0" => Ok(TableLimitsKind::L1H1D0),
         "canonical" | "full" | "default" | "unlimited" => Ok(TableLimitsKind::Canonical),
         other => Err(PyValueError::new_err(format!(
-            "unknown limits {other:?}; expected 'l0', 'd0', or 'canonical'"
+            "unknown limits {other:?}; expected 'l0', 'd0', 'l1h1_d0', or 'canonical'"
         ))),
     }
 }
@@ -66,6 +67,7 @@ fn limits_str(k: TableLimitsKind) -> &'static str {
     match k {
         TableLimitsKind::L0 => "l0",
         TableLimitsKind::D0 => "d0",
+        TableLimitsKind::L1H1D0 => "l1h1_d0",
         TableLimitsKind::Canonical => "canonical",
     }
 }
@@ -101,15 +103,18 @@ impl<'py> FromPyObject<'py> for TableLimitsArg {
             if lim.inner == Limits::d0() {
                 return Ok(Self(TableLimitsKind::D0));
             }
+            if lim.inner == Limits::l1h1_d0() {
+                return Ok(Self(TableLimitsKind::L1H1D0));
+            }
             if lim.inner == Limits::default() {
                 return Ok(Self(TableLimitsKind::Canonical));
             }
             return Err(PyValueError::new_err(
-                "genealogy limits must be 'l0', 'd0', or 'canonical'",
+                "table limits must be 'l0', 'd0', 'l1h1_d0', or 'canonical'",
             ));
         }
         Err(PyTypeError::new_err(
-            "limits must be 'l0', 'd0', 'canonical', Limits, or None",
+            "limits must be 'l0', 'd0', 'l1h1_d0', 'canonical', Limits, or None",
         ))
     }
 }
@@ -157,29 +162,6 @@ fn extract_state_dec(obj: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
         out.push(nat.to_decimal_string());
     }
     Ok(out)
-}
-
-fn extract_prime_factor_pids(pid_str: &str, limits: TableLimitsKind) -> Vec<String> {
-    let Ok(pid) = Nat::from_decimal_str(pid_str) else {
-        return Vec::new();
-    };
-    let Ok(nodes) = codec_decode(&pid, &limits.to_limits(), None) else {
-        return Vec::new();
-    };
-    let Ok(ir) = lower_tree(&nodes) else {
-        return Vec::new();
-    };
-    let Some(ops) = ir.flat_ops() else {
-        return Vec::new();
-    };
-    if ops.is_empty() {
-        return Vec::new();
-    }
-    let fact = prime_factorize_l0(ops, ir.width);
-    fact.factors
-        .iter()
-        .filter_map(|f| encode_l0_ops_pid(&f.normal_form.ops))
-        .collect()
 }
 
 /// Render an exact 2D window of La Gran Tabla (`blind-table`).
@@ -347,9 +329,17 @@ pub(crate) fn inspect_table_cell(
     value_to_py(py, &val)
 }
 
-/// Render a macro-scale Grand Table pyramid over L0 PIDs `[p0, p0 + total_span)`.
+/// Render a macro-scale Grand Table pyramid over PIDs `[p0, p0 + total_span)`.
 #[pyfunction]
-#[pyo3(signature = (p0, total_span, num_tiles=StrictUsize(32), *, sample_per_tile=StrictUsize(64), include_phase_sample=false))]
+#[pyo3(signature = (
+    p0,
+    total_span,
+    num_tiles=StrictUsize(32),
+    *,
+    sample_per_tile=StrictUsize(64),
+    include_phase_sample=false,
+    limits=TableLimitsArg(TableLimitsKind::L0)
+))]
 pub(crate) fn render_macro_pyramid(
     py: Python<'_>,
     p0: &Bound<'_, PyAny>,
@@ -357,6 +347,7 @@ pub(crate) fn render_macro_pyramid(
     num_tiles: StrictUsize,
     sample_per_tile: StrictUsize,
     include_phase_sample: bool,
+    limits: TableLimitsArg,
 ) -> PyResult<Py<PyAny>> {
     let query = MacroPyramidQuery {
         p0: py_to_u64_dec(p0, "p0", 1)?,
@@ -364,6 +355,7 @@ pub(crate) fn render_macro_pyramid(
         num_tiles: num_tiles.0,
         sample_per_tile: sample_per_tile.0,
         include_phase_sample,
+        limits: limits.0,
     };
     let json_s = py
         .allow_threads(|| {

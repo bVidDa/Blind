@@ -468,3 +468,96 @@ fn v310_stop_before_budget_with_guard_safe_min_k_and_l1_idempotent_tree() {
     assert_eq!(mat.get(p0, p0), &Nat::ONE);
     assert_eq!(mat.get(p1, p0), &Nat::from_u64(10));
 }
+
+#[test]
+fn v310_l2_calling_l1h1_d0_bridge_plan_matrix_orbit_and_parity() {
+    let mut pool = Pool::default();
+
+    // Explicit L2 region whose inner CALL is a non-idempotent, non-macro-lowered periodic L1H1-D0:
+    // Inner L1H1-D0 reloads its timer v1 from v2 (via v5), runs CALL(v1){swap v3 <-> v4} with counter v6.
+    // Body swap is period-2 (`v3 -> v7; v4 -> v3; v7 -> v4`), so macro-lowering declines and
+    // `RegionSummary` selects `ChildEvalPlan::L1H1D0(Arc<L1H1D0Plan>)`.
+    let l1_body = vec![
+        cp2(2, 5, 1),
+        mv(5, 2),
+        call(1, None, Some(6), vec![mv(3, 7), mv(4, 3), mv(7, 4)]),
+    ];
+    let l2_nodes = vec![call(0, None, Some(8), l1_body)];
+    let (l2_ir, l2_ord) = cook(&mut pool, &l2_nodes);
+
+    let child_ir = match &l2_ir.items[0] {
+        blind_ir::RegionItem::CallNode { child, .. } => child,
+        _ => panic!("expected outer L2 CallNode"),
+    };
+    let child_sum = get_or_build_region_summary(&mut pool, child_ir);
+    assert!(
+        matches!(child_sum.child_eval_plan, ChildEvalPlan::L1H1D0(_)),
+        "expected ChildEvalPlan::L1H1D0, got {:?}",
+        child_sum.child_eval_plan
+    );
+
+    // Verify `compile_k_pass_matrix` via L1H1D0 arm matches literal evaluation.
+    let sub_init: Vec<Nat> = vec![Nat::from_u64(3); child_ir.width];
+    let sub_vals: Vec<Option<Nat>> = sub_init.iter().cloned().map(Some).collect();
+    let mat = compile_k_pass_matrix(
+        &mut pool,
+        child_ir,
+        &sub_vals,
+        &Nat::from_u64(7),
+        &BitBudget::default(),
+    )
+    .unwrap()
+    .expect("L1H1-D0 compile_k_pass_matrix must succeed for constant-timer periodic body");
+    let lit_child = eval_region_literal(
+        child_ir,
+        &sub_init,
+        &Nat::from_u64(7),
+        None,
+        &BitBudget::default(),
+    )
+    .unwrap();
+    let mat_out = mat.mul_vec(&sub_init, &BitBudget::default()).unwrap();
+    assert_eq!(mat_out, lit_child.values);
+
+    // Verify `build_support_orbit` via L1H1D0 arm on all child coordinates.
+    for sv in 0..child_ir.width {
+        let orb = build_support_orbit(&mut pool, child_ir, &sub_init, sv)
+            .expect("L1H1-D0 build_support_orbit must succeed for periodic body");
+        for t in 0u64..=6 {
+            let lit = eval_region_literal(
+                child_ir,
+                &sub_init,
+                &Nat::from_u64(t),
+                None,
+                &BitBudget::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                orb.empty(&Nat::from_u64(t)),
+                lit.values[sv].is_zero(),
+                "orbit mismatch at sv={sv}, t={t}"
+            );
+        }
+    }
+
+    // Verify full L2 outer execution matches literal parity (unstopped and with stop_var).
+    let init = map_init(&l2_ord, &[5, 0, 3, 11, 17, 0, 0, 0, 0]);
+    assert_literal_parity(&mut pool, &l2_ir, &init, 1, None, "l2_l1h1_t1");
+    assert_literal_parity(&mut pool, &l2_ir, &init, 4, None, "l2_l1h1_t4");
+    for sv in 0..l2_ir.width.min(6) {
+        assert_literal_parity(&mut pool, &l2_ir, &init, 4, Some(sv), "l2_l1h1_stop");
+    }
+
+    // Verify L2 flagship PIDs (415, 900, 27040) under canonical limits with exact literal parity.
+    let can = Limits::default();
+    for pid in [415u64, 900, 27_040] {
+        let ir = pool.analyze(&Nat::from_u64(pid), &can, None).unwrap();
+        let _sum = get_or_build_region_summary(&mut pool, &ir);
+        for item in &ir.items {
+            if let blind_ir::RegionItem::CallNode { child, .. } = item {
+                let _csum = get_or_build_region_summary(&mut pool, child);
+            }
+        }
+        check_pid_parity(&mut pool, pid, &can, &[1, 3, 8, 16]);
+    }
+}

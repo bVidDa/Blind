@@ -32,7 +32,7 @@ pub(crate) fn atlas_tools_schema() -> Vec<Value> {
                     "coord": { "type": "string", "enum": ["godel", "morton"], "default": "godel" },
                     "mode": { "type": "string", "enum": ["one_step", "horizon", "fate", "past", "age"], "default": "one_step" },
                     "horizon": { "type": "integer", "minimum": 1, "maximum": 256, "default": 1 },
-                    "limits": { "type": "string", "enum": ["l0", "d0", "canonical"], "default": "l0" },
+                    "limits": { "type": "string", "enum": ["l0", "d0", "l1h1_d0", "canonical"], "default": "l0" },
                     "prime_only": { "type": "boolean", "default": false },
                     "morton_width": { "type": "integer", "minimum": 1, "maximum": 32, "default": 4 }
                 }
@@ -49,7 +49,8 @@ pub(crate) fn atlas_tools_schema() -> Vec<Value> {
                     "span": { "type": "integer", "minimum": 1, "maximum": 10000000, "description": "Alias for total_span" },
                     "num_tiles": { "type": "integer", "minimum": 1, "maximum": 512, "default": 16 },
                     "sample_per_tile": { "type": "integer", "minimum": 0, "maximum": 1024, "default": 64 },
-                    "include_phase_sample": { "type": "boolean", "default": false }
+                    "include_phase_sample": { "type": "boolean", "default": false },
+                    "limits": { "type": "string", "enum": ["l0", "d0", "l1h1_d0", "canonical"], "default": "l0" }
                 }
             }
         }),
@@ -63,7 +64,7 @@ pub(crate) fn atlas_tools_schema() -> Vec<Value> {
                     "state": { "type": "array", "description": "Target state vector in N^W (nonnegative integers or decimal strings)" },
                     "stop_var": { "type": "integer", "minimum": 0, "default": 0 },
                     "stop_variable": { "type": "integer", "minimum": 0, "description": "Alias for stop_var" },
-                    "limits": { "type": "string", "enum": ["l0", "d0", "canonical", "full"], "default": "l0" },
+                    "limits": { "type": "string", "enum": ["l0", "d0", "l1h1_d0", "canonical", "full"], "default": "l0" },
                     "past_depth": { "type": "integer", "minimum": 0, "maximum": 6, "default": 4 },
                     "max_past_nodes": { "type": "integer", "minimum": 1, "maximum": 48, "default": 24 },
                     "future_steps": { "type": "integer", "minimum": 0, "maximum": 16, "default": 8 }
@@ -79,7 +80,7 @@ pub(crate) fn atlas_tools_schema() -> Vec<Value> {
                 "properties": {
                     "p0": { "type": "string", "default": "1" },
                     "count": { "type": "integer", "minimum": 0, "maximum": 100000, "default": 10000 },
-                    "limits": { "type": "string", "enum": ["l0", "d0", "canonical"], "default": "l0" },
+                    "limits": { "type": "string", "enum": ["l0", "d0", "l1h1_d0", "canonical"], "default": "l0" },
                     "pairs": {
                         "type": "array",
                         "description": "Optional list of [[in_vec], [out_vec]] integer state pairs for inverse synthesis"
@@ -96,7 +97,7 @@ pub(crate) fn atlas_tools_schema() -> Vec<Value> {
                 "properties": {
                     "p0": { "type": "string", "default": "1", "description": "Starting positive decimal PID" },
                     "count": { "type": "integer", "minimum": 0, "maximum": 100000, "default": 10000 },
-                    "limits": { "type": "string", "enum": ["l0", "d0", "canonical"], "default": "l0" },
+                    "limits": { "type": "string", "enum": ["l0", "d0", "l1h1_d0", "canonical"], "default": "l0" },
                     "max_compose_depth": { "type": "integer", "minimum": 1, "maximum": 3, "default": 2 },
                     "queries": {
                         "type": "array",
@@ -114,7 +115,7 @@ pub(crate) fn atlas_tools_schema() -> Vec<Value> {
                 "properties": {
                     "p0": { "type": "string", "default": "1", "description": "Starting positive decimal PID for PrimeAtlas" },
                     "count": { "type": "integer", "minimum": 0, "maximum": 100000, "default": 10000 },
-                    "limits": { "type": "string", "enum": ["l0", "d0", "canonical"], "default": "l0" },
+                    "limits": { "type": "string", "enum": ["l0", "d0", "l1h1_d0", "canonical"], "default": "l0" },
                     "pairs": {
                         "type": "array",
                         "description": "List of [[in_vec], [out_vec_with_optional_nulls]] state pairs"

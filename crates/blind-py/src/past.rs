@@ -472,10 +472,8 @@ pub(crate) fn build_phase_atlas(
         let ops_opt = ir.flat_ops();
         let atlas = if let Some(ops) = ops_opt {
             core_build_phase_atlas(ops, ir.width, stop_variable)?
-        } else if ir.depth == 1 {
-            build_l1_phase_atlas(&ir, stop_variable, &BitBudget::default())?
         } else {
-            return None;
+            build_l1_phase_atlas(&ir, stop_variable, &BitBudget::default())?
         };
         let lean4_list = lean4.then(|| {
             ops_opt
@@ -541,10 +539,8 @@ pub(crate) fn phase_atlas_classify(
     let val = py.allow_threads(|| {
         let atlas_opt = if let Some(ops) = ir.flat_ops() {
             core_build_phase_atlas(ops, ir.width, stop_variable)
-        } else if ir.depth == 1 {
-            build_l1_phase_atlas(&ir, stop_variable, &BitBudget::default())
         } else {
-            None
+            build_l1_phase_atlas(&ir, stop_variable, &BitBudget::default())
         };
         if let Some(atlas) = atlas_opt {
             blind_dispatch::phase_atlas::classify_compact(&atlas, &ir, &state_nat)

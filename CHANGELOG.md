@@ -2,6 +2,16 @@
 
 All notable releases of **Blind-TIPL** are summarized below. Measured performance baselines live in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
+## [3.1.0] - 2026-12-17
+
+Bottom-Up Hierarchical Execution, Inversion, Formal Proof & `L1H1-D0` Surface Release:
+
+- **Canonical `L1H1-D0` Core & Fast Codec (`blind-codec`, `blind-core`):** Added `Limits::l1h1_d0()` (`max_depth=1, max_deltas=0, max_children=1`), zero-alloc `decode_l1h1_d0_u64`, `BudgetWitness` diagonal witness checks, `L1H1D0Plan` lazy per-entry-mask body-orbit classification (`GuardTerminating`, R1 `Periodic` finite-phase automaton beyond 256-bit horizons, R2 unipotent `Polynomial`, R3 `Exponential` O(1) tetration cutoff with strict pass-`t` STOP precedence), date-only `try_first_zero_l1h1_d0`, ephemeral `HierAux` negative-cache slots, and `L1H1-D0` census/inspect breakdown.
+- **Bottom-Up `RegionSummary` & Hierarchical DAG Peeling (`blind-ir`, `blind-core`):** Added general `mazurkiewicz` commutation in `blind-ir`, cached bottom-up `RegionSummary` (`GrowthSummary`, `SupportSummary`, `ChildEvalPlan` integrating `L1H1D0`, `Idempotent` L1+ trees, `compile_k_pass_matrix`, and `build_support_orbit`), Tarjan-SCC feed-forward 1-stage and 2-stage timer/payment peeling (`dag_split` / `dag_split_stop`) with shadow-budget exclusion and write-only sink anti-recursion fixes.
+- **Hierarchical Formal Proofs & Lean `4.37.0` Exporters (`blind-its`, `blind-core`):** Added `HierSinkSlice` (`ProofAxiom::HierSinkProjected` & `HierBackwardBasin`, lifting Canonical `L2` `PhaseAtlas(0)` closure across `1..=10,000` to `288/368`), native `L1H1-D0` `PhaseAtlas`, multi-`CALL` `l1_reduce` proofs, `BlindL1H1D0Decidable` (`|B| = 1` dichotomy in Lean `4.37.0`), `OneHotRingDivMod` call summaries, exact `L2+` tree `MultiLocIts` with `FlatBlock` chunking, wider `blind-its/multiloc` modular discovery (`n <= 12`), and stuttering-basin / `arith_filter` preservation fixes.
+- **Hierarchical Past Inversion, Prime Sieve & Grand Table (`blind-ir`, `blind-table`):** Added static WCC read-only guard specialization and exact Cartesian `P^{-1}` / `Past Age` assembly, `RegionImageConstraints`, 3-regime `L1H1-D0` past inversion, hierarchical `classify_prime_sieve_region` / `prime_factorize_region` across `L0`–`L2+`, exact zero-float WCC box-GoE product in `blind-table`, and `TableLimitsKind::L1H1D0` across `render_table_window`, `render_macro_pyramid`, and `inspect_table_cell`.
+- **Full 5-Layer `l1h1_d0` Parity (`blind-store`, `blind-dispatch`, `blind-ffi`, `blind-py`, `blind-cli`, `blind-wasm`, Python):** Wired `"l1h1_d0"` across `PrimeAtlas` (`tag = 3`), JSON dispatch, `blind_prime_decompose_query_json` C ABI (preserving `blind_prime_decompose_json`), PyO3 & `ctypes` `render_macro_pyramid` / `prime_decompose(..., limits=...)`, and MCP tool schemas with 100% PyO3 == `ctypes` parity and `wasm32` compatibility.
+
 ## [3.0.2] - 2026-12-17
 
 Lean `4.37.0` Label Sweep & Ecosystem Patch Alignment:

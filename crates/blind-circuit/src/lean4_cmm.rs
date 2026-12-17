@@ -295,7 +295,9 @@ mod tests {
                 let tc = PathBuf::from(&home).join(".elan").join("toolchains");
                 if let Ok(entries) = std::fs::read_dir(&tc) {
                     let mut ps: Vec<_> = entries
-                        .filter_map(|e| e.ok().map(|d| d.path().join("bin").join(name)))
+                        .filter_map(|e| e.ok().map(|d| d.path()))
+                        .filter(|dir| dir.join("lib").join("lean").join("Init.olean").is_file())
+                        .map(|dir| dir.join("bin").join(name))
                         .filter(|p| p.is_file())
                         .collect();
                     ps.sort();

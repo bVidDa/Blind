@@ -73,7 +73,9 @@ def _norm_limits(limits: Any) -> Any:
             "max_variables": limits.max_variables,
             "max_children": limits.max_children,
         }
-    raise TypeError("limits must be 'l0', 'l1', 'd0', 'canonical', Limits, or None")
+    raise TypeError(
+        "limits must be 'l0', 'l1', 'd0', 'l1h1_d0', 'canonical', Limits, or None"
+    )
 
 
 def _norm_nat_seq(seq: Iterable[Any], name: str) -> list[str]:

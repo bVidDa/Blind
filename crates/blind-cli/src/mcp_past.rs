@@ -27,7 +27,7 @@ pub(crate) fn past_tools_schema() -> Vec<Value> {
                     "pid": { "type": "string", "description": "Alias for `program` when passing a decimal PID" },
                     "ops": { "type": "array", "description": "Alias for `program` when passing flat L0 ops" },
                     "width": { "type": "integer", "minimum": 0 },
-                    "limits": { "type": "string", "enum": ["l0", "d0", "canonical"], "default": "l0" },
+                    "limits": { "type": "string", "enum": ["l0", "d0", "l1h1_d0", "canonical"], "default": "l0" },
                     "stop_variable": { "type": "integer", "minimum": 0, "default": 0 },
                     "state": { "type": "array", "description": "Optional target state vector y for exact 1-step pre-image P^{-1}(y)" },
                     "max_preds": { "type": "integer", "minimum": 0, "maximum": 256, "default": 64 },
@@ -47,7 +47,7 @@ pub(crate) fn past_tools_schema() -> Vec<Value> {
                     "pid": { "type": "string", "description": "Alias for `program` when passing a decimal PID" },
                     "ops": { "type": "array", "description": "Alias for `program` when passing flat L0 ops" },
                     "width": { "type": "integer", "minimum": 0 },
-                    "limits": { "type": "string", "enum": ["l0", "d0", "canonical"], "default": "l0" },
+                    "limits": { "type": "string", "enum": ["l0", "d0", "l1h1_d0", "canonical"], "default": "l0" },
                     "include_level3_sieve": { "type": "boolean", "default": false }
                 }
             }
@@ -66,7 +66,7 @@ pub(crate) fn past_tools_schema() -> Vec<Value> {
                     "max_depth": { "type": "integer", "minimum": 0, "maximum": 16, "default": 4 },
                     "max_nodes": { "type": "integer", "minimum": 0, "maximum": 4096, "default": 256 },
                     "stop_variable": { "type": ["integer", "null"], "minimum": 0 },
-                    "limits": { "type": ["string", "null"], "enum": ["canonical", "l0", "d0", null], "default": "canonical" },
+                    "limits": { "type": ["string", "null"], "enum": ["canonical", "l0", "d0", "l1h1_d0", null], "default": "canonical" },
                     "width": { "type": "integer", "minimum": 0 }
                 },
                 "required": ["root"]
@@ -83,7 +83,7 @@ pub(crate) fn past_tools_schema() -> Vec<Value> {
                     "ops": { "type": "array", "description": "Alias for `program`" },
                     "state": { "type": "array", "description": "Target state vector y in N^W (nonnegative integers or decimal strings)" },
                     "root": { "type": "array", "description": "Alias for `state`" },
-                    "limits": { "type": ["string", "null"], "enum": ["l0", "d0", "canonical", "full", null], "default": "l0" },
+                    "limits": { "type": ["string", "null"], "enum": ["l0", "d0", "l1h1_d0", "canonical", "full", null], "default": "l0" },
                     "max_steps": { "type": "integer", "minimum": 1, "maximum": 4096, "default": 64 },
                     "width": { "type": "integer", "minimum": 0 }
                 }
@@ -99,7 +99,7 @@ pub(crate) fn past_tools_schema() -> Vec<Value> {
                     "pid": { "type": "string", "description": "Alias for `program`" },
                     "ops": { "type": "array", "description": "Alias for `program`" },
                     "stop_variable": { "type": "integer", "minimum": 0, "default": 0 },
-                    "limits": { "type": ["string", "null"], "enum": ["l0", "d0", "canonical", "full", null], "default": "l0" },
+                    "limits": { "type": ["string", "null"], "enum": ["l0", "d0", "l1h1_d0", "canonical", "full", null], "default": "l0" },
                     "state": { "type": "array", "description": "Optional state vector in N^W to classify in O(1)" },
                     "region_index": { "type": ["integer", "null"], "minimum": 0, "description": "Optional region index for Lean 4 / SMT2 export" },
                     "lean4": { "type": "boolean", "default": false },
@@ -119,7 +119,7 @@ pub(crate) fn past_tools_schema() -> Vec<Value> {
                     "initial": { "type": "array", "description": "Initial state vector x0 in N^W" },
                     "input": { "type": "array", "description": "Alias for `initial`" },
                     "stop_variable": { "type": "integer", "minimum": 0, "default": 0 },
-                    "limits": { "type": ["string", "null"], "enum": ["canonical", "full", "l0", "d0", null], "default": "canonical" },
+                    "limits": { "type": ["string", "null"], "enum": ["canonical", "full", "l0", "d0", "l1h1_d0", null], "default": "canonical" },
                     "lean4": { "type": "boolean", "default": false },
                     "theorem_name": { "type": "string", "default": "hier_basin_never_zero" }
                 }

@@ -6,16 +6,27 @@ use blind_core::l0::prime_decompose_level3 as core_prime_decompose_level3;
 use blind_core::l0::prime_frontier::hunt_prime_frontier as core_hunt_prime_frontier;
 use blind_core::l0::simd_census::hunt_frontier_batch_filtered as core_hunt_frontier_batch_filtered;
 use blind_ir::{
-    asymptotic_conjugacy_l0, classify_prime_sieve_l0, lower_tree, prime_factorize_l0,
-    PrimeSieveClass,
+    asymptotic_conjugacy_l0, classify_prime_sieve_l0, classify_prime_sieve_region, lower_tree,
+    prime_factorize_l0, prime_factorize_region, PrimeSieveClass,
 };
 use blind_store::{hash16_hex, PrimeAtlas};
 use serde_json::{json, Value};
 
 use crate::parse::{
-    encode_l0_ops_pid, hex16, ops_to_json, parse_flat_program_val, parse_limits_str,
-    parse_limits_val, parse_pid_val, parse_pos_pid_field, parse_u128_val,
+    count_region_ops, encode_l0_ops_pid, encode_region_pid, hex16, ops_to_json,
+    parse_flat_program_val, parse_limits_str, parse_limits_val, parse_pid_val, parse_pos_pid_field,
+    parse_u128_val,
 };
+
+fn prime_class_name(cls: PrimeSieveClass) -> &'static str {
+    match cls {
+        PrimeSieveClass::IrreduciblePrime => "IrreduciblePrime",
+        PrimeSieveClass::StrictReducible => "StrictReducible",
+        PrimeSieveClass::Composite => "Composite",
+        PrimeSieveClass::PassiveSink => "PassiveSink",
+        PrimeSieveClass::ConstGuard => "ConstGuard",
+    }
+}
 
 /// Compact 9-field Prime PID Sieve summary (WASM `prime_sieve` action).
 pub fn prime_sieve_compact_report(req: &Value) -> Result<Value, String> {
@@ -26,23 +37,28 @@ pub fn prime_sieve_compact_report(req: &Value) -> Result<Value, String> {
     let lim = parse_limits_val(req.get("limits"), Limits::l0())?;
     let nodes = codec_decode(&pid, &lim, None).map_err(|e| format!("decode failed: {e}"))?;
     let ir = lower_tree(&nodes).map_err(|e| format!("lower failed: {e}"))?;
-    let Some(ops) = ir.flat_ops() else {
-        return Err("prime_sieve requires a flat L0 program without CALL".to_string());
-    };
-    let (cls, strict_hash) = classify_prime_sieve_l0(ops, ir.width);
-    let fact = prime_factorize_l0(ops, ir.width);
-    let class_name = match cls {
-        PrimeSieveClass::IrreduciblePrime => "IrreduciblePrime",
-        PrimeSieveClass::StrictReducible => "StrictReducible",
-        PrimeSieveClass::Composite => "Composite",
-        PrimeSieveClass::PassiveSink => "PassiveSink",
-        PrimeSieveClass::ConstGuard => "ConstGuard",
-    };
+    if let Some(ops) = ir.flat_ops() {
+        let (cls, strict_hash) = classify_prime_sieve_l0(ops, ir.width);
+        let fact = prime_factorize_l0(ops, ir.width);
+        return Ok(json!({
+            "pid": pid.to_decimal_string(),
+            "width": ir.width,
+            "ops_count": ops.len(),
+            "class": prime_class_name(cls),
+            "is_irreducible_prime": fact.is_irreducible_prime,
+            "strict_hash": hash16_hex(&strict_hash),
+            "factor_count": fact.factors.len(),
+            "passive_sinks": fact.passive_sinks,
+            "const_guards_count": fact.const_guards.len(),
+        }));
+    }
+    let (cls, strict_hash) = classify_prime_sieve_region(&ir);
+    let fact = prime_factorize_region(&ir);
     Ok(json!({
         "pid": pid.to_decimal_string(),
         "width": ir.width,
-        "ops_count": ops.len(),
-        "class": class_name,
+        "ops_count": count_region_ops(&ir),
+        "class": prime_class_name(cls),
         "is_irreducible_prime": fact.is_irreducible_prime,
         "strict_hash": hash16_hex(&strict_hash),
         "factor_count": fact.factors.len(),
@@ -51,15 +67,100 @@ pub fn prime_sieve_compact_report(req: &Value) -> Result<Value, String> {
     }))
 }
 
-/// Rich 3-level Prime PID Sieve decomposition for a parsed positive `Nat` PID.
-pub fn prime_decompose_by_pid(pid_nat: &Nat, include_asymptotic: bool) -> Result<Value, String> {
-    let nodes = codec_decode(pid_nat, &Limits::l0(), None).map_err(|e| e.to_string())?;
+/// Rich 3-level Prime PID Sieve decomposition for a parsed positive `Nat` PID under `limits`
+/// (defaults to `Limits::l0()`, keeping L0 output bit-identical).
+pub fn prime_decompose_by_pid(
+    pid_nat: &Nat,
+    include_asymptotic: bool,
+    limits: Option<&Limits>,
+) -> Result<Value, String> {
+    let default_lim = Limits::l0();
+    let lim = limits.unwrap_or(&default_lim);
+    let nodes = codec_decode(pid_nat, lim, None).map_err(|e| e.to_string())?;
     let ir = lower_tree(&nodes).map_err(|e| e.to_string())?;
-    let raw_ops = ir
+    if let Some(raw_ops) = ir.flat_ops() {
+        let fact = prime_factorize_l0(raw_ops, ir.width);
+        let strict_pid = encode_l0_ops_pid(&fact.strict.ops);
+        let factors_json: Vec<Value> = fact
+            .factors
+            .iter()
+            .enumerate()
+            .map(|(idx, f)| {
+                json!({
+                    "index": idx,
+                    "vars": f.orig_vars,
+                    "op_count": f.normal_form.ops.len(),
+                    "strict_hash": hex16(&f.normal_form.strict_hash),
+                    "canonical_pid": encode_l0_ops_pid(&f.normal_form.ops),
+                    "ops": ops_to_json(&f.normal_form.ops),
+                })
+            })
+            .collect();
+        let guards_json: Vec<Value> = fact
+            .const_guards
+            .iter()
+            .map(|g| {
+                json!({
+                    "var": g.guard_var,
+                    "branch_if_zero": {
+                        "op_count": g.branch_if_zero.ops.len(),
+                        "strict_hash": hex16(&g.branch_if_zero.strict_hash),
+                        "canonical_pid": encode_l0_ops_pid(&g.branch_if_zero.ops),
+                    },
+                    "branch_if_pos": {
+                        "op_count": g.branch_if_pos.ops.len(),
+                        "strict_hash": hex16(&g.branch_if_pos.strict_hash),
+                        "canonical_pid": encode_l0_ops_pid(&g.branch_if_pos.ops),
+                    },
+                })
+            })
+            .collect();
+        let asymp_json = if include_asymptotic {
+            let a = asymptotic_conjugacy_l0(raw_ops, ir.width);
+            json!({
+                "asymptotic_min_rotation_hash": a.asymptotic_min_rotation_hash.as_ref().map(hex16),
+                "best_rotation": a.best_rotation,
+                "rotations_checked": a.rotations_checked,
+                "warning": "Asymptotic conjugacy only — NEVER valid for direct STOP or single-pass apply equivalence.",
+            })
+        } else {
+            Value::Null
+        };
+        return Ok(json!({
+            "pid": pid_nat.to_decimal_string(),
+            "width": ir.width,
+            "raw_op_count": raw_ops.len(),
+            "raw_ops": ops_to_json(raw_ops),
+            "strict": {
+                "strict_hash": hex16(&fact.strict.strict_hash),
+                "canonical_pid": strict_pid,
+                "op_count": fact.strict.ops.len(),
+                "active_width": fact.strict.active_width,
+                "canonical_to_orig": fact.strict.canonical_to_orig,
+                "ops": ops_to_json(&fact.strict.ops),
+                "removed_dead_ops": fact.strict.removed_dead_ops,
+                "removed_dead_targets": fact.strict.removed_dead_targets,
+                "commuted_swaps": fact.strict.commuted_swaps,
+                "fixpoint_iters": fact.strict.fixpoint_iters,
+                "is_strictly_reduced": fact.strict.is_strictly_reduced(),
+            },
+            "factorization": {
+                "is_irreducible_prime": fact.is_irreducible_prime,
+                "factors": factors_json,
+                "passive_sinks": fact.passive_sinks,
+                "const_guards": guards_json,
+            },
+            "asymptotic": asymp_json,
+        }));
+    }
+
+    let fact = prime_factorize_region(&ir);
+    let strict_pid = encode_region_pid(&fact.strict.region, lim);
+    let strict_ops = fact
+        .strict
+        .region
         .flat_ops()
-        .ok_or_else(|| "prime_decompose requires a flat L0 PID".to_string())?;
-    let fact = prime_factorize_l0(raw_ops, ir.width);
-    let strict_pid = encode_l0_ops_pid(&fact.strict.ops);
+        .map_or_else(Vec::new, ops_to_json);
     let factors_json: Vec<Value> = fact
         .factors
         .iter()
@@ -68,55 +169,31 @@ pub fn prime_decompose_by_pid(pid_nat: &Nat, include_asymptotic: bool) -> Result
             json!({
                 "index": idx,
                 "vars": f.orig_vars,
-                "op_count": f.normal_form.ops.len(),
+                "op_count": count_region_ops(&f.normal_form.region),
                 "strict_hash": hex16(&f.normal_form.strict_hash),
-                "canonical_pid": encode_l0_ops_pid(&f.normal_form.ops),
-                "ops": ops_to_json(&f.normal_form.ops),
+                "canonical_pid": encode_region_pid(&f.normal_form.region, lim),
+                "ops": f.normal_form.region.flat_ops().map_or_else(Vec::new, ops_to_json),
             })
         })
         .collect();
     let guards_json: Vec<Value> = fact
         .const_guards
         .iter()
-        .map(|g| {
-            json!({
-                "var": g.guard_var,
-                "branch_if_zero": {
-                    "op_count": g.branch_if_zero.ops.len(),
-                    "strict_hash": hex16(&g.branch_if_zero.strict_hash),
-                    "canonical_pid": encode_l0_ops_pid(&g.branch_if_zero.ops),
-                },
-                "branch_if_pos": {
-                    "op_count": g.branch_if_pos.ops.len(),
-                    "strict_hash": hex16(&g.branch_if_pos.strict_hash),
-                    "canonical_pid": encode_l0_ops_pid(&g.branch_if_pos.ops),
-                },
-            })
-        })
+        .map(|&v| json!({ "var": v }))
         .collect();
-    let asymp_json = if include_asymptotic {
-        let a = asymptotic_conjugacy_l0(raw_ops, ir.width);
-        json!({
-            "asymptotic_min_rotation_hash": a.asymptotic_min_rotation_hash.as_ref().map(hex16),
-            "best_rotation": a.best_rotation,
-            "rotations_checked": a.rotations_checked,
-            "warning": "Asymptotic conjugacy only — NEVER valid for direct STOP or single-pass apply equivalence.",
-        })
-    } else {
-        Value::Null
-    };
     Ok(json!({
         "pid": pid_nat.to_decimal_string(),
         "width": ir.width,
-        "raw_op_count": raw_ops.len(),
-        "raw_ops": ops_to_json(raw_ops),
+        "depth": ir.depth,
+        "raw_op_count": count_region_ops(&ir),
+        "raw_ops": Vec::<Value>::new(),
         "strict": {
             "strict_hash": hex16(&fact.strict.strict_hash),
             "canonical_pid": strict_pid,
-            "op_count": fact.strict.ops.len(),
+            "op_count": count_region_ops(&fact.strict.region),
             "active_width": fact.strict.active_width,
             "canonical_to_orig": fact.strict.canonical_to_orig,
-            "ops": ops_to_json(&fact.strict.ops),
+            "ops": strict_ops,
             "removed_dead_ops": fact.strict.removed_dead_ops,
             "removed_dead_targets": fact.strict.removed_dead_targets,
             "commuted_swaps": fact.strict.commuted_swaps,
@@ -129,18 +206,19 @@ pub fn prime_decompose_by_pid(pid_nat: &Nat, include_asymptotic: bool) -> Result
             "passive_sinks": fact.passive_sinks,
             "const_guards": guards_json,
         },
-        "asymptotic": asymp_json,
+        "asymptotic": Value::Null,
     }))
 }
 
-/// Rich 3-level Prime PID Sieve decomposition from JSON `{pid, include_asymptotic?}` (FFI / MCP / Studio).
+/// Rich 3-level Prime PID Sieve decomposition from JSON `{pid, include_asymptotic?, limits?}` (FFI / MCP / Studio).
 pub fn prime_decompose_report(req: &Value) -> Result<Value, String> {
     let pid = parse_pos_pid_field(req, "pid")?;
     let include_asymptotic = req
         .get("include_asymptotic")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    prime_decompose_by_pid(&pid, include_asymptotic)
+    let lim = parse_limits_val(req.get("limits"), Limits::l0())?;
+    prime_decompose_by_pid(&pid, include_asymptotic, Some(&lim))
 }
 
 /// Level 3 Prime Sieve decomposition (Pass-1 cone arithmetic pruning + Level 1+2).

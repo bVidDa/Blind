@@ -516,7 +516,9 @@ mod tests {
         };
         if let Some(exe) = rd
             .flatten()
-            .map(|e| e.path().join(bin))
+            .map(|e| e.path())
+            .filter(|dir| dir.join("lib").join("lean").join("Init.olean").is_file())
+            .map(|dir| dir.join(bin))
             .find(|p| p.is_file())
         {
             let p = std::env::temp_dir().join(format!("blind_v290_{tag}.lean"));

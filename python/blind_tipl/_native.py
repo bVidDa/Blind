@@ -281,6 +281,7 @@ class NativeLib:
         lib.blind_simd_census_l0_json.restype = c_void_p
 
         for sym in (
+            "blind_prime_decompose_query_json",
             "blind_inverse_search_hier_json",
             "blind_reduce_l1_to_l0_json",
             "blind_past_age_json",

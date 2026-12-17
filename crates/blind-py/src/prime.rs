@@ -2,10 +2,10 @@
 //! `prime_decompose`, `prime_decompose_level3`, `hunt_prime_frontier`, `build_prime_atlas`,
 //! `inverse_search_primes`, `inverse_search_primes_batch`, `inverse_search_hier`.
 
-use blind_codec::{decode as codec_decode, Limits};
+use blind_codec::Limits;
 use blind_core::l0::prime_decompose_level3 as core_prime_decompose_level3;
 use blind_core::l0::prime_frontier::hunt_prime_frontier as core_hunt_prime_frontier;
-use blind_ir::{asymptotic_conjugacy_l0, lower_tree, prime_factorize_l0};
+use blind_dispatch::prime::prime_decompose_by_pid as dispatch_prime_decompose_by_pid;
 use blind_store::{
     inverse_search_hier as store_inverse_search_hier,
     inverse_search_primes as store_inverse_search_primes,
@@ -20,7 +20,8 @@ use pyo3::types::PyAny;
 use serde_json::{json, Value};
 
 use crate::py_util::{
-    encode_l0_ops_pid, extract_program, ops_to_json, parse_limits_str, py_to_u128, value_to_py,
+    encode_l0_ops_pid, extract_pid_nat, extract_program, ops_to_json, parse_limits_str, py_to_u128,
+    value_to_py, LimitsArg,
 };
 
 type PrimePairs = Vec<(Vec<u64>, Vec<u64>)>;
@@ -121,98 +122,19 @@ fn inverse_result_to_json(res: InversePrimeResult, atlas: &PrimeAtlas) -> Value 
 }
 
 /// 3-level Prime PID Sieve decomposition (Level 1 StrictEq, Level 2 PrimeFactorization,
-/// optional Level 3 AsymptoticConjugacy) for a flat L0 PID.
+/// optional Level 3 AsymptoticConjugacy) for a flat L0 or hierarchical PID.
 #[pyfunction]
-#[pyo3(signature = (pid, include_asymptotic=false))]
+#[pyo3(signature = (pid, include_asymptotic=false, *, limits=LimitsArg(Limits::l0())))]
 pub(crate) fn prime_decompose(
     py: Python<'_>,
     pid: &Bound<'_, PyAny>,
     include_asymptotic: bool,
+    limits: LimitsArg,
 ) -> PyResult<Py<PyAny>> {
-    let pid_nat = crate::py_to_nat(pid, true, "pid must be >= 1")?;
-    if pid_nat.is_zero() {
-        return Err(PyValueError::new_err("pid must be >= 1"));
-    }
+    let pid_nat = extract_pid_nat(pid)?;
     let val = py
-        .allow_threads(|| -> Result<Value, String> {
-            let nodes = codec_decode(&pid_nat, &Limits::l0(), None).map_err(|e| e.to_string())?;
-            let ir = lower_tree(&nodes).map_err(|e| e.to_string())?;
-            let raw_ops = ir
-                .flat_ops()
-                .ok_or_else(|| "prime_decompose requires a flat L0 PID".to_string())?;
-            let fact = prime_factorize_l0(raw_ops, ir.width);
-            let strict_pid = encode_l0_ops_pid(&fact.strict.ops);
-            let factors_json: Vec<Value> = fact
-                .factors
-                .iter()
-                .enumerate()
-                .map(|(idx, f)| {
-                    json!({
-                        "index": idx,
-                        "vars": f.orig_vars,
-                        "op_count": f.normal_form.ops.len(),
-                        "strict_hash": crate::hex16(&f.normal_form.strict_hash),
-                        "canonical_pid": encode_l0_ops_pid(&f.normal_form.ops),
-                        "ops": ops_to_json(&f.normal_form.ops),
-                    })
-                })
-                .collect();
-            let guards_json: Vec<Value> = fact
-                .const_guards
-                .iter()
-                .map(|g| {
-                    json!({
-                        "var": g.guard_var,
-                        "branch_if_zero": {
-                            "op_count": g.branch_if_zero.ops.len(),
-                            "strict_hash": crate::hex16(&g.branch_if_zero.strict_hash),
-                            "canonical_pid": encode_l0_ops_pid(&g.branch_if_zero.ops),
-                        },
-                        "branch_if_pos": {
-                            "op_count": g.branch_if_pos.ops.len(),
-                            "strict_hash": crate::hex16(&g.branch_if_pos.strict_hash),
-                            "canonical_pid": encode_l0_ops_pid(&g.branch_if_pos.ops),
-                        },
-                    })
-                })
-                .collect();
-            let asymp_json = if include_asymptotic {
-                let a = asymptotic_conjugacy_l0(raw_ops, ir.width);
-                json!({
-                    "asymptotic_min_rotation_hash": a.asymptotic_min_rotation_hash.as_ref().map(crate::hex16),
-                    "best_rotation": a.best_rotation,
-                    "rotations_checked": a.rotations_checked,
-                    "warning": "Asymptotic conjugacy only — NEVER valid for direct STOP or single-pass apply equivalence.",
-                })
-            } else {
-                Value::Null
-            };
-            Ok(json!({
-                "pid": pid_nat.to_decimal_string(),
-                "width": ir.width,
-                "raw_op_count": raw_ops.len(),
-                "raw_ops": ops_to_json(raw_ops),
-                "strict": {
-                    "strict_hash": crate::hex16(&fact.strict.strict_hash),
-                    "canonical_pid": strict_pid,
-                    "op_count": fact.strict.ops.len(),
-                    "active_width": fact.strict.active_width,
-                    "canonical_to_orig": fact.strict.canonical_to_orig,
-                    "ops": ops_to_json(&fact.strict.ops),
-                    "removed_dead_ops": fact.strict.removed_dead_ops,
-                    "removed_dead_targets": fact.strict.removed_dead_targets,
-                    "commuted_swaps": fact.strict.commuted_swaps,
-                    "fixpoint_iters": fact.strict.fixpoint_iters,
-                    "is_strictly_reduced": fact.strict.is_strictly_reduced(),
-                },
-                "factorization": {
-                    "is_irreducible_prime": fact.is_irreducible_prime,
-                    "factors": factors_json,
-                    "passive_sinks": fact.passive_sinks,
-                    "const_guards": guards_json,
-                },
-                "asymptotic": asymp_json,
-            }))
+        .allow_threads(|| {
+            dispatch_prime_decompose_by_pid(&pid_nat, include_asymptotic, Some(&limits.0))
         })
         .map_err(PyValueError::new_err)?;
     value_to_py(py, &val)

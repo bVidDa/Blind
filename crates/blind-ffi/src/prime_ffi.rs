@@ -7,7 +7,7 @@ use blind_dispatch::inverse::{
 use blind_dispatch::parse::parse_pos_pid;
 use blind_dispatch::prime::{
     build_prime_atlas_report, hunt_prime_frontier_report, prime_decompose_by_pid,
-    prime_decompose_level3_report, PrimeAtlasProfile,
+    prime_decompose_level3_report, prime_decompose_report, PrimeAtlasProfile,
 };
 use core::ffi::c_char;
 use serde_json::json;
@@ -28,8 +28,23 @@ pub unsafe extern "C" fn blind_prime_decompose_json(
     dispatch_report("blind_prime_decompose_json", || {
         let raw = read_cstr(pid_cstr)?;
         let pid_nat = parse_pos_pid(raw)?;
-        prime_decompose_by_pid(&pid_nat, (flags & 1) != 0)
+        prime_decompose_by_pid(&pid_nat, (flags & 1) != 0, None)
     })
+}
+
+/// 3-level Prime PID Sieve decomposition from a JSON query `{pid, include_asymptotic?, limits?}`.
+///
+/// # Safety
+/// `query_json` must be a valid NUL-terminated UTF-8 JSON string.
+#[no_mangle]
+pub unsafe extern "C" fn blind_prime_decompose_query_json(
+    query_json: *const c_char,
+) -> *mut c_char {
+    dispatch_cstr_report(
+        query_json,
+        "blind_prime_decompose_query_json",
+        prime_decompose_report,
+    )
 }
 
 /// Level 3 Prime Sieve decomposition (Pass-1 exact homogeneous-cone arithmetic pruning + Level 1+2).

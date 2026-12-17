@@ -13,22 +13,38 @@ from ._json_ffi import (
     _atlas_payload,
     _call_json_query,
     _norm_dec,
+    _norm_limits,
     _norm_pairs,
     _norm_program,
 )
 from ._native import get_native
 
 
-def prime_decompose(pid: int, include_asymptotic: bool = False) -> dict:
-    """3-level Prime PID Sieve decomposition for a flat L0 PID."""
-    pid_i = _check_int(pid, "pid", 1)
-    flags = 1 if include_asymptotic else 0
+def prime_decompose(
+    pid: int | str,
+    include_asymptotic: bool = False,
+    *,
+    limits: Any = "l0",
+) -> dict[str, Any]:
+    """3-level Prime PID Sieve decomposition for a flat L0 or hierarchical PID."""
+    pid_s = _norm_dec(pid, "pid", 1)
+    lim = _norm_limits(limits)
     nat = get_native()
+    if hasattr(nat.lib, "blind_prime_decompose_query_json"):
+        return _call_json_query(
+            "blind_prime_decompose_query_json",
+            {
+                "pid": pid_s,
+                "include_asymptotic": bool(include_asymptotic),
+                "limits": lim,
+            },
+        )
+    flags = 1 if include_asymptotic else 0
     fn = nat.lib.blind_prime_decompose_json
     if fn.argtypes is None:
         fn.argtypes = [ctypes.c_char_p, ctypes.c_uint32]
         fn.restype = ctypes.c_void_p
-    ptr = fn(str(pid_i).encode("ascii"), flags)
+    ptr = fn(pid_s.encode("ascii"), flags)
     return nat.take_json(ptr)["report"]
 
 

@@ -225,24 +225,8 @@ pub fn phase_atlas_report(req: &Value, profile: PhaseAtlasProfile) -> Result<Val
     let ops_opt = ir.flat_ops();
     let atlas_opt = if let Some(ops) = ops_opt {
         core_build_phase_atlas(ops, width, stop_var)
-    } else if ir.depth == 1 {
-        build_l1_phase_atlas(&ir, stop_var, &BitBudget::default())
     } else {
-        return Ok(match profile {
-            PhaseAtlasProfile::CompactRaw => Value::Null,
-            PhaseAtlasProfile::DetailedText => json!({
-                "supported": false,
-                "pid": pid_str,
-                "limits": lim_label,
-                "width": width,
-                "stop_variable": stop_var,
-                "reason": "PhaseAtlas requires a depth-0 (L0) or depth-1 (L1) program",
-                "regions": [],
-                "classification": Value::Null,
-                "lean4": Value::Null,
-                "smt2": Value::Null,
-            }),
-        });
+        build_l1_phase_atlas(&ir, stop_var, &BitBudget::default())
     };
 
     let Some(atlas) = atlas_opt else {
@@ -530,10 +514,8 @@ pub fn phase_atlas_classify_report(req: &Value) -> Result<Value, String> {
     }
     let atlas_opt = if let Some(ops) = ir.flat_ops() {
         core_build_phase_atlas(ops, width, stop_var)
-    } else if ir.depth == 1 {
-        build_l1_phase_atlas(&ir, stop_var, &BitBudget::default())
     } else {
-        None
+        build_l1_phase_atlas(&ir, stop_var, &BitBudget::default())
     };
     if let Some(atlas) = atlas_opt {
         Ok(classify_compact(&atlas, &ir, &state))

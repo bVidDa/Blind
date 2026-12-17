@@ -442,10 +442,19 @@ class TestBlindV230(unittest.TestCase):
         self.assertTrue(c_div["proven_never"])
 
     def test_22_phase_atlas_unsupported_call_returns_none_and_open(self) -> None:
-        # Depth-1 L1 PIDs (e.g. PID 19) gained native PhaseAtlas support in v2.6.0;
-        # depth >= 2 nested CALL PIDs (e.g. PID 415) remain unsupported -> None / Open.
-        self.assertIsNone(ba.build_phase_atlas(415, stop_variable=0, limits="canonical"))
-        cls = ba.phase_atlas_classify(415, [1, 1, 1], stop_variable=0, limits="canonical")
+        # Depth-1 L1 PIDs (e.g. PID 19) gained native PhaseAtlas support in v2.6.0,
+        # and depth >= 2 sliceable PIDs (e.g. PID 415) gained HierSinkSlice support in v3.1.0.
+        atlas415 = ba.build_phase_atlas(415, stop_variable=0, limits="canonical")
+        self.assertIsNotNone(atlas415)
+        assert atlas415 is not None
+        self.assertTrue(atlas415["all_regions_resolved"])
+        cls415 = ba.phase_atlas_classify(415, [1, 1, 1], stop_variable=0, limits="canonical")
+        self.assertEqual(cls415["phase"], "Halts")
+
+        # Programs exceeding MAX_PAST_VARS (width > 12) remain unsupported -> None / Open.
+        wide_ops = [([0], [], [13])]
+        self.assertIsNone(ba.build_phase_atlas(wide_ops, stop_variable=0, limits="l0"))
+        cls = ba.phase_atlas_classify(wide_ops, [1] * 14, stop_variable=0, limits="l0")
         self.assertEqual(cls["phase"], "Open")
         self.assertIsNone(cls["region_index"])
         self.assertFalse(cls["proven_never"])

@@ -403,6 +403,7 @@ pub fn macro_pyramid_report(req: &Value, profile: MacroPyramidProfile) -> Result
         .get("include_phase_sample")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let limits = parse_table_limits(req.get("limits"))?;
 
     let query = MacroPyramidQuery {
         p0,
@@ -410,6 +411,7 @@ pub fn macro_pyramid_report(req: &Value, profile: MacroPyramidProfile) -> Result
         num_tiles,
         sample_per_tile,
         include_phase_sample,
+        limits,
     };
     let report = render_macro_pyramid(&query);
     let enc = profile.int_encoding;

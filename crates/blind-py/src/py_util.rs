@@ -47,9 +47,10 @@ pub(crate) fn parse_limits_str(s: &str) -> PyResult<(Limits, &'static str)> {
         "l0" => Ok((Limits::l0(), "l0")),
         "l1" => Ok((Limits::l1(), "l1")),
         "d0" => Ok((Limits::d0(), "d0")),
+        "l1h1_d0" | "l1h1d0" | "l1_d0" => Ok((Limits::l1h1_d0(), "l1h1_d0")),
         "canonical" | "full" | "default" | "unlimited" => Ok((Limits::default(), "canonical")),
         other => Err(PyValueError::new_err(format!(
-            "unknown limits {other:?}; expected 'l0', 'l1', 'd0', or 'canonical'"
+            "unknown limits {other:?}; expected 'l0', 'l1', 'd0', 'l1h1_d0', or 'canonical'"
         ))),
     }
 }
@@ -69,7 +70,7 @@ impl<'py> FromPyObject<'py> for LimitsArg {
             return Ok(Self(lim.inner));
         }
         Err(PyTypeError::new_err(
-            "limits must be 'l0', 'l1', 'd0', 'canonical', Limits, or None",
+            "limits must be 'l0', 'l1', 'd0', 'l1h1_d0', 'canonical', Limits, or None",
         ))
     }
 }

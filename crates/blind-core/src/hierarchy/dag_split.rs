@@ -20,6 +20,7 @@ use crate::hierarchy::clock_query::ClockQuery;
 use crate::hierarchy::lift::has_no_duplicates;
 use crate::hierarchy::{eval_call_fast, eval_region_with_pool, DriverBuilder};
 use crate::literal::check_state_budget;
+use crate::pool::hier_aux::DISPATCH_NO_DAG_SPLIT;
 use crate::pool::Pool;
 use crate::types::{EvalError, EvalResult, StopResult};
 
@@ -398,6 +399,14 @@ fn scatter_child(
     }
 }
 
+#[inline]
+fn all_call_guards_nonzero(region: &RegionIr, initial: &[Nat]) -> bool {
+    region.items.iter().all(|it| match it {
+        RegionItem::CallNode { guard: Some(g), .. } => !initial[*g as usize].is_zero(),
+        _ => true,
+    })
+}
+
 /// Evaluate `region` by Mazurkiewicz pre-sliding, Tarjan SCC decomposition over atomic units,
 /// and exact feed-forward timer/payment channel peeling (1-stage and 2-stage `CALL_1 -> CALL_2`).
 pub fn try_eval_dag_split(
@@ -418,15 +427,25 @@ pub fn try_eval_dag_split(
     {
         return Ok(None);
     }
+    let all_guards_nz = all_call_guards_nonzero(region, initial);
+    if all_guards_nz && (pool.hier_dispatch_mask(region.ir_hash) & DISPATCH_NO_DAG_SPLIT) != 0 {
+        return Ok(None);
+    }
 
     let slid = slide_ops_mazurkiewicz(region);
     let reg = slid.as_deref().unwrap_or(region);
     let Some((infos, all_r, all_w)) = unpack_units(reg, initial) else {
+        if all_guards_nz {
+            pool.set_hier_dispatch_flag(region.ir_hash, DISPATCH_NO_DAG_SPLIT);
+        }
         return Ok(None);
     };
     let (n, global_wo) = (infos.len(), all_w & !all_r);
     let sccs = tarjan_topo_sccs(n, &build_dep_graph(&infos, all_r));
     if sccs.len() < 2 {
+        if all_guards_nz {
+            pool.set_hier_dispatch_flag(region.ir_hash, DISPATCH_NO_DAG_SPLIT);
+        }
         return Ok(None);
     }
 
@@ -463,6 +482,9 @@ pub fn try_eval_dag_split(
         }
     }
     if !is_peeled.iter().any(|&b| b) && !infos.iter().any(|i| i.dead) {
+        if all_guards_nz {
+            pool.set_hier_dispatch_flag(region.ir_hash, DISPATCH_NO_DAG_SPLIT);
+        }
         return Ok(None);
     }
 

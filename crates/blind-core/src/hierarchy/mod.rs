@@ -677,15 +677,29 @@ pub(crate) fn eval_call_fast(
             }
         }
     }
-    // Dispatch on bottom-up `ChildEvalPlan` (Integrator hook: add W1's `L1H1D0` arm here).
-    let raw_res = match summary.child_eval_plan {
+    // Dispatch on bottom-up `ChildEvalPlan`.
+    let raw_res = match &summary.child_eval_plan {
         region_summary::ChildEvalPlan::Idempotent { k, .. } => {
-            eval_idempotent_tree(pool, child, sub_in, &eff_passes, eff_guard, k)
+            eval_idempotent_tree(pool, child, sub_in, &eff_passes, eff_guard, *k)
         }
         region_summary::ChildEvalPlan::L2Alg => {
             if let Some(res) =
                 l2_alg_loops::try_eval_l2_alg_loop(pool, child, sub_in, &eff_passes, eff_guard)?
             {
+                Ok(res)
+            } else {
+                eval_region_with_pool(pool, child, sub_in, &eff_passes, eff_guard)
+            }
+        }
+        region_summary::ChildEvalPlan::L1H1D0(plan) => {
+            let budget = pool.config().bit_budget;
+            if let Some(res) = l1h1_d0::outer_exec::try_eval_l1h1_d0_with_plan(
+                plan,
+                sub_in,
+                &eff_passes,
+                eff_guard,
+                &budget,
+            )? {
                 Ok(res)
             } else {
                 eval_region_with_pool(pool, child, sub_in, &eff_passes, eff_guard)

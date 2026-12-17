@@ -262,7 +262,9 @@ mod tests {
                 let toolchains = PathBuf::from(&home).join(".elan").join("toolchains");
                 if let Ok(entries) = std::fs::read_dir(&toolchains) {
                     let mut paths: Vec<PathBuf> = entries
-                        .filter_map(|e| e.ok().map(|d| d.path().join("bin").join(name)))
+                        .filter_map(|e| e.ok().map(|d| d.path()))
+                        .filter(|dir| dir.join("lib").join("lean").join("Init.olean").is_file())
+                        .map(|dir| dir.join("bin").join(name))
                         .filter(|p| p.is_file())
                         .collect();
                     paths.sort();

@@ -4,7 +4,10 @@ use std::sync::Arc;
 
 use blind_bigint::{Nat, SignedInt};
 use blind_codec::{decode as codec_decode, encode as codec_encode, Limits, Node, Row};
-use blind_ir::{lower_tree, prime_factorize_l0, region_from_flat_ops, CompactOp, RegionIr};
+use blind_ir::{
+    lower_tree, prime_factorize_l0, prime_factorize_region, region_from_flat_ops, CompactOp,
+    RegionIr, RegionItem,
+};
 use blind_table::TableLimitsKind;
 use serde_json::{json, Value};
 use smallvec::SmallVec;
@@ -451,27 +454,95 @@ pub fn encode_l0_ops_pid(ops: &[CompactOp]) -> Option<String> {
         .map(|(pid, _)| pid.to_decimal_string())
 }
 
-/// Decode a flat L0 PID and return the canonical decimal PIDs of its Level-2 prime factors.
+/// Count total ops (including 1 per `CallNode` header) recursively in a [`RegionIr`].
+#[must_use]
+pub fn count_region_ops(region: &RegionIr) -> usize {
+    region
+        .items
+        .iter()
+        .map(|item| match item {
+            RegionItem::FlatBlock(ops) => ops.len(),
+            RegionItem::CallNode { child, .. } => 1 + count_region_ops(child),
+        })
+        .sum()
+}
+
+fn region_to_nodes_mapped(region: &RegionIr, l2p: Option<&[u32]>) -> Vec<Node> {
+    let map_v = |v: u32| l2p.map_or(v, |m| m[v as usize]);
+    let mut nodes = Vec::new();
+    for item in &region.items {
+        match item {
+            RegionItem::FlatBlock(ops) => {
+                for op in ops {
+                    let s: SmallVec<[u32; 2]> = op.src_slice().iter().map(|&v| map_v(v)).collect();
+                    let g: SmallVec<[u32; 2]> =
+                        op.guard_slice().iter().map(|&v| map_v(v)).collect();
+                    let t: SmallVec<[u32; 2]> =
+                        op.target_slice().iter().map(|&v| map_v(v)).collect();
+                    nodes.push(Node::Ordinary(Row::new(s, g, t)));
+                }
+            }
+            RegionItem::CallNode {
+                timer,
+                guard,
+                counter,
+                child,
+                local_to_parent,
+            } => {
+                let child_map: Vec<u32> = local_to_parent.iter().map(|&v| map_v(v)).collect();
+                let s = SmallVec::from_slice(&[map_v(*timer)]);
+                let g: SmallVec<[u32; 2]> = guard.iter().map(|&v| map_v(v)).collect();
+                let c: SmallVec<[u32; 2]> = counter.iter().map(|&v| map_v(v)).collect();
+                let body = region_to_nodes_mapped(child, Some(&child_map));
+                nodes.push(Node::Call {
+                    header: Row::new(s, g, c),
+                    body,
+                });
+            }
+        }
+    }
+    nodes
+}
+
+/// Canonically encode any [`RegionIr`] back into a decimal PID string under `limits`.
+#[must_use]
+pub fn encode_region_pid(region: &RegionIr, limits: &Limits) -> Option<String> {
+    if region.items.is_empty() {
+        return None;
+    }
+    let nodes = region_to_nodes_mapped(region, None);
+    codec_encode(&nodes, limits)
+        .ok()
+        .map(|(pid, _)| pid.to_decimal_string())
+}
+
+/// Decode a PID under `limits` and return the canonical decimal PIDs of its Level-2 prime factors.
 #[must_use]
 pub fn extract_prime_factor_pids(pid_str: &str, limits: TableLimitsKind) -> Vec<String> {
     let Ok(pid) = Nat::from_decimal_str(pid_str) else {
         return Vec::new();
     };
-    let Ok(nodes) = codec_decode(&pid, &limits.to_limits(), None) else {
+    let lim = limits.to_limits();
+    let Ok(nodes) = codec_decode(&pid, &lim, None) else {
         return Vec::new();
     };
     let Ok(ir) = lower_tree(&nodes) else {
         return Vec::new();
     };
-    let Some(ops) = ir.flat_ops() else {
-        return Vec::new();
-    };
-    if ops.is_empty() {
-        return Vec::new();
+    if let Some(ops) = ir.flat_ops() {
+        if ops.is_empty() {
+            return Vec::new();
+        }
+        let fact = prime_factorize_l0(ops, ir.width);
+        return fact
+            .factors
+            .iter()
+            .filter_map(|f| encode_l0_ops_pid(&f.normal_form.ops))
+            .collect();
     }
-    let fact = prime_factorize_l0(ops, ir.width);
+    let fact = prime_factorize_region(&ir);
     fact.factors
         .iter()
-        .filter_map(|f| encode_l0_ops_pid(&f.normal_form.ops))
+        .filter_map(|f| encode_region_pid(&f.normal_form.region, &lim))
         .collect()
 }

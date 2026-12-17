@@ -66,7 +66,7 @@ pub(crate) fn programs_tools_schema() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "source": { "type": "string", "description": "Readable TIPL source program" },
-                    "limits": { "type": "string", "enum": ["canonical", "full", "l0", "d0"], "default": "canonical" },
+                    "limits": { "type": "string", "enum": ["canonical", "full", "l0", "d0", "l1h1_d0"], "default": "canonical" },
                     "reduce_l1": { "type": "boolean", "default": false }
                 },
                 "required": ["source"]
@@ -110,8 +110,9 @@ pub(crate) fn programs_tools_schema() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "pid": { "type": "string", "description": "Positive decimal L0 PID" },
-                    "include_asymptotic": { "type": "boolean", "default": false }
+                    "pid": { "type": "string", "description": "Positive decimal PID" },
+                    "include_asymptotic": { "type": "boolean", "default": false },
+                    "limits": { "type": ["string", "null"], "enum": ["l0", "d0", "l1h1_d0", "canonical", "full", null], "default": "l0" }
                 },
                 "required": ["pid"]
             }
@@ -148,7 +149,7 @@ pub(crate) fn programs_tools_schema() -> Vec<Value> {
                 "properties": {
                     "pid": { "type": "string", "description": "Positive decimal PID of an L1 (depth 1) program" },
                     "program": { "description": "Alias for `pid`" },
-                    "limits": { "type": ["string", "null"], "enum": ["canonical", "full", "l0", "d0", null], "default": "canonical" },
+                    "limits": { "type": ["string", "null"], "enum": ["canonical", "full", "l0", "d0", "l1h1_d0", null], "default": "canonical" },
                     "lean4": { "type": "boolean", "default": false }
                 }
             }

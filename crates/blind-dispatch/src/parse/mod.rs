@@ -265,15 +265,16 @@ pub fn parse_nat_vec(v: &Value, ctx: &str) -> Result<Vec<Nat>, String> {
     Ok(out)
 }
 
-/// Parse a canonical limits label string (`"l0"`, `"l1"`, `"d0"`, or `"canonical"`/`"full"`/`"default"`/`"unlimited"`).
+/// Parse a canonical limits label string (`"l0"`, `"l1"`, `"d0"`, `"l1h1_d0"`, or `"canonical"`/`"full"`/`"default"`/`"unlimited"`).
 pub fn parse_limits_str(s: &str) -> Result<(Limits, &'static str), String> {
     match s.trim().to_ascii_lowercase().as_str() {
         "l0" => Ok((Limits::l0(), "l0")),
         "l1" => Ok((Limits::l1(), "l1")),
         "d0" => Ok((Limits::d0(), "d0")),
+        "l1h1_d0" | "l1h1d0" | "l1_d0" => Ok((Limits::l1h1_d0(), "l1h1_d0")),
         "canonical" | "full" | "default" | "unlimited" => Ok((Limits::default(), "canonical")),
         other => Err(format!(
-            "unknown limits {other:?}; expected 'l0', 'l1', 'd0', or 'canonical'"
+            "unknown limits {other:?}; expected 'l0', 'l1', 'd0', 'l1h1_d0', or 'canonical'"
         )),
     }
 }
@@ -287,6 +288,8 @@ pub fn limits_label(lim: &Limits) -> &'static str {
         "l1"
     } else if *lim == Limits::d0() {
         "d0"
+    } else if *lim == Limits::l1h1_d0() {
+        "l1h1_d0"
     } else if *lim == Limits::default() {
         "canonical"
     } else {
@@ -333,9 +336,12 @@ pub fn parse_limits_val_with_label(
         }
         Some(_) => {
             if allow_object {
-                Err("limits must be 'l0', 'd0', 'canonical', a Limits object, or null".into())
+                Err("limits must be 'l0', 'l1', 'd0', 'l1h1_d0', 'canonical', a Limits object, or null".into())
             } else {
-                Err("limits must be 'l0', 'd0', 'canonical', 'full', or null".into())
+                Err(
+                    "limits must be 'l0', 'l1', 'd0', 'l1h1_d0', 'canonical', 'full', or null"
+                        .into(),
+                )
             }
         }
     }
@@ -366,16 +372,17 @@ pub fn table_coord_label(c: TableCoord) -> &'static str {
     }
 }
 
-/// Parse a Grand Table limits kind (`"l0"`, `"d0"`, or `"canonical"`), defaulting to `L0`.
+/// Parse a Grand Table limits kind (`"l0"`, `"d0"`, `"l1h1_d0"`, or `"canonical"`), defaulting to `L0`.
 pub fn parse_table_limits(v: Option<&Value>) -> Result<TableLimitsKind, String> {
     match v {
         None | Some(Value::Null) => Ok(TableLimitsKind::L0),
         Some(Value::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
             "l0" => Ok(TableLimitsKind::L0),
             "d0" => Ok(TableLimitsKind::D0),
+            "l1h1_d0" | "l1h1d0" | "l1_d0" => Ok(TableLimitsKind::L1H1D0),
             "canonical" | "full" | "default" | "unlimited" => Ok(TableLimitsKind::Canonical),
             other => Err(format!(
-                "unknown limits {other:?}; expected 'l0', 'd0', or 'canonical'"
+                "unknown limits {other:?}; expected 'l0', 'd0', 'l1h1_d0', or 'canonical'"
             )),
         },
         Some(obj @ Value::Object(_)) => {
@@ -384,13 +391,15 @@ pub fn parse_table_limits(v: Option<&Value>) -> Result<TableLimitsKind, String> 
                 Ok(TableLimitsKind::L0)
             } else if lim == Limits::d0() {
                 Ok(TableLimitsKind::D0)
+            } else if lim == Limits::l1h1_d0() {
+                Ok(TableLimitsKind::L1H1D0)
             } else if lim == Limits::default() {
                 Ok(TableLimitsKind::Canonical)
             } else {
-                Err("table limits must be 'l0', 'd0', or 'canonical'".to_string())
+                Err("table limits must be 'l0', 'd0', 'l1h1_d0', or 'canonical'".to_string())
             }
         }
-        Some(_) => Err("limits must be 'l0', 'd0', or 'canonical'".to_string()),
+        Some(_) => Err("limits must be 'l0', 'd0', 'l1h1_d0', or 'canonical'".to_string()),
     }
 }
 
@@ -400,6 +409,7 @@ pub fn table_limits_label(k: TableLimitsKind) -> &'static str {
     match k {
         TableLimitsKind::L0 => "l0",
         TableLimitsKind::D0 => "d0",
+        TableLimitsKind::L1H1D0 => "l1h1_d0",
         TableLimitsKind::Canonical => "canonical",
     }
 }

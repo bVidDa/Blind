@@ -10,6 +10,10 @@ use rustc_hash::FxHashMap;
 
 use crate::d0::{NatMatrix, SupportHash, SupportMatrix};
 use crate::hierarchy::clock_query::build_child_orbit;
+use crate::hierarchy::l1h1_d0::outer_exec::{
+    build_l1h1_d0_support_orbit, compile_l1h1_d0_k_pass_matrix,
+};
+use crate::hierarchy::l1h1_d0::L1H1D0Plan;
 use crate::hierarchy::l2_alg_loops::has_l2_alg_plan;
 use crate::hierarchy::lift::{build_tree_pass, eval_pure_d0_tree_matrix, verify_timers};
 use crate::hierarchy::macro_lower::try_macro_lower_child_flat_direct;
@@ -51,10 +55,7 @@ pub struct SupportSummary {
 }
 
 /// Bottom-up execution plan selected for a callee `RegionIr`.
-///
-/// Integrator hook (v3.1.0): W1's `L1H1D0` variant plugs directly into this enum,
-/// `choose_child_eval_plan`, and `hierarchy::eval_call_fast`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub enum ChildEvalPlan {
     FlatPureD0,
     FlatGuardedD0,
@@ -62,12 +63,12 @@ pub enum ChildEvalPlan {
     PureD0TreeConstTimer,
     Idempotent { k: usize, full: bool },
     L2Alg,
-    // Integrator hook: add `L1H1D0` variant here.
+    L1H1D0(Arc<L1H1D0Plan>),
     General,
 }
 
 /// Bottom-up structural, growth, support, and dispatch summary for one `RegionIr`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct RegionSummary {
     pub ir_hash: IrHash,
     pub width: usize,
@@ -527,6 +528,7 @@ fn choose_child_eval_plan(
     region: &RegionIr,
     is_pure_d0_tree: bool,
     lowered_flat: Option<&[CompactOp]>,
+    l1h1_plan: Option<Arc<L1H1D0Plan>>,
 ) -> ChildEvalPlan {
     if region.flat_ops().is_some() {
         if !region.has_deltas && !region.has_guards {
@@ -552,10 +554,12 @@ fn choose_child_eval_plan(
     if lowered_flat.is_some() {
         return ChildEvalPlan::FlatMacroLowered;
     }
+    if let Some(plan) = l1h1_plan {
+        return ChildEvalPlan::L1H1D0(plan);
+    }
     if is_pure_d0_tree && !region.has_guards {
         return ChildEvalPlan::PureD0TreeConstTimer;
     }
-    // Integrator hook: check W1's `L1H1D0` eligibility here before returning `General`.
     ChildEvalPlan::General
 }
 
@@ -610,7 +614,9 @@ pub fn get_or_build_region_summary(pool: &mut Pool, region: &RegionIr) -> Arc<Re
         None
     };
 
-    let child_eval_plan = choose_child_eval_plan(region, is_pure_d0_tree, lowered_flat.as_deref());
+    let l1h1_plan = pool.get_or_compile_l1h1_d0(region);
+    let child_eval_plan =
+        choose_child_eval_plan(region, is_pure_d0_tree, lowered_flat.as_deref(), l1h1_plan);
     let growth = classify_region_growth(region, lowered_flat.as_deref(), &child_sums);
     let absorbing_mask = compute_absorbing_mask(region, &child_sums);
     let d0_exact_mask = compute_d0_exact_mask(region, &child_sums);
@@ -710,6 +716,12 @@ pub fn compile_k_pass_matrix(
         );
     }
 
+    if let ChildEvalPlan::L1H1D0(ref plan) = summary.child_eval_plan {
+        if let Some(m) = compile_l1h1_d0_k_pass_matrix(plan, region, sub_vals, k, budget)? {
+            return Ok(Some(m));
+        }
+    }
+
     let eff_k = match summary.child_eval_plan {
         ChildEvalPlan::Idempotent { k: idem_k, .. } if k > &Nat::from_u64(idem_k as u64) => {
             Nat::from_u64(idem_k as u64)
@@ -765,6 +777,13 @@ pub fn build_support_orbit(
                 zeros.push(st[stop_var].is_zero());
             }
             return Some(ChildOrbit { prefix: k, zeros });
+        }
+    }
+
+    // 2b. Canonical `L1H1-D0` child: exact finite-phase `(min(x, C), x mod M)` orbit.
+    if let ChildEvalPlan::L1H1D0(ref plan) = summary.child_eval_plan {
+        if let Some(orb) = build_l1h1_d0_support_orbit(plan, sub_in, stop_var) {
+            return Some(orb);
         }
     }
 

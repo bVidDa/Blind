@@ -116,10 +116,12 @@ def render_macro_pyramid(
     *,
     sample_per_tile: int = 64,
     include_phase_sample: bool = False,
+    limits: Any = "l0",
 ) -> dict[str, Any]:
-    """Render a macro-scale Grand Table pyramid over L0 PIDs `[p0, p0 + total_span)`."""
+    """Render a macro-scale Grand Table pyramid over PIDs `[p0, p0 + total_span)`."""
     if not isinstance(include_phase_sample, bool):
         raise TypeError("include_phase_sample must be a bool")
+    norm_lim = "canonical" if limits is None else _norm_limits(limits)
     rep = _call_json_query(
         "blind_render_macro_pyramid_json",
         {
@@ -128,6 +130,7 @@ def render_macro_pyramid(
             "num_tiles": _check_int(num_tiles, "num_tiles", 0),
             "sample_per_tile": _check_int(sample_per_tile, "sample_per_tile", 0),
             "include_phase_sample": include_phase_sample,
+            "limits": norm_lim,
         },
     )
     for tile in rep.get("tiles", ()):

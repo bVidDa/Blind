@@ -12,6 +12,7 @@ pub(crate) const DISPATCH_NO_PAYMENT: u32 = 1 << 0;
 pub(crate) const DISPATCH_NO_L1H1_D0: u32 = 1 << 1;
 #[allow(dead_code)]
 pub(crate) const DISPATCH_NO_SUMMARY: u32 = 1 << 2;
+pub(crate) const DISPATCH_NO_DAG_SPLIT: u32 = 1 << 3;
 
 /// Non-persisted auxiliary cache data attached lazily to `HierEntry`.
 #[derive(Clone, Debug, Default)]
