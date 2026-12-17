@@ -30,6 +30,13 @@ FORBIDDEN_LEAN4_TOKENS = (
 )
 
 
+def _skip_dup_ctypes_parity() -> bool:
+    return (
+        os.environ.get("BLIND_FORCE_CTYPES") == "1"
+        and os.environ.get("BLIND_RUN_BOTH_BACKENDS") == "1"
+    )
+
+
 def _audit_zero_axiom_lean4(src: str, *, stop_var: int = 0) -> None:
     assert isinstance(src, str) and src.strip()
     for line in src.splitlines():
@@ -348,13 +355,15 @@ class TestBlindV280(unittest.TestCase):
     # ------------------------------------------------------------------
 
     def test_05_pyo3_equals_ctypes_parity(self) -> None:
+        if _skip_dup_ctypes_parity():
+            return
         env_base = os.environ.copy()
         env_base["PYTHONPATH"] = str(PYTHON_DIR)
 
         env_pyo3 = env_base.copy()
         env_pyo3.pop("BLIND_FORCE_CTYPES", None)
         r_pyo3 = subprocess.run(
-            [sys.executable, "-c", _PARITY_PROBE_V280],
+            [sys.executable, "-B", "-c", _PARITY_PROBE_V280],
             env=env_pyo3,
             capture_output=True,
             text=True,
@@ -364,7 +373,7 @@ class TestBlindV280(unittest.TestCase):
         env_ct = env_base.copy()
         env_ct["BLIND_FORCE_CTYPES"] = "1"
         r_ct = subprocess.run(
-            [sys.executable, "-c", _PARITY_PROBE_V280],
+            [sys.executable, "-B", "-c", _PARITY_PROBE_V280],
             env=env_ct,
             capture_output=True,
             text=True,

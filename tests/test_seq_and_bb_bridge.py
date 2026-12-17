@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import z3
@@ -60,10 +62,21 @@ def _check_smt2_all_unsat(smt2_src: str) -> int:
     return len(blocks)
 
 
-def _check_lean4_live(lean_src: str) -> None:
+def _skip_dup_ctypes_parity() -> bool:
+    return (
+        os.environ.get("BLIND_FORCE_CTYPES") == "1"
+        and os.environ.get("BLIND_RUN_BOTH_BACKENDS") == "1"
+    )
+
+
+def _audit_lean4_static(lean_src: str) -> None:
     assert "sorry" not in lean_src
     assert "axiom " not in lean_src
     assert "admit" not in lean_src
+
+
+def _check_lean4_live(lean_src: str) -> None:
+    _audit_lean4_static(lean_src)
     lean_bin = lean_verifier.find_lean_executable()
     if lean_bin is None:
         return
@@ -166,6 +179,7 @@ class Wave48SeqAndBBBridgeTests(unittest.TestCase):
         self.assertEqual(halt_cert["status"], "halted")
 
     def test_bb6_accelerated_holdouts_live_z3_and_lean4(self) -> None:
+        lean_sources: list[str] = []
         for key, expected_engine in (
             ("bb6_counter_bouncer_linear", "farkas_polyhedron"),
             ("bb6_counter_bouncer_modular", "modular_invariant"),
@@ -179,7 +193,8 @@ class Wave48SeqAndBBBridgeTests(unittest.TestCase):
                 self.assertIsNotNone(cert["lean4"])
                 vc_count = _check_smt2_all_unsat(cert["smt2"])
                 self.assertGreaterEqual(vc_count, 2)
-                _check_lean4_live(cert["lean4"])
+                _audit_lean4_static(cert["lean4"])
+                lean_sources.append(cert["lean4"])
 
         # Custom accelerated rule `(a, b) -> (a + 3, b - 2)` termination lowering check
         its_term = compile_accelerated_rules_to_its(
@@ -191,7 +206,12 @@ class Wave48SeqAndBBBridgeTests(unittest.TestCase):
         rep_term = ba.verify_its(its_term, smt2=True, lean4=True)
         self.assertEqual(rep_term["status"], "terminating")
         _check_smt2_all_unsat(rep_term["smt2"])
-        _check_lean4_live(rep_term["lean4"])
+        _audit_lean4_static(rep_term["lean4"])
+        lean_sources.append(rep_term["lean4"])
+
+        if not _skip_dup_ctypes_parity():
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                list(pool.map(_check_lean4_live, lean_sources))
 
         # Adversarial negative control: unsafe counter reaching HALT must yield counterexample!
         buggy = {
@@ -232,16 +252,18 @@ class Wave48SeqAndBBBridgeTests(unittest.TestCase):
         self.assertEqual(syn_q3["method"], {"QuasiPolynomialPascal": {"degree": 2, "period": 3}})
 
     def test_verify_lean4_kernel_quick_smoke(self) -> None:
+        if _skip_dup_ctypes_parity():
+            return
         lean_bin = lean_verifier.find_lean_executable()
         if lean_bin is None:
             self.skipTest("lean.exe not available")
-        results, _ = lean_verifier.run_verification(quick=True, verbose=False)
+        results, _ = lean_verifier.run_verification(quick=True, jobs=4, verbose=False)
         self.assertGreaterEqual(len(results), 8)
         failures = [r for r in results if not r.passed]
         self.assertEqual(failures, [], f"Lean 4 quick failures: {failures}")
 
         proc = subprocess.run(
-            [sys.executable, str(SCRIPTS_DIR / "verify_lean4_kernel.py"), "--quick", "--limit", "1"],
+            [sys.executable, "-B", str(SCRIPTS_DIR / "verify_lean4_kernel.py"), "--quick", "--limit", "1"],
             capture_output=True,
             text=True,
             check=False,

@@ -21,6 +21,13 @@ _MASK_128 = (1 << 128) - 1
 _PROBE5_PRIMES = (2, 5, 3, 7, 11, 13, 17, 19)
 
 
+def _skip_dup_ctypes_parity() -> bool:
+    return (
+        os.environ.get("BLIND_FORCE_CTYPES") == "1"
+        and os.environ.get("BLIND_RUN_BOTH_BACKENDS") == "1"
+    )
+
+
 def _blind_exe() -> Path:
     return REPO_ROOT / "target" / "release" / ("blind.exe" if sys.platform == "win32" else "blind")
 
@@ -104,6 +111,8 @@ class SuccinctStoreTests(unittest.TestCase):
                     store.len()
 
     def test_pyo3_and_ctypes_parity(self) -> None:
+        if _skip_dup_ctypes_parity():
+            return
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "parity.blndsucc"
             stats = build_succinct_store(path, 1, 300, mode="behavioral")
@@ -121,7 +130,7 @@ class SuccinctStoreTests(unittest.TestCase):
             )
             env = {**os.environ, "BLIND_FORCE_CTYPES": "1", "PYTHONPATH": str(REPO_ROOT / "python")}
             cp = subprocess.run(
-                [sys.executable, "-c", code], check=True, capture_output=True, text=True, env=env
+                [sys.executable, "-B", "-c", code], check=True, capture_output=True, text=True, env=env
             )
             ct = json.loads(cp.stdout)
             self.assertEqual(

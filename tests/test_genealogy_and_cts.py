@@ -30,6 +30,13 @@ FORBIDDEN_LEAN4_TOKENS = (
 )
 
 
+def _skip_dup_ctypes_parity() -> bool:
+    return (
+        os.environ.get("BLIND_FORCE_CTYPES") == "1"
+        and os.environ.get("BLIND_RUN_BOTH_BACKENDS") == "1"
+    )
+
+
 def _audit_zero_axiom_lean4(src: str) -> None:
     assert isinstance(src, str) and src.strip()
     for line in src.splitlines():
@@ -628,6 +635,8 @@ class TestBlindV240(unittest.TestCase):
     # ------------------------------------------------------------------
 
     def test_26_pyo3_equals_ctypes_full_v240_parity(self) -> None:
+        if _skip_dup_ctypes_parity():
+            return
         env_base = dict(os.environ, PYTHONPATH=str(PYTHON_DIR))
 
         env_pyo3 = dict(env_base)
@@ -700,33 +709,34 @@ class TestBlindV240(unittest.TestCase):
         self.assertFalse(flat["certified"])
         self.assertIsNone(flat["lean4"])
 
-        probe = (
-            "import json, blind_tipl as bt; "
-            "print(json.dumps(bt.export_lean4_call_infinite_ray(19, [0, 0]), sort_keys=True))"
-        )
-        env_base = dict(os.environ)
-        env_base["PYTHONPATH"] = str(PYTHON_DIR)
-        env_pyo3 = dict(env_base)
-        env_pyo3.pop("BLIND_FORCE_CTYPES", None)
-        env_ct = dict(env_base)
-        env_ct["BLIND_FORCE_CTYPES"] = "1"
-        p_pyo3 = subprocess.run(
-            [sys.executable, "-B", "-c", probe],
-            env=env_pyo3,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=True,
-        )
-        p_ct = subprocess.run(
-            [sys.executable, "-B", "-c", probe],
-            env=env_ct,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=True,
-        )
-        self.assertEqual(json.loads(p_pyo3.stdout), json.loads(p_ct.stdout))
+        if not _skip_dup_ctypes_parity():
+            probe = (
+                "import json, blind_tipl as bt; "
+                "print(json.dumps(bt.export_lean4_call_infinite_ray(19, [0, 0]), sort_keys=True))"
+            )
+            env_base = dict(os.environ)
+            env_base["PYTHONPATH"] = str(PYTHON_DIR)
+            env_pyo3 = dict(env_base)
+            env_pyo3.pop("BLIND_FORCE_CTYPES", None)
+            env_ct = dict(env_base)
+            env_ct["BLIND_FORCE_CTYPES"] = "1"
+            p_pyo3 = subprocess.run(
+                [sys.executable, "-B", "-c", probe],
+                env=env_pyo3,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=True,
+            )
+            p_ct = subprocess.run(
+                [sys.executable, "-B", "-c", probe],
+                env=env_ct,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=True,
+            )
+            self.assertEqual(json.loads(p_pyo3.stdout), json.loads(p_ct.stdout))
 
 
 if __name__ == "__main__":

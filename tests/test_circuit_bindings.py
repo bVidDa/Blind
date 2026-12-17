@@ -140,7 +140,21 @@ MIDORI_4X4 = [
 ]
 
 
+def _skip_dup_ctypes_parity() -> bool:
+    return (
+        os.environ.get("BLIND_FORCE_CTYPES") == "1"
+        and os.environ.get("BLIND_RUN_BOTH_BACKENDS") == "1"
+    )
+
+
 class TestWave48CircuitBindings(unittest.TestCase):
+    _aes_mat: list[list[int]]
+    _aes_syn: dict
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._aes_mat = _aes_mixcolumns_32x32()
+        cls._aes_syn = ba.synthesize_gf2_xor(cls._aes_mat)
     def test_exports_and_bb_bridge(self) -> None:
         self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+(-?[A-Za-z0-9.]+)?", ba.__version__), ba.__version__)
         self.assertIs(ba.bb_bridge, bb_bridge)
@@ -230,9 +244,9 @@ class TestWave48CircuitBindings(unittest.TestCase):
             self.assertEqual(c15, _circuit.synthesize_gf2_xor(c15_mat))
 
         # 4. Full 32x32 FIPS 197 AES MixColumns (<= 97 XORs vs 152 naive)
-        aes_mat = _aes_mixcolumns_32x32()
+        aes_mat = self._aes_mat
         self.assertEqual(sum(sum(r) for r in aes_mat), 184)
-        aes = ba.synthesize_gf2_xor(aes_mat)
+        aes = self._aes_syn
         self.assertEqual(aes["rows"], 32)
         self.assertEqual(aes["cols"], 32)
         self.assertLessEqual(aes["op_count"], 97)
@@ -260,6 +274,8 @@ class TestWave48CircuitBindings(unittest.TestCase):
             ba.synthesize_gf2_xor([[True, 0], [0, 1]])
 
     def test_mcp_synthesize_mcm_shl_and_gf2_xor(self) -> None:
+        if _skip_dup_ctypes_parity():
+            return
         exe = _blind_exe()
         if not exe.exists():
             self.skipTest(f"release binary missing at {exe}; run cargo build --release --workspace")
@@ -328,11 +344,11 @@ class TestWave48CircuitBindings(unittest.TestCase):
             self.assertIs(mcp_midori["proved_optimal"], True)
             self.assertEqual(mcp_midori, ba.synthesize_gf2_xor(MIDORI_4X4))
 
-            aes_mat = _aes_mixcolumns_32x32()
+            aes_mat = self._aes_mat
             mcp_aes = _call_mcp_tool(proc, 7, "blind_synthesize_gf2_xor", {"matrix": aes_mat})
             self.assertLessEqual(mcp_aes["op_count"], 97)
             self.assertIs(mcp_aes["verified"], True)
-            self.assertEqual(mcp_aes, ba.synthesize_gf2_xor(aes_mat))
+            self.assertEqual(mcp_aes, self._aes_syn)
         finally:
             if proc.stdin is not None:
                 proc.stdin.close()

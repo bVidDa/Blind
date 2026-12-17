@@ -18,6 +18,13 @@ if str(PYTHON_DIR) not in sys.path:
 import blind_tipl as ba  # noqa: E402
 
 
+def _skip_dup_ctypes_parity() -> bool:
+    return (
+        os.environ.get("BLIND_FORCE_CTYPES") == "1"
+        and os.environ.get("BLIND_RUN_BOTH_BACKENDS") == "1"
+    )
+
+
 def _blind_exe() -> Path:
     name = "blind.exe" if os.name == "nt" else "blind"
     return REPO_ROOT / "target" / "release" / name
@@ -155,6 +162,8 @@ class TestWave68V220(unittest.TestCase):
             ba.inverse_search_primes([([1, 1], [True, None])], count=20)
 
     def test_pyo3_equals_ctypes_full_v220_parity(self) -> None:
+        if _skip_dup_ctypes_parity():
+            return
         env_base = dict(os.environ, PYTHONPATH=str(PYTHON_DIR))
 
         env_pyo3 = dict(env_base)

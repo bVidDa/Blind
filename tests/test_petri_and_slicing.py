@@ -53,6 +53,13 @@ def _check_smt2_z3(smt2: str) -> tuple[list[str], float]:
     return results, elapsed_ms
 
 
+def _skip_dup_ctypes_parity() -> bool:
+    return (
+        os.environ.get("BLIND_FORCE_CTYPES") == "1"
+        and os.environ.get("BLIND_RUN_BOTH_BACKENDS") == "1"
+    )
+
+
 def _check_lean4(lean4: str, sv: int) -> None:
     assert "namespace BlindCert" in lean4 and "end BlindCert" in lean4
     assert f"theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0" in lean4
@@ -161,21 +168,24 @@ class Wave45PetriSliceTests(unittest.TestCase):
             ba.lower_petri_net([("A", 1)], [("T0", [("Unknown", 1)], [])])
 
         # Exact PyO3 == ctypes parity check on enzymatic dimer lowering.
-        script = (
-            "import json, blind_tipl as ba; "
-            "print(json.dumps(ba.lower_petri_net("
-            "[('Monomer', 12), ('Dimer', 4), ('Active', 2)], "
-            "[('dimerize', [('Monomer', 2)], [('Dimer', 1)]), "
-            "('dissociate', [('Dimer', 1)], [('Monomer', 2)]), "
-            "('activate', [('Dimer', 1)], [('Dimer', 1), ('Active', 1)])]"
-            "), sort_keys=True))"
-        )
-        outs = []
-        for force in ("0", "1"):
-            env = dict(os.environ, PYTHONPATH=str(ROOT / "python"), BLIND_FORCE_CTYPES=force)
-            p = subprocess.run([sys.executable, "-B", "-c", script], env=env, capture_output=True, text=True, check=True)
-            outs.append(json.loads(p.stdout))
-        self.assertEqual(outs[0], outs[1])
+        if not _skip_dup_ctypes_parity():
+            script = (
+                "import json, blind_tipl as ba; "
+                "print(json.dumps(ba.lower_petri_net("
+                "[('Monomer', 12), ('Dimer', 4), ('Active', 2)], "
+                "[('dimerize', [('Monomer', 2)], [('Dimer', 1)]), "
+                "('dissociate', [('Dimer', 1)], [('Monomer', 2)]), "
+                "('activate', [('Dimer', 1)], [('Dimer', 1), ('Active', 1)])]"
+                "), sort_keys=True))"
+            )
+            outs = []
+            for force in ("0", "1"):
+                env = dict(os.environ, PYTHONPATH=str(ROOT / "python"), BLIND_FORCE_CTYPES=force)
+                p = subprocess.run(
+                    [sys.executable, "-B", "-c", script], env=env, capture_output=True, text=True, check=True
+                )
+                outs.append(json.loads(p.stdout))
+            self.assertEqual(outs[0], outs[1])
 
 
 if __name__ == "__main__":

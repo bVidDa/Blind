@@ -16,6 +16,13 @@ from blind_tipl import Call, Limits, prove_never
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
+def _skip_dup_ctypes_parity() -> bool:
+    return (
+        os.environ.get("BLIND_FORCE_CTYPES") == "1"
+        and os.environ.get("BLIND_RUN_BOTH_BACKENDS") == "1"
+    )
+
+
 def _blind_exe() -> Path:
     return REPO_ROOT / "target" / "release" / ("blind.exe" if sys.platform == "win32" else "blind")
 
@@ -194,7 +201,7 @@ class Wave42FormalV2Tests(unittest.TestCase):
         self.assertIn("theorem target_holds : TargetProp :=", res_h["lean4_proof"])
 
     def test_pyo3_and_ctypes_exact_parity(self) -> None:
-        if os.environ.get("BLIND_FORCE_CTYPES") == "1":
+        if _skip_dup_ctypes_parity():
             return
         script = r"""
 import json, blind_tipl as ba

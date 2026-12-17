@@ -147,6 +147,13 @@ grading
 """
 
 
+def _skip_dup_ctypes_parity() -> bool:
+    return (
+        os.environ.get("BLIND_FORCE_CTYPES") == "1"
+        and os.environ.get("BLIND_RUN_BOTH_BACKENDS") == "1"
+    )
+
+
 class TestWave52V180(unittest.TestCase):
     def _check_parity(self) -> bool:
         return os.environ.get("BLIND_FORCE_CTYPES") != "1"
@@ -444,6 +451,8 @@ class TestWave52V180(unittest.TestCase):
             json.dumps(item)
 
     def test_mcp_v2_22_tools_live(self) -> None:
+        if _skip_dup_ctypes_parity():
+            return
         exe = _blind_exe()
         if not exe.exists():
             self.skipTest(f"release binary missing at {exe}")
