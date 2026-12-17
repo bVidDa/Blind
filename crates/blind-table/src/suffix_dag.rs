@@ -9,7 +9,10 @@ use blind_bigint::Nat;
 use blind_codec::{decode, Limits};
 use blind_core::l0::decode_l0_u64_to_compact;
 use blind_core::literal::{step_ops_nat, try_step_ops_u128, try_step_ops_u64};
-use blind_ir::{irreducible_prime_hash_l0, lower_tree, prime_factorize_l0, CompactOp, RegionIr};
+use blind_ir::{
+    classify_prime_sieve_region, irreducible_prime_hash_l0, lower_tree, prime_factorize_l0,
+    prime_factorize_region, CompactOp, PrimeSieveClass, RegionIr,
+};
 use core::hash::BuildHasherDefault;
 use std::sync::Arc;
 
@@ -256,6 +259,17 @@ impl SuffixDag {
                     continue;
                 } else {
                     let fact = prime_factorize_l0(ops, width);
+                    (fact.is_irreducible_prime, fact.factors.len())
+                }
+            } else if let Some(ir) = &region {
+                if prime_only {
+                    let (cls, _) = classify_prime_sieve_region(ir);
+                    if cls != PrimeSieveClass::IrreduciblePrime {
+                        continue;
+                    }
+                    (true, 1)
+                } else {
+                    let fact = prime_factorize_region(ir);
                     (fact.is_irreducible_prime, fact.factors.len())
                 }
             } else {

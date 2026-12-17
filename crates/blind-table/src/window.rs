@@ -38,10 +38,12 @@ pub enum TableMode {
 }
 
 /// Program sublanguage space for `pid-tree-v1` decoding.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TableLimitsKind {
+    #[default]
     L0,
     D0,
+    L1H1D0,
     Canonical,
 }
 
@@ -52,6 +54,7 @@ impl TableLimitsKind {
         match self {
             Self::L0 => Limits::l0(),
             Self::D0 => Limits::d0(),
+            Self::L1H1D0 => Limits::l1h1_d0(),
             Self::Canonical => Limits {
                 max_depth: None,
                 max_deltas: None,

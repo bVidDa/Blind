@@ -17,8 +17,12 @@ use blind_core::l0::{
     decode_l0_u64_to_compact, probe_age_tube_l0,
 };
 use blind_ir::past::MAX_PAST_VARS;
-use blind_ir::{classify_prime_sieve_l0, lower_tree, CompactOp, PrimeSieveClass};
+use blind_ir::{
+    classify_prime_sieve_l0, classify_prime_sieve_region, lower_tree, CompactOp, PrimeSieveClass,
+};
 use serde::{Deserialize, Serialize};
+
+use crate::window::TableLimitsKind;
 
 /// Default per-tile prime sample cap for phase-atlas and age-tube probing.
 pub const DEFAULT_SAMPLE_PER_TILE: usize = 64;
@@ -41,7 +45,7 @@ const fn default_sample_per_tile() -> usize {
     DEFAULT_SAMPLE_PER_TILE
 }
 
-/// Query describing a macro-scale tiled pyramid over L0 PIDs `[p0, p0 + total_span)`.
+/// Query describing a macro-scale tiled pyramid over PIDs `[p0, p0 + total_span)`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MacroPyramidQuery {
     pub p0: u64,
@@ -51,6 +55,8 @@ pub struct MacroPyramidQuery {
     pub sample_per_tile: usize,
     #[serde(default)]
     pub include_phase_sample: bool,
+    #[serde(default)]
+    pub limits: TableLimitsKind,
 }
 
 impl Default for MacroPyramidQuery {
@@ -61,6 +67,7 @@ impl Default for MacroPyramidQuery {
             num_tiles: 16,
             sample_per_tile: DEFAULT_SAMPLE_PER_TILE,
             include_phase_sample: false,
+            limits: TableLimitsKind::L0,
         }
     }
 }
@@ -120,6 +127,7 @@ fn scan_tile(
     tile_len: u64,
     sample_per_tile: usize,
     include_phase_sample: bool,
+    limits_kind: TableLimitsKind,
     stack_buf: &mut [CompactOp; MAX_STACK_OPS],
 ) -> MacroTile {
     let end_pid = u128::from(start_pid) + u128::from(tile_len);
@@ -139,28 +147,84 @@ fn scan_tile(
     let mut age_tube_count = 0u32;
     let mut exemplar_prime_pid = None;
 
+    let is_l0 = limits_kind == TableLimitsKind::L0;
+    let codec_limits = limits_kind.to_limits();
     let mut fallback_buf: Vec<CompactOp>;
 
     for offset in 0..tile_len {
         let pid = start_pid + offset;
         scanned += 1;
 
-        let (ops_slice, width): (&[CompactOp], usize) =
-            if let Some((len, w)) = decode_l0_u64_to_compact(pid, stack_buf) {
-                (&stack_buf[..len], w)
-            } else if let Some((vec_ops, w)) = decode_l0_fallback(pid) {
-                fallback_buf = vec_ops;
-                (&fallback_buf, w)
-            } else {
-                strict_reducible += 1;
-                continue;
-            };
+        if is_l0 {
+            let (ops_slice, width): (&[CompactOp], usize) =
+                if let Some((len, w)) = decode_l0_u64_to_compact(pid, stack_buf) {
+                    (&stack_buf[..len], w)
+                } else if let Some((vec_ops, w)) = decode_l0_fallback(pid) {
+                    fallback_buf = vec_ops;
+                    (&fallback_buf, w)
+                } else {
+                    strict_reducible += 1;
+                    continue;
+                };
 
-        if !classify_ops_monotonicity(ops_slice, width).is_monotone() {
+            if !classify_ops_monotonicity(ops_slice, width).is_monotone() {
+                zero_test_count += 1;
+            }
+
+            let (cls, _) = classify_prime_sieve_l0(ops_slice, width);
+            match cls {
+                PrimeSieveClass::StrictReducible => strict_reducible += 1,
+                PrimeSieveClass::Composite => composite += 1,
+                PrimeSieveClass::PassiveSink => passive_sink += 1,
+                PrimeSieveClass::ConstGuard => const_guard += 1,
+                PrimeSieveClass::IrreduciblePrime => {
+                    prime_count += 1;
+                    if exemplar_prime_pid.is_none() {
+                        exemplar_prime_pid = Some(pid);
+                    }
+                    if include_phase_sample && primes_probed < sample_per_tile {
+                        primes_probed += 1;
+                        if width > 0 && width <= MAX_PAST_VARS {
+                            if let Some(atlas) = build_phase_atlas(ops_slice, width, 0) {
+                                phase_sampled += 1;
+                                let (h_num, h_den) = &atlas.halt_density;
+                                let (n_num, n_den) = atlas_total_never_density(&atlas);
+                                if !h_den.is_zero() && h_num == h_den {
+                                    phase_halt += 1;
+                                } else if !n_den.is_zero() && n_num == n_den {
+                                    phase_never += 1;
+                                } else if atlas_is_phase_mixed(&atlas) {
+                                    phase_mixed += 1;
+                                }
+                            }
+                        }
+                        if probe_age_tube_l0(ops_slice, width).is_some() {
+                            age_tube_count += 1;
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+
+        let Ok(nodes) = decode(&Nat::from_u64(pid), &codec_limits, None) else {
+            strict_reducible += 1;
+            continue;
+        };
+        let Ok(ir) = lower_tree(&nodes) else {
+            strict_reducible += 1;
+            continue;
+        };
+        let width = ir.width;
+        if let Some(ops_slice) = ir.flat_ops() {
+            if !classify_ops_monotonicity(ops_slice, width).is_monotone() {
+                zero_test_count += 1;
+            }
+        } else if ir.has_guards || ir.has_deltas {
             zero_test_count += 1;
         }
 
-        let (cls, _) = classify_prime_sieve_l0(ops_slice, width);
+        let (cls, _) = classify_prime_sieve_region(&ir);
         match cls {
             PrimeSieveClass::StrictReducible => strict_reducible += 1,
             PrimeSieveClass::Composite => composite += 1,
@@ -172,23 +236,25 @@ fn scan_tile(
                     exemplar_prime_pid = Some(pid);
                 }
                 if include_phase_sample && primes_probed < sample_per_tile {
-                    primes_probed += 1;
-                    if width > 0 && width <= MAX_PAST_VARS {
-                        if let Some(atlas) = build_phase_atlas(ops_slice, width, 0) {
-                            phase_sampled += 1;
-                            let (h_num, h_den) = &atlas.halt_density;
-                            let (n_num, n_den) = atlas_total_never_density(&atlas);
-                            if !h_den.is_zero() && h_num == h_den {
-                                phase_halt += 1;
-                            } else if !n_den.is_zero() && n_num == n_den {
-                                phase_never += 1;
-                            } else if atlas_is_phase_mixed(&atlas) {
-                                phase_mixed += 1;
+                    if let Some(ops_slice) = ir.flat_ops() {
+                        primes_probed += 1;
+                        if width > 0 && width <= MAX_PAST_VARS {
+                            if let Some(atlas) = build_phase_atlas(ops_slice, width, 0) {
+                                phase_sampled += 1;
+                                let (h_num, h_den) = &atlas.halt_density;
+                                let (n_num, n_den) = atlas_total_never_density(&atlas);
+                                if !h_den.is_zero() && h_num == h_den {
+                                    phase_halt += 1;
+                                } else if !n_den.is_zero() && n_num == n_den {
+                                    phase_never += 1;
+                                } else if atlas_is_phase_mixed(&atlas) {
+                                    phase_mixed += 1;
+                                }
                             }
                         }
-                    }
-                    if probe_age_tube_l0(ops_slice, width).is_some() {
-                        age_tube_count += 1;
+                        if probe_age_tube_l0(ops_slice, width).is_some() {
+                            age_tube_count += 1;
+                        }
                     }
                 }
             }
@@ -231,6 +297,7 @@ fn render_tiles_sequential(
     num_tiles: usize,
     sample_per_tile: usize,
     include_phase_sample: bool,
+    limits: TableLimitsKind,
 ) -> Vec<MacroTile> {
     let base = actual_span / (num_tiles as u64);
     let rem = actual_span % (num_tiles as u64);
@@ -244,6 +311,7 @@ fn render_tiles_sequential(
             tile_len,
             sample_per_tile,
             include_phase_sample,
+            limits,
             &mut stack_buf,
         ));
     }
@@ -257,6 +325,7 @@ fn render_tiles_parallel(
     num_tiles: usize,
     sample_per_tile: usize,
     include_phase_sample: bool,
+    limits: TableLimitsKind,
     n_threads: usize,
 ) -> Vec<MacroTile> {
     let base = actual_span / (num_tiles as u64);
@@ -282,6 +351,7 @@ fn render_tiles_parallel(
                         tile_len,
                         sample_per_tile,
                         include_phase_sample,
+                        limits,
                         &mut stack_buf,
                     ));
                 }
@@ -344,6 +414,7 @@ pub fn render_macro_pyramid_with_threads(
                     num_tiles,
                     q.sample_per_tile,
                     q.include_phase_sample,
+                    q.limits,
                     n_threads,
                 )
             } else {
@@ -353,6 +424,7 @@ pub fn render_macro_pyramid_with_threads(
                     num_tiles,
                     q.sample_per_tile,
                     q.include_phase_sample,
+                    q.limits,
                 )
             }
         }
@@ -364,6 +436,7 @@ pub fn render_macro_pyramid_with_threads(
                 num_tiles,
                 q.sample_per_tile,
                 q.include_phase_sample,
+                q.limits,
             )
         }
     };

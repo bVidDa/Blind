@@ -44,10 +44,15 @@ fn sub_vec_nonneg(a: &[Nat], b: &[Nat]) -> Option<Vec<Nat>> {
     any_nz.then_some(diff)
 }
 
-/// Exact O(|ops|) certificate that for EVERY `m >= 0`, `step_ops_nat(ops, base + m * dir) == expected_y`.
-fn certify_flat_ray(ops: &[CompactOp], base: &[Nat], dir: &[Nat], expected_y: &[Nat]) -> bool {
+/// Exact O(|ops|) linear certificate that for EVERY `m >= 0`,
+/// `step_ops_nat(ops, base + m * dir) == out_base + m * out_dir`.
+pub(crate) fn certify_flat_ray_linear(
+    ops: &[CompactOp],
+    base: &[Nat],
+    dir: &[Nat],
+) -> Option<(Vec<Nat>, Vec<Nat>)> {
     if dir.iter().all(Nat::is_zero) {
-        return false;
+        return None;
     }
     let mut s = base.to_vec();
     let mut d = dir.to_vec();
@@ -64,7 +69,7 @@ fn certify_flat_ray(ops: &[CompactOp], base: &[Nat], dir: &[Nat], expected_y: &[
                     guard_always_zero = true;
                     break;
                 }
-                return false;
+                return None;
             }
         }
         if guard_always_zero {
@@ -77,7 +82,7 @@ fn certify_flat_ray(ops: &[CompactOp], base: &[Nat], dir: &[Nat], expected_y: &[
                 if d[s0].is_zero() {
                     continue;
                 }
-                return false;
+                return None;
             }
             let amt_s = core::mem::replace(&mut s[s0], Nat::ZERO);
             let amt_d = core::mem::replace(&mut d[s0], Nat::ZERO);
@@ -95,7 +100,7 @@ fn certify_flat_ray(ops: &[CompactOp], base: &[Nat], dir: &[Nat], expected_y: &[
                 continue;
             }
             if (s0_zero && !d[s0].is_zero()) || (s1_zero && !d[s1].is_zero()) {
-                return false;
+                return None;
             }
             let (amt_s, amt_d) = if s[s0] <= s[s1] && d[s0] <= d[s1] {
                 let as0 = core::mem::replace(&mut s[s0], Nat::ZERO);
@@ -110,7 +115,7 @@ fn certify_flat_ray(ops: &[CompactOp], base: &[Nat], dir: &[Nat], expected_y: &[
                 d[s0] = d[s0].sub_checked(&ad1).expect("d1 <= d0");
                 (as1, ad1)
             } else {
-                return false;
+                return None;
             };
             for &t in op.target_slice() {
                 let ti = t as usize;
@@ -120,7 +125,13 @@ fn certify_flat_ray(ops: &[CompactOp], base: &[Nat], dir: &[Nat], expected_y: &[
         }
     }
 
-    s == expected_y && d.iter().all(Nat::is_zero)
+    Some((s, d))
+}
+
+/// Exact O(|ops|) certificate that for EVERY `m >= 0`, `step_ops_nat(ops, base + m * dir) == expected_y`.
+fn certify_flat_ray(ops: &[CompactOp], base: &[Nat], dir: &[Nat], expected_y: &[Nat]) -> bool {
+    certify_flat_ray_linear(ops, base, dir)
+        .is_some_and(|(s, d)| s == expected_y && d.iter().all(Nat::is_zero))
 }
 
 /// Try to extract a certified ray `base + m * dir` (`m >= 0`) from a flat `InfiniteRay` result.
@@ -293,7 +304,7 @@ fn check_guard_compatible_ray(
     RayCompat::Unknown
 }
 
-fn lift_local_to_parent(
+pub(crate) fn lift_local_to_parent(
     y: &[Nat],
     local: &[Nat],
     local_to_parent: &[u32],
@@ -314,7 +325,11 @@ fn lift_local_to_parent(
     x
 }
 
-fn lift_dir_to_parent(dir_local: &[Nat], local_to_parent: &[u32], parent_width: usize) -> Vec<Nat> {
+pub(crate) fn lift_dir_to_parent(
+    dir_local: &[Nat],
+    local_to_parent: &[u32],
+    parent_width: usize,
+) -> Vec<Nat> {
     let mut dir_p = vec![Nat::ZERO; parent_width];
     for (i, &pv) in local_to_parent.iter().enumerate() {
         dir_p[pv as usize] = dir_local[i].clone();
@@ -464,6 +479,19 @@ pub(crate) fn inv_call_node(
                 || child.ports.writes().contains(&(li as u32)))
     }) {
         return unknown_item(has_sink_op, preds);
+    }
+
+    if let Some(d0_res) = crate::past::l1h1_d0_past::try_inv_call_node_d0(
+        timer,
+        guard,
+        counter,
+        child,
+        local_to_parent,
+        parent_width,
+        y,
+        max_preds,
+    ) {
+        return d0_res;
     }
 
     let y_local: Vec<Nat> = local_to_parent

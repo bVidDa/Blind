@@ -279,9 +279,20 @@ fn hier_past_depth1_semantics_and_depth2_unknown() {
     assert_eq!(cnt_3.exact_count, Some(4));
     assert_eq!(cnt_3.predecessors.len(), 4);
 
-    // Counter exceeding CALL_MAX_DEPTH (= 64) on fixed point -> soundly returns Unknown (never Finite!)
+    // Counter exceeding CALL_MAX_DEPTH (= 64) on linear D0 fixed point resolves exact Finite(101)!
     let cnt_big = inv_region_concrete(&call_counted, &nat_vec(&[0, 100, 0, 0]), 10);
-    assert_eq!(cnt_big.kind, InDegreeKind::Unknown);
+    assert_eq!(cnt_big.kind, InDegreeKind::Finite);
+    assert_eq!(cnt_big.exact_count, Some(101));
+    assert_eq!(cnt_big.predecessors.len(), 10);
+
+    // Non-D0 delta body with counter exceeding CALL_MAX_DEPTH (= 64) still soundly returns Unknown!
+    let call_delta_counted = lower_tree(&[Node::Call {
+        header: mk_row(&[0], &[], &[1]),
+        body: vec![Node::Ordinary(mk_row(&[2, 3], &[], &[4]))],
+    }])
+    .unwrap();
+    let cnt_delta_big = inv_region_concrete(&call_delta_counted, &nat_vec(&[0, 100, 0, 0, 0]), 10);
+    assert_eq!(cnt_delta_big.kind, InDegreeKind::Unknown);
 
     // 5. Period-2 cycle body with unbounded k: Call(0 | | ) { (1||2), (3||1), (2||3) }
     //    (Already in canonical variable order 0,1,2,3; swaps vars 1 and 3 using scratch var 2.)

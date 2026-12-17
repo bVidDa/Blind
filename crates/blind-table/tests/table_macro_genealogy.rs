@@ -62,6 +62,7 @@ fn wave73_macro_pyramid_exact_sieve_parity_and_phase_samples() {
         num_tiles: 16,
         sample_per_tile: 64,
         include_phase_sample: true,
+        limits: TableLimitsKind::L0,
     };
 
     let rep1 = render_macro_pyramid_with_threads(&q, Some(1));
@@ -150,6 +151,7 @@ fn wave73_macro_pyramid_exact_sieve_parity_and_phase_samples() {
         num_tiles: 999,
         sample_per_tile: 8,
         include_phase_sample: false,
+        limits: TableLimitsKind::L0,
     });
     assert_eq!(clamped_hi.num_tiles, MAX_PYRAMID_TILES);
     assert_eq!(clamped_hi.total_scanned, 600);
@@ -160,6 +162,7 @@ fn wave73_macro_pyramid_exact_sieve_parity_and_phase_samples() {
         num_tiles: 0,
         sample_per_tile: 8,
         include_phase_sample: false,
+        limits: TableLimitsKind::L0,
     });
     assert_eq!(clamped_lo.num_tiles, 1);
     assert_eq!(clamped_lo.total_scanned, 0);
@@ -170,6 +173,7 @@ fn wave73_macro_pyramid_exact_sieve_parity_and_phase_samples() {
         num_tiles: 2,
         sample_per_tile: 4,
         include_phase_sample: false,
+        limits: TableLimitsKind::L0,
     });
     assert_eq!(ovf.total_scanned, 4);
     assert_eq!(ovf.tiles.last().unwrap().end_pid, u128::from(u64::MAX) + 1);
@@ -180,6 +184,7 @@ fn wave73_macro_pyramid_exact_sieve_parity_and_phase_samples() {
         num_tiles: 1,
         sample_per_tile: 1,
         include_phase_sample: false,
+        limits: TableLimitsKind::L0,
     });
     assert_eq!(max_single.total_scanned, 1);
     assert_eq!(max_single.tiles[0].start_pid, u64::MAX);
