@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use crate::hierarchy::lift::has_no_duplicates;
 use crate::hierarchy::macro_lower::try_macro_lower_child_flat_direct;
+use crate::hierarchy::region_summary::{get_or_build_region_summary, ChildEvalPlan};
 use crate::hierarchy::{eval_call_fast, eval_region_with_pool, region_to_nodes_intern};
 use crate::literal::{check_state_budget, step_ops_nat};
 use crate::pool::Pool;
@@ -349,10 +350,19 @@ impl<'a> Ord<'a> {
             let mut nodes: Vec<Node> = Vec::new();
             for qs in &s.1 {
                 for (ch, l2c, _, pi) in &self.4 {
-                    let Some(q) = qs[*pi].to_usize().filter(|&q| q <= 16) else {
-                        return Ok(None);
+                    let csum = get_or_build_region_summary(p, ch);
+                    let q_eff = match csum.child_eval_plan {
+                        ChildEvalPlan::Idempotent { k, .. } => {
+                            qs[*pi].to_usize().map_or(k, |x| x.min(k))
+                        }
+                        _ => {
+                            let Some(q) = qs[*pi].to_usize().filter(|&q| q <= 16) else {
+                                return Ok(None);
+                            };
+                            q
+                        }
                     };
-                    for _ in 0..q {
+                    for _ in 0..q_eff {
                         let sub = region_to_nodes_intern(ch, &mut |lv| l2c[lv as usize]);
                         if nodes.len().saturating_add(sub.len()) > 256 {
                             return Ok(None);
@@ -601,8 +611,16 @@ pub fn try_eval_coupled_siblings(
         for &i in &ms {
             let (ch, l2p, _, _, _) = calls[i];
             let l2c: Vec<u32> = l2p.iter().map(|&pv| pos(pv)).collect();
-            let flat = try_macro_lower_child_flat_direct(ch)
-                .map(|o| o.iter().map(|x| x.remap(&l2c)).collect());
+            let csum = get_or_build_region_summary(pool, ch);
+            let flat = matches!(
+                csum.child_eval_plan,
+                ChildEvalPlan::FlatPureD0
+                    | ChildEvalPlan::FlatGuardedD0
+                    | ChildEvalPlan::FlatMacroLowered
+            )
+            .then(|| try_macro_lower_child_flat_direct(ch))
+            .flatten()
+            .map(|o| o.iter().map(|x| x.remap(&l2c)).collect());
             mems.push((ch, l2c, flat, i));
         }
         clusters.push(Ord(coords, src, src | tgt, masks, mems));

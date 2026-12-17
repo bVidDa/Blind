@@ -19,6 +19,7 @@ mod ehrhart_cone_densities;
 mod hierarchy_comp_accel;
 mod hierarchy_comp_extended;
 mod hierarchy_composition;
+mod hierarchy_dag_summary;
 mod hierarchy_fast_eval;
 mod hierarchy_formal_smt_lean4;
 mod hierarchy_hoist;

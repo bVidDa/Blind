@@ -5,6 +5,7 @@ use std::sync::Arc;
 use super::evict::HierEntry;
 use super::Pool;
 use crate::hierarchy::l1h1_d0::L1H1D0Plan;
+use crate::hierarchy::region_summary::RegionSummary;
 use blind_ir::{IrHash, RegionIr};
 
 pub(crate) const DISPATCH_NO_PAYMENT: u32 = 1 << 0;
@@ -17,13 +18,19 @@ pub(crate) const DISPATCH_NO_SUMMARY: u32 = 1 << 2;
 pub(crate) struct HierAux {
     pub(crate) dispatch_mask: u32,
     pub(crate) l1h1_d0: Option<Arc<L1H1D0Plan>>,
+    pub(crate) region_summary: Option<Arc<RegionSummary>>,
 }
 
 impl HierAux {
     #[inline]
     #[must_use]
     pub(crate) fn approx_bytes(&self) -> usize {
-        core::mem::size_of::<Self>() + self.l1h1_d0.as_ref().map_or(0, |p| p.approx_bytes())
+        core::mem::size_of::<Self>()
+            + self.l1h1_d0.as_ref().map_or(0, |p| p.approx_bytes())
+            + self
+                .region_summary
+                .as_ref()
+                .map_or(0, |s| s.approx_bytes_cached)
     }
 }
 
@@ -89,6 +96,25 @@ impl Pool {
             None
         }
     }
+
+    #[inline]
+    #[must_use]
+    pub(crate) fn cached_region_summary(&self, h: IrHash) -> Option<Arc<RegionSummary>> {
+        self.hier_cache
+            .get(&h)
+            .and_then(|e| e.value.aux.as_deref()?.region_summary.clone())
+    }
+
+    pub(crate) fn store_region_summary(&mut self, h: IrHash, summary: Arc<RegionSummary>) {
+        self.touch_hier_entry(h, |he| {
+            he.aux_mut().region_summary = Some(summary);
+        });
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn get_or_build_region_summary(&mut self, region: &RegionIr) -> Arc<RegionSummary> {
+        crate::hierarchy::region_summary::get_or_build_region_summary(self, region)
+    }
 }
 
 #[cfg(test)]
@@ -116,5 +142,15 @@ mod tests {
         he.aux_mut().dispatch_mask = DISPATCH_NO_SUMMARY;
         assert!(!he.has_persisted_data());
         assert_eq!(he.approx_bytes(), base + core::mem::size_of::<HierAux>());
+
+        let sum = pool.get_or_build_region_summary(&ir);
+        assert!(pool.dirty_hier_entries().next().is_none());
+        assert!(!pool.has_dirty());
+        he.aux_mut().region_summary = Some(Arc::clone(&sum));
+        assert!(!he.has_persisted_data());
+        assert_eq!(
+            he.approx_bytes(),
+            base + core::mem::size_of::<HierAux>() + sum.approx_bytes_cached
+        );
     }
 }

@@ -362,15 +362,31 @@ pub fn first_support_zero(
     steps: &Nat,
     stop_var: usize,
 ) -> Option<StopResult> {
-    if region.has_deltas || region.width > 64 || region.depth > 8 || steps < &Nat::from_u64(2) {
+    if region.width > 64 || region.depth > 8 || steps < &Nat::from_u64(2) {
         return None;
     }
-    let code = compile_support_code(region, &mut 0)?;
+    let summary = crate::hierarchy::region_summary::get_or_build_region_summary(pool, region);
     let mut mask =
         initial.iter().enumerate().fold(
             0u64,
             |m, (i, v)| if v.is_zero() { m } else { m | (1u64 << i) },
         );
+    if stop_var < 64 && ((summary.support.d0_exact_mask >> stop_var) & 1) != 0 {
+        if let Some(sh) = summary.support.flat_support_hash {
+            if let Some(mut sg) = pool.get_support(&sh).cloned() {
+                match sg.first_zero(&crate::d0::MaskKey::from_u64(mask), stop_var) {
+                    StopResult::Never => return Some(StopResult::Never),
+                    StopResult::Found(z) if &z <= steps => return Some(StopResult::Found(z)),
+                    StopResult::Found(_) => return Some(StopResult::UpTo(steps.clone())),
+                    StopResult::UpTo(_) => {}
+                }
+            }
+        }
+    }
+    if !summary.is_pure_d0_tree {
+        return None;
+    }
+    let code = compile_support_code(region, &mut 0)?;
     let stop_bit = 1u64 << stop_var;
     let mut seen = FxHashSet::default();
     seen.insert(mask);
