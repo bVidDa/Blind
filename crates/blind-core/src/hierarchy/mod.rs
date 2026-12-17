@@ -9,6 +9,7 @@ pub mod inductive;
 pub mod l1_atlas;
 pub mod l1_flatten;
 pub mod l1_reduce;
+pub mod l1h1_d0;
 pub mod l2_alg_loops;
 pub mod lift;
 pub mod macro_lower;
@@ -355,6 +356,9 @@ fn eval_single_component(
         {
             return Ok(res);
         }
+        if let Some(res) = l1h1_d0::try_eval_l1h1_d0(pool, region, initial, steps, stop_variable)? {
+            return Ok(res);
+        }
         if let Some(res) =
             inductive::feedback::early_split(pool, region, initial, steps, stop_variable, &budget)?
         {
@@ -492,6 +496,9 @@ pub(crate) fn eval_call_fast(
     }
     if let Some(res) = l2_alg_loops::try_eval_l2_alg_loop(pool, child, sub_in, passes, guard_local)?
     {
+        return Ok(res);
+    }
+    if let Some(res) = l1h1_d0::try_eval_l1h1_d0(pool, child, sub_in, passes, guard_local)? {
         return Ok(res);
     }
     if let Some(res) =

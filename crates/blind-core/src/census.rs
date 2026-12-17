@@ -8,8 +8,9 @@ use blind_codec::{decode, Limits};
 use blind_ir::lower_tree;
 use census_classify::{
     classify_region_engine_with_l0_slot, guard_flow_quotient_hash, hash_to_hex,
-    hierarchy_label_rank, hierarchy_sub_slot, pure_d0_quotient_hash, HIER_SUB_SLOTS,
-    HIER_SUB_VARIANTS, L0_FRONTIER_LABELS, QUOTIENT_TOP_K,
+    hierarchy_label_rank, hierarchy_sub_slot, l1h1_d0_regime_slot, pure_d0_quotient_hash,
+    HIER_SUB_SLOTS, HIER_SUB_VARIANTS, L0_FRONTIER_LABELS, L1H1_D0_REGIME_LABELS,
+    L1H1_D0_REGIME_SLOTS, QUOTIENT_TOP_K,
 };
 use core::fmt;
 use rustc_hash::FxHashMap;
@@ -101,6 +102,16 @@ pub struct L0FrontierStats {
     pub samples: Vec<String>,
 }
 
+/// Per-regime breakdown metrics for canonical `L1H1-D0` PIDs in a census.
+#[derive(Debug, Clone, PartialEq)]
+pub struct L1H1D0RegimeStats {
+    pub regime: String,
+    pub count: u64,
+    pub percentage: f64,
+    pub total_percentage: f64,
+    pub samples: Vec<String>,
+}
+
 /// Summary report returned by `run_census`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CensusReport {
@@ -113,6 +124,7 @@ pub struct CensusReport {
     pub classes: Vec<CensusClassStats>,
     pub hierarchy_breakdown: Vec<HierarchyBreakdownStats>,
     pub l0_frontier: Vec<L0FrontierStats>,
+    pub l1h1_d0_breakdown: Vec<L1H1D0RegimeStats>,
     pub quotient: Option<QuotientSummary>,
 }
 
@@ -123,6 +135,8 @@ struct WorkerPartial {
     hier_samples: [Vec<String>; HIER_SUB_SLOTS],
     l0_counts: [u64; 7],
     l0_samples: [Vec<String>; 7],
+    l1h1_d0_counts: [u64; L1H1_D0_REGIME_SLOTS],
+    l1h1_d0_samples: [Vec<String>; L1H1_D0_REGIME_SLOTS],
     total_decoded: u64,
     decode_errors: u64,
     d0_total: u64,
@@ -201,6 +215,12 @@ fn run_census_chunk(
                     wp.hier_counts[slot] += 1;
                     if wp.hier_samples[slot].len() < sample_cap {
                         wp.hier_samples[slot].push(pid.to_decimal_string());
+                    }
+                    if let Some(rslot) = l1h1_d0_regime_slot(&ir) {
+                        wp.l1h1_d0_counts[rslot] += 1;
+                        if wp.l1h1_d0_samples[rslot].len() < sample_cap {
+                            wp.l1h1_d0_samples[rslot].push(pid.to_decimal_string());
+                        }
                     }
                 }
                 if with_quotient {
@@ -373,6 +393,14 @@ pub fn run_census_with_options(
                 sample_cap,
             );
         }
+        for slot in 0..L1H1_D0_REGIME_SLOTS {
+            tot.l1h1_d0_counts[slot] += p.l1h1_d0_counts[slot];
+            merge_samples(
+                &mut tot.l1h1_d0_samples[slot],
+                p.l1h1_d0_samples[slot].iter().cloned(),
+                sample_cap,
+            );
+        }
         if with_quotient {
             tot.d0_total += p.d0_total;
             merge_quotient_map(&mut tot.d0_classes, p.d0_classes);
@@ -456,6 +484,29 @@ pub fn run_census_with_options(
         list
     };
 
+    let l1h1_d0_total: u64 = tot.l1h1_d0_counts.iter().sum();
+    let l1h1_d0_breakdown = if l1h1_d0_total == 0 {
+        Vec::new()
+    } else {
+        let mut list: Vec<L1H1D0RegimeStats> = L1H1_D0_REGIME_LABELS
+            .into_iter()
+            .enumerate()
+            .filter(|(idx, _)| tot.l1h1_d0_counts[*idx] > 0)
+            .map(|(idx, regime)| {
+                let cnt = tot.l1h1_d0_counts[idx];
+                L1H1D0RegimeStats {
+                    regime: regime.to_string(),
+                    count: cnt,
+                    percentage: (cnt as f64) * 100.0 / (l1h1_d0_total as f64),
+                    total_percentage: (cnt as f64) * 100.0 / denom,
+                    samples: std::mem::take(&mut tot.l1h1_d0_samples[idx]),
+                }
+            })
+            .collect();
+        list.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.regime.cmp(&b.regime)));
+        list
+    };
+
     let quotient = with_quotient.then(|| {
         let (d0_unique_matrices, d0_top_classes) = build_top_classes(tot.d0_classes);
         let (guard_flow_unique_classes, guard_flow_top_classes) = build_top_classes(tot.gf_classes);
@@ -479,6 +530,7 @@ pub fn run_census_with_options(
         classes,
         hierarchy_breakdown,
         l0_frontier,
+        l1h1_d0_breakdown,
         quotient,
     }
 }

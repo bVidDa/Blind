@@ -375,6 +375,32 @@ pub fn first_zero_until(
             }
         }
     }
+    if let Some(slice) =
+        pool.get_or_build_date_slice(region, stop_var, MAX_CACHED_DATE_SLICES, || {
+            compute_date_slice(region, stop_var)
+        })
+    {
+        match slice {
+            DateSlice::ConstantNever => return Ok(StopResult::Never),
+            DateSlice::Projected {
+                sliced_ir,
+                mapping,
+                sliced_stop,
+            } => {
+                if sliced_ir.ir_hash != region.ir_hash {
+                    let sub_in: Vec<Nat> = mapping
+                        .iter()
+                        .map(|&pv| initial[pv as usize].clone())
+                        .collect();
+                    let sr = first_zero_until(pool, &sliced_ir, &sub_in, &eff_steps, sliced_stop)?;
+                    return Ok(match sr {
+                        StopResult::UpTo(t) if dag_proven && t >= eff_steps => StopResult::Never,
+                        other => other,
+                    });
+                }
+            }
+        }
+    }
     if !simple_dag {
         if let Some(sr) = first_support_zero(pool, region, initial, &eff_steps, stop_var) {
             return Ok(sr);

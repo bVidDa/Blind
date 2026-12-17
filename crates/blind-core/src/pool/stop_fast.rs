@@ -6,9 +6,6 @@ use smallvec::SmallVec;
 use crate::d0::crt::{compute_face_watches_u64, ComponentOrbitPlan, CrtQueryResult128};
 use crate::d0::mortality::prove_d0_never;
 use crate::d0::{MaskKey, NatMatrix, SupportGraph, SupportHash, SupportMatrix};
-use crate::hierarchy::stop::{
-    compute_date_slice, first_zero_until, DateSlice, MAX_CACHED_DATE_SLICES,
-};
 use crate::l0::bounds::{first_zero_saturated, try_eval_core_quotient_first_zero};
 use crate::l0::cvass_never::try_prove_never_cvass_mod;
 use crate::l0::parametric_util::try_prove_never_parametric;
@@ -466,34 +463,16 @@ pub(crate) fn try_first_zero_fast(
     eff_steps: &Nat,
     stop_var: usize,
 ) -> Result<FastStopOutcome, EvalError> {
-    if let Some(slice) =
-        pool.get_or_build_date_slice(region, stop_var, MAX_CACHED_DATE_SLICES, || {
-            compute_date_slice(region, stop_var)
-        })
-    {
-        match slice {
-            DateSlice::ConstantNever => return Ok(FastStopOutcome::Resolved(StopResult::Never)),
-            DateSlice::Projected {
-                sliced_ir,
-                mapping,
-                sliced_stop,
-            } => {
-                if sliced_ir.ir_hash != region.ir_hash {
-                    let sub_in: Vec<Nat> = mapping
-                        .iter()
-                        .map(|&pv| initial[pv as usize].clone())
-                        .collect();
-                    let sr = first_zero_until(pool, &sliced_ir, &sub_in, eff_steps, sliced_stop)?;
-                    return Ok(FastStopOutcome::Resolved(sr));
-                }
-            }
-        }
-    }
-
     if let Some(atlas) = pool.get_phase_atlas(&region.ir_hash, stop_var) {
         if atlas.classify_state(initial).phase.is_never_halt() {
             return Ok(FastStopOutcome::Resolved(StopResult::Never));
         }
+    }
+
+    if let Some(sr) = crate::hierarchy::l1h1_d0::try_first_zero_l1h1_d0(
+        pool, region, initial, eff_steps, stop_var,
+    ) {
+        return Ok(FastStopOutcome::Resolved(sr));
     }
 
     let Some(ops) = region.flat_ops() else {

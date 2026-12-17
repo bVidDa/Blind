@@ -52,7 +52,7 @@ fn mul_clamped(a: &[u64], b: &[u64], n: usize, out: &mut [u64]) {
 }
 
 #[inline]
-fn check_diag_witness(
+pub(crate) fn check_diag_witness(
     steps: &Nat,
     d: u8,
     init_e: u64,
@@ -300,13 +300,7 @@ pub fn check_matrix_power_budget(
         }
     }
 
-    // Compute clamped lower-bound powers M^p <= exact M^p and reject on first witness.
-    let len = n * n;
-    let mut m1 = vec![0u64; len];
-    for (dst, src) in m1.iter_mut().zip(&mat.data) {
-        *dst = src.to_u64().map_or(CLAMP_CAP, |v| v.min(CLAMP_CAP));
-    }
-    let check_mat = |m: &[u64], p: u64| -> Result<(), EvalError> {
+    visit_clamped_powers(mat, |m, p| {
         let mut mask = exp_nodes;
         while mask != 0 {
             let i = mask.trailing_zeros() as usize;
@@ -326,39 +320,200 @@ pub fn check_matrix_power_budget(
             }
         }
         Ok(())
-    };
+    })
+}
 
-    let mut m2 = vec![0u64; len];
+fn visit_clamped_powers<E>(
+    mat: &NatMatrix,
+    mut visit: impl FnMut(&[u64], u64) -> Result<(), E>,
+) -> Result<(), E> {
+    let n = mat.rows;
+    let len = n * n;
+    let mut m1 = vec![0u64; len];
+    for (dst, src) in m1.iter_mut().zip(&mat.data) {
+        *dst = src.to_u64().map_or(CLAMP_CAP, |v| v.min(CLAMP_CAP));
+    }
+    let (mut m2, mut m3, mut m4, mut m6, mut m8, mut m12, mut tmp) = (
+        vec![0u64; len],
+        vec![0u64; len],
+        vec![0u64; len],
+        vec![0u64; len],
+        vec![0u64; len],
+        vec![0u64; len],
+        vec![0u64; len],
+    );
     mul_clamped(&m1, &m1, n, &mut m2);
-    check_mat(&m2, 2)?;
-    let mut m3 = vec![0u64; len];
+    visit(&m2, 2)?;
     mul_clamped(&m2, &m1, n, &mut m3);
-    check_mat(&m3, 3)?;
-    let mut m4 = vec![0u64; len];
+    visit(&m3, 3)?;
     mul_clamped(&m2, &m2, n, &mut m4);
-    check_mat(&m4, 4)?;
-    let mut tmp = vec![0u64; len];
+    visit(&m4, 4)?;
     mul_clamped(&m4, &m1, n, &mut tmp);
-    check_mat(&tmp, 5)?;
-    let mut m6 = vec![0u64; len];
+    visit(&tmp, 5)?;
     mul_clamped(&m3, &m3, n, &mut m6);
-    check_mat(&m6, 6)?;
+    visit(&m6, 6)?;
     mul_clamped(&m6, &m1, n, &mut tmp);
-    check_mat(&tmp, 7)?;
-    let mut m8 = vec![0u64; len];
+    visit(&tmp, 7)?;
     mul_clamped(&m4, &m4, n, &mut m8);
-    check_mat(&m8, 8)?;
-    let mut m12 = vec![0u64; len];
+    visit(&m8, 8)?;
     mul_clamped(&m6, &m6, n, &mut m12);
-    check_mat(&m12, 12)?;
+    visit(&m12, 12)?;
     mul_clamped(&m8, &m8, n, &mut tmp);
-    check_mat(&tmp, 16)?;
+    visit(&tmp, 16)?;
     mul_clamped(&m12, &m12, n, &mut m4);
-    check_mat(&m4, 24)?;
+    visit(&m4, 24)?;
     mul_clamped(&tmp, &tmp, n, &mut m8);
-    check_mat(&m8, 32)?;
+    visit(&m8, 32)?;
     mul_clamped(&m8, &m8, n, &mut tmp);
-    check_mat(&tmp, 64)?;
+    visit(&tmp, 64)
+}
 
-    Ok(())
+/// Precomputed certified diagonal exponential-growth witness `(M^period)[coord, coord] >= g >= 2`
+/// reachable from `src_coord` in `min_dist` steps, for O(1) `BitBudget` rejection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BudgetWitness {
+    pub(crate) coord: u8,
+    pub(crate) src_coord: u8,
+    pub(crate) min_dist: u8,
+    pub(crate) period: u64,
+    pub(crate) g_u64: Option<u64>,
+    pub(crate) g_floor_log2: u64,
+}
+
+impl BudgetWitness {
+    /// Extract a certified exponential diagonal witness reachable from `src_mask` (`n <= 32`).
+    #[must_use]
+    pub(crate) fn extract(mat: &NatMatrix, src_mask: u64) -> Option<Self> {
+        let n = mat.rows;
+        if n == 0 || n != mat.cols || n > MAX_PRECHECK_DIM {
+            return None;
+        }
+        let src = (src_mask as u32) & if n == 32 { u32::MAX } else { (1u32 << n) - 1 };
+        if src == 0 {
+            return None;
+        }
+        let mut adj = [0u32; MAX_PRECHECK_DIM];
+        for r in 0..n {
+            let (off, rb) = (r * n, 1u32 << r);
+            for c in 0..n {
+                if !mat.data[off + c].is_zero() {
+                    adj[c] |= rb;
+                }
+            }
+        }
+        let (mut dist, mut origin) = ([u8::MAX; MAX_PRECHECK_DIM], [0u8; MAX_PRECHECK_DIM]);
+        let (mut frontier, mut visited, mut d) = (src, src, 0u8);
+        for j in 0..n {
+            if ((src >> j) & 1) != 0 {
+                (dist[j], origin[j]) = (0, j as u8);
+            }
+        }
+        while frontier != 0 && (d as usize) < n {
+            let (mut next, mut f) = (0u32, frontier);
+            while f != 0 {
+                let u = f.trailing_zeros() as usize;
+                f &= f - 1;
+                let mut nbrs = adj[u] & !visited;
+                while nbrs != 0 {
+                    let v = nbrs.trailing_zeros() as usize;
+                    nbrs &= nbrs - 1;
+                    (dist[v], origin[v]) = (d + 1, origin[u]);
+                    next |= 1u32 << v;
+                }
+            }
+            visited |= next;
+            frontier = next;
+            d += 1;
+        }
+        let mut best: Option<Self> = None;
+        let mut m = visited;
+        while m != 0 {
+            let i = m.trailing_zeros() as usize;
+            m &= m - 1;
+            let diag = mat.get(i, i);
+            let bl = diag.bit_len();
+            if bl >= 2 && best.is_none_or(|b| bl - 1 > b.g_floor_log2) {
+                best = Some(Self {
+                    coord: i as u8,
+                    src_coord: origin[i],
+                    min_dist: dist[i],
+                    period: 1,
+                    g_u64: diag.to_u64(),
+                    g_floor_log2: bl - 1,
+                });
+            }
+        }
+        if best.is_some() {
+            return best;
+        }
+        visit_clamped_powers(mat, |buf, p| -> Result<(), Self> {
+            let (mut mask, mut found) = (visited, None::<Self>);
+            while mask != 0 {
+                let i = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                let g = buf[i * n + i];
+                if g >= 2 {
+                    let fl = u64::from(63 - g.leading_zeros());
+                    if found.is_none_or(|b| fl > b.g_floor_log2) {
+                        found = Some(Self {
+                            coord: i as u8,
+                            src_coord: origin[i],
+                            min_dist: dist[i],
+                            period: p,
+                            g_u64: Some(g),
+                            g_floor_log2: fl,
+                        });
+                    }
+                }
+            }
+            match found {
+                Some(w) => Err(w),
+                None => Ok(()),
+            }
+        })
+        .err()
+    }
+
+    /// O(1) certified lower-bound check for `M^steps * x` given `x[src_coord] > 0`.
+    #[inline]
+    pub(crate) fn check_vec(
+        &self,
+        x: &[Nat],
+        steps: &Nat,
+        budget: &BitBudget,
+    ) -> Result<(), EvalError> {
+        let Some(max_bits) = budget.max_value_bits else {
+            return Ok(());
+        };
+        let v = &x[self.src_coord as usize];
+        if v.is_zero() {
+            return Ok(());
+        }
+        check_diag_witness(
+            steps,
+            self.min_dist,
+            v.bit_len().saturating_sub(1),
+            self.period,
+            self.g_u64,
+            self.g_floor_log2,
+            max_bits,
+        )
+    }
+
+    /// O(1) certified lower-bound check assuming only support (`x[src_coord] >= 1`, `init_e = 0`).
+    #[inline]
+    pub(crate) fn check_support(&self, steps: &Nat, budget: &BitBudget) -> Result<(), EvalError> {
+        let Some(max_bits) = budget.max_value_bits else {
+            return Ok(());
+        };
+        check_diag_witness(
+            steps,
+            self.min_dist,
+            0,
+            self.period,
+            self.g_u64,
+            self.g_floor_log2,
+            max_bits,
+        )
+    }
 }

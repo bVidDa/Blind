@@ -1,12 +1,13 @@
 //! Ephemeral (non-persisted) per-`IrHash` hierarchy dispatch/aux metadata stored in `HierEntry`.
 
+use std::sync::Arc;
+
 use super::evict::HierEntry;
 use super::Pool;
-use blind_ir::IrHash;
+use crate::hierarchy::l1h1_d0::L1H1D0Plan;
+use blind_ir::{IrHash, RegionIr};
 
-#[allow(dead_code)]
 pub(crate) const DISPATCH_NO_PAYMENT: u32 = 1 << 0;
-#[allow(dead_code)]
 pub(crate) const DISPATCH_NO_L1H1_D0: u32 = 1 << 1;
 #[allow(dead_code)]
 pub(crate) const DISPATCH_NO_SUMMARY: u32 = 1 << 2;
@@ -15,26 +16,25 @@ pub(crate) const DISPATCH_NO_SUMMARY: u32 = 1 << 2;
 #[derive(Clone, Debug, Default)]
 pub(crate) struct HierAux {
     pub(crate) dispatch_mask: u32,
+    pub(crate) l1h1_d0: Option<Arc<L1H1D0Plan>>,
 }
 
 impl HierAux {
     #[inline]
     #[must_use]
-    pub(crate) const fn approx_bytes(&self) -> usize {
-        core::mem::size_of::<Self>()
+    pub(crate) fn approx_bytes(&self) -> usize {
+        core::mem::size_of::<Self>() + self.l1h1_d0.as_ref().map_or(0, |p| p.approx_bytes())
     }
 }
 
 impl HierEntry {
     #[inline]
     #[must_use]
-    #[allow(dead_code)]
     pub(crate) fn dispatch_mask(&self) -> u32 {
         self.aux.as_deref().map_or(0, |a| a.dispatch_mask)
     }
 
     #[inline]
-    #[allow(dead_code)]
     pub(crate) fn aux_mut(&mut self) -> &mut HierAux {
         self.aux.get_or_insert_with(Default::default)
     }
@@ -49,18 +49,45 @@ impl HierEntry {
 impl Pool {
     #[inline]
     #[must_use]
-    #[allow(dead_code)]
     pub(crate) fn hier_dispatch_mask(&self, h: IrHash) -> u32 {
         self.hier_cache
             .get(&h)
             .map_or(0, |e| e.value.dispatch_mask())
     }
 
-    #[allow(dead_code)]
     pub(crate) fn set_hier_dispatch_flag(&mut self, h: IrHash, flag: u32) {
         self.touch_hier_entry(h, |he| {
             he.aux_mut().dispatch_mask |= flag;
         });
+    }
+
+    /// Look up or lazily compile the cached [`L1H1D0Plan`] for `region`, using
+    /// `DISPATCH_NO_L1H1_D0` as an ephemeral negative cache.
+    pub(crate) fn get_or_compile_l1h1_d0(&mut self, region: &RegionIr) -> Option<Arc<L1H1D0Plan>> {
+        if region.depth != 1 || region.has_deltas || region.width == 0 || region.width > 64 {
+            return None;
+        }
+        let h = region.ir_hash;
+        if let Some(entry) = self.hier_cache.get(&h) {
+            if let Some(aux) = entry.value.aux.as_deref() {
+                if let Some(ref plan) = aux.l1h1_d0 {
+                    return Some(Arc::clone(plan));
+                }
+                if (aux.dispatch_mask & DISPATCH_NO_L1H1_D0) != 0 {
+                    return None;
+                }
+            }
+        }
+        if let Some(plan) = L1H1D0Plan::compile(region) {
+            let arc = Arc::new(plan);
+            self.touch_hier_entry(h, |he| {
+                he.aux_mut().l1h1_d0 = Some(Arc::clone(&arc));
+            });
+            Some(arc)
+        } else {
+            self.set_hier_dispatch_flag(h, DISPATCH_NO_L1H1_D0);
+            None
+        }
     }
 }
 

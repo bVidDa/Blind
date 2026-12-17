@@ -1,9 +1,13 @@
 pub mod alphabet;
 pub mod codec;
+pub mod l1h1_d0_fast;
 
 pub use alphabet::{build_alphabet, shape_id, shape_of, CALL_SHAPES, FORMAT_ID, ORDINARY_SHAPES};
 pub use codec::{
     decode, decode_events_with, encode, translate, CodecError, Event, Limits, Node, Row,
+};
+pub use l1h1_d0_fast::{
+    decode_l1h1_d0_u64, DecodedL1H1D0, FastCallHeader, FastD0Row, MAX_FAST_L1H1_D0_ROWS,
 };
 
 #[cfg(test)]

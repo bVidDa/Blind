@@ -128,6 +128,20 @@ pub(super) const L0_FRONTIER_LABELS: [&str; 7] = [
     "GeneralL0UnguardedCoupled",
 ];
 
+pub(super) const L1H1_D0_REGIME_SLOTS: usize = 5;
+pub(super) const L1H1_D0_REGIME_LABELS: [&str; L1H1_D0_REGIME_SLOTS] = [
+    "GuardTerminating",
+    "R1_Periodic",
+    "R2_Polynomial",
+    "R3_Exponential",
+    "General",
+];
+
+pub(super) fn l1h1_d0_regime_slot(ir: &RegionIr) -> Option<usize> {
+    let regime = crate::hierarchy::l1h1_d0::classify_l1h1_d0_regime(ir)?;
+    L1H1_D0_REGIME_LABELS.iter().position(|&l| l == regime)
+}
+
 /// Classify a `RegionIr` into its execution engine family without cooking matrices.
 #[must_use]
 pub fn classify_region_engine(ir: &RegionIr) -> EngineClass {

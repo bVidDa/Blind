@@ -12,7 +12,10 @@ pub mod smt2_export;
 pub mod tipl_parse;
 pub mod types;
 
-pub use census::{classify_region_engine, run_census, CensusClassStats, CensusReport, EngineClass};
+pub use census::{
+    classify_region_engine, run_census, CensusClassStats, CensusReport, EngineClass,
+    L1H1D0RegimeStats,
+};
 pub use inspect::{
     ComponentSummary, GrowthLaw, MinimalSublanguage, ProgramCertificate, VarRole, VarRoleSummary,
 };

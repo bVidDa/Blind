@@ -756,10 +756,16 @@ impl Pool {
         h: IrHash,
         build: F,
     ) -> Option<PaymentShape> {
+        if (self.hier_dispatch_mask(h) & super::hier_aux::DISPATCH_NO_PAYMENT) != 0 {
+            return None;
+        }
         if let Some(s) = self.peek_hier(h, |he| he.payment.as_ref().map(|p| p.shape.clone())) {
             return Some(s);
         }
-        let shape = build()?;
+        let Some(shape) = build() else {
+            self.set_hier_dispatch_flag(h, super::hier_aux::DISPATCH_NO_PAYMENT);
+            return None;
+        };
         self.touch_hier_entry(h, |he| {
             if he.payment.is_none() {
                 he.payment = Some(Box::new(PaymentCacheEntry {

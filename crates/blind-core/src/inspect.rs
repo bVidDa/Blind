@@ -623,6 +623,9 @@ fn build_solver_recipe(
     if ir.has_calls && !macro_flat && is_macro_lowerable(ir) {
         r.push("MacroLower(k-idempotent)".into());
     }
+    if let Some(regime) = crate::hierarchy::l1h1_d0::classify_l1h1_d0_regime(ir) {
+        r.push(format!("L1H1D0({regime})"));
+    }
     r
 }
 
