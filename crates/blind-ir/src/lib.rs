@@ -5,6 +5,7 @@ pub mod hash;
 pub mod hier_hoist;
 pub mod ir;
 pub mod lower;
+pub mod mazurkiewicz;
 pub mod past;
 pub mod prime_sieve;
 
@@ -27,6 +28,10 @@ pub use hier_hoist::{
 };
 pub use ir::{CompactOp, PortIds, PortSignature, RegionIr, RegionItem};
 pub use lower::{lower_tree, region_from_flat_ops};
+pub use mazurkiewicz::{
+    build_region_from_items, item_ports, items_commute_general, op_commutes_with_item, op_ports,
+    ports_commute, slide_ops_mazurkiewicz, Ports128,
+};
 pub use past::{
     box_goe_permille, box_goe_permille_fast, compute_backward_basin, compute_past_age,
     compute_past_age_region, cone_subsumes, has_concrete_predecessor, has_concrete_predecessor_u64,

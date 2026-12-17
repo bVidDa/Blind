@@ -55,6 +55,16 @@ impl Limits {
     }
 
     #[must_use]
+    pub const fn l1h1_d0() -> Self {
+        Self {
+            max_depth: Some(1),
+            max_deltas: Some(0),
+            max_variables: None,
+            max_children: Some(1),
+        }
+    }
+
+    #[must_use]
     pub const fn is_flat(&self) -> bool {
         matches!(self.max_depth, Some(0))
             || matches!(self.max_children, Some(0))
@@ -884,5 +894,16 @@ mod tests {
                 assert_eq!(&enc.result, pid);
             }
         }
+    }
+
+    #[test]
+    fn limits_l1h1_d0_valid_and_non_flat() {
+        let lim = Limits::l1h1_d0();
+        assert!(lim.validate().is_ok());
+        assert!(!lim.is_flat());
+        assert_eq!(lim.max_depth, Some(1));
+        assert_eq!(lim.max_deltas, Some(0));
+        assert_eq!(lim.max_variables, None);
+        assert_eq!(lim.max_children, Some(1));
     }
 }

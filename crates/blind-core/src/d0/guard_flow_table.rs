@@ -225,7 +225,7 @@ mod tests {
             assert!(core::mem::size_of::<GuardFlowPlan>() <= 160);
             assert_eq!(core::mem::size_of::<FaceEntry>(), 40);
             assert_eq!(core::mem::size_of::<ActiveEntry>(), 16);
-            assert_eq!(core::mem::size_of::<HierEntry>(), 40);
+            assert_eq!(core::mem::size_of::<HierEntry>(), 48);
             assert_eq!(core::mem::size_of::<IrEntry>(), 40);
         }
 

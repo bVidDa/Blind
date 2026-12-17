@@ -1,6 +1,7 @@
 pub(crate) mod budget;
 mod disk_api;
 pub(crate) mod evict;
+pub(crate) mod hier_aux;
 pub mod l0_cache;
 mod persist;
 mod pid_index;

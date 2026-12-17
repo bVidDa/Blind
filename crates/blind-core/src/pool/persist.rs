@@ -254,7 +254,7 @@ impl Pool {
 
     pub fn dirty_hier_entries(&self) -> impl Iterator<Item = (&IrHash, &HierEntry)> {
         self.hier_cache.iter().filter_map(|(h, e)| {
-            if !self.is_canonical_ir(h) {
+            if !self.is_canonical_ir(h) || !e.value.has_persisted_data() {
                 return None;
             }
             let fp = hier_fingerprint(&e.value);
@@ -578,7 +578,7 @@ impl Pool {
         self.dirty_guard_flows.clear();
         self.clean_hier_fps.clear();
         for (&ih, e) in &self.hier_cache {
-            if self.is_canonical_ir(&ih) {
+            if self.is_canonical_ir(&ih) && e.value.has_persisted_data() {
                 self.clean_hier_fps.insert(ih, hier_fingerprint(&e.value));
             }
         }

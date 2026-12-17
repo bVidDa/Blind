@@ -172,6 +172,7 @@ pub struct HierEntry {
     pub stop: Option<Box<crate::hierarchy::stop::StopCacheEntry>>,
     pub payment: Option<Box<PaymentCacheEntry>>,
     pub child_orbits: Vec<CachedChildOrbit>,
+    pub(crate) aux: Option<Box<super::hier_aux::HierAux>>,
 }
 
 impl HierEntry {
@@ -185,6 +186,7 @@ impl HierEntry {
         core::mem::size_of::<Self>()
             + self.stop.as_deref().map_or(0, |s| s.approx_bytes())
             + self.payment.as_deref().map_or(0, |p| p.approx_bytes())
+            + self.aux.as_deref().map_or(0, |a| a.approx_bytes())
             + self
                 .child_orbits
                 .iter()
@@ -653,7 +655,11 @@ pub(crate) fn get_or_insert_guard<'a, K: Eq + core::hash::Hash>(
 }
 
 impl Pool {
-    fn touch_hier_entry<R>(&mut self, h: IrHash, f: impl FnOnce(&mut HierEntry) -> R) -> R {
+    pub(super) fn touch_hier_entry<R>(
+        &mut self,
+        h: IrHash,
+        f: impl FnOnce(&mut HierEntry) -> R,
+    ) -> R {
         let now = self.tick();
         let e = self.hier_cache.entry(h).or_insert_with(|| {
             let v = HierEntry::default();
