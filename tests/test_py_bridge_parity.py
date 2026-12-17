@@ -20,12 +20,26 @@ from blind_tipl import _bridge
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
+def _skip_dup_ctypes_parity() -> bool:
+    return (
+        os.environ.get("BLIND_FORCE_CTYPES") == "1"
+        and os.environ.get("BLIND_RUN_BOTH_BACKENDS") == "1"
+    )
+
+
 class PyBridgeParityTests(unittest.TestCase):
     def test_default_selects_core_and_force_ctypes_falls_back(self) -> None:
         if os.environ.get("BLIND_FORCE_CTYPES") != "1":
             self.assertEqual(ba.Pool.__module__, "blind_tipl._core")
             self.assertEqual(ba.AnalyzedProgram.__module__, "blind_tipl._core")
             self.assertEqual(ba.Limits.__module__, "blind_tipl._core")
+        elif _skip_dup_ctypes_parity():
+            self.assertEqual(ba.Pool.__module__, "blind_tipl._bridge")
+            r = ba.Pool().analyze(7).evaluate((3, 4), 2, 0)
+            self.assertEqual(list(r.values), [0, 7])
+            self.assertEqual(r.steps, 1)
+            self.assertEqual((r.first_zero.kind, r.first_zero.step, r.terminated), ("found", 1, True))
+            return
 
         env = os.environ.copy()
         env["BLIND_FORCE_CTYPES"] = "1"
@@ -33,6 +47,7 @@ class PyBridgeParityTests(unittest.TestCase):
         out = subprocess.check_output(
             [
                 sys.executable,
+                "-B",
                 "-c",
                 "import json, blind_tipl as ba; p = ba.Pool(); "
                 "r = p.analyze(7).evaluate((3, 4), 2, 0); "

@@ -31,6 +31,13 @@ FORBIDDEN_LEAN4_TOKENS = (
 )
 
 
+def _skip_dup_ctypes_parity() -> bool:
+    return (
+        os.environ.get("BLIND_FORCE_CTYPES") == "1"
+        and os.environ.get("BLIND_RUN_BOTH_BACKENDS") == "1"
+    )
+
+
 def _audit_zero_axiom_lean4(src: str) -> None:
     assert isinstance(src, str) and src.strip()
     for line in src.splitlines():
@@ -510,6 +517,8 @@ class TestBlindV230(unittest.TestCase):
     # ------------------------------------------------------------------
 
     def test_26_pyo3_equals_ctypes_full_v230_parity(self) -> None:
+        if _skip_dup_ctypes_parity():
+            return
         env_base = dict(os.environ, PYTHONPATH=str(PYTHON_DIR))
 
         env_pyo3 = dict(env_base)

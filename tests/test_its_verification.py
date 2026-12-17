@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import z3
@@ -262,9 +263,20 @@ def _find_lean_executable() -> str:
     return str(cand) if cand.is_file() else "lean"
 
 
-def check_lean4_live(lean_src: str) -> None:
+def _skip_dup_ctypes_parity() -> bool:
+    return (
+        os.environ.get("BLIND_FORCE_CTYPES") == "1"
+        and os.environ.get("BLIND_RUN_BOTH_BACKENDS") == "1"
+    )
+
+
+def _audit_lean4_static(lean_src: str) -> None:
     assert "sorry" not in lean_src
     assert "axiom " not in lean_src
+
+
+def check_lean4_live(lean_src: str) -> None:
+    _audit_lean4_static(lean_src)
     proc = subprocess.run(
         [_find_lean_executable(), "--stdin"],
         input=lean_src,
@@ -289,6 +301,7 @@ class Wave46ItsTests(unittest.TestCase):
             ("gap5_divmod", gap5_divmod_query(), "safe", "modular_invariant"),
             ("octagon_safe", octagon_safe_spec(), "safe", None),
         ]
+        lean_sources: list[str] = []
         for label, spec, expected_status, expected_engine in cases:
             with self.subTest(case=label):
                 rep = blind_tipl.verify_its(spec, smt2=True, lean4=True)
@@ -300,11 +313,16 @@ class Wave46ItsTests(unittest.TestCase):
                 self.assertIsNotNone(rep["lean4"])
                 vc_count = check_smt2_all_unsat(rep["smt2"])
                 self.assertGreaterEqual(vc_count, 2)
-                check_lean4_live(rep["lean4"])
+                _audit_lean4_static(rep["lean4"])
+                lean_sources.append(rep["lean4"])
 
                 # JSON string input must produce identical output to dict input.
                 rep_str = blind_tipl.verify_its(json.dumps(spec), smt2=True, lean4=True)
                 self.assertEqual(rep, rep_str)
+
+        if not _skip_dup_ctypes_parity():
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                list(pool.map(check_lean4_live, lean_sources))
 
     def test_adversarial_negative_controls_and_validation(self) -> None:
         rep_bug = blind_tipl.verify_its(buggy_unsafe_spec(), smt2=True, lean4=True)
@@ -326,12 +344,16 @@ class Wave46ItsTests(unittest.TestCase):
             blind_tipl.verify_its({"vars": [], "rules": [], "query": {"kind": "termination"}})
 
     def test_pyo3_and_ctypes_exact_parity(self) -> None:
+        if _skip_dup_ctypes_parity():
+            return
         specs = [
             gap1_nondet_branch(False),
+            gap1_nondet_branch(True),
             gap2_negative_diff_map(),
             gap3_mod_parity(),
             gap4_multi_branch_hyperplane(),
             gap5_divmod_query(),
+            octagon_safe_spec(),
             buggy_unsafe_spec(),
             nonterm_inc_spec(),
         ]
@@ -347,7 +369,7 @@ class Wave46ItsTests(unittest.TestCase):
         env_pyo3 = env_base.copy()
         env_pyo3.pop("BLIND_FORCE_CTYPES", None)
         p_pyo3 = subprocess.run(
-            [sys.executable, "-c", probe_code],
+            [sys.executable, "-B", "-c", probe_code],
             input=json.dumps(specs),
             capture_output=True,
             text=True,
@@ -358,7 +380,7 @@ class Wave46ItsTests(unittest.TestCase):
         env_ctypes = env_base.copy()
         env_ctypes["BLIND_FORCE_CTYPES"] = "1"
         p_ctypes = subprocess.run(
-            [sys.executable, "-c", probe_code],
+            [sys.executable, "-B", "-c", probe_code],
             input=json.dumps(specs),
             capture_output=True,
             text=True,
@@ -420,13 +442,17 @@ class Wave46ItsTests(unittest.TestCase):
         self.assertEqual(gap4_payload["status"], "safe")
         self.assertEqual(gap4_payload["certificate"]["engine"], "farkas_polyhedron")
         check_smt2_all_unsat(gap4_payload["smt2"])
-        check_lean4_live(gap4_payload["lean4"])
+        _audit_lean4_static(gap4_payload["lean4"])
 
         gap1_payload = json.loads(resps[3]["result"]["content"][0]["text"])
         self.assertEqual(gap1_payload["status"], "terminating")
         self.assertEqual(gap1_payload["certificate"]["engine"], "ranking_termination")
         check_smt2_all_unsat(gap1_payload["smt2"])
-        check_lean4_live(gap1_payload["lean4"])
+        _audit_lean4_static(gap1_payload["lean4"])
+
+        if not _skip_dup_ctypes_parity():
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                list(pool.map(check_lean4_live, [gap4_payload["lean4"], gap1_payload["lean4"]]))
 
 
 if __name__ == "__main__":

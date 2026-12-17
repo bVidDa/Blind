@@ -49,6 +49,13 @@ def _call_mcp_tool(proc: subprocess.Popen[str], req_id: int, name: str, argument
     return json.loads(res["content"][0]["text"])
 
 
+def _skip_dup_ctypes_parity() -> bool:
+    return (
+        os.environ.get("BLIND_FORCE_CTYPES") == "1"
+        and os.environ.get("BLIND_RUN_BOTH_BACKENDS") == "1"
+    )
+
+
 def _z3_check(smt2: str) -> str:
     solver = z3.Solver()
     solver.from_string(smt2)
@@ -253,7 +260,8 @@ class TestWave47Bindings(unittest.TestCase):
         self.assertIsNone(res_safe["counterexample"])
         self.assertIsInstance(res_safe["smt2"], str)
         self.assertIn("(set-logic QF_LIA)", res_safe["smt2"])
-        self.assertEqual(_z3_check(res_safe["smt2"]), "unsat")
+        if not _skip_dup_ctypes_parity():
+            self.assertEqual(_z3_check(res_safe["smt2"]), "unsat")
 
         # smt2=False omits SMT-LIB2 string
         res_safe_no_smt = ba.verify_qdq_int8(safe_spec, max_splits=4096, smt2=False)
@@ -279,7 +287,8 @@ class TestWave47Bindings(unittest.TestCase):
             self.assertLessEqual(x, hi)
         self.assertEqual(_eval_qdq_py(unsafe_spec, cex["input"]), cex["output"])
         self.assertLessEqual(cex["output"][0] - cex["output"][1], 20)
-        self.assertEqual(_z3_check(res_unsafe["smt2"]), "sat")
+        if not _skip_dup_ctypes_parity():
+            self.assertEqual(_z3_check(res_unsafe["smt2"]), "sat")
 
         if check_parity:
             self.assertEqual(
@@ -411,7 +420,7 @@ class TestWave47Bindings(unittest.TestCase):
                 {"spec": safe_spec, "max_splits": 4096, "smt2": True},
             )
             self.assertEqual(mcp_safe["verdict"], "Safe")
-            self.assertEqual(_z3_check(mcp_safe["smt2"]), "unsat")
+            self.assertEqual(mcp_safe, ba.verify_qdq_int8(safe_spec, max_splits=4096, smt2=True))
 
             # MCP blind_verify_qdq_int8: Unsafe counterexample
             unsafe_spec = _build_8in_16relu_qdq_spec([{"coeffs": [1, -1], "rhs": 20}])

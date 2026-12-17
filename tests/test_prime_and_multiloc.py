@@ -137,12 +137,19 @@ def _hoistable_l1_pid() -> int:
     return int(pid)
 
 
+def _skip_dup_ctypes_parity() -> bool:
+    return (
+        os.environ.get("BLIND_FORCE_CTYPES") == "1"
+        and os.environ.get("BLIND_RUN_BOTH_BACKENDS") == "1"
+    )
+
+
 def _run_ctypes_probe(script: str) -> dict[str, Any]:
     env = os.environ.copy()
     env["BLIND_FORCE_CTYPES"] = "1"
     env["PYTHONPATH"] = str(PYTHON_DIR)
     proc = subprocess.run(
-        [sys.executable, "-c", script],
+        [sys.executable, "-B", "-c", script],
         cwd=str(REPO_ROOT),
         env=env,
         capture_output=True,
@@ -267,6 +274,8 @@ class Wave56V190Tests(unittest.TestCase):
         self.assertTrue(flat_info["verified_sound"])
 
     def test_pyo3_ctypes_exact_parity(self) -> None:
+        if _skip_dup_ctypes_parity():
+            return
         hoist_pid = _hoistable_l1_pid()
         ml_spec = _outer_incall_spec()
         term_spec = _two_phase_term_spec()

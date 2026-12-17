@@ -19,6 +19,16 @@ import time
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TESTS_DIR = REPO_ROOT / "tests"
 _RAN_RE = re.compile(r"Ran (\d+) tests? in ")
+_LPT_WEIGHTS: dict[str, int] = {
+    "test_circuit_mcm_and_k2": 100,
+    "test_gf2_cmm_and_k3": 80,
+    "test_its_verification": 60,
+    "test_seq_and_bb_bridge": 45,
+    "test_circuit_bindings": 40,
+    "test_qdq_and_skolem": 35,
+    "test_petri_and_slicing": 25,
+    "test_hier_and_hankel": 20,
+}
 
 
 @dataclass(frozen=True)
@@ -29,19 +39,37 @@ class ModuleResult:
     test_count: int
     elapsed_s: float
     output: str
+    start_t: float = 0.0
+    end_t: float = 0.0
 
 
-def _run_module(module: str, backend: str) -> ModuleResult:
+def _resolve_blind_lib() -> Path | None:
+    for cand in (
+        REPO_ROOT / "target" / "release" / "blind_ffi.dll",
+        REPO_ROOT / "target" / "release-fast" / "blind_ffi.dll",
+        REPO_ROOT / "python" / "blind_tipl" / "blind_ffi.dll",
+    ):
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _run_module(module: str, backend: str, *, run_both: bool = False) -> ModuleResult:
     env = os.environ.copy()
     py_path = f"{REPO_ROOT / 'python'}{os.pathsep}{REPO_ROOT}"
     env["PYTHONPATH"] = py_path
-    dll = REPO_ROOT / "target" / "release" / "blind_ffi.dll"
-    if dll.is_file():
-        env.setdefault("BLIND_LIB", str(dll))
+    if not env.get("BLIND_LIB"):
+        dll = _resolve_blind_lib()
+        if dll is not None:
+            env["BLIND_LIB"] = str(dll)
     if backend == "ctypes":
         env["BLIND_FORCE_CTYPES"] = "1"
     else:
         env.pop("BLIND_FORCE_CTYPES", None)
+    if run_both:
+        env["BLIND_RUN_BOTH_BACKENDS"] = "1"
+    else:
+        env.pop("BLIND_RUN_BOTH_BACKENDS", None)
 
     t0 = time.perf_counter()
     proc = subprocess.run(
@@ -52,7 +80,8 @@ def _run_module(module: str, backend: str) -> ModuleResult:
         text=True,
         check=False,
     )
-    dt = time.perf_counter() - t0
+    t1 = time.perf_counter()
+    dt = t1 - t0
     combined = (proc.stdout + "\n" + proc.stderr).strip()
     m = _RAN_RE.search(combined)
     count = int(m.group(1)) if m else 0
@@ -63,31 +92,52 @@ def _run_module(module: str, backend: str) -> ModuleResult:
         test_count=count,
         elapsed_s=dt,
         output=combined,
+        start_t=t0,
+        end_t=t1,
     )
 
 
-def _run_backend(modules: list[str], backend: str, jobs: int) -> tuple[bool, int, float, list[ModuleResult]]:
-    t0 = time.perf_counter()
-    results: list[ModuleResult] = []
-    workers = max(1, min(jobs, len(modules)))
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futs = [pool.submit(_run_module, mod, backend) for mod in modules]
-        for fut in as_completed(futs):
-            results.append(fut.result())
-    wall = time.perf_counter() - t0
+def _print_backend_report(
+    backend: str,
+    modules_count: int,
+    workers: int,
+    results: list[ModuleResult],
+) -> bool:
     results.sort(key=lambda r: r.elapsed_s, reverse=True)
     ok = all(r.passed for r in results)
     total_tests = sum(r.test_count for r in results)
+    wall = (max(r.end_t for r in results) - min(r.start_t for r in results)) if results else 0.0
 
     print(f"=== Python tests ({backend}, workers={workers}) ===")
-    print(f"  Result: {'OK' if ok else 'FAIL'} | {total_tests} tests across {len(modules)} modules in {wall:.2f}s")
+    print(f"  Result: {'OK' if ok else 'FAIL'} | {total_tests} tests across {modules_count} modules in {wall:.2f}s")
     for r in results[:5]:
         tag = "OK" if r.passed else "FAIL"
         print(f"    {r.elapsed_s:6.2f}s  [{tag}] tests.{r.module} ({r.test_count} tests)")
     for r in results:
         if not r.passed:
             print(f"\n--- FAILURE: tests.{r.module} ({backend}) ---\n{r.output}\n")
-    return ok, total_tests, wall, results
+    return ok
+
+
+def _run_pool(modules: list[str], backends: tuple[str, ...], jobs: int) -> tuple[bool, float]:
+    run_both = len(backends) > 1
+    tasks = [(m, b) for m in modules for b in backends]
+    tasks.sort(key=lambda item: (-_LPT_WEIGHTS.get(item[0], 0), 0 if item[1] == "pyo3" else 1, item[0]))
+    workers = max(1, min(jobs, len(tasks)))
+
+    t_all = time.perf_counter()
+    by_backend: dict[str, list[ModuleResult]] = {b: [] for b in backends}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = [pool.submit(_run_module, mod, backend, run_both=run_both) for mod, backend in tasks]
+        for fut in as_completed(futs):
+            res = fut.result()
+            by_backend[res.backend].append(res)
+    total_wall = time.perf_counter() - t_all
+
+    all_ok = True
+    for backend in backends:
+        all_ok &= _print_backend_report(backend, len(modules), workers, by_backend[backend])
+    return all_ok, total_wall
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -119,13 +169,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     backends = ("pyo3", "ctypes") if args.backend == "both" else (args.backend,)
-    all_ok = True
-    t_all = time.perf_counter()
-    for backend in backends:
-        ok, _, _, _ = _run_backend(modules, backend, args.jobs)
-        all_ok &= ok
+    all_ok, total_wall = _run_pool(modules, backends, args.jobs)
     if len(backends) > 1:
-        print(f"Total wall ({'+'.join(backends)}): {time.perf_counter() - t_all:.2f}s")
+        print(f"Total wall ({'+'.join(backends)}): {total_wall:.2f}s")
     return 0 if all_ok else 1
 
 

@@ -16,6 +16,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 PYTHON_DIR = REPO_ROOT / "python"
 
 
+def _skip_dup_ctypes_parity() -> bool:
+    return (
+        os.environ.get("BLIND_FORCE_CTYPES") == "1"
+        and os.environ.get("BLIND_RUN_BOTH_BACKENDS") == "1"
+    )
+
+
 def _blind_exe() -> Path:
     name = "blind.exe" if os.name == "nt" else "blind"
     return REPO_ROOT / "target" / "release" / name
@@ -137,6 +144,8 @@ class TestWave64V210(unittest.TestCase):
             self.assertTrue(hasattr(ba, sym), f"missing export {sym}")
 
     def test_pyo3_equals_ctypes_full_v210_and_cone_parity(self) -> None:
+        if _skip_dup_ctypes_parity():
+            return
         env_base = dict(os.environ)
         env_base["PYTHONPATH"] = str(PYTHON_DIR)
 
