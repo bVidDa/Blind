@@ -2,7 +2,7 @@
 //! safety & termination verification (Wave 46).
 //!
 //! All analysis, certificate discovery, micro-verification, SMT-LIB2 (`LIA`) export,
-//! and Lean 4.36.0 export are strictly **zero-float** (`i64`/`i128` exact arithmetic).
+//! and Lean 4.37.0 export are strictly **zero-float** (`i64`/`i128` exact arithmetic).
 
 mod engines;
 pub mod export;

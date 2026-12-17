@@ -9,14 +9,14 @@
 //!   and local rewriting + prefix rip-up LNS).
 //! - [`gf2_rewrite_v3`]: Wave 59A post-synthesis `GF(2)` algebraic rewriter (`u64` + `u128`),
 //!   exact internal-window MITM, two-sided peel+BP, and guided Tellegen ping-pong.
-//! - [`certify_external`]: Universal external `GF(2)` circuit verifier & standalone Lean 4.36.0
+//! - [`certify_external`]: Universal external `GF(2)` circuit verifier & standalone Lean 4.37.0
 //!   proof certifier (`cols <= 128`).
 //! - [`gf2_wide`]: Wide `u128` `GF(2)` synthesis & verification (`cols <= 128`, e.g., Whirlpool
 //!   `64x64` and `128x128`).
-//! - [`lean4_circuit`]: Standalone zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.36.0
+//! - [`lean4_circuit`]: Standalone zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.37.0
 //!   `GF(2)` circuit equivalence proof exporter (`namespace BlindCircuit`).
 //! - [`lean4_mcm`]: Standalone O(k) term-mode zero-`omega`, zero-`axiom`, zero-`sorry`,
-//!   zero-Mathlib Lean 4.36.0 MCM circuit equivalence proof exporter (`namespace BlindCircuit`).
+//!   zero-Mathlib Lean 4.37.0 MCM circuit equivalence proof exporter (`namespace BlindCircuit`).
 
 pub mod certify_external;
 pub mod cmm;

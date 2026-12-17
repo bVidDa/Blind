@@ -1,6 +1,6 @@
 //! Wave 54B integration tests: Hybrid `L1 -> L0` Stuttering Flattening, Complete
 //! `L1 -> MultiLocIts` Verification (0/1/2-guard bodies + mid-pass zero drops),
-//! Live Z3 (`LIA`) + Live Lean 4.36.0 Proofs, Adversarial Halting Controls, Tampered
+//! Live Z3 (`LIA`) + Live Lean 4.37.0 Proofs, Adversarial Halting Controls, Tampered
 //! Certificate Rejection, and Pure-Python Multi-Location `.ari`/`.smt2` Parsers.
 
 use blind_bigint::{BitBudget, Nat};
@@ -84,7 +84,7 @@ fn assert_clean_lean4_and_verify_live(lean_src: &str, label: &str) {
         .arg(&file_path)
         .output()
         .unwrap_or_else(|e| {
-            panic!("[{label}] failed to run Lean 4.36.0 via PATH or ~/.elan/bin: {e}")
+            panic!("[{label}] failed to run Lean 4.37.0 via PATH or ~/.elan/bin: {e}")
         });
     let _ = std::fs::remove_file(&file_path);
     assert!(

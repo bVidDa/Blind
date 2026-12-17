@@ -1,5 +1,5 @@
 //! Wave 59B: Real Busy Beaver (`bbchallenge`) formal decider, zero-false-positive
-//! adversarial suite, CTL micro-verifier soundness tests, and live Lean 4.36.0 kernel checking.
+//! adversarial suite, CTL micro-verifier soundness tests, and live Lean 4.37.0 kernel checking.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -63,7 +63,7 @@ fn assert_clean_lean4_and_check(label: &str, code: &str) -> u128 {
     let output = Command::new(find_lean_exe())
         .arg(&path)
         .output()
-        .expect("failed to invoke lean 4.36.0");
+        .expect("failed to invoke lean 4.37.0");
     let elapsed_ms = start.elapsed().as_millis();
     let _ = std::fs::remove_file(&path);
 
@@ -332,7 +332,7 @@ fn live_lean4_verification_periodic_translated_and_real_ctl() {
         );
         let lean = dec.lean4.as_deref().expect("expected lean4 proof string");
         let ms = assert_clean_lean4_and_check(label, lean);
-        eprintln!("[LEAN4 4.36.0 PASS] {label:22} cat={expected_cat:17} spec={spec} ({ms} ms)");
+        eprintln!("[LEAN4 4.37.0 PASS] {label:22} cat={expected_cat:17} spec={spec} ({ms} ms)");
         if let BbVerdict::NonHalting {
             proof: BbNonHaltingProof::Ctl { certificate },
         } = &dec.verdict

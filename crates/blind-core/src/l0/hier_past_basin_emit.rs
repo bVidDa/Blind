@@ -27,7 +27,7 @@ pub(crate) fn emit_direct_hier_basin_lean4(
     let mut s = String::with_capacity(4096);
     let _ = writeln!(
         s,
-        "-- Blind Zero-Axiom Lean 4.36.0 Certificate: Hierarchical Axiom 18 (DirectCallPreservingBasin)\n\
+        "-- Blind Zero-Axiom Lean 4.37.0 Certificate: Hierarchical Axiom 18 (DirectCallPreservingBasin)\n\
          -- Pure Lean 4 core (zero axiom, zero sorry, zero admit, zero Mathlib, zero native_decide).\n\
          namespace BlindHierBasin\n\nset_option linter.unusedVariables false\n"
     );

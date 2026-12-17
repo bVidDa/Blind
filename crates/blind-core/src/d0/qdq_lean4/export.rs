@@ -140,7 +140,7 @@ fn build_proof_tree(
 }
 
 // ---------------------------------------------------------------------------
-// Lean 4.36.0 Code Emission
+// Lean 4.37.0 Code Emission
 // ---------------------------------------------------------------------------
 
 fn fmt_arg(v: i128) -> String {
@@ -612,7 +612,7 @@ fn fmt_right_conj(parts: &[String]) -> String {
     }
 }
 
-/// Export a standalone zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.36.0 safety certificate
+/// Export a standalone zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.37.0 safety certificate
 /// (`namespace BlindQdq ... end BlindQdq`) for a verified signed `INT8 QDQ` network.
 ///
 /// Returns `None` unless [`verify_qdq_int8`] strictly proves `Safe` within `max_splits`.

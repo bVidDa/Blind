@@ -1,4 +1,4 @@
-//! Lean 4.36.0 termination proof emitters (`PerLocRanking` + `FinitePathTermination`).
+//! Lean 4.37.0 termination proof emitters (`PerLocRanking` + `FinitePathTermination`).
 //!
 //! Strictly zero-float, zero-Mathlib, zero-`sorry`, zero-`axiom`.
 

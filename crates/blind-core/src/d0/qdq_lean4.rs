@@ -1,6 +1,6 @@
-//! Zero-`axiom`, Zero-`sorry` Lean 4.36.0 Exporter for Signed `INT8 QDQ` Neural Networks.
+//! Zero-`axiom`, Zero-`sorry` Lean 4.37.0 Exporter for Signed `INT8 QDQ` Neural Networks.
 //!
-//! Emits standalone zero-Mathlib Lean 4.36.0 proof modules (`namespace BlindQdq ... end BlindQdq`)
+//! Emits standalone zero-Mathlib Lean 4.37.0 proof modules (`namespace BlindQdq ... end BlindQdq`)
 //! certifying safety of signed `INT8 QDQ` multi-layer networks ([`QdqNetwork`]) against linear
 //! unsafe properties ([`QdqUnsafeProperty`]).
 //!

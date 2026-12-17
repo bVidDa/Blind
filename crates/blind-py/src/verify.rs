@@ -649,7 +649,7 @@ pub(crate) fn verify_multiloc_its(
     value_to_py(py, &val)
 }
 
-/// Decide a standard `bbchallenge` Turing machine with exact cycle/CTL deciders & Lean 4.36.0 proofs.
+/// Decide a standard `bbchallenge` Turing machine with exact cycle/CTL deciders & Lean 4.37.0 proofs.
 #[pyfunction]
 #[pyo3(signature = (tm_str, max_steps=10000, emit_lean4=true))]
 pub(crate) fn decide_bb_tm(

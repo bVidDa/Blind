@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "blind-tipl"
-version = "3.0.1"
+version = "3.0.2"
 description = "Exact, zero-float execution, inversion, and formal verification engine for The Integer Programming Language (TIPL)."
 readme = "README.md"
 requires-python = ">=3.10"

@@ -1,4 +1,4 @@
-//! Lean 4.36.0 code emission for hierarchical `CALL` past certificates:
+//! Lean 4.37.0 code emission for hierarchical `CALL` past certificates:
 //! 1. `emit_call_infinite_ray_module`: `InDegreeKind::InfiniteRay` for depth-1 `CALL` regions.
 //! 2. `emit_lean4_hier_backward_basin`: Hierarchical Axiom 18 (`HierBackwardBasinCert`),
 //!    supporting both `StutteringFlatBasin` and `DirectCallPreservingBasin`.
@@ -295,7 +295,7 @@ pub(super) fn emit_call_infinite_ray_module(
     let mut s = String::with_capacity(4096);
     let _ = writeln!(
         s,
-        "-- Blind Zero-Axiom Lean 4.36.0 Certificate: Hierarchical CALL Past InfiniteRay\n\
+        "-- Blind Zero-Axiom Lean 4.37.0 Certificate: Hierarchical CALL Past InfiniteRay\n\
          -- Pure Lean 4 core (zero axiom, zero sorry, zero admit, zero Mathlib, zero native_decide).\n\
          namespace BlindHierPast\n\nset_option linter.unusedVariables false\n\n\
          def target : List Nat := {}\n\ndef witness (k : Nat) : List Nat := {}\n",
@@ -368,7 +368,7 @@ pub(super) fn emit_call_infinite_ray_module(
     s
 }
 
-/// Export a standalone, zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.36.0 proof
+/// Export a standalone, zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.37.0 proof
 /// for a verified Hierarchical Axiom 18 certificate ([`HierBackwardBasinCert`]).
 #[must_use]
 pub fn emit_lean4_hier_backward_basin(

@@ -1,4 +1,4 @@
-//! Exact symbolic `L1 -> L0` reduction and zero-axiom Lean 4.36.0 equivalence certification
+//! Exact symbolic `L1 -> L0` reduction and zero-axiom Lean 4.37.0 equivalence certification
 //! (Wave 69).
 //!
 //! NEVER uses `behavioral_hash` as equivalence (which has spurious collisions on `timer == 0` /

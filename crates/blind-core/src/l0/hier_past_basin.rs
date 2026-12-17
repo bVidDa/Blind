@@ -378,7 +378,7 @@ pub fn verify_hier_backward_basin_cert(
 }
 
 // ============================================================================
-// Zero-Axiom Lean 4.36.0 Emitter for `DirectCallPreservingBasin`
+// Zero-Axiom Lean 4.37.0 Emitter for `DirectCallPreservingBasin`
 // ============================================================================
 
 use core::fmt::Write;

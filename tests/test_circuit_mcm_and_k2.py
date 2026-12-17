@@ -299,7 +299,7 @@ class TestV270(unittest.TestCase):
                 loaded = bt.load_phase_atlas_disk(db, pid, 0, limits="l0")
                 self.assertEqual(loaded, expected)
 
-        # Formal Lean 4.36.0 k >= 3 theorem discharging all 771/771 k=2 primes
+        # Formal Lean 4.37.0 k >= 3 theorem discharging all 771/771 k=2 primes
         k2_lean = bt.export_two_op_decidable_lean4()
         _audit_zero_axiom_lean4(k2_lean)
         self.assertIn("namespace BlindTwoOpDecidable", k2_lean)
@@ -378,7 +378,7 @@ class TestV270(unittest.TestCase):
                 batch_state = ap.apply(d0_init, steps=t)
                 self.assertEqual(batch_state, step_state, f"U-RC2CM-D0 batch != step at T={t}")
 
-        # Standalone Lean 4.36.0 U-RC2CM proofs
+        # Standalone Lean 4.37.0 U-RC2CM proofs
         lean_canon = bt.export_universal_rc2cm_lean4("canon")
         _audit_zero_axiom_lean4(lean_canon)
         self.assertIn("theorem rc2cm_canon_step_simulates", lean_canon)

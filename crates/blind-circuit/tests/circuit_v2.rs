@@ -418,7 +418,7 @@ fn verify_lean_proof(label: &str, src: &str) -> u128 {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("run Lean 4.36.0 via PATH or ~/.elan/bin");
+        .expect("run Lean 4.37.0 via PATH or ~/.elan/bin");
     child
         .stdin
         .take()
@@ -443,7 +443,7 @@ fn verify_lean_proof(label: &str, src: &str) -> u128 {
 
 #[test]
 fn lean4_live_verification_aes_and_mcm() {
-    // 1. AES 32x32 MixColumns Lean 4.36.0 proof (zero axiom, zero sorry, zero Mathlib).
+    // 1. AES 32x32 MixColumns Lean 4.37.0 proof (zero axiom, zero sorry, zero Mathlib).
     let aes = aes_mixcolumns_32x32();
     let wide_aes = synthesize_gf2_xor_v2(&aes, Gf2SynthOptions::default());
     let c_aes = wide_aes.to_gf2_circuit().unwrap();
@@ -470,7 +470,7 @@ fn lean4_live_verification_aes_and_mcm() {
         c_aes.xor_count
     );
 
-    // 2. MCM [713, 1245, 2039] Lean 4.36.0 proof (zero axiom, zero sorry, zero Mathlib).
+    // 2. MCM [713, 1245, 2039] Lean 4.37.0 proof (zero axiom, zero sorry, zero Mathlib).
     let mcm = synthesize_mcm_shl(&[713, 1245, 2039], 12, None);
     verify_mcm_circuit(&mcm).unwrap();
     let lean_mcm = export_mcm_circuit_lean4(&mcm);

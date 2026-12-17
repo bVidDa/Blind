@@ -1,7 +1,7 @@
 //! Wave 62B + Wave 64-core integration tests:
 //! 1. Adversarial 50-Halter control (0/50 false positives) + certificate tamper rejection for
 //!    Axiom 18 (`ProofAxiom::BackwardBasinSaturation`).
-//! 2. Live Lean 4.36.0 (`lean.exe`) & live Z3 (`z3` / python `z3`) verification on >= 3 real L0
+//! 2. Live Lean 4.37.0 (`lean.exe`) & live Z3 (`z3` / python `z3`) verification on >= 3 real L0
 //!    programs proved by `BackwardBasinSaturation` (zero `axiom`/`sorry`/`admit`/`Mathlib`/`native_decide`).
 //! 3. Exact zero-float asymptotic Garden-of-Eden density (`past_density.rs`) verified against
 //!    empirical high-box counts across `d = 2..=5` + `past_forest_profile`.
@@ -76,7 +76,7 @@ fn find_lean_exe() -> Option<std::path::PathBuf> {
 }
 
 fn verify_live_lean4(src: &str, label: &str) {
-    let lean = find_lean_exe().expect("live Lean 4.36.0 (`lean.exe`) must be available");
+    let lean = find_lean_exe().expect("live Lean 4.37.0 (`lean.exe`) must be available");
     let tmp = std::env::temp_dir().join(format!(
         "blind_w62_basin_{label}_{}.lean",
         std::process::id()
@@ -89,7 +89,7 @@ fn verify_live_lean4(src: &str, label: &str) {
     let _ = std::fs::remove_file(&tmp);
     assert!(
         out.status.success(),
-        "[{label}] live Lean 4.36.0 rejected proof!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{src}",
+        "[{label}] live Lean 4.37.0 rejected proof!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{src}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
     );
@@ -427,7 +427,7 @@ fn wave62_live_lean4_and_z3_three_real_l0_programs() {
         verify_proof_certificate(&c.ops, c.width, &c.init, &cert)
             .unwrap_or_else(|e| panic!("[{}] verify_proof_certificate failed: {e}", c.label));
 
-        // Export & verify LIVE in Lean 4.36.0.
+        // Export & verify LIVE in Lean 4.37.0.
         let lean_src = export_lean4_theorem(&c.ops, c.width, &c.init, &cert);
         audit_lean4_zero_axiom(&lean_src, c.sv, &c.label);
         assert!(lean_src.contains("def inBasin"));
@@ -442,7 +442,7 @@ fn wave62_live_lean4_and_z3_three_real_l0_programs() {
         verify_live_z3(&smt2_src, &c.label);
 
         eprintln!(
-            "[w62b] {} (pid={:?}): layers={}, cones={}, Lean 4.36.0 PASS, Z3 3x unsat PASS",
+            "[w62b] {} (pid={:?}): layers={}, cones={}, Lean 4.37.0 PASS, Z3 3x unsat PASS",
             c.label,
             cert.pid,
             c.bb.layers,

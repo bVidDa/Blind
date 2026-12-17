@@ -27,7 +27,7 @@ pub(crate) fn programs_tools_schema() -> Vec<Value> {
     vec![
         json!({
             "name": "blind_build_universal_l0",
-            "description": "Construct the guardless Turing-complete Universal L0 Machine (PID_universal(L0)) or a Minsky preset ('universal', 'minsky_add', 'minsky_double') with optional zero-axiom Lean 4.36.0 soundness proof.",
+            "description": "Construct the guardless Turing-complete Universal L0 Machine (PID_universal(L0)) or a Minsky preset ('universal', 'minsky_add', 'minsky_double') with optional zero-axiom Lean 4.37.0 soundness proof.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -42,7 +42,7 @@ pub(crate) fn programs_tools_schema() -> Vec<Value> {
         }),
         json!({
             "name": "blind_universal_cts",
-            "description": "Construct the 785-bit guardless L0 Universal Cyclic Tag System machine (25 states, 52 ops, 38 vars, 0 guards), optionally evaluate a live CTS program (productions, init_bits) via literal step_ops_nat + Pool cross-check, and optionally export its standalone zero-axiom Lean 4.36.0 soundness proof.",
+            "description": "Construct the 785-bit guardless L0 Universal Cyclic Tag System machine (25 states, 52 ops, 38 vars, 0 guards), optionally evaluate a live CTS program (productions, init_bits) via literal step_ops_nat + Pool cross-check, and optionally export its standalone zero-axiom Lean 4.37.0 soundness proof.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -142,7 +142,7 @@ pub(crate) fn programs_tools_schema() -> Vec<Value> {
         }),
         json!({
             "name": "blind_reduce_l1",
-            "description": "Exact symbolic L1 -> L0 reduction (DeadCallElim, IdempotentPreGuard, StutteringFlatten) with optional standalone zero-axiom Lean 4.36.0 equivalence proof.",
+            "description": "Exact symbolic L1 -> L0 reduction (DeadCallElim, IdempotentPreGuard, StutteringFlatten) with optional standalone zero-axiom Lean 4.37.0 equivalence proof.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

@@ -155,7 +155,7 @@ fn mcp_v240_five_new_tools_end_to_end() {
     assert!(!gen["nodes"].as_array().unwrap().is_empty());
     assert!(!gen["edges"].as_array().unwrap().is_empty());
 
-    // 4. blind_universal_cts: 785-bit guardless L0 machine + live CTS eval + Lean 4.36.0 proof
+    // 4. blind_universal_cts: 785-bit guardless L0 machine + live CTS eval + Lean 4.37.0 proof
     let cts = mcp.call_tool(
         "blind_universal_cts",
         json!({

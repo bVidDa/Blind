@@ -91,7 +91,7 @@ pub(crate) fn past_tools_schema() -> Vec<Value> {
         }),
         json!({
             "name": "blind_phase_atlas",
-            "description": "Build the global zero-float PhaseAtlas partitioning N^W into exact homogeneous cones with rational asymptotic densities, optional O(1) state classification, and optional Lean 4.36.0 / QF_LIA SMT-LIB2 region proofs.",
+            "description": "Build the global zero-float PhaseAtlas partitioning N^W into exact homogeneous cones with rational asymptotic densities, optional O(1) state classification, and optional Lean 4.37.0 / QF_LIA SMT-LIB2 region proofs.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -110,7 +110,7 @@ pub(crate) fn past_tools_schema() -> Vec<Value> {
         }),
         json!({
             "name": "blind_hier_basin_prove",
-            "description": "Prove non-termination for a depth-1 hierarchical CALL program via Hierarchical Axiom 18 (StutteringFlatBasin or DirectCallPreservingBasin) with independent micro-verification and optional zero-axiom Lean 4.36.0 proof.",
+            "description": "Prove non-termination for a depth-1 hierarchical CALL program via Hierarchical Axiom 18 (StutteringFlatBasin or DirectCallPreservingBasin) with independent micro-verification and optional zero-axiom Lean 4.37.0 proof.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

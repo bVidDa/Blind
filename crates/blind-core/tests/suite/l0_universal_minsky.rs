@@ -3,7 +3,7 @@
 //! 2. Constructive Universal Guardless `L0` Machine (`PID_universal(L0)`) executing 6 distinct
 //!    encoded FRACTRAN sub-programs (`x+3`, `2*x`, `x-y`, multi-fraction `x+y`, Collatz `divmod 2`,
 //!    and 2-fraction `2*x+1`) inside `Pool::evaluate` on ONE SINGLE FIXED `PID`.
-//! 3. Standalone zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.36.0 soundness proofs live-verified
+//! 3. Standalone zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.37.0 soundness proofs live-verified
 //!    by `lean` on PATH (`exit 0`).
 
 use blind_bigint::Nat;
@@ -292,7 +292,7 @@ fn verify_live_lean4(src: &str, label: &str) {
     let out = Command::new(lean_executable())
         .arg(&tmp_file)
         .output()
-        .expect("run Lean 4.36.0 via PATH or ~/.elan/bin");
+        .expect("run Lean 4.37.0 via PATH or ~/.elan/bin");
     let _ = std::fs::remove_file(&tmp_file);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);

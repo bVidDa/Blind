@@ -1,4 +1,4 @@
-//! Standalone Lean 4.36.0 formal proof exporter directly over real `tmStep` / `tmRun`.
+//! Standalone Lean 4.37.0 formal proof exporter directly over real `tmStep` / `tmRun`.
 //!
 //! All emitted proofs:
 //! - Live in `namespace BlindBB ... end BlindBB`
@@ -62,12 +62,12 @@ fn emit_preamble(out: &mut String, tm: &TuringMachine, proof_kind: &str) {
 
     let _ = writeln!(
         out,
-        "-- Standalone Lean 4.36.0 non-halting proof ({proof_kind})"
+        "-- Standalone Lean 4.37.0 non-halting proof ({proof_kind})"
     );
     let _ = writeln!(out, "-- Machine: {}", tm.canonical_spec());
     let _ = writeln!(
         out,
-        "-- Pure Lean 4.36.0 kernel proof (self-contained, no external imports)."
+        "-- Pure Lean 4.37.0 kernel proof (self-contained, no external imports)."
     );
     let _ = writeln!(out);
     let _ = writeln!(out, "namespace BlindBB");
@@ -375,7 +375,7 @@ fn emit_chunked_concrete(
     Ok(())
 }
 
-/// Export a standalone Lean 4.36.0 proof for a certified [`PeriodicCycler`].
+/// Export a standalone Lean 4.37.0 proof for a certified [`PeriodicCycler`].
 pub fn export_periodic_lean4(
     tm: &TuringMachine,
     preperiod: u64,
@@ -464,7 +464,7 @@ pub fn export_periodic_lean4(
     Ok(out)
 }
 
-/// Export a standalone Lean 4.36.0 proof for a certified [`TranslatedCycler`].
+/// Export a standalone Lean 4.37.0 proof for a certified [`TranslatedCycler`].
 pub fn export_translated_lean4(
     tm: &TuringMachine,
     preperiod: u64,
@@ -709,7 +709,7 @@ fn emit_allowed_fn(out: &mut String, cert: &CtlCertificate) {
     let _ = writeln!(out);
 }
 
-/// Export a standalone Lean 4.36.0 proof for a micro-verified [`CtlCertificate`].
+/// Export a standalone Lean 4.37.0 proof for a micro-verified [`CtlCertificate`].
 pub fn export_ctl_lean4(tm: &TuringMachine, cert: &CtlCertificate) -> Result<String, String> {
     if !verify_ctl_certificate(tm, cert) {
         return Err("CTL certificate failed independent micro-verification".to_owned());

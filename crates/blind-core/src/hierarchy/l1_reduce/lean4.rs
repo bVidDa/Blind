@@ -1,4 +1,4 @@
-//! Zero-axiom, zero-sorry, zero-Mathlib Lean 4.36.0 equivalence certifier for
+//! Zero-axiom, zero-sorry, zero-Mathlib Lean 4.37.0 equivalence certifier for
 //! `DeadCallElim`, `IdempotentPreGuard`, `IdempotentGuardRelay` (and dispatcher for `StutteringFlatten`).
 
 use blind_ir::{CompactOp, RegionIr, RegionItem};
@@ -298,7 +298,7 @@ fn emit_lean4_dead_call(region: &RegionIr, red: &L1Reduction) -> Option<String> 
     let mut out = String::with_capacity(4096);
     let _ = writeln!(
         out,
-        "-- Blind Wave 69: DeadCallElim (zero-axiom Lean 4.36.0)\n"
+        "-- Blind Wave 69: DeadCallElim (zero-axiom Lean 4.37.0)\n"
     );
     emit_struct(&mut out, "State", "v", w);
     emit_struct(&mut out, "FlatState", "f", w);
@@ -504,7 +504,7 @@ fn emit_lean4_idempotent(
     } else {
         "IdempotentPreGuard"
     };
-    let _ = writeln!(out, "-- Blind: {label} (zero-axiom Lean 4.36.0)\n");
+    let _ = writeln!(out, "-- Blind: {label} (zero-axiom Lean 4.37.0)\n");
     emit_struct(&mut out, "State", "v", w);
     emit_struct(&mut out, "FlatState", "f", fw);
     if let Some(plan) = relay {
@@ -886,7 +886,7 @@ fn emit_lean4_idempotent(
     Some(out)
 }
 
-/// Emit a standalone, zero-`axiom`, zero-`sorry`, zero-`Mathlib`, zero-`native_decide` Lean 4.36.0
+/// Emit a standalone, zero-`axiom`, zero-`sorry`, zero-`Mathlib`, zero-`native_decide` Lean 4.37.0
 /// proof certifying the exact equivalence of `red` for `region`.
 #[must_use]
 pub fn emit_lean4_l1_reduce(region: &RegionIr, red: &L1Reduction) -> Option<String> {

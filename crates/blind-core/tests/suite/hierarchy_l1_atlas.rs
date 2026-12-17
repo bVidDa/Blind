@@ -1,4 +1,4 @@
-//! Wave 4 (`v2.6.0`) tests: `reduce_l1_to_l0` v2 (`IdempotentGuardRelay` + mixed L1 + Lean 4.36.0)
+//! Wave 4 (`v2.6.0`) tests: `reduce_l1_to_l0` v2 (`IdempotentGuardRelay` + mixed L1 + Lean 4.37.0)
 //! and Native `L1` `PhaseAtlas` (`build_l1_phase_atlas`).
 
 use blind_bigint::{BitBudget, Nat, SignedInt};
@@ -53,7 +53,7 @@ fn audit_zero_axiom(src: &str, expected_thm: &str, label: &str) {
 }
 
 fn verify_live_lean4(src: &str, label: &str) {
-    let lean = find_lean_exe().expect("live Lean 4.36.0 (`lean.exe`) must be available");
+    let lean = find_lean_exe().expect("live Lean 4.37.0 (`lean.exe`) must be available");
     let tmp = std::env::temp_dir().join(format!(
         "blind_w4_l1_reduce_{label}_{}.lean",
         std::process::id()
@@ -66,7 +66,7 @@ fn verify_live_lean4(src: &str, label: &str) {
     let _ = std::fs::remove_file(&tmp);
     assert!(
         out.status.success(),
-        "[{label}] live Lean 4.36.0 rejected proof!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{src}",
+        "[{label}] live Lean 4.37.0 rejected proof!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{src}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
     );

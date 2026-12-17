@@ -431,7 +431,7 @@ pub(crate) fn hoist_hierarchy_info(py: Python<'_>, pid: &Bound<'_, PyAny>) -> Py
     value_to_py(py, &val)
 }
 
-/// Exact symbolic `L1 -> L0` reduction with optional zero-axiom Lean 4.36.0 equivalence proof.
+/// Exact symbolic `L1 -> L0` reduction with optional zero-axiom Lean 4.37.0 equivalence proof.
 #[pyfunction]
 #[pyo3(signature = (pid, *, lean4=false, limits=LimitsArg(Limits::default())))]
 pub(crate) fn reduce_l1_to_l0(
@@ -629,7 +629,7 @@ pub(crate) fn eval_universal_rc2cm(
     value_to_py(py, &val)
 }
 
-/// Export standalone Lean 4.36.0 soundness proof for `U-RC2CM` (`"canon"` or `"d0"`).
+/// Export standalone Lean 4.37.0 soundness proof for `U-RC2CM` (`"canon"` or `"d0"`).
 #[pyfunction]
 #[pyo3(signature = (variant="canon"))]
 pub(crate) fn export_universal_rc2cm_lean4(py: Python<'_>, variant: &str) -> PyResult<String> {
@@ -652,7 +652,7 @@ pub(crate) fn champion_catalog(py: Python<'_>) -> PyResult<Py<PyAny>> {
     value_to_py(py, &val)
 }
 
-/// Export the standalone Lean 4.36.0 `k >= 3` theorem discharging all 771 `k = 2` L0 primes.
+/// Export the standalone Lean 4.37.0 `k >= 3` theorem discharging all 771 `k = 2` L0 primes.
 #[pyfunction]
 pub(crate) fn export_two_op_decidable_lean4(py: Python<'_>) -> PyResult<String> {
     let rep = py

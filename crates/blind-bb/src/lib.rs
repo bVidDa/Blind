@@ -1,6 +1,6 @@
 //! Real Busy Beaver (`bbchallenge`) formal decider with 100% sound non-halting certificates
 //! (`PeriodicCycler`, `TranslatedCycler`, and Closed Tape Language `CTL`) and standalone
-//! Lean 4.36.0 kernel proofs directly over `tmStep` / `tmRun`.
+//! Lean 4.37.0 kernel proofs directly over `tmStep` / `tmRun`.
 //!
 //! Strictly zero-float, zero-axiom, zero-sorry, zero-Mathlib, zero-`native_decide`.
 
@@ -64,12 +64,12 @@ pub struct BbDecision {
     /// Fine-grained category: `"halted"`, `"periodic_cycler"`, `"translated_cycler"`, `"ctl"`, or `"unknown"`.
     pub category: String,
     pub verdict: BbVerdict,
-    /// Standalone Lean 4.36.0 proof script (present when `emit_lean4 == true` and `status == "non_halting"`).
+    /// Standalone Lean 4.37.0 proof script (present when `emit_lean4 == true` and `status == "non_halting"`).
     pub lean4: Option<String>,
 }
 
 /// Parse a standard `bbchallenge` TM string, run exact simulation + sound cycle/CTL deciders,
-/// and optionally emit a standalone Lean 4.36.0 proof directly over `tmStep`.
+/// and optionally emit a standalone Lean 4.37.0 proof directly over `tmStep`.
 pub fn decide_bb_tm(tm_str: &str, max_steps: u64, emit_lean4: bool) -> Result<BbDecision, String> {
     let tm = TuringMachine::parse(tm_str)?;
     let canonical_spec = tm.canonical_spec();

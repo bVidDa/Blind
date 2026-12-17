@@ -20,7 +20,7 @@ members = [
 ]
 
 [workspace.package]
-version = "3.0.1"
+version = "3.0.2"
 edition = "2021"
 authors = ["David Beteta"]
 license = "MIT OR Apache-2.0"

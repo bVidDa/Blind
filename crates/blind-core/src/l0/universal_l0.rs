@@ -1,4 +1,4 @@
-//! Constructive Guardless `L0` Turing-Completeness (`PID_universal(L0)` + Lean 4.36.0 Proof).
+//! Constructive Guardless `L0` Turing-Completeness (`PID_universal(L0)` + Lean 4.37.0 Proof).
 //!
 //! 1. General Minsky Register Machine -> Guardless `L0` compiler (`compile_minsky_to_l0`):
 //!    Uses double-buffered control tokens (`q_i -> nq_next`, followed by tail clock-commit
@@ -9,7 +9,7 @@
 //!    Compiles a complete, Turing-complete Universal FRACTRAN Interpreter (Conway 1987) into ONE
 //!    single fixed guardless `L0` program `PID_universal(L0)` with arbitrary-program encoder
 //!    `encode_fractran_program` / `encode_subprogram`.
-//! 3. Standalone Zero-`axiom`, Zero-`sorry`, Zero-Mathlib Lean 4.36.0 Proof Exporter
+//! 3. Standalone Zero-`axiom`, Zero-`sorry`, Zero-Mathlib Lean 4.37.0 Proof Exporter
 //!    (`export_lean4_jzdec_soundness`): proves `inc_gadget_sound`, `jzdec_zero_sound`,
 //!    `jzdec_succ_sound`, `jzdec_inactive_sound`, `control_token_conserved`,
 //!    `stepPass_simulates_minsky`, and `runSteps_simulates_minsky`.

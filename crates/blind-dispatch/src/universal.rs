@@ -527,7 +527,7 @@ pub fn universal_rc2cm_eval_report(req: &Value) -> Result<Value, String> {
     }))
 }
 
-/// Export standalone Lean 4.36.0 soundness proof for `U-RC2CM` (`"canon"` or `"d0"`).
+/// Export standalone Lean 4.37.0 soundness proof for `U-RC2CM` (`"canon"` or `"d0"`).
 pub fn universal_rc2cm_lean4_report(req: &Value) -> Result<Value, String> {
     let (variant, label) = parse_rc2cm_variant(req.get("variant"))?;
     let src = export_rc2cm_lean4_for_variant(variant)?;
@@ -586,7 +586,7 @@ pub fn champion_catalog_report() -> Result<Value, String> {
     Ok(Value::Array(entries))
 }
 
-/// Export the standalone Lean 4.36.0 `k >= 3` theorem discharging all 771 `k = 2` L0 primes.
+/// Export the standalone Lean 4.37.0 `k >= 3` theorem discharging all 771 `k = 2` L0 primes.
 pub fn two_op_decidable_lean4_report() -> Result<Value, String> {
     let src = export_two_op_decidable_lean4();
     Ok(json!({

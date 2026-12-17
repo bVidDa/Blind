@@ -2,7 +2,7 @@
 //! - Higher-period (`p = 3`) homogeneous cone cycle beyond `PositiveRegimeLock` (`p <= 2`)
 //! - Multi-branch (`transitions.len() >= 2`) cone router discovered via `blind-cone`
 //! - Independent micro-verifier soundness + tamper rejection
-//! - Zero-axiom / zero-sorry Lean 4.36.0 export + pure-LIA SMT-LIB2 export
+//! - Zero-axiom / zero-sorry Lean 4.37.0 export + pure-LIA SMT-LIB2 export
 //!   (plus live `lean` and `z3` verification when installed in the environment).
 
 use blind_bigint::Nat;
@@ -234,7 +234,7 @@ fn cone_router_proves_period3_cone_cycle_end_to_end() {
         Err(ProofError::InvalidConeRouterCertificate)
     );
 
-    // Lean 4 zero-axiom export + live lean 4.36.0 kernel verification.
+    // Lean 4 zero-axiom export + live lean 4.37.0 kernel verification.
     let lean = export_lean4_theorem(&ops, width, &init, &cert);
     audit_lean4_zero_axiom(&lean, sv, "period3_cycle");
     verify_with_real_lean4_if_available(&lean, "period3_cycle");
@@ -317,7 +317,7 @@ fn cone_router_proves_branched_multi_cone_router_end_to_end() {
     };
     assert_eq!(verify_proof_certificate(&ops, width, &init, &cert), Ok(()));
 
-    // Lean 4 zero-axiom export + live lean 4.36.0 kernel verification on the MULTI-BRANCH router!
+    // Lean 4 zero-axiom export + live lean 4.37.0 kernel verification on the MULTI-BRANCH router!
     let lean = export_lean4_theorem(&ops, width, &init, &cert);
     audit_lean4_zero_axiom(&lean, sv, "branched_2cone_router");
     assert!(lean.contains("routerStep0_br0"));

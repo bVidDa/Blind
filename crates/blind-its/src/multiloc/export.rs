@@ -1,4 +1,4 @@
-//! Pure-`(set-logic LIA)` SMT-LIB2 and standalone Lean 4.36.0 proof exporters
+//! Pure-`(set-logic LIA)` SMT-LIB2 and standalone Lean 4.37.0 proof exporters
 //! for [`MultiLocCert`].
 //!
 //! Strictly zero-float, zero-Mathlib, zero-`sorry`, zero-`axiom`, zero-`admit`.

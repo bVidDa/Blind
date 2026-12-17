@@ -2,7 +2,7 @@
 //!
 //! Strictly zero-float (`i64`/`i128` exact arithmetic) types, CFG graph utilities,
 //! independent certificate micro-verification, multi-location invariant/ranking synthesis,
-//! pure-`LIA` SMT-LIB2 export, and standalone Lean 4.36.0 proof export.
+//! pure-`LIA` SMT-LIB2 export, and standalone Lean 4.37.0 proof export.
 
 pub mod export;
 mod export_lean;

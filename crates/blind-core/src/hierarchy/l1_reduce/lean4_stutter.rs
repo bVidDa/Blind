@@ -1,4 +1,4 @@
-//! Zero-axiom, zero-sorry, zero-Mathlib Lean 4.36.0 stuttering equivalence certifier
+//! Zero-axiom, zero-sorry, zero-Mathlib Lean 4.37.0 stuttering equivalence certifier
 //! (`stepL1 s = project (iterL0 (callIters s + 1) (lift s))`) by induction on `k`.
 
 use blind_ir::RegionIr;
@@ -26,7 +26,7 @@ pub(super) fn emit_lean4_stuttering(region: &RegionIr, red: &L1Reduction) -> Opt
     let mut out = String::with_capacity(8192);
     let _ = writeln!(
         out,
-        "-- Blind Wave 69: StutteringFlatten (zero-axiom Lean 4.36.0)\n"
+        "-- Blind Wave 69: StutteringFlatten (zero-axiom Lean 4.37.0)\n"
     );
     emit_struct(&mut out, "State", "v", w);
     emit_struct(&mut out, "FlatState", "f", fw);

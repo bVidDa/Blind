@@ -1,4 +1,4 @@
-//! Wave 71 (`PhaseAtlas` + Parametric Global Lean 4.36.0 & `QF_LIA` SMT-LIB2 Export) test suite.
+//! Wave 71 (`PhaseAtlas` + Parametric Global Lean 4.37.0 & `QF_LIA` SMT-LIB2 Export) test suite.
 
 use blind_bigint::{Nat, SignedInt};
 use blind_codec::{decode, Limits};
@@ -88,7 +88,7 @@ fn audit_lean4_phase_region(src: &str, sv: usize, label: &str) {
 }
 
 fn verify_live_lean4(src: &str, label: &str) {
-    let lean = find_lean_exe().expect("live Lean 4.36.0 (`lean.exe`) must be available");
+    let lean = find_lean_exe().expect("live Lean 4.37.0 (`lean.exe`) must be available");
     let tmp = std::env::temp_dir().join(format!(
         "blind_w71_atlas_{label}_{}.lean",
         std::process::id()
@@ -101,7 +101,7 @@ fn verify_live_lean4(src: &str, label: &str) {
     let _ = std::fs::remove_file(&tmp);
     assert!(
         out.status.success(),
-        "[{label}] live Lean 4.36.0 rejected proof!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{src}",
+        "[{label}] live Lean 4.37.0 rejected proof!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{src}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
     );
@@ -549,7 +549,7 @@ fn wave71_live_lean4_and_z3_parametric_phase_region_proofs() {
     );
     assert!(
         live_verified >= 5,
-        "expected >= 5 real L0 prime regions verified live by Lean 4.36.0 + Z3"
+        "expected >= 5 real L0 prime regions verified live by Lean 4.37.0 + Z3"
     );
     // Also check PhaseCertKind coverage in delta & basin tests:
     assert_ne!(non_halt_region.cert_kind, PhaseCertKind::Open);

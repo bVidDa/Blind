@@ -1,10 +1,10 @@
-//! Zero-axiom, zero-sorry Lean 4.36.0 exporter for `ConeRouterLock` (Axiom 17).
+//! Zero-axiom, zero-sorry Lean 4.37.0 exporter for `ConeRouterLock` (Axiom 17).
 
 use super::common::{and_omega, and_omega_strict, emit_disj_cases, emit_runsteps_ind, wrap_disj};
 use super::*;
 
 impl LeanCtx<'_> {
-    /// Zero-axiom, zero-sorry Lean 4.36.0 exporter for `ConeRouterLock` (arbitrary-period
+    /// Zero-axiom, zero-sorry Lean 4.37.0 exporter for `ConeRouterLock` (arbitrary-period
     /// cone cycles `p in 1..=8` and branched multi-cone routers).
     pub(super) fn emit_cone_router(&self, s: &mut String, cr: &ConeRouterCert) {
         let tr = cr.transient_steps as usize;

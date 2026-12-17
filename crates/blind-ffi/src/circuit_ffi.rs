@@ -36,10 +36,10 @@ pub unsafe extern "C" fn blind_synthesize_mcm_shl_json(
     })
 }
 
-/// MCM/SHL SLP synthesizer with optional standalone Lean 4.36.0 equivalence proof (`lean4`).
+/// MCM/SHL SLP synthesizer with optional standalone Lean 4.37.0 equivalence proof (`lean4`).
 ///
 /// `max_ops`: `< 0` disables explicit exact-search cap.
-/// `flags`: bit 0 (`1`) emits standalone Lean 4.36.0 equivalence proof (`lean4`).
+/// `flags`: bit 0 (`1`) emits standalone Lean 4.37.0 equivalence proof (`lean4`).
 ///
 /// # Safety
 /// `targets_json` must be a valid NUL-terminated UTF-8 JSON array of `i64`.
@@ -119,7 +119,7 @@ pub unsafe extern "C" fn blind_synthesize_gf2_xor_json(
 /// Wide `GF(2)` XOR SLP synthesizer (`cols <= 128`) with `max_depth`, `num_trials`, and `lean4`.
 ///
 /// `exact_limit`, `max_depth`, `num_trials`: `< 0` uses default / unset.
-/// `flags`: bit 0 (`1`) emits standalone Lean 4.36.0 equivalence proof (`lean4`).
+/// `flags`: bit 0 (`1`) emits standalone Lean 4.37.0 equivalence proof (`lean4`).
 ///
 /// # Safety
 /// `matrix_json` must be a valid NUL-terminated UTF-8 JSON 2D array of `{0, 1}` integers.
@@ -167,7 +167,7 @@ pub unsafe extern "C" fn blind_synthesize_gf2_v3_json(query_json: *const c_char)
     )
 }
 
-/// Independently verify and optionally emit a Lean 4.36.0 proof for an external GF(2) XOR circuit.
+/// Independently verify and optionally emit a Lean 4.37.0 proof for an external GF(2) XOR circuit.
 ///
 /// # Safety
 /// `query_json` must be a valid NUL-terminated UTF-8 JSON string.

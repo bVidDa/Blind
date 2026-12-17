@@ -2,7 +2,7 @@
 //!
 //! Tests all 5 mandatory Wave 3 gaps, Octagon / FarkasPolyhedron / ModularInvariant /
 //! RankingTermination / FiniteStepTermination engines, independent micro-verifier rejection
-//! of tampered certificates, adversarial negative controls, and live Z3 + Lean 4.36.0 checking.
+//! of tampered certificates, adversarial negative controls, and live Z3 + Lean 4.37.0 checking.
 
 use std::process::Command;
 
@@ -218,7 +218,7 @@ fn check_live_lean4(label: &str, lean_src: &str) {
     let out = Command::new(lean_executable())
         .arg(&tmp_path)
         .output()
-        .expect("run Lean 4.36.0 via PATH or ~/.elan/bin");
+        .expect("run Lean 4.37.0 via PATH or ~/.elan/bin");
     let _ = std::fs::remove_file(&tmp_path);
     assert!(
         out.status.success(),

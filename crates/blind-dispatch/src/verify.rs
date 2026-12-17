@@ -114,7 +114,7 @@ pub fn parse_multiloc_spec_value(mut val: Value) -> Result<MultiLocSpec, String>
     Ok(spec)
 }
 
-/// Verify a [`MultiLocSpec`] JSON value with optional SMT-LIB2 and Lean 4.36.0 proofs.
+/// Verify a [`MultiLocSpec`] JSON value with optional SMT-LIB2 and Lean 4.37.0 proofs.
 pub fn verify_multiloc_its_value(
     spec_val: Value,
     emit_smt2: bool,

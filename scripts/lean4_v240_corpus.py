@@ -1,4 +1,4 @@
-"""Unified live Lean 4.36.0 kernel verification corpus for Blind v2.4.0 (>= 155/155 theorems).
+"""Unified live Lean 4.37.0 kernel verification corpus for Blind v2.4.0 (>= 155/155 theorems).
 
 Verifies EVERY certificate against a real `lean` / `lean.exe` binary (auto-detected on PATH or
 under `~/.elan/bin`) and audits EVERY `.lean` file for ZERO `axiom`, `sorry`, `admit`,
@@ -87,12 +87,12 @@ def build_w71_phase_atlas_cases(*, quick: bool = False) -> list[LeanCertCase]:
 
 
 def build_w74_universal_cts_case() -> tuple[LeanCertCase, dict[str, Any]]:
-    """Generate the Wave 74 785-bit guardless UniversalCTS L0 standalone Lean 4.36.0 proof."""
+    """Generate the Wave 74 785-bit guardless UniversalCTS L0 standalone Lean 4.37.0 proof."""
     return _build_w74_universal_cts_case(LeanCertCase)
 
 
 def build_v240_corpus(*, quick: bool = False) -> tuple[list[LeanCertCase], dict[str, Any]]:
-    """Assemble the complete unified v2.4.0 Lean 4.36.0 corpus."""
+    """Assemble the complete unified v2.4.0 Lean 4.37.0 corpus."""
     base_cases = build_certificate_corpus(quick=quick)
     v220_count = sum(1 for c in base_cases if c.name.startswith("w68_"))
     w69_cases = build_w69_l1_reduce_cases(quick=quick)
@@ -181,7 +181,7 @@ def run_v240_corpus(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Unified Blind v2.4.0 live Lean 4.36.0 corpus.")
+    parser = argparse.ArgumentParser(description="Unified Blind v2.4.0 live Lean 4.37.0 corpus.")
     parser.add_argument("--quick", action="store_true", help="Run fast representative subset.")
     parser.add_argument("--jobs", type=int, default=None, help="Parallel Lean 4 worker count.")
     parser.add_argument("--json", dest="json_path", type=str, default=None, help="Write JSON report.")

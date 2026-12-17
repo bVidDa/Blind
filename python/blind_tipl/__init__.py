@@ -7,7 +7,7 @@ from collections.abc import Iterable
 
 from ._bridge import DEFAULT_MAX_INSTRUCTIONS, FORMAT_ID, Call, _check_int
 
-__version__ = "3.0.1"
+__version__ = "3.0.2"
 
 __all__ = [
     "__version__",

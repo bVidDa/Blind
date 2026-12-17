@@ -1,8 +1,8 @@
-//! Zero-axiom, zero-sorry, zero-Mathlib Lean 4.36.0 certifier for hierarchical `CALL`
+//! Zero-axiom, zero-sorry, zero-Mathlib Lean 4.37.0 certifier for hierarchical `CALL`
 //! backward pre-image infinite rays (`InDegreeKind::InfiniteRay`) and Hierarchical Axiom 18
 //! (`HierBackwardBasinCert`).
 //!
-//! Planning and discovery live here; Lean 4.36.0 code emission lives in
+//! Planning and discovery live here; Lean 4.37.0 code emission lives in
 //! `hier_past_lean4_emit.rs`.
 //!
 //! Zero floating-point arithmetic, `wasm32`-clean.
@@ -611,7 +611,7 @@ fn discover_certified_ray(
     None
 }
 
-/// Export a standalone, zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.36.0 proof
+/// Export a standalone, zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.37.0 proof
 /// certifying that `ir` has infinitely many pairwise-distinct predecessors mapping to `target`
 /// in 1 outer step.
 #[must_use]

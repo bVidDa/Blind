@@ -5,7 +5,7 @@
 //! 2. Execution of `>= 8` Cyclic Tag System programs (including genuine Cook 2-Tag -> Cyclic Tag
 //!    translations!) inside Blind `L0` (`step_ops_nat` + `Pool::evaluate`) on ONE SINGLE FIXED `PID`
 //!    with exact register, cursor, and step-by-step checkpoint parity against `eval_cts_reference`.
-//! 3. Live Lean 4.36.0 (`lean.exe`) zero-`axiom`, zero-`sorry`, zero-`admit`, zero-`Mathlib`,
+//! 3. Live Lean 4.37.0 (`lean.exe`) zero-`axiom`, zero-`sorry`, zero-`admit`, zero-`Mathlib`,
 //!    zero-`native_decide` kernel verification of `export_lean4_universal_cts_soundness()`
 //!    (all 25 states, 52 ops, 38 vars) in `< 15s`.
 
@@ -358,7 +358,7 @@ fn verify_live_lean4(src: &str, label: &str) -> f64 {
     let out = Command::new(lean_executable())
         .arg(&tmp_file)
         .output()
-        .expect("run Lean 4.36.0 via PATH or ~/.elan/bin");
+        .expect("run Lean 4.37.0 via PATH or ~/.elan/bin");
     let elapsed_s = t0.elapsed().as_secs_f64();
     let _ = std::fs::remove_file(&tmp_file);
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -389,14 +389,14 @@ fn lean4_universal_cts_live_verified_zero_axiom_fast() {
     let small_src = export_lean4_fused_soundness(2, &small_prog).expect("small fused lean4");
     assert_clean_cts_lean4(&small_src, "small_fused");
     let small_s = verify_live_lean4(&small_src, "small_fused");
-    println!("Lean 4.36.0 small_fused verified in {small_s:.2}s");
+    println!("Lean 4.37.0 small_fused verified in {small_s:.2}s");
 
     // 2. Live-verify the FULL 25-state, 52-op, 38-var Universal CTS machine (`785`-bit PID)!
     let cts_src = export_lean4_universal_cts_soundness().expect("export universal CTS lean4");
     assert_clean_cts_lean4(&cts_src, "universal_cts_25s_52op_38v");
     let cts_s = verify_live_lean4(&cts_src, "universal_cts_25s_52op_38v");
     println!(
-        "Lean 4.36.0 UniversalCTS (25 states, 52 ops, 38 vars, {} lines) verified in {cts_s:.2}s",
+        "Lean 4.37.0 UniversalCTS (25 states, 52 ops, 38 vars, {} lines) verified in {cts_s:.2}s",
         cts_src.lines().count()
     );
     assert!(

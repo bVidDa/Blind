@@ -81,7 +81,7 @@ pub(crate) fn research_tools_schema() -> Vec<Value> {
         }),
         json!({
             "name": "blind_verify_its",
-            "description": "Zero-float exact verification of Nondeterministic Integer Transition Systems (NondetIts) for Safety (Octagon, FarkasPolyhedron, ModularInvariant, bounded BFS Counterexample) and Termination (RankingTermination, FiniteStepTermination), with optional pure-LIA SMT-LIB2 and zero-axiom Lean 4.36.0 proof export.",
+            "description": "Zero-float exact verification of Nondeterministic Integer Transition Systems (NondetIts) for Safety (Octagon, FarkasPolyhedron, ModularInvariant, bounded BFS Counterexample) and Termination (RankingTermination, FiniteStepTermination), with optional pure-LIA SMT-LIB2 and zero-axiom Lean 4.37.0 proof export.",
             "inputSchema": { "type": "object", "properties": {
                 "vars": { "type": "array", "items": { "type": "string" } },
                 "init": { "type": "object" },

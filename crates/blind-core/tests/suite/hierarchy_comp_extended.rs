@@ -1,5 +1,5 @@
 //! Wave 50 integration tests: Compositional Hierarchical `depth >= 1` Verification
-//! (`CALL` Summarization -> `blind-its` + Live Lean 4.36.0 & SMT-LIB2 Proofs + `depth = 1` Census).
+//! (`CALL` Summarization -> `blind-its` + Live Lean 4.37.0 & SMT-LIB2 Proofs + `depth = 1` Census).
 
 use blind_bigint::Nat;
 use blind_codec::{decode, encode, Limits, Node, Row};
@@ -83,7 +83,7 @@ fn assert_clean_lean4_and_verify_live(lean_src: &str, label: &str) {
         .arg(&file_path)
         .output()
         .unwrap_or_else(|e| {
-            panic!("[{label}] failed to run Lean 4.36.0 via PATH or ~/.elan/bin: {e}")
+            panic!("[{label}] failed to run Lean 4.37.0 via PATH or ~/.elan/bin: {e}")
         });
     let _ = std::fs::remove_file(&file_path);
     assert!(

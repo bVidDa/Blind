@@ -3,7 +3,7 @@
 //! Tests all 5 `MultiLocCert` families (`PerLocOctagon`, `PerLocFarkasPolyhedron`,
 //! `PerLocModular`, `PerLocRanking`, `FinitePathTermination`), 2-phase `Outer`/`InCall`
 //! phase invariants, multi-location TermCOMP / CHC-COMP benchmarks, exact BFS counterexamples,
-//! tampered certificate rejection, JSON roundtrip, and live Z3 + live Lean 4.36.0 checking.
+//! tampered certificate rejection, JSON roundtrip, and live Z3 + live Lean 4.37.0 checking.
 
 use std::process::Command;
 
@@ -95,7 +95,7 @@ fn check_live_lean4(label: &str, lean_src: &str) {
     let out = Command::new(lean_executable())
         .arg(&tmp_path)
         .output()
-        .expect("run Lean 4.36.0 via PATH or ~/.elan/bin");
+        .expect("run Lean 4.37.0 via PATH or ~/.elan/bin");
     let _ = std::fs::remove_file(&tmp_path);
     assert!(
         out.status.success(),

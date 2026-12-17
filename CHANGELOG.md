@@ -2,6 +2,13 @@
 
 All notable releases of **Blind-TIPL** are summarized below. Measured performance baselines live in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
+## [3.0.2] - 2026-12-17
+
+Lean `4.37.0` Label Sweep & Ecosystem Patch Alignment:
+
+- **Consistent Lean `4.37.0` Labels Across Active Code & Scripts:** Replaced all remaining `4.36.0` references across `72` active source, test, exporter prelude, and script files (`crates/`, `python/`, `scripts/`, `tests/`) to match the pinned `leanprover/lean4:v4.37.0` toolchain (`0` stale active references left).
+- **Ecosystem Alignment:** Bumped workspace and Python package metadata to `3.0.2`, aligned with `Limb-TILC v1.0.2` and `Pimp-PLIM v0.5.2`.
+
 ## [3.0.1] - 2026-12-16
 
 Pre-publication Hygiene & CI Hardening Hotfix:

@@ -18,7 +18,7 @@ use crate::{dispatch_cstr_report, dispatch_report, read_cstr};
 
 /// Build the constructive Universal Guardless L0 Machine (`PID_universal(L0)`) or Minsky preset.
 ///
-/// `flags`: bit 0 (`1`) emits standalone Lean 4.36.0 soundness module (`lean4`).
+/// `flags`: bit 0 (`1`) emits standalone Lean 4.37.0 soundness module (`lean4`).
 ///
 /// # Safety
 /// `preset_cstr` may be null (defaults to `"universal"`) or a valid UTF-8 C string.
@@ -193,7 +193,7 @@ pub unsafe extern "C" fn blind_hoist_hierarchy_info_json(pid_cstr: *const c_char
     })
 }
 
-/// Exact symbolic `L1 -> L0` reduction with optional zero-axiom Lean 4.36.0 proof.
+/// Exact symbolic `L1 -> L0` reduction with optional zero-axiom Lean 4.37.0 proof.
 ///
 /// # Safety
 /// `query_json` must be a valid NUL-terminated UTF-8 JSON string.
@@ -243,7 +243,7 @@ pub unsafe extern "C" fn blind_eval_universal_rc2cm_json(query_json: *const c_ch
     )
 }
 
-/// Export standalone Lean 4.36.0 soundness proof for `U-RC2CM` (`"canon"` or `"d0"`).
+/// Export standalone Lean 4.37.0 soundness proof for `U-RC2CM` (`"canon"` or `"d0"`).
 ///
 /// # Safety
 /// `query_json` must be a valid null-terminated UTF-8 C string.
@@ -269,7 +269,7 @@ pub unsafe extern "C" fn blind_champion_catalog_json(query_json: *const c_char) 
     })
 }
 
-/// Export the standalone Lean 4.36.0 `k >= 3` theorem discharging all 771 `k = 2` L0 primes.
+/// Export the standalone Lean 4.37.0 `k >= 3` theorem discharging all 771 `k = 2` L0 primes.
 ///
 /// # Safety
 /// `query_json` must be a valid null-terminated UTF-8 C string.

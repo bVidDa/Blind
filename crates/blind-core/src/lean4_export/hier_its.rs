@@ -1,4 +1,4 @@
-//! Zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.36.0 proof compiler for
+//! Zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.37.0 proof compiler for
 //! `ProofAxiom::HierarchicalItsSummary(HierItsSummaryCert)` (Wave 50).
 //!
 //! Emits compositional summary lemmas for every `CallSummaryKind` (`DeadCall`,
@@ -853,7 +853,7 @@ fn emit_inline_body_splits(
     }
 }
 
-/// Emit the complete Lean 4.36.0 proof body for `ProofAxiom::HierarchicalItsSummary`.
+/// Emit the complete Lean 4.37.0 proof body for `ProofAxiom::HierarchicalItsSummary`.
 pub(super) fn emit_hier_its_lean4(
     s: &mut String,
     region: &RegionIr,

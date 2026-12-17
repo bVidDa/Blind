@@ -22,7 +22,7 @@ pub fn synthesize_mcm_shl_report(req: &Value) -> Result<Value, String> {
     synthesize_mcm_shl_v2_report(&cloned)
 }
 
-/// Synthesize and verify an MCM shift-add/sub SLP with optional standalone Lean 4.36.0 proof.
+/// Synthesize and verify an MCM shift-add/sub SLP with optional standalone Lean 4.37.0 proof.
 pub fn synthesize_mcm_shl_v2_report(req: &Value) -> Result<Value, String> {
     let targets = parse_i64_array_field(req, "targets")?;
     let max_shift_u64 = match req.get("max_shift") {
@@ -386,7 +386,7 @@ pub fn synthesize_gf2_v3_report(req: &Value) -> Result<Value, String> {
     }))
 }
 
-/// Independently verify and optionally emit a Lean 4.36.0 proof for an external `GF(2)` circuit.
+/// Independently verify and optionally emit a Lean 4.37.0 proof for an external `GF(2)` circuit.
 pub fn certify_gf2_circuit_report(req: &Value) -> Result<Value, String> {
     let emit_lean4 = req
         .get("emit_lean4")

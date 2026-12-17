@@ -40,7 +40,7 @@ pub enum ReduceL1Profile {
     Mcp,
 }
 
-/// Exact symbolic `L1 -> L0` reduction with optional Lean 4.36.0 proof.
+/// Exact symbolic `L1 -> L0` reduction with optional Lean 4.37.0 proof.
 pub fn reduce_l1_report(req: &Value, profile: ReduceL1Profile) -> Result<Value, String> {
     let prog_v = req
         .get("pid")

@@ -80,7 +80,7 @@ pub(crate) fn verify_tools_schema() -> Vec<Value> {
         }),
         json!({
             "name": "blind_synthesize_gf2_xor",
-            "description": "Synthesize and independently verify a GF(2) linear-layer XOR Straight-Line Program (cols <= 128, depth bound, optional Lean 4.36.0 equivalence proof).",
+            "description": "Synthesize and independently verify a GF(2) linear-layer XOR Straight-Line Program (cols <= 128, depth bound, optional Lean 4.37.0 equivalence proof).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -101,7 +101,7 @@ pub(crate) fn verify_tools_schema() -> Vec<Value> {
         }),
         json!({
             "name": "blind_certify_gf2_circuit",
-            "description": "Independently verify any external GF(2) XOR Straight-Line Program (cols <= 128) against a target binary matrix and optionally emit a standalone zero-axiom Lean 4.36.0 proof (supports preset='aes_mixcolumns_92').",
+            "description": "Independently verify any external GF(2) XOR Straight-Line Program (cols <= 128) against a target binary matrix and optionally emit a standalone zero-axiom Lean 4.37.0 proof (supports preset='aes_mixcolumns_92').",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -133,7 +133,7 @@ pub(crate) fn verify_tools_schema() -> Vec<Value> {
         }),
         json!({
             "name": "blind_verify_multiloc_its",
-            "description": "Verify a multi-location CFG Integer Transition System (MultiLocIts) for Safety or Termination using zero-float PerLocOctagon, PerLocFarkasPolyhedron, PerLocModular, PerLocRanking, or FinitePathTermination engines with optional SMT-LIB2 (LIA) and Lean 4.36.0 proofs.",
+            "description": "Verify a multi-location CFG Integer Transition System (MultiLocIts) for Safety or Termination using zero-float PerLocOctagon, PerLocFarkasPolyhedron, PerLocModular, PerLocRanking, or FinitePathTermination engines with optional SMT-LIB2 (LIA) and Lean 4.37.0 proofs.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -146,7 +146,7 @@ pub(crate) fn verify_tools_schema() -> Vec<Value> {
         }),
         json!({
             "name": "blind_decide_bb_tm",
-            "description": "Decide a standard bbchallenge Turing machine via exact simulation, PeriodicCycler, TranslatedCycler, or Closed Tape Language (CTL), emitting standalone zero-axiom Lean 4.36.0 proofs directly over tmStep.",
+            "description": "Decide a standard bbchallenge Turing machine via exact simulation, PeriodicCycler, TranslatedCycler, or Closed Tape Language (CTL), emitting standalone zero-axiom Lean 4.37.0 proofs directly over tmStep.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

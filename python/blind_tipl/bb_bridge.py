@@ -7,7 +7,7 @@ Supports:
    translated-cycler non-halting certification (`PeriodicCycle` / `TranslatedCycler`).
 3. Direct lowering of accelerated TM tape-counter / bouncer rules (`(a, b) -> (a + 3, b - 2)`,
    modular residue rules, multi-branch bouncers) into `blind_tipl.verify_its(..., smt2=True, lean4=True)`
-   for machine-checked Z3 LIA and Lean 4.36.0 non-halting proofs.
+   for machine-checked Z3 LIA and Lean 4.37.0 non-halting proofs.
 """
 
 from __future__ import annotations
@@ -661,7 +661,7 @@ def prove_tm_holdout_nonhalt(
 ) -> dict[str, Any]:
     """Prove a `bbchallenge` TM or accelerated counter/bouncer holdout non-halting.
 
-    Returns a verified certificate dict containing exact witnesses, optional SMT-LIB2 & Lean 4.36.0
+    Returns a verified certificate dict containing exact witnesses, optional SMT-LIB2 & Lean 4.37.0
     formal proof scripts, and `proven_nonhalt: bool`.
     """
     if isinstance(spec, str | TuringMachine):

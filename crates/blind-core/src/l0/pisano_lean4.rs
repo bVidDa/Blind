@@ -1,4 +1,4 @@
-//! Standalone Lean 4.36.0 / 4.37.0 (zero-`axiom`, zero-`sorry`, zero-`native_decide`,
+//! Standalone Lean 4.37.0 / 4.37.0 (zero-`axiom`, zero-`sorry`, zero-`native_decide`,
 //! zero-Mathlib) and pure-`LIA` SMT-LIB2 formal proof exporters for Axiom 19 (`PisanoDoublingCert`).
 
 use blind_bigint::Nat;
@@ -427,7 +427,7 @@ pub fn emit_lean4_pisano_doubling_body(
     s
 }
 
-/// Emit a complete standalone Lean 4.36.0 / 4.37.0 proof module for `PisanoDoublingCert`.
+/// Emit a complete standalone Lean 4.37.0 / 4.37.0 proof module for `PisanoDoublingCert`.
 #[must_use]
 pub fn emit_lean4_pisano_doubling(
     ops: &[CompactOp],

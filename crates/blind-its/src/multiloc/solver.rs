@@ -31,7 +31,7 @@ const MAX_BFS_STATES: usize = 4096;
 type BfsNode = (usize, Vec<i128>, Vec<(usize, Vec<i128>)>, Vec<String>);
 
 /// Verify a [`MultiLocSpec`] (Safety or Termination) using exact zero-float engines,
-/// optionally exporting pure-`LIA` SMT-LIB2 and standalone Lean 4.36.0 proof scripts.
+/// optionally exporting pure-`LIA` SMT-LIB2 and standalone Lean 4.37.0 proof scripts.
 #[must_use]
 pub fn verify_multiloc_its(
     spec: &MultiLocSpec,

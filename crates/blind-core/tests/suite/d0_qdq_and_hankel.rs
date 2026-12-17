@@ -17,7 +17,7 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-/// Strict zero-axiom, zero-sorry, zero-Mathlib, zero-float audit + live Lean 4.36.0 verification.
+/// Strict zero-axiom, zero-sorry, zero-Mathlib, zero-float audit + live Lean 4.37.0 verification.
 fn lean_executable() -> std::path::PathBuf {
     let name = if cfg!(windows) { "lean.exe" } else { "lean" };
     if let Some(paths) = std::env::var_os("PATH") {
@@ -95,7 +95,7 @@ fn audit_and_verify_lean4(src: &str, label: &str) -> u128 {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("run Lean 4.36.0 via PATH or ~/.elan/bin");
+        .expect("run Lean 4.37.0 via PATH or ~/.elan/bin");
     child
         .stdin
         .as_mut()
@@ -166,7 +166,7 @@ fn birkhoff_b4_ehrhart(r: &Nat) -> Nat {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Live Lean 4.36.0 Exporter for Signed INT8 QDQ Networks (IBP + BaB)
+// 1. Live Lean 4.37.0 Exporter for Signed INT8 QDQ Networks (IBP + BaB)
 // ---------------------------------------------------------------------------
 
 #[test]

@@ -207,7 +207,7 @@ fn verify_lean4_live(label: &str, src: &str, max_ms_release: u128) -> u128 {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn Lean 4.36.0 via PATH or ~/.elan/bin");
+        .expect("spawn Lean 4.37.0 via PATH or ~/.elan/bin");
     child
         .stdin
         .take()
@@ -218,14 +218,14 @@ fn verify_lean4_live(label: &str, src: &str, max_ms_release: u128) -> u128 {
     let ms = start.elapsed().as_millis();
     assert!(
         out.status.success(),
-        "Lean 4.36.0 failed on {label}:\nstdout: {}\nstderr: {}",
+        "Lean 4.37.0 failed on {label}:\nstdout: {}\nstderr: {}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
     #[cfg(not(debug_assertions))]
     assert!(
         ms < max_ms_release,
-        "{label} Lean 4.36.0 verification exceeded {max_ms_release}ms (took {ms}ms)"
+        "{label} Lean 4.37.0 verification exceeded {max_ms_release}ms (took {ms}ms)"
     );
     let _ = max_ms_release;
     ms
@@ -594,7 +594,7 @@ fn external_certifier_accepts_valid_and_rejects_corrupted() {
 #[test]
 fn lean4_live_certification_aes_92_and_64x64() {
     let _guard = BENCH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    // 1. Live Lean 4.36.0 certification of the external 92-XOR depth-5 AES MixColumns SLP.
+    // 1. Live Lean 4.37.0 certification of the external 92-XOR depth-5 AES MixColumns SLP.
     let cert_92 = certify_aes_mixcolumns_92_xor(true);
     assert!(cert_92.verified);
     assert_eq!(cert_92.xor_count, 92);
@@ -603,7 +603,7 @@ fn lean4_live_certification_aes_92_and_64x64() {
     let ms_92 = verify_lean4_live("External 92-XOR AES MixColumns", lean_92, 2500);
     println!("[w59a-lean4] External 92-XOR AES 32x32 (depth 5): exit 0 in {ms_92}ms");
 
-    // 2. Live Lean 4.36.0 verification of our synthesized v3 AES 32x32 circuit.
+    // 2. Live Lean 4.37.0 verification of our synthesized v3 AES 32x32 circuit.
     let aes = aes_mixcolumns_32x32();
     let c_aes = synthesize_gf2_v3(
         &aes,
@@ -621,7 +621,7 @@ fn lean4_live_certification_aes_92_and_64x64() {
         c_aes.max_depth()
     );
 
-    // 3. Live Lean 4.36.0 certification of a 64x64 circuit (Camellia 64x64, 128 XORs) in < 2 s standalone!
+    // 3. Live Lean 4.37.0 certification of a 64x64 circuit (Camellia 64x64, 128 XORs) in < 2 s standalone!
     let cam = camellia_p_64x64();
     let c_cam = synthesize_gf2_v3(&cam, Gf2SynthOptions::default());
     let cam_rows = matrix_to_row_masks(&cam);

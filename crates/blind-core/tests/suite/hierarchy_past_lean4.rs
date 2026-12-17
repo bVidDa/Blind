@@ -1,4 +1,4 @@
-//! Wave 68 integration tests: Zero-axiom Lean 4.36.0 certifier for hierarchical `CALL`
+//! Wave 68 integration tests: Zero-axiom Lean 4.37.0 certifier for hierarchical `CALL`
 //! backward pre-image infinite rays (`export_lean4_call_infinite_ray`).
 
 use blind_bigint::Nat;
@@ -56,7 +56,7 @@ fn audit_zero_axiom(src: &str, theorem_name: &str, label: &str) {
 }
 
 fn verify_live_lean4(src: &str, label: &str) {
-    let lean = find_lean_exe().expect("live Lean 4.36.0 (`lean.exe`) must be available");
+    let lean = find_lean_exe().expect("live Lean 4.37.0 (`lean.exe`) must be available");
     let tmp = std::env::temp_dir().join(format!(
         "blind_w68_hier_past_{label}_{}.lean",
         std::process::id()
@@ -69,7 +69,7 @@ fn verify_live_lean4(src: &str, label: &str) {
     let _ = std::fs::remove_file(&tmp);
     assert!(
         out.status.success(),
-        "[{label}] live Lean 4.36.0 rejected proof!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{src}",
+        "[{label}] live Lean 4.37.0 rejected proof!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{src}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
     );

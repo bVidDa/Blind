@@ -1,6 +1,6 @@
 //! Wave 70 integration tests: Hierarchical Axiom 18 (`HierBackwardBasinCert`) —
 //! both Path 1 (`StutteringFlatBasin`) and Path 2 (`DirectCallPreservingBasin`) —
-//! plus zero-axiom Lean 4.36.0 live verification (`emit_lean4_hier_backward_basin`).
+//! plus zero-axiom Lean 4.37.0 live verification (`emit_lean4_hier_backward_basin`).
 
 use blind_bigint::Nat;
 use blind_codec::{decode, Limits, Node, Row};
@@ -79,7 +79,7 @@ fn verify_live_lean4(src: &str, label: &str) {
     let _ = std::fs::remove_file(&tmp);
     assert!(
         out.status.success(),
-        "[{label}] live Lean 4.36.0 rejected proof!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{src}",
+        "[{label}] live Lean 4.37.0 rejected proof!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{src}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
     );
@@ -107,7 +107,7 @@ fn wave70_path1_stuttering_flat_basin_and_live_lean4() {
     let cert2 = try_prove_never_hier_backward_basin(&ir21, &init, 1).unwrap();
     assert!(verify_hier_backward_basin_cert(&ir21, &init, &cert2));
 
-    // Emit and live-verify Lean 4.36.0 proof!
+    // Emit and live-verify Lean 4.37.0 proof!
     let lean_src = emit_lean4_hier_backward_basin(&ir21, &init, &cert, "pid21_counter_never_zero")
         .expect("emit Lean 4 for StutteringFlatBasin");
     audit_zero_axiom_basin(&lean_src, "pid21_counter_never_zero", "stuttering_pid21");
@@ -184,7 +184,7 @@ fn wave70_path2_direct_call_preserving_basin_and_live_lean4() {
         step_region_literal(&ir, &mut st, &budget).unwrap();
     }
 
-    // Emit and live-verify Lean 4.36.0 proof!
+    // Emit and live-verify Lean 4.37.0 proof!
     let lean_src =
         emit_lean4_hier_backward_basin(&ir, &init, &cert, "direct_pre_call_post_never_zero")
             .expect("emit Lean 4 for DirectCallPreservingBasin");

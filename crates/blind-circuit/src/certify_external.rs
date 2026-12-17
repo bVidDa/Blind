@@ -1,11 +1,11 @@
-//! Wave 59A Universal External `GF(2)` Circuit Certifier & Standalone Lean 4.36.0 Proof Emitter.
+//! Wave 59A Universal External `GF(2)` Circuit Certifier & Standalone Lean 4.37.0 Proof Emitter.
 //!
 //! Independently validates and formally certifies ANY external Straight-Line Program (SLP)
 //! `GF(2)` XOR circuit (`cols <= 128`) against a target binary matrix:
 //! - Rejects out-of-bounds wire indices, forward references, invalid dimensions, or any 1-bit
 //!   functional mismatch across the `cols` standard basis vectors over `GF(2)`.
 //! - When verified and requested, emits a standalone, zero-`axiom`, zero-`sorry`, zero-`admit`,
-//!   zero-`native_decide`, zero-Mathlib Lean 4.36.0 proof (`namespace BlindCircuit`) proving
+//!   zero-`native_decide`, zero-Mathlib Lean 4.37.0 proof (`namespace BlindCircuit`) proving
 //!   universal equivalence `∀ x : BitVec cols, evalCircuit x = mulMatrix x`.
 
 use serde::{Deserialize, Serialize};
@@ -28,7 +28,7 @@ pub struct ExternalCertResult {
     pub depth: usize,
     /// Human-readable error diagnostic when `verified == false`.
     pub error: Option<String>,
-    /// Standalone Lean 4.36.0 universal equivalence proof when `verified && emit_lean4`.
+    /// Standalone Lean 4.37.0 universal equivalence proof when `verified && emit_lean4`.
     pub lean4_source: Option<String>,
 }
 

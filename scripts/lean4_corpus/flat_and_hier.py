@@ -56,7 +56,7 @@ _PREFIX_CALL_SUFFIX_SRC = "(2) -> (3)\nCALL (0) { (1) -> () }\n(3) -> (4)"
 
 # Static witness for Finite(1) backward uniqueness (no Rust Lean 4 FiniteExact exporter).
 _LEAN_PID19_FINITE1 = """\
--- Blind v2.2.0 Zero-Axiom Lean 4.36.0 Certificate: PID 19 Finite(1) Backward Uniqueness at [0, 1]
+-- Blind v2.2.0 Zero-Axiom Lean 4.37.0 Certificate: PID 19 Finite(1) Backward Uniqueness at [0, 1]
 -- Proves ∀ x0 x1 : Nat, evalCall [x0, x1] = [0, 1] → x0 = 0 ∧ x1 = 1
 namespace BlindV220Pid19Finite1
 
@@ -509,7 +509,7 @@ def build_w71_phase_atlas_cases(case_cls: Callable[..., Any], *, quick: bool = F
 
 
 def build_w74_universal_cts_case(case_cls: Callable[..., Any]) -> tuple[Any, dict[str, Any]]:
-    """Generate the Wave 74 785-bit guardless UniversalCTS L0 standalone Lean 4.36.0 proof."""
+    """Generate the Wave 74 785-bit guardless UniversalCTS L0 standalone Lean 4.37.0 proof."""
     if not hasattr(ba, "build_universal_cts_l0"):
         raise RuntimeError(
             "blind_tipl.build_universal_cts_l0 is unavailable; install/build v2.4.0 bindings first."

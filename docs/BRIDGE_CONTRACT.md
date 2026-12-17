@@ -1,4 +1,4 @@
-# Blind-TIPL Bridge & Interface Contract (`v3.0.1`)
+# Blind-TIPL Bridge & Interface Contract (`v3.0.2`)
 
 This document specifies the external machine-readable interfaces exposed by **Blind-TIPL** (`blind mcp`, CLI `--json`, `blind-wasm`, and `blind_tipl` Python bindings) and the strict ownership boundary across the three-repository ecosystem.
 

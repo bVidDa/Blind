@@ -331,7 +331,7 @@ def reduce_l1_to_l0(
     lean4: bool = False,
     limits: Any = None,
 ) -> dict[str, Any] | None:
-    """Exact symbolic L1 -> L0 reduction with optional zero-axiom Lean 4.36.0 equivalence proof."""
+    """Exact symbolic L1 -> L0 reduction with optional zero-axiom Lean 4.37.0 equivalence proof."""
     return _call_json_query(
         "blind_reduce_l1_to_l0_json",
         {
@@ -450,7 +450,7 @@ def eval_universal_rc2cm(
 
 
 def export_universal_rc2cm_lean4(variant: str = "canon") -> str:
-    """Export standalone Lean 4.36.0 soundness proof for U-RC2CM ('canon' or 'd0')."""
+    """Export standalone Lean 4.37.0 soundness proof for U-RC2CM ('canon' or 'd0')."""
     if not isinstance(variant, str):
         raise TypeError("variant must be a string")
     rep = _call_json_query("blind_export_universal_rc2cm_lean4_json", {"variant": variant})
@@ -463,6 +463,6 @@ def champion_catalog() -> list[dict[str, Any]]:
 
 
 def export_two_op_decidable_lean4() -> str:
-    """Export the standalone Lean 4.36.0 k >= 3 theorem discharging all 771 k = 2 L0 primes."""
+    """Export the standalone Lean 4.37.0 k >= 3 theorem discharging all 771 k = 2 L0 primes."""
     rep = _call_json_query("blind_export_two_op_decidable_lean4_json", {})
     return str(rep["lean4"])

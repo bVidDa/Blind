@@ -34,7 +34,7 @@ pub unsafe extern "C" fn blind_verify_its_json(
 
 /// Verify a JSON-encoded `MultiLocSpec` (`MultiLocIts` + `MultiLocMode`).
 ///
-/// `flags`: bit 0 (`1`) emits pure-LIA SMT-LIB2 (`smt2`); bit 1 (`2`) emits Lean 4.36.0 (`lean4`).
+/// `flags`: bit 0 (`1`) emits pure-LIA SMT-LIB2 (`smt2`); bit 1 (`2`) emits Lean 4.37.0 (`lean4`).
 ///
 /// # Safety
 /// `spec_json` must be a valid NUL-terminated UTF-8 JSON object string.
@@ -112,7 +112,7 @@ pub unsafe extern "C" fn blind_decide_skolem_lrs_json(
     })
 }
 
-/// Decide a standard `bbchallenge` Turing machine and optionally emit a Lean 4.36.0 proof.
+/// Decide a standard `bbchallenge` Turing machine and optionally emit a Lean 4.37.0 proof.
 ///
 /// # Safety
 /// `tm_cstr` must be a valid NUL-terminated UTF-8 string.

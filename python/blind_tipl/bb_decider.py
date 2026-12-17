@@ -200,7 +200,7 @@ BBCHALLENGE_REAL_CORPUS: tuple[BbCorpusEntry, ...] = (
         family="3x3",
         spec="1RB2LB1RC_0RC2LC1RZ_2RB0LA1RA",
         expected_category="translated_cycler",
-        description="3-state 3-symbol translated cycler with Lean 4.36.0 Fin-3 proof.",
+        description="3-state 3-symbol translated cycler with Lean 4.37.0 Fin-3 proof.",
     ),
     # --- CTL-Decidable Non-Halters (6, all with active 1RZ halt transitions) ---
     BbCorpusEntry(

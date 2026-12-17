@@ -1,4 +1,4 @@
-//! Standalone zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.36.0 proof compiler for
+//! Standalone zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.37.0 proof compiler for
 //! `ProofAxiom::HierarchicalMultiLocIts(HierMultiLocCert)` (Wave 54B).
 //!
 //! Emits a per-location inductive invariant `MLInv (loc : Nat) (st : State) : Prop` inside
@@ -231,7 +231,7 @@ fn partition_root_steps(
     (pre_ops, calls)
 }
 
-/// Emit the complete Lean 4.36.0 proof body inside `namespace BlindCert` for
+/// Emit the complete Lean 4.37.0 proof body inside `namespace BlindCert` for
 /// `ProofAxiom::HierarchicalMultiLocIts`.
 pub(super) fn emit_hier_multiloc_lean4(
     s: &mut String,
