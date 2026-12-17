@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import argparse
 import os
+import queue
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -50,6 +52,24 @@ FORBIDDEN_TOKENS = (
     "implemented_by",
 )
 SPEC_FORBIDDEN_TACTICS = ("theorem ", ":= by", "omega", "decide", "induction ")
+_LPT_HEAVY_HINTS: tuple[tuple[str, int], ...] = (
+    ("w54b_l1_flatten", 500_000),
+    ("w74_universal_cts", 450_000),
+    ("petri_enzymatic", 400_000),
+    ("w64b_cone_router", 380_000),
+    ("modular_epoch", 360_000),
+    ("w52_qdq_bab", 340_000),
+    ("petri_dimer", 300_000),
+)
+
+
+def lpt_weight(case: LeanCertCase) -> int:
+    """Return Longest-Processing-Time scheduling weight (higher runs earlier)."""
+    bonus = 0
+    for needle, weight in _LPT_HEAVY_HINTS:
+        if needle in case.name:
+            bonus = max(bonus, weight)
+    return bonus + len(case.lean_src)
 
 
 @dataclass(frozen=True)
@@ -166,13 +186,101 @@ def _encode_and_prove(
     )
 
 
+def build_certificate_groups(
+    *, quick: bool = False
+) -> list[tuple[int, Callable[[], list[LeanCertCase]]]]:
+    """Return canonical `(group_idx, builder)` pairs for pipelined base-corpus generation."""
+    return [
+        (0, lambda: build_flat_and_hier_cases(LeanCertCase, _prove_flat_case, _encode_and_prove, quick=quick)),
+        (1, lambda: build_its_and_multiloc_cases(LeanCertCase, _prove_flat_case, _encode_and_prove, quick=quick)),
+        (2, lambda: build_external_domain_cases(LeanCertCase, quick=quick)),
+    ]
+
+
 def build_certificate_corpus(*, quick: bool = False) -> list[LeanCertCase]:
     """Generate 110 Lean 4 formal certificates (or 18 fast representative certs when `quick=True`)."""
+    groups = build_certificate_groups(quick=quick)
+    by_group: dict[int, list[LeanCertCase]] = {}
+    with ThreadPoolExecutor(max_workers=len(groups)) as gen_pool:
+        futs = {gen_pool.submit(fn): g_idx for g_idx, fn in groups}
+        for fut in as_completed(futs):
+            by_group[futs[fut]] = fut.result()
     cases: list[LeanCertCase] = []
-    cases.extend(build_flat_and_hier_cases(LeanCertCase, _prove_flat_case, _encode_and_prove, quick=quick))
-    cases.extend(build_its_and_multiloc_cases(LeanCertCase, _prove_flat_case, _encode_and_prove, quick=quick))
-    cases.extend(build_external_domain_cases(LeanCertCase, quick=quick))
+    for g_idx, _ in groups:
+        cases.extend(by_group[g_idx])
     return cases
+
+
+def verify_pipelined_groups(
+    lean_bin: Path,
+    tmp_dir: Path,
+    groups: list[tuple[int, Callable[[], list[LeanCertCase]]]],
+    *,
+    max_workers: int,
+    gen_workers: int = 6,
+    limit: int | None = None,
+) -> tuple[list[LeanVerifyResult], dict[int, list[LeanCertCase]]]:
+    """Overlap parallel certificate generation with LPT-prioritized Lean 4 kernel checking.
+
+    Returns `(results, cases_by_group)` with `results` restored to deterministic canonical
+    `(group_idx, local_idx)` order.
+    """
+    if limit is not None and limit > 0:
+        by_group: dict[int, list[LeanCertCase]] = {}
+        with ThreadPoolExecutor(max_workers=max(1, min(gen_workers, len(groups)))) as gen_pool:
+            futs = {gen_pool.submit(fn): g_idx for g_idx, fn in groups}
+            for fut in as_completed(futs):
+                by_group[futs[fut]] = fut.result()
+        cases: list[LeanCertCase] = []
+        for g_idx, _ in sorted(groups, key=lambda item: item[0]):
+            cases.extend(by_group[g_idx])
+        cases = cases[:limit]
+        order = sorted(range(len(cases)), key=lambda i: -lpt_weight(cases[i]))
+        out: list[LeanVerifyResult | None] = [None] * len(cases)
+        eff_w = max(1, min(max_workers, len(cases)))
+        with ThreadPoolExecutor(max_workers=eff_w) as lean_pool:
+            lfuts = {lean_pool.submit(verify_case_in_lean4, lean_bin, tmp_dir, cases[i]): i for i in order}
+            for fut in as_completed(lfuts):
+                out[lfuts[fut]] = fut.result()
+        return [r for r in out if r is not None], by_group
+
+    work_q: queue.PriorityQueue[tuple[int, int, int, int, int, LeanCertCase | None]] = (
+        queue.PriorityQueue()
+    )
+    eff_w = max(1, max_workers)
+
+    def _worker() -> list[tuple[tuple[int, int], LeanVerifyResult]]:
+        local: list[tuple[tuple[int, int], LeanVerifyResult]] = []
+        while True:
+            _, _, _, g_idx, l_idx, case = work_q.get()
+            if case is None:
+                return local
+            local.append(((g_idx, l_idx), verify_case_in_lean4(lean_bin, tmp_dir, case)))
+
+    cases_by_group: dict[int, list[LeanCertCase]] = {}
+    seq = 0
+    with ThreadPoolExecutor(max_workers=eff_w) as lean_pool:
+        worker_futs = [lean_pool.submit(_worker) for _ in range(eff_w)]
+        try:
+            with ThreadPoolExecutor(max_workers=max(1, min(gen_workers, len(groups)))) as gen_pool:
+                gen_futs = {gen_pool.submit(fn): g_idx for g_idx, fn in groups}
+                for fut in as_completed(gen_futs):
+                    g_idx = gen_futs[fut]
+                    g_cases = fut.result()
+                    cases_by_group[g_idx] = g_cases
+                    for l_idx, case in enumerate(g_cases):
+                        seq += 1
+                        work_q.put((0, -lpt_weight(case), seq, g_idx, l_idx, case))
+        finally:
+            for _ in range(eff_w):
+                seq += 1
+                work_q.put((1, 0, seq, 0, 0, None))
+
+        keyed: list[tuple[tuple[int, int], LeanVerifyResult]] = []
+        for wf in worker_futs:
+            keyed.extend(wf.result())
+    keyed.sort(key=lambda item: item[0])
+    return [res for _, res in keyed], cases_by_group
 
 
 def verify_case_in_lean4(lean_bin: Path, tmp_dir: Path, case: LeanCertCase) -> LeanVerifyResult:
@@ -242,17 +350,16 @@ def run_verification(
         raise RuntimeError(f"lean --version failed: {ver_proc.stderr.strip() or ver_proc.returncode}")
     lean_version = ver_proc.stdout.strip().splitlines()[0]
 
-    cases = build_certificate_corpus(quick=quick)
-    if limit is not None and limit > 0:
-        cases = cases[:limit]
-    eff_jobs = _default_jobs() if jobs is None else jobs
+    eff_jobs = _default_jobs() if jobs is None else max(1, jobs)
+    groups = build_certificate_groups(quick=quick)
     wall_t0 = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix="blind_lean4_") as td:
         tmp_dir = Path(td)
-        max_workers = max(1, min(eff_jobs, len(cases)))
-        with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            results = list(pool.map(lambda c: verify_case_in_lean4(lean_bin, tmp_dir, c), cases))
+        results, _ = verify_pipelined_groups(
+            lean_bin, tmp_dir, groups, max_workers=eff_jobs, limit=limit
+        )
     wall_s = time.perf_counter() - wall_t0
+    max_workers = max(1, min(eff_jobs, len(results)))
 
     if verbose:
         print(f"Lean 4 kernel: {lean_version} ({lean_bin}) | workers={max_workers}")

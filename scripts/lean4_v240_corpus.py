@@ -31,7 +31,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -53,10 +53,10 @@ from lean4_corpus import (  # noqa: E402
 )
 from verify_lean4_kernel import (  # noqa: E402
     LeanCertCase,
-    LeanVerifyResult,
     build_certificate_corpus,
+    build_certificate_groups,
     find_lean_executable,
-    verify_case_in_lean4,
+    verify_pipelined_groups,
 )
 
 __all__ = [
@@ -128,18 +128,47 @@ def run_v240_corpus(
         raise RuntimeError(f"lean --version failed: {ver_proc.stderr.strip() or ver_proc.returncode}")
     lean_version = ver_proc.stdout.strip().splitlines()[0]
 
-    cases, breakdown = build_v240_corpus(quick=quick)
     eff_jobs = min(12, max(4, os.cpu_count() or 8)) if jobs is None else max(1, jobs)
+    w74_meta_box: list[dict[str, Any]] = []
+
+    def _build_w74() -> list[LeanCertCase]:
+        case, meta = build_w74_universal_cts_case()
+        w74_meta_box.append(meta)
+        return [case]
+
+    base_groups = build_certificate_groups(quick=quick)
+    # Order generation submission so ultra-fast heavy modules (`w74`, `w70`, `w71`, `flat_and_hier`)
+    # feed `lean_pool` immediately while `its_and_multiloc` and `external_domains` generate in parallel.
+    # Group indices (0..6) preserve exact canonical output order (`base`, `w69`, `w70`, `w71`, `w74`).
+    groups: list[tuple[int, Callable[[], list[LeanCertCase]]]] = [
+        (6, _build_w74),
+        base_groups[0],
+        (4, lambda: build_w70_hier_basin_cases(quick=quick)),
+        (5, lambda: build_w71_phase_atlas_cases(quick=quick)),
+        (3, lambda: build_w69_l1_reduce_cases(quick=quick)),
+        base_groups[1],
+        base_groups[2],
+    ]
 
     wall_t0 = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix="blind_lean4_v240_") as td:
         tmp_dir = Path(td)
-        max_workers = max(1, min(eff_jobs, len(cases)))
-        with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            results: list[LeanVerifyResult] = list(
-                pool.map(lambda c: verify_case_in_lean4(lean_bin, tmp_dir, c), cases)
-            )
+        results, by_group = verify_pipelined_groups(
+            lean_bin, tmp_dir, groups, max_workers=eff_jobs, gen_workers=len(groups)
+        )
     wall_s = time.perf_counter() - wall_t0
+
+    base_cases = [*by_group[0], *by_group[1], *by_group[2]]
+    breakdown = {
+        "v220_base_modules": len(base_cases),
+        "v220_w68_subset": sum(1 for c in base_cases if c.name.startswith("w68_")),
+        "w69_l1_reduce_modules": len(by_group[3]),
+        "w70_hier_axiom18_modules": len(by_group[4]),
+        "w71_phase_atlas_modules": len(by_group[5]),
+        "w74_universal_cts_modules": len(by_group[6]),
+        "w74_universal_cts": w74_meta_box[0],
+    }
+    max_workers = max(1, min(eff_jobs, len(results)))
 
     passed_modules = sum(1 for r in results if r.passed)
     w74_res = next((r for r in results if r.name == "w74_universal_cts_l0_785b"), None)

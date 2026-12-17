@@ -1,5 +1,162 @@
 use super::*;
 
+const LEAN4_BASE_PRELUDE: &str = "\
+namespace BlindQdq
+
+def qdqShift (acc off d : Int) : Int := (acc + off) / d
+def qdqRelu (q : Int) : Int := if q < 0 then 0 else q
+def qdqClamp (r cmin cmax : Int) : Int :=
+  if r < cmin then cmin else if r > cmax then cmax else r
+
+theorem qdqShift_neg_unit_check :
+    qdqShift (-1) 0 2 = -1 ∧ qdqShift (-1) 1 2 = 0 ∧
+    qdqShift (-3) 0 2 = -2 ∧ qdqShift (-3) 1 2 = -1 ∧
+    qdqShift (-129) 0 4 = -33 ∧ qdqShift (-129) 2 4 = -32 := by decide
+
+theorem qdqShift_bounds (acc off d lo hi : Int) (hd : 0 < d) (hlo : lo ≤ acc) (hhi : acc ≤ hi) :
+    qdqShift lo off d ≤ qdqShift acc off d ∧ qdqShift acc off d ≤ qdqShift hi off d := by
+  unfold qdqShift; exact ⟨Int.ediv_le_ediv (by omega) (by omega), Int.ediv_le_ediv (by omega) (by omega)⟩
+
+theorem relu_bounds (q lo hi : Int) (hlo : lo ≤ q) (hhi : q ≤ hi) :
+    qdqRelu lo ≤ qdqRelu q ∧ qdqRelu q ≤ qdqRelu hi := by unfold qdqRelu; omega
+
+theorem clamp_bounds (r lo hi cmin cmax : Int) (hlo : lo ≤ r) (hhi : r ≤ hi) (hc : cmin ≤ cmax) :
+    qdqClamp lo cmin cmax ≤ qdqClamp r cmin cmax ∧ qdqClamp r cmin cmax ≤ qdqClamp hi cmin cmax := by
+  unfold qdqClamp; omega
+
+";
+
+const LEAN4_OPT_LEMMAS: &[(&str, &str)] = &[
+    (
+        "qdqShift_bounds_const",
+        r#"theorem qdqShift_bounds_const (acc off d lo hi qlo qhi : Int) (hd : 0 < d)
+    (hlo : lo ≤ acc) (hhi : acc ≤ hi) (hql : qlo = (lo + off) / d) (hqh : qhi = (hi + off) / d) :
+    qlo ≤ qdqShift acc off d ∧ qdqShift acc off d ≤ qhi := by
+  subst hql; subst hqh; exact qdqShift_bounds acc off d lo hi hd hlo hhi
+
+"#,
+    ),
+    (
+        "qdqShift_linear",
+        r#"theorem qdqShift_linear (acc off d : Int) (hd : 0 < d) :
+    d * qdqShift acc off d ≤ acc + off ∧ acc + off ≤ d * qdqShift acc off d + (d - 1) := by
+  unfold qdqShift
+  have h1 := Int.mul_ediv_add_emod (acc + off) d
+  have h2 := Int.emod_nonneg (acc + off) (by omega : d ≠ 0)
+  have h3 := Int.emod_lt_of_pos (acc + off) hd; omega
+
+"#,
+    ),
+    (
+        "relu_bounds_const",
+        r#"theorem relu_bounds_const (q lo hi rlo rhi : Int)
+    (hlo : lo ≤ q) (hhi : q ≤ hi) (hrl : rlo = qdqRelu lo) (hrh : rhi = qdqRelu hi) :
+    rlo ≤ qdqRelu q ∧ qdqRelu q ≤ rhi := by subst hrl; subst hrh; exact relu_bounds q lo hi hlo hhi
+
+"#,
+    ),
+    (
+        "relu_eq_of_nonneg",
+        "theorem relu_eq_of_nonneg (q : Int) (h : 0 ≤ q) : qdqRelu q = q := by unfold qdqRelu; omega\n\n",
+    ),
+    (
+        "relu_eq_zero_of_nonpos",
+        "theorem relu_eq_zero_of_nonpos (q : Int) (h : q ≤ 0) : qdqRelu q = 0 := by unfold qdqRelu; omega\n\n",
+    ),
+    (
+        "relu_triangle",
+        r#"theorem relu_triangle (q lo hi : Int) (hlo : lo ≤ q) (hhi : q ≤ hi) (hln : lo < 0) (hhp : 0 < hi) :
+    0 ≤ qdqRelu q ∧ q ≤ qdqRelu q ∧ (hi - lo) * qdqRelu q ≤ hi * (q - lo) := by
+  unfold qdqRelu; split
+  · refine ⟨by omega, by omega, ?_⟩
+    have h1 : 0 ≤ hi * (q - lo) := Int.mul_nonneg (by omega) (by omega); omega
+  · refine ⟨by omega, by omega, ?_⟩
+    have h2 : 0 ≤ (-lo) * (hi - q) := Int.mul_nonneg (by omega) (by omega)
+    have h3 : (hi - lo) * q + (-lo) * (hi - q) = hi * (q - lo) := by
+      rw [Int.sub_mul, Int.mul_sub, Int.mul_sub, Int.neg_mul, Int.neg_mul]
+      have hcomm : lo * hi = hi * lo := Int.mul_comm lo hi; omega
+    omega
+
+"#,
+    ),
+    (
+        "clamp_bounds_const",
+        r#"theorem clamp_bounds_const (r lo hi cmin cmax ylo yhi : Int) (hlo : lo ≤ r) (hhi : r ≤ hi)
+    (hc : cmin ≤ cmax) (hyl : ylo = qdqClamp lo cmin cmax) (hyh : yhi = qdqClamp hi cmin cmax) :
+    ylo ≤ qdqClamp r cmin cmax ∧ qdqClamp r cmin cmax ≤ yhi := by
+  subst hyl; subst hyh; exact clamp_bounds r lo hi cmin cmax hlo hhi hc
+
+"#,
+    ),
+    (
+        "clamp_eq_min",
+        r#"theorem clamp_eq_min (r cmin cmax : Int) (h : r ≤ cmin) (hc : cmin ≤ cmax) :
+    qdqClamp r cmin cmax = cmin := by unfold qdqClamp; omega
+
+"#,
+    ),
+    (
+        "clamp_eq_max",
+        r#"theorem clamp_eq_max (r cmin cmax : Int) (h : cmax ≤ r) (hc : cmin ≤ cmax) :
+    qdqClamp r cmin cmax = cmax := by unfold qdqClamp; omega
+
+"#,
+    ),
+    (
+        "clamp_eq_of_in_range",
+        r#"theorem clamp_eq_of_in_range (r cmin cmax : Int) (hlo : cmin ≤ r) (hhi : r ≤ cmax) :
+    qdqClamp r cmin cmax = r := by unfold qdqClamp; omega
+
+"#,
+    ),
+    (
+        "clamp_low_secant",
+        r#"theorem clamp_low_secant (r lo hi cmin cmax : Int) (hlo : lo ≤ r) (hhi : r ≤ hi)
+    (hlc : lo < cmin) (hcm : cmin < hi) (hhc : hi ≤ cmax) :
+    cmin ≤ qdqClamp r cmin cmax ∧ r ≤ qdqClamp r cmin cmax ∧
+    (hi - lo) * qdqClamp r cmin cmax ≤ (hi - cmin) * r + ((hi - lo) * cmin - (hi - cmin) * lo) := by
+  unfold qdqClamp; split
+  · refine ⟨by omega, by omega, ?_⟩
+    have h1 : 0 ≤ (hi - cmin) * (r - lo) := Int.mul_nonneg (by omega) (by omega)
+    have h2 : (hi - cmin) * (r - lo) = (hi - cmin) * r - (hi - cmin) * lo := Int.mul_sub _ _ _; omega
+  · split
+    · omega
+    · refine ⟨by omega, by omega, ?_⟩
+      have h1 : 0 ≤ (cmin - lo) * (hi - r) := Int.mul_nonneg (by omega) (by omega)
+      have h2 : (hi - lo) * r + (cmin - lo) * (hi - r) = (hi - cmin) * r + ((hi - lo) * cmin - (hi - cmin) * lo) := by
+        rw [Int.sub_mul, Int.sub_mul, Int.mul_sub, Int.mul_sub, Int.sub_mul, Int.sub_mul, Int.sub_mul]
+        have := Int.mul_comm cmin hi; have := Int.mul_comm lo hi; have := Int.mul_comm cmin lo; omega
+      omega
+
+"#,
+    ),
+    (
+        "clamp_high_secant",
+        r#"theorem clamp_high_secant (r lo hi cmin cmax : Int) (hlo : lo ≤ r) (hhi : r ≤ hi)
+    (hlc : cmin ≤ lo) (hcm : lo < cmax) (hhc : cmax < hi) :
+    qdqClamp r cmin cmax ≤ cmax ∧ qdqClamp r cmin cmax ≤ r ∧
+    (cmax - lo) * r + ((hi - lo) * lo - (cmax - lo) * lo) ≤ (hi - lo) * qdqClamp r cmin cmax := by
+  unfold qdqClamp; split
+  · omega
+  · split
+    · refine ⟨by omega, by omega, ?_⟩
+      have h1 : 0 ≤ (cmax - lo) * (hi - r) := Int.mul_nonneg (by omega) (by omega)
+      have h2 : (cmax - lo) * (hi - r) = (cmax - lo) * hi - (cmax - lo) * r := Int.mul_sub _ _ _
+      have h3 : (hi - lo) * cmax - ((cmax - lo) * hi + ((hi - lo) * lo - (cmax - lo) * lo)) = 0 := by
+        rw [Int.sub_mul, Int.sub_mul, Int.sub_mul, Int.sub_mul]
+        have := Int.mul_comm cmax hi; have := Int.mul_comm lo cmax; have := Int.mul_comm lo hi; omega
+      omega
+    · refine ⟨by omega, by omega, ?_⟩
+      have h1 : 0 ≤ (hi - cmax) * (r - lo) := Int.mul_nonneg (by omega) (by omega)
+      have h2 : (hi - lo) * r - (hi - cmax) * (r - lo) = (cmax - lo) * r + ((hi - lo) * lo - (cmax - lo) * lo) := by
+        rw [Int.sub_mul, Int.sub_mul, Int.mul_sub, Int.mul_sub, Int.sub_mul, Int.sub_mul, Int.sub_mul]
+        have := Int.mul_comm cmax lo; have := Int.mul_comm hi lo; omega
+      omega
+
+"#,
+    ),
+];
+
 struct BabEnv<'a> {
     net: &'a QdqNetwork,
     prop: &'a QdqUnsafeProperty,
@@ -458,11 +615,8 @@ fn emit_sym_neuron(
             }
         }
         let _ = writeln!(s, "{ip}rw [hy_{l}_{o}]");
-        if close_false {
-            let _ = writeln!(s, "{ip}omega");
-        } else {
-            let _ = writeln!(s, "{ip}refine ⟨⟨by omega, by omega⟩, by omega, by omega⟩");
-        }
+        let _ = writeln!(s, "{ip}omega");
+        let _ = close_false;
     };
     if is_empty {
         emit_body(s, pad, true);
@@ -569,10 +723,7 @@ fn emit_proof_tree(s: &mut String, ctx: &mut EmitCtx<'_>, tree: &ProofTree, pad:
                                 fmt_arg(round_off),
                                 fmt_arg(d_shift)
                             );
-                            let _ = writeln!(
-                                s,
-                                "{pad}  rw [hq_{l}_{o}] at hqlin; exact ⟨by omega, by omega⟩"
-                            );
+                            let _ = writeln!(s, "{pad}  rw [hq_{l}_{o}] at hqlin; omega");
                         } else {
                             emit_sym_neuron(s, ctx, (l, o), rec, pad, ptag, false);
                         }
@@ -655,9 +806,8 @@ pub fn export_qdq_lean4(
             .map(|i| format!("x{i}"))
             .collect::<Vec<_>>(),
     );
-    let mut s = String::with_capacity(8192);
-    s.push_str(LEAN4_PRELUDE);
-    emit_network_defs(&mut s, net);
+    let mut body = String::with_capacity(8192);
+    emit_network_defs(&mut body, net);
     let bound_parts: Vec<String> = net
         .input_bounds
         .iter()
@@ -676,17 +826,17 @@ pub fn export_qdq_lean4(
         })
         .collect();
     let _ = writeln!(
-        s,
+        body,
         "theorem qdq_safe ({} : Int)\n    (hb : {}) :\n    ¬({}) := by",
         x_vars.join(" "),
         fmt_right_conj(&bound_parts),
         fmt_right_conj(&clause_parts)
     );
     if n_in == 1 {
-        let _ = writeln!(s, "  rcases hb with ⟨hx0_lo, hx0_hi⟩");
+        let _ = writeln!(body, "  rcases hb with ⟨hx0_lo, hx0_hi⟩");
     } else {
         let _ = writeln!(
-            s,
+            body,
             "  rcases hb with ⟨{}⟩",
             (0..n_in)
                 .map(|i| format!("⟨hx{i}_lo, hx{i}_hi⟩"))
@@ -698,16 +848,16 @@ pub fn export_qdq_lean4(
         .map(|i| format!("hc{i}"))
         .collect();
     if hc_names.len() == 1 {
-        let _ = writeln!(s, "  intro hc0");
+        let _ = writeln!(body, "  intro hc0");
     } else {
         let _ = writeln!(
-            s,
+            body,
             "  intro h_prop\n  rcases h_prop with ⟨{}⟩",
             hc_names.join(", ")
         );
     }
     let hc_list = hc_names.join(" ");
-    let _ = writeln!(s, "  dsimp only [evalNet] at {hc_list}");
+    let _ = writeln!(body, "  dsimp only [evalNet] at {hc_list}");
     for l in 0..net.layers.len() {
         let args = if l == 0 {
             x_vars.join(" ")
@@ -718,7 +868,7 @@ pub fn export_qdq_lean4(
                 .join(" ")
         };
         let _ = writeln!(
-            s,
+            body,
             "  generalize hl{l} : evalLayer{l} {args} = l{l} at {hc_list}"
         );
     }
@@ -740,7 +890,7 @@ pub fn export_qdq_lean4(
             } else {
                 q.clone()
             };
-            let _ = writeln!(s, "  have hy_{l}_{o} : l{l}.y{o} = qdqClamp ({r}) {cmin} {cmax} := by rw [← hl{l}]; rfl\n  generalize hq_{l}_{o} : {q} = q_{l}_{o} at hy_{l}_{o}");
+            let _ = writeln!(body, "  have hy_{l}_{o} : l{l}.y{o} = qdqClamp ({r}) {cmin} {cmax} := by rw [← hl{l}]; rfl\n  generalize hq_{l}_{o} : {q} = q_{l}_{o} at hy_{l}_{o}");
         }
     }
     let mut ctx = EmitCtx {
@@ -748,7 +898,16 @@ pub fn export_qdq_lean4(
         x_vars,
         scope_id: 0,
     };
-    emit_proof_tree(&mut s, &mut ctx, &tree, "  ");
-    s.push_str("\nend BlindQdq\n");
+    emit_proof_tree(&mut body, &mut ctx, &tree, "  ");
+    body.push_str("\nend BlindQdq\n");
+
+    let mut s = String::with_capacity(LEAN4_BASE_PRELUDE.len() + body.len() + 2048);
+    s.push_str(LEAN4_BASE_PRELUDE);
+    for &(name, lemma) in LEAN4_OPT_LEMMAS {
+        if body.contains(name) {
+            s.push_str(lemma);
+        }
+    }
+    s.push_str(&body);
     Some(s)
 }

@@ -384,14 +384,8 @@ impl LeanCtx<'_> {
     ) {
         let ind = " ".repeat(ind_n);
         if idx == self.ops.len() {
-            if nb > 16 {
-                let _ = writeln!(
-                    s,
-                    "{ind}simp only [{pred}]\n{ind}(repeat' apply And.intro) <;> (first | trivial | omega)"
-                );
-            } else {
-                let _ = writeln!(s, "{ind}simp only [{pred}]\n{ind}{}", and_omega(nb));
-            }
+            let tac = if nb == 0 { "trivial" } else { "omega" };
+            let _ = writeln!(s, "{ind}simp only [{pred}]\n{ind}{tac}");
             return;
         }
         let (op, all_v, guards) = (
@@ -472,25 +466,9 @@ impl LeanCtx<'_> {
         if tr > 0 {
             self.emit_prefix_pos(s, "transientSteps");
         }
-        let cl: Vec<String> = oct
-            .invariants
-            .iter()
-            .map(|b| {
-                let term = |v, neg| {
-                    if neg {
-                        format!("(-(st.x{v} : Int))")
-                    } else {
-                        format!("(st.x{v} : Int)")
-                    }
-                };
-                format!(
-                    "{} + {} <= ({} : Int)",
-                    term(b.lhs_var, b.lhs_neg),
-                    term(b.rhs_var, b.rhs_neg),
-                    b.rhs_const
-                )
-            })
-            .collect();
+        let dbm = OctagonDbm::from_bounds(self.width, &oct.invariants)
+            .unwrap_or_else(|| OctagonDbm::top_nonneg(self.width));
+        let cl = dbm.minimal_nat_clauses("st");
         let hb = if cl.len() > 16 {
             "set_option maxHeartbeats 1000000 in\n"
         } else {
@@ -505,8 +483,6 @@ impl LeanCtx<'_> {
                 i + 1
             );
         }
-        let dbm = OctagonDbm::from_bounds(self.width, &oct.invariants)
-            .unwrap_or_else(|| OctagonDbm::top_nonneg(self.width));
         self.emit_oct_branch(s, 0, 0, &dbm, "octInv", cl.len(), 2);
         let _ = writeln!(s);
         emit_runsteps_ind(s, "octInv", "octInv");
