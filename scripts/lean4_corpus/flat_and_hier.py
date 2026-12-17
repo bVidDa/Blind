@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import blind_tipl as ba
@@ -338,6 +339,22 @@ def build_hier_past_and_basin_cases(
     return cases
 
 
+def _load_l1h1_d0_decidable_lean4() -> str:
+    rs_path = (
+        Path(__file__).resolve().parents[2]
+        / "crates"
+        / "blind-core"
+        / "src"
+        / "hierarchy"
+        / "l1h1_d0_decidable_lean4.rs"
+    )
+    txt = rs_path.read_text(encoding="utf-8")
+    m = re.search(r'r#"(.*?)"#', txt, re.DOTALL)
+    if not m:
+        raise RuntimeError(f"Could not extract Lean 4 module from {rs_path}")
+    return m.group(1)
+
+
 def build_flat_and_hier_cases(
     case_cls: Callable[..., Any],
     prove_flat_fn: Callable[..., Any],
@@ -374,6 +391,14 @@ def build_flat_and_hier_cases(
         )
 
     cases.extend(build_hier_past_and_basin_cases(case_cls, quick=quick))
+    cases.append(
+        case_cls(
+            name="v310_l1h1_d0_single_op_decidable",
+            family="L1H1D0::DecidableDichotomy",
+            lean_src=_load_l1h1_d0_decidable_lean4(),
+            quick=True,
+        )
+    )
     if quick:
         return cases
 

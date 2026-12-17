@@ -586,6 +586,8 @@ fn axiom_name(axiom: &ProofAxiom) -> &'static str {
         ProofAxiom::SinkProjected { .. } => "SinkProjected",
         ProofAxiom::HierarchicalItsSummary(_) => "HierarchicalItsSummary",
         ProofAxiom::HierarchicalMultiLocIts(_) => "HierarchicalMultiLocIts",
+        ProofAxiom::HierSinkProjected { .. } => "HierSinkProjected",
+        ProofAxiom::HierBackwardBasin(_) => "HierBackwardBasin",
         ProofAxiom::SemigroupGrowthWitness { .. } => "SemigroupGrowthWitness",
         ProofAxiom::BackwardBasinSaturation(_) => "BackwardBasinSaturation",
     }

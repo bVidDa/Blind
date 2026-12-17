@@ -1,0 +1,559 @@
+//! Exact symbolic piecewise-linear lowering of hierarchical (`L1`, `L2+`) [`RegionIr`] into
+//! [`blind_its::MultiLocSpec`], with deterministic `FlatBlock` chunking (> 3 branching ops)
+//! and zero-stack-variable tree-structured `L2+` lowering (`1 + 2 * #CallNodes` core locations,
+//! guarded by [`validate_region_disjoint`]).
+
+use blind_bigint::Nat;
+use blind_ir::{CompactOp, RegionIr, RegionItem};
+use blind_its::{
+    ItsConjunction, ItsLinExpr, ItsLinIneq, MultiLocIts, MultiLocMode, MultiLocRule,
+    MultiLocSafetyQuery, MultiLocSpec,
+};
+use serde::Serialize;
+
+use crate::hierarchy::hier_slice::validate_region_disjoint;
+
+pub(super) const MAX_MULTILOC_L1_WIDTH: usize = 12;
+pub(super) const MAX_MULTILOC_DEPTH: usize = 4;
+const MAX_MULTILOC_CALLS: usize = 12;
+const MAX_MULTILOC_BRANCHES: usize = 64;
+pub(crate) const MAX_BRANCHING_OPS_PER_CHUNK: usize = 3;
+
+/// Result of lowering a hierarchical [`RegionIr`] into a [`MultiLocSpec`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LoweredHierMultiLoc {
+    pub spec: MultiLocSpec,
+    /// `call_locs[k] = (in_call_loc, post_loc)` for the `k`-th `CallNode` in tree pre-order.
+    pub call_locs: Vec<(usize, usize)>,
+    pub stop_var: usize,
+}
+
+#[derive(Clone)]
+pub(super) struct SymBranch {
+    pub(super) state: Vec<ItsLinExpr>,
+    pub(super) guard: ItsConjunction,
+}
+
+struct CallTreeNode {
+    timer: usize,
+    guard: Option<usize>,
+    counter: Option<usize>,
+    in_loc: usize,
+    post_loc: usize,
+    pre_ops: Vec<CompactOp>,
+    inner_calls: Vec<CallTreeNode>,
+    post_ops: Vec<CompactOp>,
+}
+
+/// Deterministic chunking of a flat op sequence into contiguous `(start, end)` ranges so that
+/// every chunk contains at most `MAX_BRANCHING_OPS_PER_CHUNK` (`3`) branching ops
+/// (ops with `nguard > 0` or distinct 2-source deltas).
+#[must_use]
+pub(crate) fn chunk_flat_ops_ranges(ops: &[CompactOp]) -> Vec<(usize, usize)> {
+    if ops.is_empty() {
+        return vec![(0, 0)];
+    }
+    let mut ranges = Vec::new();
+    let (mut start, mut branch_cnt) = (0usize, 0usize);
+    for (i, op) in ops.iter().enumerate() {
+        let is_branch = op.nguard > 0 || (op.nsrc == 2 && op.sources[0] != op.sources[1]);
+        if is_branch && branch_cnt >= MAX_BRANCHING_OPS_PER_CHUNK {
+            ranges.push((start, i));
+            start = i;
+            branch_cnt = 0;
+        }
+        if is_branch {
+            branch_cnt += 1;
+        }
+    }
+    ranges.push((start, ops.len()));
+    ranges
+}
+
+// ---- Exact zero-float linear helpers ----
+
+pub(super) fn lin_const(n: usize, c: i64) -> ItsLinExpr {
+    ItsLinExpr::new(vec![0; n], c)
+}
+
+pub(super) fn lin_add(a: &ItsLinExpr, b: &ItsLinExpr) -> Option<ItsLinExpr> {
+    if a.coeffs.len() != b.coeffs.len() {
+        return None;
+    }
+    let coeffs: Option<Vec<i64>> = a
+        .coeffs
+        .iter()
+        .zip(&b.coeffs)
+        .map(|(&x, &y)| x.checked_add(y))
+        .collect();
+    Some(ItsLinExpr::new(
+        coeffs?,
+        a.constant.checked_add(b.constant)?,
+    ))
+}
+
+fn lin_is_zero(e: &ItsLinExpr) -> bool {
+    e.constant == 0 && e.coeffs.iter().all(|&c| c == 0)
+}
+
+fn lin_nonneg(e: &ItsLinExpr) -> bool {
+    e.constant >= 0 && e.coeffs.iter().all(|&c| c >= 0)
+}
+
+fn lin_pos(e: &ItsLinExpr) -> bool {
+    e.constant >= 1 && e.coeffs.iter().all(|&c| c >= 0)
+}
+
+pub(super) fn ineq_ge(e: &ItsLinExpr, bound: i64) -> Option<ItsLinIneq> {
+    let neg: Option<Vec<i64>> = e.coeffs.iter().map(|&c| c.checked_neg()).collect();
+    Some(ItsLinIneq::new(neg?, e.constant.checked_sub(bound)?))
+}
+
+pub(super) fn ineq_le(e: &ItsLinExpr, bound: i64) -> Option<ItsLinIneq> {
+    Some(ItsLinIneq::new(
+        e.coeffs.clone(),
+        bound.checked_sub(e.constant)?,
+    ))
+}
+
+pub(super) fn nonneg_conj(width: usize) -> ItsConjunction {
+    let ineqs = (0..width)
+        .map(|v| {
+            let mut c = vec![0i64; width];
+            c[v] = -1;
+            ItsLinIneq::new(c, 0)
+        })
+        .collect();
+    ItsConjunction {
+        ineqs,
+        mods: Vec::new(),
+    }
+}
+
+pub(super) fn id_state(width: usize) -> Vec<ItsLinExpr> {
+    (0..width).map(|v| ItsLinExpr::var(width, v)).collect()
+}
+
+pub(super) fn push_unique_ineq(conj: &mut ItsConjunction, iq: ItsLinIneq) {
+    if !conj.ineqs.contains(&iq) {
+        conj.ineqs.push(iq);
+    }
+}
+
+/// Exact piecewise-linear symbolic execution of a flat `CompactOp` sequence (handles 0, 1, and 2
+/// guards + both 1-source transfers and 2-source deltas, capped at `MAX_MULTILOC_BRANCHES`).
+pub(super) fn sym_exec_flat(
+    ops: &[CompactOp],
+    init: Vec<SymBranch>,
+    width: usize,
+) -> Option<Vec<SymBranch>> {
+    let mut branches = init;
+    for op in ops {
+        let mut next = Vec::new();
+        let mut guards = Vec::new();
+        for &g in op.guard_slice() {
+            let gu = g as usize;
+            if !guards.contains(&gu) {
+                guards.push(gu);
+            }
+        }
+        for br in branches {
+            let (mut active, mut skipped) = (vec![br], Vec::new());
+            for &g in &guards {
+                let mut still = Vec::new();
+                for cur in active {
+                    let eg = cur.state[g].clone();
+                    if lin_is_zero(&eg) {
+                        skipped.push(cur);
+                    } else if lin_pos(&eg) {
+                        still.push(cur);
+                    } else {
+                        let (mut bt, mut bf) = (cur.clone(), cur);
+                        push_unique_ineq(&mut bt.guard, ineq_ge(&eg, 1)?);
+                        push_unique_ineq(&mut bf.guard, ineq_le(&eg, 0)?);
+                        still.push(bt);
+                        skipped.push(bf);
+                    }
+                }
+                active = still;
+                if active.len() + skipped.len() + next.len() > MAX_MULTILOC_BRANCHES {
+                    return None;
+                }
+            }
+            next.extend(skipped);
+
+            for mut cur in active {
+                if op.nsrc == 1 || op.sources[0] == op.sources[1] {
+                    let s = op.sources[0] as usize;
+                    let amt = core::mem::replace(&mut cur.state[s], lin_const(width, 0));
+                    for &t in op.target_slice() {
+                        cur.state[t as usize] = lin_add(&cur.state[t as usize], &amt)?;
+                    }
+                    next.push(cur);
+                } else {
+                    let (a, b) = (op.sources[0] as usize, op.sources[1] as usize);
+                    let (ea, eb) = (cur.state[a].clone(), cur.state[b].clone());
+                    if lin_is_zero(&ea) || lin_is_zero(&eb) {
+                        next.push(cur);
+                        continue;
+                    }
+                    let (diff_ba, diff_ab) = (eb.sub(&ea)?, ea.sub(&eb)?);
+                    let apply_delta = |mut b_in: SymBranch,
+                                       sm: usize,
+                                       bg: usize,
+                                       rem: ItsLinExpr,
+                                       amt: &ItsLinExpr|
+                     -> Option<SymBranch> {
+                        b_in.state[sm] = lin_const(width, 0);
+                        b_in.state[bg] = rem;
+                        for &t in op.target_slice() {
+                            b_in.state[t as usize] = lin_add(&b_in.state[t as usize], amt)?;
+                        }
+                        Some(b_in)
+                    };
+                    if lin_nonneg(&diff_ab) {
+                        next.push(apply_delta(cur, b, a, diff_ab, &eb)?);
+                    } else if lin_nonneg(&diff_ba) {
+                        next.push(apply_delta(cur, a, b, diff_ba, &ea)?);
+                    } else {
+                        let (mut b1, mut b2) = (cur.clone(), cur);
+                        push_unique_ineq(&mut b1.guard, ineq_le(&diff_ab, 0)?);
+                        push_unique_ineq(&mut b2.guard, ineq_le(&diff_ba, -1)?);
+                        next.push(apply_delta(b1, a, b, diff_ba, &ea)?);
+                        next.push(apply_delta(b2, b, a, diff_ab, &eb)?);
+                    }
+                }
+                if next.len() > MAX_MULTILOC_BRANCHES {
+                    return None;
+                }
+            }
+        }
+        branches = next;
+    }
+    Some(branches)
+}
+
+fn build_call_tree(
+    region: &RegionIr,
+    map: &[u32],
+    call_locs: &mut Vec<(usize, usize)>,
+) -> Option<(Vec<CompactOp>, Vec<CallTreeNode>)> {
+    let mut pre_ops = Vec::new();
+    let mut calls: Vec<CallTreeNode> = Vec::new();
+
+    for item in &region.items {
+        match item {
+            RegionItem::FlatBlock(ops) => {
+                let mapped = ops.iter().map(|op| op.remap(map));
+                if let Some(last) = calls.last_mut() {
+                    last.post_ops.extend(mapped);
+                } else {
+                    pre_ops.extend(mapped);
+                }
+            }
+            RegionItem::CallNode {
+                timer,
+                guard,
+                counter,
+                child,
+                local_to_parent,
+            } => {
+                if call_locs.len() >= MAX_MULTILOC_CALLS {
+                    return None;
+                }
+                let in_loc = 1 + 2 * call_locs.len();
+                let post_loc = in_loc + 1;
+                call_locs.push((in_loc, post_loc));
+
+                let sub_map: Vec<u32> =
+                    local_to_parent.iter().map(|&pv| map[pv as usize]).collect();
+                let (c_pre, c_inner) = build_call_tree(child, &sub_map, call_locs)?;
+                calls.push(CallTreeNode {
+                    timer: map[*timer as usize] as usize,
+                    guard: guard.map(|g| map[g as usize] as usize),
+                    counter: counter.map(|c| map[c as usize] as usize),
+                    in_loc,
+                    post_loc,
+                    pre_ops: c_pre,
+                    inner_calls: c_inner,
+                    post_ops: Vec::new(),
+                });
+            }
+        }
+    }
+    Some((pre_ops, calls))
+}
+
+struct LowerCtx {
+    width: usize,
+    base_nonneg: ItsConjunction,
+    next_loc: usize,
+    rules: Vec<MultiLocRule>,
+}
+
+impl LowerCtx {
+    #[allow(clippy::too_many_arguments)]
+    fn emit_chunked_ops(
+        &mut self,
+        tag: &str,
+        ops: &[CompactOp],
+        from_loc: usize,
+        to_loc: usize,
+        first_guard: ItsConjunction,
+        tail_adj: Option<(usize, Option<usize>)>,
+    ) -> Option<()> {
+        let ranges = chunk_flat_ops_ranges(ops);
+        let n_chunks = ranges.len();
+        let mut cur_from = from_loc;
+        for (ci, &(s, e)) in ranges.iter().enumerate() {
+            let is_last = ci + 1 == n_chunks;
+            let cur_to = if is_last {
+                to_loc
+            } else {
+                let mid = self.next_loc;
+                self.next_loc += 1;
+                mid
+            };
+            let mut g = if ci == 0 {
+                first_guard.clone()
+            } else {
+                self.base_nonneg.clone()
+            };
+            if is_last {
+                if let Some((tv, _)) = tail_adj {
+                    push_unique_ineq(&mut g, ineq_ge(&ItsLinExpr::var(self.width, tv), 1)?);
+                }
+            }
+            let branches = sym_exec_flat(
+                &ops[s..e],
+                vec![SymBranch {
+                    state: id_state(self.width),
+                    guard: g,
+                }],
+                self.width,
+            )?;
+            for (bi, mut br) in branches.into_iter().enumerate() {
+                if is_last {
+                    if let Some((tv, cv_opt)) = tail_adj {
+                        br.state[tv].constant = br.state[tv].constant.checked_sub(1)?;
+                        if let Some(cv) = cv_opt {
+                            br.state[cv].constant = br.state[cv].constant.checked_add(1)?;
+                        }
+                    }
+                }
+                let name = if n_chunks == 1 {
+                    format!("{tag}_{bi}")
+                } else {
+                    format!("{tag}_c{ci}_{bi}")
+                };
+                self.rules.push(MultiLocRule {
+                    name,
+                    from_loc: cur_from,
+                    to_loc: cur_to,
+                    guard: br.guard,
+                    mod_guards: Vec::new(),
+                    update: br.state,
+                });
+            }
+            cur_from = cur_to;
+        }
+        Some(())
+    }
+
+    fn emit_call_node(
+        &mut self,
+        node: &CallTreeNode,
+        next_loc: usize,
+        parent_adj: Option<(usize, Option<usize>)>,
+    ) -> Option<()> {
+        let k = (node.in_loc - 1) / 2;
+        let mut loop_guard = self.base_nonneg.clone();
+        push_unique_ineq(
+            &mut loop_guard,
+            ineq_ge(&ItsLinExpr::var(self.width, node.timer), 1)?,
+        );
+        if let Some(gv) = node.guard {
+            push_unique_ineq(
+                &mut loop_guard,
+                ineq_ge(&ItsLinExpr::var(self.width, gv), 1)?,
+            );
+        }
+
+        if node.inner_calls.is_empty() {
+            // Flat leaf CallNode body: self-loop on `node.in_loc`.
+            self.emit_chunked_ops(
+                &format!("call_{k}_step"),
+                &node.pre_ops,
+                node.in_loc,
+                node.in_loc,
+                loop_guard,
+                Some((node.timer, node.counter)),
+            )?;
+        } else {
+            // Nested L2+ CallNode body: `in_loc --[pre_ops]--> inner[0].in_loc ... --[last_post; timer--, counter++]--> in_loc`.
+            self.emit_chunked_ops(
+                &format!("call_{k}_pre"),
+                &node.pre_ops,
+                node.in_loc,
+                node.inner_calls[0].in_loc,
+                loop_guard,
+                None,
+            )?;
+            let n_inner = node.inner_calls.len();
+            for (j, inner) in node.inner_calls.iter().enumerate() {
+                if j + 1 < n_inner {
+                    self.emit_call_node(inner, node.inner_calls[j + 1].in_loc, None)?;
+                } else {
+                    self.emit_call_node(inner, node.in_loc, Some((node.timer, node.counter)))?;
+                }
+            }
+        }
+
+        // Exit edge 1: timer == 0.
+        let mut exit_timer_guard = self.base_nonneg.clone();
+        push_unique_ineq(
+            &mut exit_timer_guard,
+            ineq_le(&ItsLinExpr::var(self.width, node.timer), 0)?,
+        );
+        self.rules.push(MultiLocRule {
+            name: format!("call_{k}_exit_timer"),
+            from_loc: node.in_loc,
+            to_loc: node.post_loc,
+            guard: exit_timer_guard,
+            mod_guards: Vec::new(),
+            update: id_state(self.width),
+        });
+
+        // Exit edge 2 (optional): call_guard == 0.
+        if let Some(gv) = node.guard {
+            let mut exit_guard = self.base_nonneg.clone();
+            push_unique_ineq(
+                &mut exit_guard,
+                ineq_le(&ItsLinExpr::var(self.width, gv), 0)?,
+            );
+            self.rules.push(MultiLocRule {
+                name: format!("call_{k}_exit_guard"),
+                from_loc: node.in_loc,
+                to_loc: node.post_loc,
+                guard: exit_guard,
+                mod_guards: Vec::new(),
+                update: id_state(self.width),
+            });
+        }
+
+        // Post-ops: `node.post_loc -> next_loc` (carrying `parent_adj` when closing a parent loop).
+        self.emit_chunked_ops(
+            &format!("post_{k}"),
+            &node.post_ops,
+            node.post_loc,
+            next_loc,
+            self.base_nonneg.clone(),
+            parent_adj,
+        )?;
+        Some(())
+    }
+}
+
+/// Lower a hierarchical (`L1` or `L2+`, `1 <= depth <= 4`, disjoint headers) [`RegionIr`] into
+/// an exact multi-location [`MultiLocSpec`] (`1 + 2 * #CallNodes` core locations + optional
+/// chunking locations when a `FlatBlock` has `> 3` branching ops, zero stack variables).
+#[must_use]
+pub fn lower_l1_to_multiloc_its(
+    region: &RegionIr,
+    init: &[Nat],
+    stop_var: usize,
+) -> Option<LoweredHierMultiLoc> {
+    let width = region.width;
+    if !region.has_calls
+        || !(1..=MAX_MULTILOC_DEPTH).contains(&region.depth)
+        || width == 0
+        || width > MAX_MULTILOC_L1_WIDTH
+        || init.len() != width
+        || stop_var >= width
+        || init[stop_var].is_zero()
+        || !validate_region_disjoint(region)
+    {
+        return None;
+    }
+    let init_i64: Vec<i64> = init
+        .iter()
+        .map(|v| v.to_u64().and_then(|u| i64::try_from(u).ok()))
+        .collect::<Option<_>>()?;
+
+    let id_map: Vec<u32> = (0..width as u32).collect();
+    let mut call_locs = Vec::new();
+    let (pre_ops, calls) = build_call_tree(region, &id_map, &mut call_locs)?;
+    if calls.is_empty() {
+        return None;
+    }
+
+    let mut init_ineqs = Vec::with_capacity(2 * width);
+    for (v, &val) in init_i64.iter().enumerate() {
+        let mut pos = vec![0i64; width];
+        pos[v] = 1;
+        let mut neg = vec![0i64; width];
+        neg[v] = -1;
+        init_ineqs.push(ItsLinIneq::new(pos, val));
+        init_ineqs.push(ItsLinIneq::new(neg, val.checked_neg()?));
+    }
+
+    let mut ctx = LowerCtx {
+        width,
+        base_nonneg: nonneg_conj(width),
+        next_loc: 1 + 2 * call_locs.len(),
+        rules: Vec::new(),
+    };
+
+    ctx.emit_chunked_ops(
+        "enter",
+        &pre_ops,
+        0,
+        calls[0].in_loc,
+        ctx.base_nonneg.clone(),
+        None,
+    )?;
+
+    let n_root = calls.len();
+    for (k, node) in calls.iter().enumerate() {
+        let next_loc = if k + 1 < n_root {
+            calls[k + 1].in_loc
+        } else {
+            0
+        };
+        ctx.emit_call_node(node, next_loc, None)?;
+    }
+
+    let mut sv_pos = vec![0i64; width];
+    sv_pos[stop_var] = 1;
+    let mut sv_neg = vec![0i64; width];
+    sv_neg[stop_var] = -1;
+    let query = MultiLocSafetyQuery {
+        bad_loc: 0,
+        bad_guard: ItsConjunction {
+            ineqs: vec![ItsLinIneq::new(sv_pos, 0), ItsLinIneq::new(sv_neg, 0)],
+            mods: Vec::new(),
+        },
+        bad_mod_guards: Vec::new(),
+    };
+
+    let spec = MultiLocSpec {
+        its: MultiLocIts {
+            num_locs: ctx.next_loc,
+            num_vars: width,
+            init_loc: 0,
+            init_constraints: ItsConjunction {
+                ineqs: init_ineqs,
+                mods: Vec::new(),
+            },
+            rules: ctx.rules,
+        },
+        mode: MultiLocMode::Safety(query),
+    };
+    spec.validate().ok()?;
+
+    Some(LoweredHierMultiLoc {
+        spec,
+        call_locs,
+        stop_var,
+    })
+}

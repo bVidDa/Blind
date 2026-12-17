@@ -347,6 +347,85 @@ pub(crate) fn lower_region_pass_to_its(
                         }
                         branches = next;
                     }
+                    CallSummaryKind::OneHotRingDivMod(ring) => {
+                        let d = ring.ring_vars.len() as i64;
+                        let mut next = Vec::new();
+                        for br in branches {
+                            if br.divmod_slot.is_some() {
+                                return None;
+                            }
+                            for &(fv, fc) in &ring.fixed_vars {
+                                push_ob(&br.guard, &br.state[fv], fc);
+                            }
+                            let mut sum_ring = lin_const(w, 0);
+                            for &rv in &ring.ring_vars {
+                                sum_ring = lin_add(&sum_ring, &br.state[rv])?;
+                            }
+                            push_ob(&br.guard, &sum_ring, 1);
+                            let mut active = Vec::new();
+                            if let Some(g) = gu {
+                                split_pos_var(br, g, &mut next, &mut active)?;
+                            } else {
+                                active.push(br);
+                            }
+                            for abr in active {
+                                let te = abr.state[tu].clone();
+                                let mut phase_expr = lin_const(w, 0);
+                                for (idx, &rv) in ring.ring_vars.iter().enumerate().skip(1) {
+                                    phase_expr = lin_add(
+                                        &phase_expr,
+                                        &lin_scale(&abr.state[rv], idx as i64)?,
+                                    )?;
+                                }
+                                let total = lin_add(
+                                    &lin_add(
+                                        &lin_scale(&abr.state[ring.quotient_var], d)?,
+                                        &phase_expr,
+                                    )?,
+                                    &te,
+                                )?;
+                                for rem in 0..d {
+                                    let mut b = PassBranch {
+                                        guard: resize_conj(&abr.guard, w + 1),
+                                        state: abr
+                                            .state
+                                            .iter()
+                                            .map(|e| resize_expr(e, w + 1))
+                                            .collect(),
+                                        divmod_slot: None,
+                                    };
+                                    let mut mc = total.coeffs.clone();
+                                    mc.push(0);
+                                    b.guard.mods.push(ItsModGuard::new(
+                                        mc,
+                                        d,
+                                        (rem - total.constant).rem_euclid(d),
+                                    ));
+                                    let t_ext = resize_expr(&te, w + 1);
+                                    b.state[ring.quotient_var] = ItsLinExpr::var(w + 1, w);
+                                    for (idx, &rv) in ring.ring_vars.iter().enumerate() {
+                                        b.state[rv] =
+                                            lin_const(w + 1, i64::from(idx as i64 == rem));
+                                    }
+                                    b.state[tu] = lin_const(w + 1, 0);
+                                    if let Some(c) = cu {
+                                        b.state[c] = lin_add(&b.state[c], &t_ext)?;
+                                    }
+                                    for &(ev, ed) in &ring.extra_deltas {
+                                        b.state[ev] =
+                                            lin_add(&b.state[ev], &lin_scale(&t_ext, ed)?)?;
+                                    }
+                                    b.divmod_slot =
+                                        Some((d, total.clone(), total.sub(&lin_const(w, rem))?));
+                                    next.push(b);
+                                    if next.len() > MAX_ITS_BRANCHES {
+                                        return None;
+                                    }
+                                }
+                            }
+                        }
+                        branches = next;
+                    }
                 }
             }
         }

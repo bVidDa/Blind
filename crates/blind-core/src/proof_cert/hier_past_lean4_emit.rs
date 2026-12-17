@@ -11,6 +11,7 @@ use blind_ir::{CompactOp, RegionIr};
 use core::fmt::Write;
 
 use crate::hierarchy::l1_flatten::flatten_l1_to_l0;
+use crate::hierarchy::l1_reduce::{emit_lean4_l1_reduce, L1ReduceRegime, L1Reduction};
 use crate::l0::hier_past_basin::{
     emit_direct_hier_basin_lean4, verify_hier_backward_basin_cert, HierBackwardBasinCert,
     HierBackwardBasinKind,
@@ -386,6 +387,17 @@ pub fn emit_lean4_hier_backward_basin(
             let flat = flatten_l1_to_l0(region)?;
             let flat_init = flat.map_initial(initial)?;
             let flat_sv = *flat.orig_to_flat.get(cert.stop_var)?;
+            let red = L1Reduction {
+                regime: L1ReduceRegime::StutteringFlatten,
+                flat_ops: flat.flat_ops.clone(),
+                flat_width: flat.flat_width,
+                orig_to_flat: flat.orig_to_flat.clone(),
+                extra_vars: 2,
+                phase_one_var: Some(flat.phase_one_var),
+                phase_active_var: Some(flat.phase_active_var),
+                pid_dec: flat.pid_dec.clone(),
+            };
+            let stutter_src = emit_lean4_l1_reduce(region, &red)?;
             let pcert = ProofCertificate {
                 pid: flat.pid_dec.clone(),
                 width: flat.flat_width,
@@ -394,18 +406,81 @@ pub fn emit_lean4_hier_backward_basin(
                 ops_count: flat.flat_ops.len(),
                 axiom: ProofAxiom::BackwardBasinSaturation(flat_cert.clone()),
             };
-            let mut src = export_lean4_theorem(&flat.flat_ops, flat.flat_width, &flat_init, &pcert);
-            let alias = format!(
-                "\n-- Hierarchical Axiom 18 (StutteringFlatBasin: orig_sv={} -> flat_sv={}, phase_one={}, phase_active={})\n\
-                 theorem {theorem_name} (t : Nat) : (runSteps t initState).x{flat_sv} > 0 :=\n  never_zero t\n",
-                cert.stop_var, flat_sv, flat.phase_one_var, flat.phase_active_var
+            let flat_src =
+                export_lean4_theorem(&flat.flat_ops, flat.flat_width, &flat_init, &pcert);
+            let flat_ns = flat_src
+                .replacen("namespace BlindCert", "namespace FlatBasin", 1)
+                .replacen("end BlindCert", "end FlatBasin", 1);
+
+            let fw = flat.flat_width;
+            let n_ops = flat.flat_ops.len();
+            let to_basin_fs = (0..fw)
+                .map(|v| format!("f.f{v}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let orig_init_fs = initial
+                .iter()
+                .map(Nat::to_decimal_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+
+            let mut out = String::with_capacity(stutter_src.len() + flat_ns.len() + 2048);
+            let _ = writeln!(
+                out,
+                "-- Blind Hierarchical Axiom 18 (StutteringFlatBasin): original L1 runRegion proof\n\
+                 -- Pure Lean 4.37.0 core (zero axiom, zero sorry, zero Mathlib, zero native_decide).\n\
+                 namespace Stutter\n\n{stutter_src}\n\nend Stutter\n\n{flat_ns}\n\
+                 namespace BlindHierStutterBasin\n\n\
+                 def toBasin (f : Stutter.FlatState) : FlatBasin.State :=\n  ⟨{to_basin_fs}⟩\n"
             );
-            if let Some(pos) = src.rfind("end BlindCert") {
-                src.insert_str(pos, &alias);
-            } else {
-                src.push_str(&alias);
+            for i in 0..n_ops {
+                let _ = writeln!(
+                    out,
+                    "theorem toBasin_op{i} (f : Stutter.FlatState) :\n\
+                     \x20 toBasin (Stutter.evalL0Op{i} f) = FlatBasin.stepOp{i} (toBasin f) := by\n\
+                     \x20 cases f; simp only [toBasin, Stutter.evalL0Op{i}, FlatBasin.stepOp{i}] <;> grind\n"
+                );
             }
-            Some(src)
+            let rws = (0..n_ops)
+                .rev()
+                .map(|i| format!("toBasin_op{i}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let step_tac = if rws.is_empty() {
+                "rfl".into()
+            } else {
+                format!("unfold Stutter.stepL0 FlatBasin.stepPass; rw [{rws}]")
+            };
+            let _ = writeln!(
+                out,
+                "theorem toBasin_stepL0 (f : Stutter.FlatState) :\n\
+                 \x20 toBasin (Stutter.stepL0 f) = FlatBasin.stepPass (toBasin f) := by\n\
+                 \x20 {step_tac}\n\n\
+                 theorem toBasin_iterL0 (m : Nat) (f : Stutter.FlatState) :\n\
+                 \x20 toBasin (Stutter.iterL0 m f) = FlatBasin.runSteps m (toBasin f) := by\n\
+                 \x20 induction m generalizing f with\n\
+                 \x20 | zero => rfl\n\
+                 \x20 | succ k ih =>\n\
+                 \x20   unfold Stutter.iterL0 FlatBasin.runSteps\n\
+                 \x20   rw [ih (Stutter.stepL0 f), toBasin_stepL0]\n\n\
+                 def origInit : Stutter.State := ⟨{orig_init_fs}⟩\n\n\
+                 theorem toBasin_lift_init : toBasin (Stutter.lift origInit) = FlatBasin.initState := rfl\n\n\
+                 theorem {theorem_name} (t : Nat) : (Stutter.runRegion t origInit).v{} > 0 := by\n\
+                 \x20 have h1 := FlatBasin.never_zero (Stutter.totalL0Steps t origInit)\n\
+                 \x20 rw [← toBasin_lift_init, ← toBasin_iterL0, Stutter.iterL0_runRegion] at h1\n\
+                 \x20 simpa only [toBasin, Stutter.lift, Stutter.liftWithPhase] using h1\n",
+                cert.stop_var
+            );
+            if theorem_name != "never_zero" {
+                let _ = writeln!(
+                    out,
+                    "theorem never_zero (t : Nat) : (Stutter.runRegion t origInit).v{} > 0 :=\n\
+                     \x20 {theorem_name} t\n",
+                    cert.stop_var
+                );
+            }
+            let _ = writeln!(out, "end BlindHierStutterBasin");
+            Some(out)
         }
         HierBackwardBasinKind::DirectCallPreservingBasin { basin_cert } => {
             let compiled = compile_depth1_region(region)?;

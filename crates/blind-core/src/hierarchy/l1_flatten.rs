@@ -207,9 +207,10 @@ pub fn flatten_l1_to_l0(region: &RegionIr) -> Option<FlattenedL1> {
         local_to_parent,
     )?;
 
-    if !body_ops
-        .iter()
-        .all(|op| is_clean_single_guard_op(op, region.width))
+    if body_ops.is_empty()
+        || !body_ops
+            .iter()
+            .all(|op| is_clean_single_guard_op(op, region.width))
         || !post_ops
             .iter()
             .all(|op| is_clean_single_guard_op(op, region.width))

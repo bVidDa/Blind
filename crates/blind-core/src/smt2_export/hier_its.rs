@@ -126,6 +126,27 @@ fn smt_add_const(base: &str, delta: i64) -> String {
     }
 }
 
+fn smt_ring_phase(ring_vars: &[usize], f: impl Fn(usize) -> String) -> String {
+    let terms: Vec<String> = ring_vars
+        .iter()
+        .enumerate()
+        .skip(1)
+        .map(|(i, &v)| {
+            let e = f(v);
+            if i == 1 {
+                e
+            } else {
+                format!("(* {i} {e})")
+            }
+        })
+        .collect();
+    match terms.len() {
+        0 => "0".into(),
+        1 => terms[0].clone(),
+        _ => format!("(+ {})", terms.join(" ")),
+    }
+}
+
 fn emit_call_body_vc(
     s: &mut String,
     cid: usize,
@@ -267,6 +288,76 @@ fn emit_call_body_vc(
             ));
             for v in 0..width {
                 if fixed_map[v].is_some() || v == q || v == r || v == sv {
+                    continue;
+                }
+                post.push(format!(
+                    "(= (stepBody_{cid}_{v} {x_vars}) {})",
+                    smt_add_const(&format!("x{v}"), extra_map[v])
+                ));
+            }
+            conj.push(format!("(not {})", fmt_and(&post)));
+            let _ = writeln!(
+                s,
+                "(assert {})\n(check-sat) ; expected: unsat\n(pop 1)\n",
+                fmt_and(&conj)
+            );
+        }
+        CallSummaryKind::OneHotRingDivMod(ring) => {
+            let d = ring.ring_vars.len();
+            let q = ring.quotient_var;
+            let mut fixed_map = vec![None; width];
+            for &(v, c) in &ring.fixed_vars {
+                fixed_map[v] = Some(c);
+            }
+            let mut extra_map = vec![0i64; width];
+            for &(v, ed) in &ring.extra_deltas {
+                extra_map[v] = ed;
+            }
+            let sum_r = format!(
+                "(+ {})",
+                ring.ring_vars
+                    .iter()
+                    .map(|&v| format!("x{v}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            );
+            let sum_r_post = format!(
+                "(+ {})",
+                ring.ring_vars
+                    .iter()
+                    .map(|&v| format!("(stepBody_{cid}_{v} {x_vars})"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            );
+            let phase_x = smt_ring_phase(&ring.ring_vars, |v| format!("x{v}"));
+            let phase_post = smt_ring_phase(&ring.ring_vars, |v| {
+                format!("(stepBody_{cid}_{v} {x_vars})")
+            });
+            let _ = writeln!(
+                s,
+                "; VC2_call_{cid} (OneHotRingDivMod 1-Step Body Soundness, d={d})\n(push 1)"
+            );
+            for v in 0..width {
+                let _ = writeln!(s, "(declare-const x{v} Int)");
+            }
+            let mut conj = nonneg;
+            for &(fv, fc) in &ring.fixed_vars {
+                conj.push(format!("(= x{fv} {fc})"));
+            }
+            conj.push(format!("(= {sum_r} 1)"));
+            if let Some(gv) = guard {
+                conj.push(format!("(> x{gv} 0)"));
+            }
+            let mut post = Vec::new();
+            for &(fv, fc) in &ring.fixed_vars {
+                post.push(format!("(= (stepBody_{cid}_{fv} {x_vars}) {fc})"));
+            }
+            post.push(format!("(= {sum_r_post} 1)"));
+            post.push(format!(
+                "(= (+ (* {d} (stepBody_{cid}_{q} {x_vars})) {phase_post}) (+ (* {d} x{q}) {phase_x} 1))"
+            ));
+            for v in 0..width {
+                if fixed_map[v].is_some() || v == q || ring.ring_vars.contains(&v) {
                     continue;
                 }
                 post.push(format!(
@@ -536,6 +627,89 @@ pub(super) fn emit_smt2_hier_its(
                                 || v == q
                                 || v == r
                                 || v == comp
+                                || v == *timer
+                            {
+                                continue;
+                            }
+                            if *counter == Some(v) {
+                                rel.push(format!("(= c{t}_{v} (+ {} {}))", cur[v], cur[*timer]));
+                            } else {
+                                rel.push(format!(
+                                    "(= c{t}_{v} {})",
+                                    smt_add_scaled(&cur[v], &cur[*timer], extra_map[v])
+                                ));
+                            }
+                        }
+                        if let Some(gv) = *guard {
+                            step_asserts.push(format!(
+                                "(ite (> {} 0) {} {})",
+                                cur[gv],
+                                fmt_and(&rel),
+                                fmt_and(&id_rel)
+                            ));
+                        } else {
+                            step_asserts.push(fmt_and(&rel));
+                        }
+                        for (v, slot) in cur.iter_mut().enumerate().take(width) {
+                            *slot = format!("c{t}_{v}");
+                        }
+                    }
+                    CallSummaryKind::OneHotRingDivMod(ring) => {
+                        let d = ring.ring_vars.len();
+                        let q = ring.quotient_var;
+                        for &(fv, fc) in &ring.fixed_vars {
+                            violations.push(format!("(not (= {} {fc}))", cur[fv]));
+                        }
+                        let sum_cur = format!(
+                            "(+ {})",
+                            ring.ring_vars
+                                .iter()
+                                .map(|&v| cur[v].clone())
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        );
+                        violations.push(format!("(not (= {sum_cur} 1))"));
+                        let mut fixed_map = vec![None; width];
+                        for &(v, c) in &ring.fixed_vars {
+                            fixed_map[v] = Some(c);
+                        }
+                        let mut extra_map = vec![0i64; width];
+                        for &(v, ed) in &ring.extra_deltas {
+                            extra_map[v] = ed;
+                        }
+                        let t = next_tmp;
+                        next_tmp += 1;
+                        let mut rel = Vec::new();
+                        let mut id_rel = Vec::new();
+                        for (v, cur_v) in cur.iter().enumerate().take(width) {
+                            let sym = format!("c{t}_{v}");
+                            step_decls.push(format!("(declare-const {sym} Int)"));
+                            step_asserts.push(format!("(>= {sym} 0)"));
+                            id_rel.push(format!("(= {sym} {cur_v})"));
+                        }
+                        for &(fv, fc) in &ring.fixed_vars {
+                            rel.push(format!("(= c{t}_{fv} {fc})"));
+                        }
+                        let sum_next = format!(
+                            "(+ {})",
+                            ring.ring_vars
+                                .iter()
+                                .map(|&v| format!("c{t}_{v}"))
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        );
+                        rel.push(format!("(= {sum_next} 1)"));
+                        let ph_cur = smt_ring_phase(&ring.ring_vars, |v| cur[v].clone());
+                        let ph_next = smt_ring_phase(&ring.ring_vars, |v| format!("c{t}_{v}"));
+                        rel.push(format!(
+                            "(= (+ (* {d} c{t}_{q}) {ph_next}) (+ (* {d} {}) {ph_cur} {}))",
+                            cur[q], cur[*timer]
+                        ));
+                        rel.push(format!("(= c{t}_{timer} 0)"));
+                        for v in 0..width {
+                            if fixed_map[v].is_some()
+                                || v == q
+                                || ring.ring_vars.contains(&v)
                                 || v == *timer
                             {
                                 continue;

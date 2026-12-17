@@ -62,13 +62,24 @@ pub struct DivModSummary {
     pub extra_deltas: Vec<(usize, i64)>,
 }
 
-/// One of the 4 exact compositional `CallNode` summaries.
+/// Exact one-hot ring Euclidean division/modulo loop summary (`sum_i x[r_i] = 1`,
+/// `d * q' + sum_i i * x'[r_i] = d * q + sum_i i * x[r_i] + timer`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct OneHotRingDivModSummary {
+    pub ring_vars: Vec<usize>,
+    pub quotient_var: usize,
+    pub fixed_vars: Vec<(usize, i64)>,
+    pub extra_deltas: Vec<(usize, i64)>,
+}
+
+/// One of the 5 exact compositional `CallNode` summaries.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum CallSummaryKind {
     DeadCall { reason: DeadCallReason },
     SingleStepCall { mode: SingleStepMode },
     AffineDrainCall(AffineDrainSummary),
     DivModCall(DivModSummary),
+    OneHotRingDivMod(OneHotRingDivModSummary),
 }
 
 /// Summary binding a top-level `RegionItem::CallNode` (at `item_index`) to its verified summary.
@@ -228,7 +239,7 @@ pub(crate) use verify::{
     body_is_noop_under_zeros, compute_body_must_zero, extract_flat_call_ops, ops_write_var,
     verify_affine_drain_body, verify_call_summary_static, verify_divmod_body,
 };
-use verify::{propagate_must_zero_flat, sym_exec_flat_ops, BodyBranch};
+use verify::{propagate_must_zero_flat, sym_exec_flat_ops, verify_onehot_ring_body, BodyBranch};
 
 mod lower;
 pub(crate) use lower::lower_region_pass_to_its;
@@ -289,6 +300,9 @@ fn infer_call_candidates(
         }
         if let Some(dm) = infer_divmod(&ops, region.width, tu, gu, cu, anchor) {
             cands.push(CallSummaryKind::DivModCall(dm));
+        }
+        if let Some(ring) = infer_onehot_ring(&ops, region.width, tu, gu, cu, anchor) {
+            cands.push(CallSummaryKind::OneHotRingDivMod(ring));
         }
     }
     if !pre_zero[tu] && anchor[tu] == 0 {
@@ -456,6 +470,179 @@ fn infer_divmod(
                     }
                     return Some(dm);
                 }
+            }
+        }
+    }
+    None
+}
+
+fn infer_onehot_ring(
+    ops: &[CompactOp],
+    width: usize,
+    timer: usize,
+    guard: Option<usize>,
+    counter: Option<usize>,
+    anchor: &[i64],
+) -> Option<OneHotRingDivModSummary> {
+    if guard.is_some_and(|g| ops_write_var(ops, g)) {
+        return None;
+    }
+    let touched: Vec<usize> = (0..width)
+        .filter(|&v| {
+            v != timer
+                && counter != Some(v)
+                && ops.iter().any(|op| {
+                    op.src_slice().contains(&(v as u32))
+                        || op.guard_slice().contains(&(v as u32))
+                        || op.target_slice().contains(&(v as u32))
+                })
+        })
+        .collect();
+    if !(3..=10).contains(&touched.len()) {
+        return None;
+    }
+    let q_cands: Vec<usize> = touched
+        .iter()
+        .copied()
+        .filter(|&v| {
+            ops.iter().any(|op| op.target_slice().contains(&(v as u32)))
+                && !ops.iter().any(|op| op.src_slice().contains(&(v as u32)))
+        })
+        .collect();
+
+    const MAX_RING_D: usize = 8;
+    for &q in &q_cands {
+        let mut st: Vec<Nat> = anchor
+            .iter()
+            .map(|&v| Nat::from_u64(v.max(0) as u64))
+            .collect();
+        st[q] = Nat::ZERO;
+        if let Some(g) = guard {
+            if st[g].is_zero() {
+                st[g] = Nat::ONE;
+            }
+        }
+        let mut trace: Vec<Vec<u64>> = Vec::with_capacity(MAX_RING_D + 1);
+        let to_u64 = |xs: &[Nat]| -> Option<Vec<u64>> { xs.iter().map(Nat::to_u64).collect() };
+        let Some(s0) = to_u64(&st) else {
+            continue;
+        };
+        trace.push(s0);
+
+        for step in 1..=MAX_RING_D {
+            crate::literal::step_ops_nat(ops, &mut st);
+            let Some(sk) = to_u64(&st) else {
+                break;
+            };
+            trace.push(sk);
+            if step < 2 {
+                continue;
+            }
+            if trace[step][q] != 1 {
+                continue;
+            }
+            // Check if all touched vars either returned to s0 or grew linearly with constant delta.
+            let mut extra_deltas = Vec::new();
+            let mut cyclic_ok = true;
+            for &v in &touched {
+                if v == q || guard == Some(v) {
+                    continue;
+                }
+                if trace[step][v] == trace[0][v] {
+                    continue;
+                }
+                let d0 = trace[1][v].checked_sub(trace[0][v]);
+                let lin = d0.filter(|&d| d > 0).is_some_and(|d| {
+                    (1..=step).all(|k| trace[k][v] == trace[0][v].saturating_add(d * (k as u64)))
+                });
+                if lin {
+                    extra_deltas.push((v, d0.unwrap() as i64));
+                } else {
+                    cyclic_ok = false;
+                    break;
+                }
+            }
+            if !cyclic_ok {
+                continue;
+            }
+            // Identify the `step` distinct ring variables taking one-hot `{0, 1}` values.
+            let mut wrap_step = None;
+            let mut q_ok = true;
+            for k in 0..step {
+                let dq = trace[k + 1][q].saturating_sub(trace[k][q]);
+                if dq == 1 {
+                    if wrap_step.is_some() {
+                        q_ok = false;
+                        break;
+                    }
+                    wrap_step = Some(k);
+                } else if dq != 0 {
+                    q_ok = false;
+                    break;
+                }
+            }
+            let Some(ws) = wrap_step.filter(|_| q_ok) else {
+                continue;
+            };
+            let cand_ring_set: Vec<usize> = touched
+                .iter()
+                .copied()
+                .filter(|&v| {
+                    v != q
+                        && guard != Some(v)
+                        && !extra_deltas.iter().any(|&(ev, _)| ev == v)
+                        && (0..step).all(|k| trace[k][v] <= 1)
+                        && (0..step).filter(|&k| trace[k][v] == 1).count() == 1
+                })
+                .collect();
+            if cand_ring_set.len() != step {
+                continue;
+            }
+            let mut ordered = Vec::with_capacity(step);
+            let mut ok_oh = true;
+            for k in 0..step {
+                let phase_k = (ws + 1 + k) % step;
+                let ones: Vec<usize> = cand_ring_set
+                    .iter()
+                    .copied()
+                    .filter(|&v| trace[phase_k][v] == 1)
+                    .collect();
+                if ones.len() != 1 || ordered.contains(&ones[0]) {
+                    ok_oh = false;
+                    break;
+                }
+                ordered.push(ones[0]);
+            }
+            if !ok_oh {
+                continue;
+            }
+            let fixed_vars: Vec<(usize, i64)> = touched
+                .iter()
+                .copied()
+                .filter(|&v| {
+                    v != q
+                        && guard != Some(v)
+                        && !ordered.contains(&v)
+                        && !extra_deltas.iter().any(|&(ev, _)| ev == v)
+                })
+                .map(|v| (v, anchor[v]))
+                .collect();
+            let mut ring = OneHotRingDivModSummary {
+                ring_vars: ordered,
+                quotient_var: q,
+                fixed_vars,
+                extra_deltas,
+            };
+            if verify_onehot_ring_body(ops, width, timer, guard, counter, &ring) {
+                let mut i = 0;
+                while i < ring.fixed_vars.len() {
+                    let rm = ring.fixed_vars.remove(i);
+                    if !verify_onehot_ring_body(ops, width, timer, guard, counter, &ring) {
+                        ring.fixed_vars.insert(i, rm);
+                        i += 1;
+                    }
+                }
+                return Some(ring);
             }
         }
     }

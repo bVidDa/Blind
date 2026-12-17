@@ -13,8 +13,8 @@ use crate::l0::phase_atlas::{
 use crate::proof_cert::valid_proof_ops;
 
 use super::{
-    assemble_atlas, past_cone_density, push_region, rat_from_pair, split_expr_pos_zero,
-    states_equal_on_cone, sym_step_ops, HALTS_1, MAX_SYM_BRANCHES, PERIODIC_1,
+    assemble_atlas, past_cone_density, push_region, push_region_filtered, rat_from_pair,
+    split_expr_pos_zero, states_equal_on_cone, sym_step_ops, HALTS_1, MAX_SYM_BRANCHES, PERIODIC_1,
 };
 
 fn body_consumes(ops: &[CompactOp], v: usize) -> bool {
@@ -336,7 +336,23 @@ pub(super) fn try_build_route2_single_call(
                 }
                 let d = rat_from_pair(&reg.density_num, &reg.density_den);
                 if reg.phase.is_never_halt() {
-                    push_region(&mut regions, c, HALTS_1, &d, reg.cert_kind);
+                    push_region_filtered(
+                        &mut regions,
+                        c,
+                        HALTS_1,
+                        &d,
+                        reg.cert_kind,
+                        reg.arith_filter.clone(),
+                    );
+                } else if reg.arith_filter.is_some() {
+                    push_region_filtered(
+                        &mut regions,
+                        c,
+                        PhaseKind::Open,
+                        &d,
+                        PhaseCertKind::Open,
+                        reg.arith_filter.clone(),
+                    );
                 } else {
                     refine_timer_guard_step1(&body_ops, &c, t, g, &d, &mut regions);
                 }
@@ -395,7 +411,23 @@ pub(super) fn try_build_route2_single_call(
                 }
                 let d = rat_from_pair(&reg.density_num, &reg.density_den);
                 if reg.phase.is_never_halt() {
-                    push_region(&mut regions, c, PERIODIC_1, &d, reg.cert_kind);
+                    push_region_filtered(
+                        &mut regions,
+                        c,
+                        PERIODIC_1,
+                        &d,
+                        reg.cert_kind,
+                        reg.arith_filter.clone(),
+                    );
+                } else if reg.arith_filter.is_some() {
+                    push_region_filtered(
+                        &mut regions,
+                        c,
+                        PhaseKind::Open,
+                        &d,
+                        PhaseCertKind::Open,
+                        reg.arith_filter.clone(),
+                    );
                 } else {
                     refine_body_cone_step1(&body_ops, &c, sv, g_opt, &d, &mut regions);
                 }

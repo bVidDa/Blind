@@ -745,6 +745,8 @@ fn axiom_name(axiom: &ProofAxiom) -> String {
         ProofAxiom::SinkProjected { .. } => "SinkProjected".to_string(),
         ProofAxiom::HierarchicalItsSummary(_) => "HierarchicalItsSummary".to_string(),
         ProofAxiom::HierarchicalMultiLocIts(_) => "HierarchicalMultiLocIts".to_string(),
+        ProofAxiom::HierSinkProjected { .. } => "HierSinkProjected".to_string(),
+        ProofAxiom::HierBackwardBasin(_) => "HierBackwardBasin".to_string(),
         ProofAxiom::SemigroupGrowthWitness { .. } => "SemigroupGrowthWitness".to_string(),
         ProofAxiom::BackwardBasinSaturation(_) => "BackwardBasinSaturation".to_string(),
     }

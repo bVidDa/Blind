@@ -36,6 +36,7 @@ use crate::l0::euclidean_never::{
 use crate::l0::geometric_accel::{
     try_prove_never_geometric, verify_geometric_never_cert, GeometricNeverCert,
 };
+pub use crate::l0::hier_past_basin::HierBackwardBasinCert;
 use crate::l0::modular_epoch::{
     try_prove_never_modular_epoch, verify_modular_epoch_cert, ModularEpochCert,
 };
@@ -86,6 +87,8 @@ pub enum ProofError {
     InvalidSinkSliceCertificate,
     InvalidHierarchicalItsCertificate,
     InvalidHierarchicalMultiLocCertificate,
+    InvalidHierSinkSliceCertificate,
+    InvalidHierBackwardBasinCertificate,
     InvalidGrowthWitness,
     ConsumerReachable,
 }
@@ -131,6 +134,11 @@ pub enum ProofAxiom {
     },
     HierarchicalItsSummary(HierItsSummaryCert),
     HierarchicalMultiLocIts(HierMultiLocCert),
+    HierSinkProjected {
+        kept_vars: Vec<usize>,
+        inner: Box<ProofAxiom>,
+    },
+    HierBackwardBasin(HierBackwardBasinCert),
     SemigroupGrowthWitness {
         growth: String,
     },
@@ -503,6 +511,8 @@ pub fn verify_proof_certificate(
         ProofAxiom::HierarchicalMultiLocIts(_) => {
             Err(ProofError::InvalidHierarchicalMultiLocCertificate)
         }
+        ProofAxiom::HierSinkProjected { .. } => Err(ProofError::InvalidHierSinkSliceCertificate),
+        ProofAxiom::HierBackwardBasin(_) => Err(ProofError::InvalidHierBackwardBasinCertificate),
         ProofAxiom::SemigroupGrowthWitness { .. } => unreachable!(),
     }
 }

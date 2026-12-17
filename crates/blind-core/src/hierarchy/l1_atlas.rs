@@ -17,6 +17,7 @@ use blind_ir::past::{
 use blind_ir::{CompactOp, RegionIr};
 use smallvec::SmallVec;
 
+use crate::hierarchy::hier_slice::compute_hier_sink_slice;
 use crate::hierarchy::l1_reduce::{reduce_l1_to_l0, L1ReduceRegime, L1Reduction};
 use crate::l0::ehrhart::{polytope_unit_cube_volume_exact, LinearHalfspace, Rat};
 use crate::l0::past_basin::{
@@ -26,9 +27,12 @@ use crate::l0::past_basin::{
 use crate::l0::phase_atlas::{
     build_phase_atlas, past_cones_disjoint, PhaseAtlas, PhaseCertKind, PhaseKind, PhaseRegion,
 };
+use crate::l0::phase_atlas_arith::ArithFilter;
 use crate::proof_cert::valid_proof_ops;
 
+mod l1h1_d0_atlas;
 mod route2;
+use l1h1_d0_atlas::try_build_l1h1_d0_atlas;
 use route2::try_build_route2_single_call;
 
 pub(super) const MAX_SYM_BRANCHES: usize = 64;
@@ -75,12 +79,13 @@ pub(super) fn past_cone_density(cone: &PastCone) -> Option<Rat> {
     polytope_unit_cube_volume_exact(cone.k, &hs)
 }
 
-pub(super) fn push_region(
+pub(super) fn push_region_filtered(
     out: &mut Vec<PhaseRegion>,
     cone: PastCone,
     phase: PhaseKind,
     density: &Rat,
     cert_kind: PhaseCertKind,
+    arith_filter: Option<ArithFilter>,
 ) {
     let (density_num, density_den) = rat_to_pair(density);
     out.push(PhaseRegion {
@@ -89,8 +94,18 @@ pub(super) fn push_region(
         density_num,
         density_den,
         cert_kind,
-        arith_filter: None,
+        arith_filter,
     });
+}
+
+pub(super) fn push_region(
+    out: &mut Vec<PhaseRegion>,
+    cone: PastCone,
+    phase: PhaseKind,
+    density: &Rat,
+    cert_kind: PhaseCertKind,
+) {
+    push_region_filtered(out, cone, phase, density, cert_kind, None);
 }
 
 pub(super) fn assemble_atlas(
@@ -572,30 +587,195 @@ fn try_build_route1(region: &RegionIr, stop_var: usize) -> Option<PhaseAtlas> {
     }
 }
 
-/// Build the global zero-float [`PhaseAtlas`] for a depth-1 `L1` [`RegionIr`] and `stop_var`.
-#[must_use]
-pub fn build_l1_phase_atlas(
+fn lift_cone_from_slice(cone: &PastCone, orig_w: usize, kept_vars: &[usize]) -> Option<PastCone> {
+    if orig_w == 0 || orig_w > MAX_PAST_VARS || cone.k != kept_vars.len() {
+        return None;
+    }
+    let (mut zm, mut pm) = (0u16, 0u16);
+    for (j, &ov) in kept_vars.iter().enumerate() {
+        if ov >= orig_w {
+            return None;
+        }
+        if (cone.zero_mask >> j) & 1 != 0 {
+            zm |= 1u16 << ov;
+        }
+        if (cone.pos_mask >> j) & 1 != 0 {
+            pm |= 1u16 << ov;
+        }
+    }
+    let mut ineqs: SmallVec<[(PastExpr, bool); MAX_PAST_INEQS]> = SmallVec::new();
+    for &(e, strict) in &cone.ineqs {
+        let mut c = [0i64; MAX_PAST_VARS];
+        for (j, &ov) in kept_vars.iter().enumerate() {
+            c[ov] = e.c[j];
+        }
+        ineqs.push((PastExpr { c }.normalize(orig_w), strict));
+    }
+    Some(PastCone {
+        k: orig_w,
+        zero_mask: zm,
+        pos_mask: pm,
+        ineqs,
+    })
+}
+
+fn lift_arith_filter_from_slice(
+    f: &ArithFilter,
+    orig_w: usize,
+    kept_vars: &[usize],
+) -> ArithFilter {
+    let lift_cs = |cs: &SmallVec<[i64; 8]>| -> SmallVec<[i64; 8]> {
+        let mut out: SmallVec<[i64; 8]> = SmallVec::from_elem(0, orig_w);
+        for (j, &ov) in kept_vars.iter().enumerate() {
+            if let Some(&val) = cs.get(j) {
+                if ov < orig_w {
+                    out[ov] = val;
+                }
+            }
+        }
+        out
+    };
+    match f {
+        ArithFilter::LinearCongruence {
+            coeffs,
+            modulus,
+            remainder,
+            negated,
+        } => ArithFilter::LinearCongruence {
+            coeffs: lift_cs(coeffs),
+            modulus: *modulus,
+            remainder: *remainder,
+            negated: *negated,
+        },
+        ArithFilter::LinearDivisibility {
+            dividend,
+            divisor,
+            negated,
+        } => ArithFilter::LinearDivisibility {
+            dividend: lift_cs(dividend),
+            divisor: lift_cs(divisor),
+            negated: *negated,
+        },
+        ArithFilter::ModBound {
+            dividend,
+            divisor,
+            bound,
+            strict_lo,
+            negated,
+        } => ArithFilter::ModBound {
+            dividend: lift_cs(dividend),
+            divisor: lift_cs(divisor),
+            bound: lift_cs(bound),
+            strict_lo: *strict_lo,
+            negated: *negated,
+        },
+        ArithFilter::And(fs) => ArithFilter::And(
+            fs.iter()
+                .map(|sub| lift_arith_filter_from_slice(sub, orig_w, kept_vars))
+                .collect(),
+        ),
+    }
+}
+
+fn lift_basin_from_slice(
+    bb: &BackwardBasinCert,
+    orig_w: usize,
+    stop_var: usize,
+    kept_vars: &[usize],
+) -> Option<BackwardBasinCert> {
+    if bb.width != kept_vars.len() {
+        return None;
+    }
+    let mut cones = Vec::with_capacity(bb.cones.len());
+    for spec in &bb.cones {
+        let (mut zm, mut pm) = (0u16, 0u16);
+        for (j, &ov) in kept_vars.iter().enumerate() {
+            if ov >= orig_w {
+                return None;
+            }
+            if (spec.zero_mask >> j) & 1 != 0 {
+                zm |= 1u16 << ov;
+            }
+            if (spec.pos_mask >> j) & 1 != 0 {
+                pm |= 1u16 << ov;
+            }
+        }
+        let mut ineqs = Vec::with_capacity(spec.ineqs.len());
+        for (coeffs, strict) in &spec.ineqs {
+            if coeffs.len() != bb.width {
+                return None;
+            }
+            let mut lifted = vec![0i64; orig_w];
+            for (j, &ov) in kept_vars.iter().enumerate() {
+                lifted[ov] = coeffs[j];
+            }
+            ineqs.push((lifted, *strict));
+        }
+        cones.push(BackwardBasinConeSpec {
+            zero_mask: zm,
+            pos_mask: pm,
+            ineqs,
+        });
+    }
+    Some(BackwardBasinCert {
+        stop_var,
+        width: orig_w,
+        layers: bb.layers,
+        cones,
+    })
+}
+
+fn try_build_hier_sliced_atlas(
     region: &RegionIr,
     stop_var: usize,
     budget: &BitBudget,
 ) -> Option<PhaseAtlas> {
-    let _ = budget;
-    if region.width == 0 || region.width > MAX_PAST_VARS || stop_var >= region.width {
+    let slice = compute_hier_sink_slice(region, stop_var)?;
+    if slice.sliced_ir.depth > 1 {
         return None;
     }
-    if !region.has_calls {
-        return build_phase_atlas(region.flat_ops()?, region.width, stop_var);
+    let sub = if !slice.sliced_ir.has_calls {
+        build_phase_atlas(
+            slice.sliced_ir.flat_ops()?,
+            slice.sliced_ir.width,
+            slice.stop_var,
+        )?
+    } else {
+        build_l1_phase_atlas(&slice.sliced_ir, slice.stop_var, budget)?
+    };
+    let orig_w = region.width;
+    let dropped_vars = slice.kept_vars.len() < orig_w;
+    let mut regions = Vec::with_capacity(sub.regions.len());
+    for reg in &sub.regions {
+        let cone = lift_cone_from_slice(&reg.cone, orig_w, &slice.kept_vars)?;
+        // When sink variables were dropped, a periodic or diverging sliced subsystem only proves
+        // `NeverHalt` on the full state (a dropped sink variable may diverge independently!).
+        let phase = if dropped_vars && reg.phase.is_never_halt() {
+            PhaseKind::NeverHalt
+        } else {
+            reg.phase
+        };
+        regions.push(PhaseRegion {
+            cone,
+            phase,
+            density_num: reg.density_num.clone(),
+            density_den: reg.density_den.clone(),
+            cert_kind: reg.cert_kind,
+            arith_filter: reg
+                .arith_filter
+                .as_ref()
+                .map(|f| lift_arith_filter_from_slice(f, orig_w, &slice.kept_vars)),
+        });
     }
-    if region.depth != 1 {
-        return None;
-    }
+    let bb = sub
+        .backward_basin
+        .as_ref()
+        .and_then(|b| lift_basin_from_slice(b, orig_w, stop_var, &slice.kept_vars));
+    Some(assemble_atlas(orig_w, stop_var, regions, bb))
+}
 
-    let r1 = try_build_route1(region, stop_var);
-    if r1.as_ref().is_some_and(|a| a.open_density.0.is_zero()) {
-        return r1;
-    }
-    let r2 = try_build_route2_single_call(region, stop_var);
-    match (r1, r2) {
+fn pick_best_atlas(a: Option<PhaseAtlas>, b: Option<PhaseAtlas>) -> Option<PhaseAtlas> {
+    match (a, b) {
         (Some(a1), Some(a2)) => Some(if open_density_le(&a1.open_density, &a2.open_density) {
             a1
         } else {
@@ -605,4 +785,39 @@ pub fn build_l1_phase_atlas(
         (None, Some(a2)) => Some(a2),
         (None, None) => None,
     }
+}
+
+/// Build the global zero-float [`PhaseAtlas`] for a hierarchical (`depth >= 1`) [`RegionIr`] and `stop_var`.
+#[must_use]
+pub fn build_l1_phase_atlas(
+    region: &RegionIr,
+    stop_var: usize,
+    budget: &BitBudget,
+) -> Option<PhaseAtlas> {
+    if region.width == 0 || region.width > MAX_PAST_VARS || stop_var >= region.width {
+        return None;
+    }
+    if !region.has_calls {
+        return build_phase_atlas(region.flat_ops()?, region.width, stop_var);
+    }
+    if region.depth != 1 {
+        return try_build_hier_sliced_atlas(region, stop_var, budget);
+    }
+
+    let r1 = try_build_route1(region, stop_var);
+    if r1.as_ref().is_some_and(|a| a.open_density.0.is_zero()) {
+        return r1;
+    }
+    let r2 = try_build_route2_single_call(region, stop_var);
+    let best = pick_best_atlas(r1, r2);
+    if best.as_ref().is_some_and(|a| a.open_density.0.is_zero()) {
+        return best;
+    }
+    let d0 = try_build_l1h1_d0_atlas(region, stop_var);
+    let best = pick_best_atlas(best, d0);
+    if best.as_ref().is_some_and(|a| a.open_density.0.is_zero()) {
+        return best;
+    }
+    let sliced = try_build_hier_sliced_atlas(region, stop_var, budget);
+    pick_best_atlas(best, sliced)
 }
