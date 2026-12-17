@@ -6,9 +6,9 @@ use rustc_hash::FxHashMap;
 
 use super::feedback_clock::{affine_core, CoreCall, CoreOp, PaidClock};
 use super::l2_compose::{poly_sv_check, Z};
-use crate::hierarchy::clocks::build_child_orbit;
 use crate::hierarchy::lift::has_no_duplicates;
 use crate::hierarchy::macro_lower::try_macro_lower_child_flat_direct;
+use crate::hierarchy::region_summary::{build_support_orbit, get_or_build_region_summary};
 use crate::hierarchy::{eval_call_fast, step_region_with_pool};
 use crate::l0::dynamic::NewtonPoly;
 use crate::literal::check_state_budget;
@@ -470,19 +470,13 @@ fn sample_payload_stop(
             Some((Nat::ZERO, entry)),
         )));
     }
+    let pay_summary = get_or_build_region_summary(pool, &pay.region);
+    let absorbing = absorbing || pay_summary.is_absorbing(lsv);
     if !absorbing && pay.region.width <= 24 {
-        let orb = if !pay.region.has_deltas {
-            let mask = entry
-                .iter()
-                .enumerate()
-                .fold(0u64, |m, (i, v)| m | (u64::from(!v.is_zero()) << i));
-            pool.get_or_build_child_orbit(pay.region.ir_hash, mask, lsv, 4, || {
-                build_child_orbit(&pay.region, &entry, lsv)
-            })
-        } else {
-            build_child_orbit(&pay.region, &entry, lsv)
-        };
-        if let Some((hit, uncond_never, clk_never)) = orb.and_then(|o| clk.sampled(&o, prefix)) {
+        if let Some((hit, uncond_never, clk_never)) =
+            build_support_orbit(pool, &pay.region, &entry, lsv)
+                .and_then(|o| clk.sampled(&o, prefix))
+        {
             return Ok(Some((hit, uncond_never, clk_never, None)));
         }
     }

@@ -1,7 +1,9 @@
 pub mod call_split;
+pub mod clock_query;
 pub mod clocks;
 pub mod compositional_prove;
 pub mod countdown_timer;
+pub mod dag_split;
 mod eval_pass;
 pub mod hier_prove;
 pub mod hoist_eval;
@@ -11,10 +13,12 @@ pub mod l1_flatten;
 pub mod l1_reduce;
 pub mod l2_alg_loops;
 pub mod lift;
+pub mod lift_semigroup;
 pub mod macro_lower;
 pub mod multiloc_prove;
 pub mod partial_auto;
 pub mod path_expr;
+pub mod region_summary;
 pub mod siblings;
 pub mod stop;
 pub mod summary;
@@ -147,10 +151,32 @@ pub fn eval_region_with_pool(
         }
     } else if let Some(decomp) = pool.get_or_decompose(region) {
         eval_decomposed::<false>(pool, &decomp, initial, steps, stop_variable, &budget)
+    } else if let Some(r) =
+        dag_split::try_eval_dag_split(pool, region, initial, steps, stop_variable)?
+    {
+        Ok(r)
     } else {
         eval_single_component(pool, region, initial, steps, stop_variable)
     };
     stop::finish_with_stop_guards(pool, region, initial, steps, stop_variable, res)
+}
+
+/// Evaluate a decomposed component part WITHOUT re-entering `get_or_decompose`
+/// (write-only sinks return `Some(decomp)` with `parts.len() == 1`, which would recurse forever).
+fn eval_component_part(
+    pool: &mut Pool,
+    region: &RegionIr,
+    initial: &[Nat],
+    steps: &Nat,
+    stop_variable: Option<usize>,
+) -> Result<EvalResult, EvalError> {
+    if let Some(r) = hoist_eval::run(pool, region, initial, steps, stop_variable)? {
+        return Ok(r);
+    }
+    if let Some(r) = dag_split::try_eval_dag_split(pool, region, initial, steps, stop_variable)? {
+        return Ok(r);
+    }
+    eval_single_component(pool, region, initial, steps, stop_variable)
 }
 
 #[inline]
@@ -200,7 +226,7 @@ pub(crate) fn eval_decomposed<const RESIDUAL: bool>(
                     stop_owner = Some(pi);
                     let sub_in = build_part_in(part, initial);
                     let res =
-                        eval_single_component(pool, &part.region, &sub_in, steps, Some(local_sv))?;
+                        eval_component_part(pool, &part.region, &sub_in, steps, Some(local_sv))?;
                     actual_steps = res.steps.clone();
                     stop_result = res.first_zero.clone();
                     terminated = res.terminated;
@@ -229,7 +255,7 @@ pub(crate) fn eval_decomposed<const RESIDUAL: bool>(
                 }
             }
             part_values[pi] =
-                eval_single_component(pool, &part.region, &sub_in, &actual_steps, None)?.values;
+                eval_component_part(pool, &part.region, &sub_in, &actual_steps, None)?.values;
         }
     }
 
@@ -459,6 +485,69 @@ fn eval_single_component(
     })
 }
 
+fn eval_idempotent_tree(
+    pool: &mut Pool,
+    child: &RegionIr,
+    sub_in: &[Nat],
+    passes: &Nat,
+    guard_local: Option<usize>,
+    k: usize,
+) -> Result<EvalResult, EvalError> {
+    let budget = pool.config().bit_budget;
+    let mut st = sub_in.to_vec();
+    let cap = (k as u64).min(passes.to_u64().unwrap_or(k as u64));
+    for t in 1..=cap {
+        step_region_with_pool(pool, child, &mut st)?;
+        check_state_budget(&st, &budget)?;
+        if guard_local.is_some_and(|gl| st[gl].is_zero()) {
+            let done = Nat::from_u64(t);
+            return Ok(EvalResult {
+                values: st,
+                steps: done.clone(),
+                first_zero: StopResult::Found(done),
+                terminated: true,
+            });
+        }
+    }
+    let first_zero = if guard_local.is_some() && passes < &Nat::from_u64(k as u64) {
+        StopResult::UpTo(passes.clone())
+    } else {
+        StopResult::Never
+    };
+    Ok(EvalResult {
+        values: st,
+        steps: passes.clone(),
+        first_zero,
+        terminated: false,
+    })
+}
+
+fn replay_guard_before_budget(
+    pool: &mut Pool,
+    child: &RegionIr,
+    sub_in: &[Nat],
+    passes: &Nat,
+    gl: usize,
+) -> Result<Option<EvalResult>, EvalError> {
+    let budget = pool.config().bit_budget;
+    let mut st = sub_in.to_vec();
+    let cap = passes.to_u64().map_or(1024, |p| p.min(1024));
+    for t in 1..=cap {
+        step_region_with_pool(pool, child, &mut st)?;
+        check_state_budget(&st, &budget)?;
+        if st[gl].is_zero() {
+            let done = Nat::from_u64(t);
+            return Ok(Some(EvalResult {
+                values: st,
+                steps: done.clone(),
+                first_zero: StopResult::Found(done),
+                terminated: true,
+            }));
+        }
+    }
+    Ok(None)
+}
+
 #[inline]
 pub(crate) fn eval_call_fast(
     pool: &mut Pool,
@@ -467,6 +556,17 @@ pub(crate) fn eval_call_fast(
     passes: &Nat,
     guard_local: Option<usize>,
 ) -> Result<EvalResult, EvalError> {
+    if guard_local.is_some_and(|gl| sub_in[gl].is_zero()) {
+        return Ok(zero_found(sub_in));
+    }
+    if passes.is_zero() {
+        return Ok(EvalResult {
+            values: sub_in.to_vec(),
+            steps: Nat::ZERO,
+            first_zero: guard_local.map_or(StopResult::Never, |_| StopResult::UpTo(Nat::ZERO)),
+            terminated: false,
+        });
+    }
     if let Some(ops) = child.flat_ops() {
         if !child.has_deltas && !child.has_guards {
             pool.warm_child_summary(child);
@@ -488,18 +588,138 @@ pub(crate) fn eval_call_fast(
                 }
             }
         }
-        return eval_flat_cached(pool, child, ops, sub_in, passes, guard_local);
+        let res = eval_flat_cached(pool, child, ops, sub_in, passes, guard_local);
+        if let (Err(EvalError::Budget(_)), Some(gl)) = (&res, guard_local) {
+            if let Some(early) = replay_guard_before_budget(pool, child, sub_in, passes, gl)? {
+                return Ok(early);
+            }
+        }
+        return res;
     }
-    if let Some(res) = l2_alg_loops::try_eval_l2_alg_loop(pool, child, sub_in, passes, guard_local)?
-    {
-        return Ok(res);
+
+    let summary = region_summary::get_or_build_region_summary(pool, child);
+    let mut eff_passes = passes.clone();
+    let mut eff_guard = guard_local;
+    let mut known_stop: Option<StopResult> = None;
+
+    // Enforce strict STOP-before-Budget using `guard_safe_min_k` and summary support metadata.
+    if let Some(gl) = guard_local {
+        if !child.ports.consumes().contains(&(gl as u32)) {
+            eff_guard = None;
+            known_stop = Some(StopResult::Never);
+        } else if !summary.is_guard_local_safe(child, gl, passes) {
+            if let Some(sh) = summary.support.flat_support_hash {
+                if gl < 64 && ((summary.support.d0_exact_mask >> gl) & 1) != 0 {
+                    if let Some(mut sg) = pool.get_support(&sh).cloned() {
+                        let mask = sub_in
+                            .iter()
+                            .enumerate()
+                            .take(64)
+                            .fold(0u64, |m, (i, v)| m | (u64::from(!v.is_zero()) << i));
+                        match sg.first_zero(&crate::d0::MaskKey::from_u64(mask), gl) {
+                            StopResult::Never => {
+                                eff_guard = None;
+                                known_stop = Some(StopResult::Never);
+                            }
+                            StopResult::Found(z) if &z <= passes => {
+                                eff_passes = z.clone();
+                                eff_guard = None;
+                                known_stop = Some(StopResult::Found(z));
+                            }
+                            StopResult::Found(_) => {
+                                eff_guard = None;
+                                known_stop = Some(StopResult::UpTo(passes.clone()));
+                            }
+                            StopResult::UpTo(_) => {}
+                        }
+                    }
+                }
+            } else if let Some(orb) = region_summary::build_support_orbit(pool, child, sub_in, gl) {
+                if let Some(z_idx) = orb.zeros.iter().position(|&z| z) {
+                    let z = Nat::from_u64(z_idx as u64);
+                    if &z <= passes {
+                        eff_passes = z.clone();
+                        eff_guard = None;
+                        known_stop = Some(StopResult::Found(z));
+                    } else {
+                        eff_guard = None;
+                        known_stop = Some(StopResult::UpTo(passes.clone()));
+                    }
+                } else {
+                    eff_guard = None;
+                    known_stop = Some(StopResult::Never);
+                }
+            } else if passes.to_u64().is_none_or(|p| p > 8) {
+                if let Some(sr) = stop::first_support_zero(pool, child, sub_in, passes, gl) {
+                    match sr {
+                        StopResult::Never => {
+                            eff_guard = None;
+                            known_stop = Some(StopResult::Never);
+                        }
+                        StopResult::Found(z) if &z <= passes => {
+                            eff_passes = z.clone();
+                            eff_guard = None;
+                            known_stop = Some(StopResult::Found(z));
+                        }
+                        StopResult::Found(_) => {
+                            eff_guard = None;
+                            known_stop = Some(StopResult::UpTo(passes.clone()));
+                        }
+                        StopResult::UpTo(_) => {}
+                    }
+                }
+            }
+        }
     }
-    if let Some(res) =
-        partial_auto::try_eval_idempotent_call(pool, child, sub_in, passes, guard_local)?
-    {
-        return Ok(res);
+
+    // Dispatch on bottom-up `ChildEvalPlan` (Integrator hook: add W1's `L1H1D0` arm here).
+    let raw_res = match summary.child_eval_plan {
+        region_summary::ChildEvalPlan::Idempotent { k, .. } => {
+            eval_idempotent_tree(pool, child, sub_in, &eff_passes, eff_guard, k)
+        }
+        region_summary::ChildEvalPlan::L2Alg => {
+            if let Some(res) =
+                l2_alg_loops::try_eval_l2_alg_loop(pool, child, sub_in, &eff_passes, eff_guard)?
+            {
+                Ok(res)
+            } else {
+                eval_region_with_pool(pool, child, sub_in, &eff_passes, eff_guard)
+            }
+        }
+        _ => {
+            if let Some(res) =
+                l2_alg_loops::try_eval_l2_alg_loop(pool, child, sub_in, &eff_passes, eff_guard)?
+            {
+                Ok(res)
+            } else if let Some(res) =
+                partial_auto::try_eval_idempotent_call(pool, child, sub_in, &eff_passes, eff_guard)?
+            {
+                Ok(res)
+            } else {
+                eval_region_with_pool(pool, child, sub_in, &eff_passes, eff_guard)
+            }
+        }
+    };
+
+    let mut res = match raw_res {
+        Ok(r) => r,
+        Err(EvalError::Budget(e)) => {
+            if let Some(gl) = eff_guard {
+                if let Some(early) =
+                    replay_guard_before_budget(pool, child, sub_in, &eff_passes, gl)?
+                {
+                    return Ok(early);
+                }
+            }
+            return Err(EvalError::Budget(e));
+        }
+        Err(e) => return Err(e),
+    };
+    if let Some(ks) = known_stop {
+        res.terminated = matches!(ks, StopResult::Found(_));
+        res.first_zero = ks;
     }
-    eval_region_with_pool(pool, child, sub_in, passes, guard_local)
+    Ok(res)
 }
 
 /// Execute ONE pass of `region` using `Pool` caches & child summaries for nested `CALL`s.

@@ -385,6 +385,7 @@ fn compile_partial_auto_plan(
                             let cs = b.intern(cv, &zeros, true);
                             (smallvec![cs], cs as usize)
                         } else {
+                            any_sh = true;
                             let (cs, sh) = (b.intern(cv, &zeros, false), b.alloc_shadow());
                             (smallvec![cs, sh], sh as usize)
                         }

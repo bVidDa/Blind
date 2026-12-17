@@ -293,6 +293,7 @@ pub(super) fn try_eval_autonomous_calls(
                             targets.push(c_slot);
                             c_slot as usize
                         } else {
+                            any_counter_none_shadow = true;
                             let (c_slot, sh) =
                                 (builder.intern(cv, initial, false), builder.alloc_shadow());
                             targets.extend([c_slot, sh]);

@@ -10,6 +10,7 @@ use crate::hierarchy::inductive::{
     step_symbolic_region_body, tree_control_mask,
 };
 use crate::hierarchy::lift::{build_tree_pass, verify_timers};
+use crate::hierarchy::region_summary::{compile_k_pass_matrix, get_or_build_region_summary};
 use crate::hierarchy::summary::{
     apply_nat_matrix_to_polys, apply_unipotent_poly_timer, shrink_horizon,
 };
@@ -442,15 +443,28 @@ pub(crate) fn eval_pure_d0_poly_or_tree(
     tp: &NewtonPoly,
     gl: Option<usize>,
 ) -> Option<(Vec<NewtonPoly>, NewtonPoly)> {
-    (!child.has_deltas).then_some(())?;
+    let csum = get_or_build_region_summary(sx.pool, child);
+    csum.is_pure_d0_tree.then_some(())?;
     let (w, deg, t_const) = (child.width, sx.deg, tp.c[1..].iter().all(Z::is_zero));
     let b = sx.pool.config().bit_budget;
     if !child.has_guards {
         if t_const && child.has_calls {
             let bn = tp.c[0].to_nat()?;
-            let (out, ex) =
-                eval_pure_d0_tree_const_timer(sx.pool, child, sub_in, &bn, gl, sx.ks, sx.cap, deg)?;
-            return Some((out, const_poly(&ex, deg)));
+            if let Some((out, ex)) =
+                eval_pure_d0_tree_const_timer(sx.pool, child, sub_in, &bn, gl, sx.ks, sx.cap, deg)
+            {
+                return Some((out, const_poly(&ex, deg)));
+            }
+            if gl.is_none() {
+                let vals = const_vals(sub_in);
+                if let Some(m) = compile_k_pass_matrix(sx.pool, child, &vals, &bn, &b).ok()? {
+                    return Some((
+                        apply_nat_matrix_to_polys(&m, sub_in, deg),
+                        const_poly(&bn, deg),
+                    ));
+                }
+            }
+            return None;
         }
         let (bm, bs, et) = if !child.has_calls {
             check_nonneg(sub_in, sx.ks, sx.cap, false).then_some(())?;
@@ -729,8 +743,9 @@ pub(crate) fn sym_eval_call_poly(
     fenced: &mut bool,
 ) -> Option<(Vec<NewtonPoly>, NewtonPoly)> {
     let (cap, mut k_safe) = (last.clone(), None);
+    let csum = get_or_build_region_summary(pool, child);
     let mut sx = SymCtx::new(pool, &mut k_safe, &cap, 4);
-    let res = if child.has_deltas {
+    let res = if !csum.is_pure_d0_tree {
         eval_delta_call_symbolic(&mut sx, child, sub_in, gl, tp, 0)?
     } else {
         eval_pure_d0_poly_or_tree(&mut sx, child, sub_in, tp, gl)?
