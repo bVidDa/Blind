@@ -11,7 +11,7 @@ use super::octagon::{compute_per_loc_template_bounds, octagonal_forms};
 use super::verify::verify_multiloc_cert;
 use super::{MultiLocCert, MultiLocIts, MultiLocSafetyQuery, MultiLocSpec};
 
-const MAX_TEMPLATE_FORMS: usize = 64;
+const MAX_TEMPLATE_FORMS: usize = 160;
 
 struct ExactBasis {
     dim: usize,
@@ -166,7 +166,7 @@ fn discover_per_loc_karr_equalities(its: &MultiLocIts) -> Vec<Vec<ItsLinIneq>> {
         }
     }
     while let Some((loc, st, depth)) = queue.pop_front() {
-        if depth >= 12 || visited.len() >= 512 {
+        if depth >= 24 || visited.len() >= 1024 {
             continue;
         }
         for rule in &its.rules {
@@ -307,23 +307,18 @@ pub(crate) fn discover_per_loc_polyhedron(
 
     let karr_eqs = discover_per_loc_karr_equalities(its);
 
-    let mut forms = if n <= 6 {
-        octagonal_forms(n)
-    } else {
-        Vec::new()
-    };
-    let mut seed_ineqs: Vec<ItsLinIneq> = Vec::new();
-    seed_ineqs.extend(its.init_constraints.ineqs.iter().cloned());
-    seed_ineqs.extend(query.bad_guard.ineqs.iter().cloned());
-    for rule in &its.rules {
-        seed_ineqs.extend(rule.guard.ineqs.iter().cloned());
-    }
-    for iq in &seed_ineqs {
-        push_normalized_dir(&mut forms, &iq.coeffs);
+    let mut forms: Vec<Vec<i64>> = Vec::new();
+    let push_pair = |forms: &mut Vec<Vec<i64>>, iq: &ItsLinIneq| {
+        push_normalized_dir(forms, &iq.coeffs);
         if let Some(neg) = iq.flipped() {
-            push_normalized_dir(&mut forms, &neg.coeffs);
+            push_normalized_dir(forms, &neg.coeffs);
         }
+    };
+    // Priority 1: `bad_guard.ineqs`
+    for iq in &query.bad_guard.ineqs {
+        push_pair(&mut forms, iq);
     }
+    // Priority 2: 1-step `bad_guard` pullbacks
     for iq in &query.bad_guard.ineqs {
         for sign in [1i64, -1] {
             let dir: Option<Vec<i64>> = iq.coeffs.iter().map(|&c| c.checked_mul(sign)).collect();
@@ -335,6 +330,33 @@ pub(crate) fn discover_per_loc_polyhedron(
                     }
                 }
             }
+        }
+    }
+    // Priority 3: `rule.guard.ineqs`
+    for rule in &its.rules {
+        for iq in &rule.guard.ineqs {
+            push_pair(&mut forms, iq);
+        }
+    }
+    // Priority 4: `init_constraints.ineqs`
+    for iq in &its.init_constraints.ineqs {
+        push_pair(&mut forms, iq);
+    }
+    // Priority 5: unit vectors `±e_i`
+    for i in 0..n {
+        let mut pos = vec![0i64; n];
+        pos[i] = 1;
+        push_normalized_dir(&mut forms, &pos);
+        pos[i] = -1;
+        push_normalized_dir(&mut forms, &pos);
+    }
+    // Priority 6: remaining octagonal forms up to `MAX_TEMPLATE_FORMS`
+    if n <= 12 {
+        for f in octagonal_forms(n) {
+            if forms.len() >= MAX_TEMPLATE_FORMS {
+                break;
+            }
+            push_normalized_dir(&mut forms, &f);
         }
     }
 

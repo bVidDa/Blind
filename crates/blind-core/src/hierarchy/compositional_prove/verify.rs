@@ -341,6 +341,111 @@ pub(crate) fn verify_divmod_body(
     true
 }
 
+pub(crate) fn verify_onehot_ring_body(
+    ops: &[CompactOp],
+    width: usize,
+    timer: usize,
+    guard: Option<usize>,
+    counter: Option<usize>,
+    ring: &OneHotRingDivModSummary,
+) -> bool {
+    let d = ring.ring_vars.len();
+    let q = ring.quotient_var;
+    if !(2..=MAX_DIVMOD_DIVISOR as usize).contains(&d)
+        || q >= width
+        || q == timer
+        || counter == Some(q)
+        || guard.is_some_and(|g| ops_write_var(ops, g))
+        || !ring.fixed_vars.windows(2).all(|w| w[0].0 < w[1].0)
+        || !ring.extra_deltas.windows(2).all(|w| w[0].0 < w[1].0)
+    {
+        return false;
+    }
+    let mut ring_pos = vec![None; width];
+    for (idx, &rv) in ring.ring_vars.iter().enumerate() {
+        if rv >= width || rv == q || rv == timer || counter == Some(rv) || ring_pos[rv].is_some() {
+            return false;
+        }
+        ring_pos[rv] = Some(idx);
+    }
+    let (mut fixed_map, mut extra_map) = (vec![None; width], vec![0i64; width]);
+    for &(v, c) in &ring.fixed_vars {
+        if v >= width
+            || c < 0
+            || v == timer
+            || v == q
+            || counter == Some(v)
+            || ring_pos[v].is_some()
+        {
+            return false;
+        }
+        fixed_map[v] = Some(c);
+    }
+    for &(v, delta) in &ring.extra_deltas {
+        if v >= width
+            || delta <= 0
+            || v == timer
+            || v == q
+            || counter == Some(v)
+            || ring_pos[v].is_some()
+            || fixed_map[v].is_some()
+        {
+            return false;
+        }
+        extra_map[v] = delta;
+    }
+    for phase in 0..d {
+        let mut init_state: Vec<ItsLinExpr> = (0..width)
+            .map(|v| {
+                if let Some(rp) = ring_pos[v] {
+                    lin_const(width, i64::from(rp == phase))
+                } else if let Some(c) = fixed_map[v] {
+                    lin_const(width, c)
+                } else {
+                    ItsLinExpr::var(width, v)
+                }
+            })
+            .collect();
+        if let Some(g) = guard {
+            if fixed_map[g].is_none() && ring_pos[g].is_none() && g != q {
+                init_state[g] = ItsLinExpr::new(ItsLinExpr::var(width, g).coeffs, 1);
+            }
+        }
+        let Some(branches) = sym_exec_flat_ops(
+            ops,
+            vec![BodyBranch {
+                state: init_state.clone(),
+                guard: ItsConjunction::truth(),
+            }],
+        ) else {
+            return false;
+        };
+        let next_phase = (phase + 1) % d;
+        let carry = i64::from(phase + 1 == d);
+        if branches.is_empty()
+            || !branches.iter().all(|br| {
+                (0..width).all(|v| {
+                    let exp = if let Some(rp) = ring_pos[v] {
+                        lin_const(width, i64::from(rp == next_phase))
+                    } else if v == q {
+                        ItsLinExpr::new(ItsLinExpr::var(width, q).coeffs, carry)
+                    } else if let Some(c) = fixed_map[v] {
+                        lin_const(width, c)
+                    } else if guard == Some(v) {
+                        init_state[v].clone()
+                    } else {
+                        ItsLinExpr::new(ItsLinExpr::var(width, v).coeffs, extra_map[v])
+                    };
+                    br.state[v] == exp
+                })
+            })
+        {
+            return false;
+        }
+    }
+    true
+}
+
 pub(crate) fn verify_call_summary_static(
     region: &RegionIr,
     item_index: usize,
@@ -395,6 +500,9 @@ pub(crate) fn verify_call_summary_static(
                 }
                 CallSummaryKind::DivModCall(dm) => {
                     verify_divmod_body(&ops, region.width, tu, gu, cu, dm)
+                }
+                CallSummaryKind::OneHotRingDivMod(ring) => {
+                    verify_onehot_ring_body(&ops, region.width, tu, gu, cu, ring)
                 }
                 CallSummaryKind::DeadCall { .. } => unreachable!(),
             }

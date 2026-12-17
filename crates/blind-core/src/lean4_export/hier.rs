@@ -441,6 +441,13 @@ pub fn export_lean4_region_theorem(
     if let Some(ops) = region.flat_ops() {
         return super::export_lean4_theorem(ops, region.width, initial, cert);
     }
+    if let ProofAxiom::HierBackwardBasin(hbb) = &cert.axiom {
+        if let Some(src) =
+            crate::proof_cert::emit_lean4_hier_backward_basin(region, initial, hbb, "never_zero")
+        {
+            return src;
+        }
+    }
     let mut s = String::with_capacity(4096);
     let pid_label = cert.pid.as_deref().unwrap_or("custom");
     let sv = cert.stop_var;
@@ -495,6 +502,17 @@ pub fn export_lean4_region_theorem(
                 initial,
                 sv,
                 hier_ml,
+            );
+        }
+        ProofAxiom::HierSinkProjected { kept_vars, inner } => {
+            super::hier_slice::emit_hier_sink_projected_lean4(
+                &mut s,
+                region,
+                &root_steps,
+                initial,
+                sv,
+                kept_vars,
+                inner,
             );
         }
         _ => {}

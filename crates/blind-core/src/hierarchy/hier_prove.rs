@@ -15,7 +15,11 @@ use blind_ir::{RegionIr, RegionItem};
 use rustc_hash::FxHashMap;
 
 use crate::hierarchy::compositional_prove::{try_prove_compositional_hier, verify_hier_its_cert};
+use crate::hierarchy::hier_slice::{try_prove_hier_sink_sliced, verify_hier_sink_slice_cert};
 use crate::hierarchy::multiloc_prove::{try_prove_hier_multiloc, verify_hier_multiloc_cert};
+use crate::l0::hier_past_basin::{
+    try_prove_never_hier_backward_basin, verify_hier_backward_basin_cert,
+};
 use crate::l0::periodic_orbit::{PeriodicOrbitCert, MAX_PERIODIC_PERIOD, MAX_PERIODIC_PREFIX};
 use crate::literal::{eval_region_literal, exec_op_nat};
 use crate::proof_cert::{
@@ -381,9 +385,12 @@ pub fn prove_never_region_certificate(
         ProofAxiom::RecurrentGuardLock { prefix_steps }
     } else if let Some(hier_its) = try_prove_compositional_hier(region, initial, stop_var) {
         ProofAxiom::HierarchicalItsSummary(hier_its)
-    } else {
-        let hier_ml = try_prove_hier_multiloc(region, initial, stop_var)?;
+    } else if let Some(hier_ml) = try_prove_hier_multiloc(region, initial, stop_var) {
         ProofAxiom::HierarchicalMultiLocIts(hier_ml)
+    } else if let Some(hbb) = try_prove_never_hier_backward_basin(region, initial, stop_var) {
+        ProofAxiom::HierBackwardBasin(hbb)
+    } else {
+        try_prove_hier_sink_sliced(region, initial, stop_var)?
     };
 
     let cert = ProofCertificate {
@@ -469,6 +476,15 @@ pub fn verify_proof_region_certificate(
         }
         ProofAxiom::HierarchicalMultiLocIts(hier_ml) => {
             verify_hier_multiloc_cert(region, initial, sv, hier_ml)
+        }
+        ProofAxiom::HierSinkProjected { kept_vars, inner } => {
+            verify_hier_sink_slice_cert(region, initial, sv, kept_vars, inner)
+        }
+        ProofAxiom::HierBackwardBasin(hbb) => {
+            if hbb.stop_var != sv || !verify_hier_backward_basin_cert(region, initial, hbb) {
+                return Err(ProofError::InvalidHierBackwardBasinCertificate);
+            }
+            Ok(())
         }
         _ => Err(ProofError::DimensionMismatch),
     }

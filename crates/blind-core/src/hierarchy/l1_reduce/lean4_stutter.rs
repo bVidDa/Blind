@@ -266,9 +266,9 @@ pub(super) fn emit_lean4_stuttering(region: &RegionIr, red: &L1Reduction) -> Opt
              \x20     simp only [iterBody, hg, ite_false, iterL0]; rw [stepL0_exit s (Or.inr hg0)]\n\
              \x20     have hw : withTC s (n + 1 - 0) ({c_expr} + 0) = s := by cases s; simp only [withTC] at * <;> grind\n\
              \x20     rw [hw]\n\n\
-             theorem l1_reduce_stuttering_equiv (s : State) :\n\
-             \x20 stepL1 s = project (iterL0 (callIters s + 1) (lift s)) := by\n\
-             \x20 unfold callIters; rw [iterL0_sim s.v{t} s rfl, project_lift]; unfold stepL1 evalCall\n\
+             theorem l1_reduce_stuttering_lift (s : State) :\n\
+             \x20 iterL0 (callIters s + 1) (lift s) = lift (stepL1 s) := by\n\
+             \x20 unfold callIters; rw [iterL0_sim s.v{t} s rfl]; congr 1; unfold stepL1 evalCall\n\
              \x20 by_cases htg : s.v{t} > 0 ∧ s.v{g} > 0\n\
              \x20 · simp only [htg, and_self, ite_true]; congr 1\n\
              \x20   dsimp only [withTC]; rw [iterBody_pres_v{t} s.v{t} 0 s]{rw_hpc}\n\
@@ -280,7 +280,10 @@ pub(super) fn emit_lean4_stuttering(region: &RegionIr, red: &L1Reduction) -> Opt
              \x20       obtain ⟨k, hk⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt htp)\n\
              \x20       rw [hk]; simp [iterBody, hg0]\n\
              \x20   have hw : withTC s (s.v{t} - 0) ({c_expr} + 0) = s := by cases s; simp only [withTC] <;> grind\n\
-             \x20   rw [h0]; dsimp only; rw [hw]"
+             \x20   rw [h0]; dsimp only; rw [hw]\n\n\
+             theorem l1_reduce_stuttering_equiv (s : State) :\n\
+             \x20 stepL1 s = project (iterL0 (callIters s + 1) (lift s)) := by\n\
+             \x20 rw [l1_reduce_stuttering_lift, project_lift]"
         );
     } else {
         for &pv in &tc_vars {
@@ -321,9 +324,9 @@ pub(super) fn emit_lean4_stuttering(region: &RegionIr, red: &L1Reduction) -> Opt
              \x20   have hih := ih s1 rfl\n\
              \x20   rw [iterBody_withTC, withTC_withTC] at hih; rw [hih]\n\
              \x20   {succ_close}\n\n\
-             theorem l1_reduce_stuttering_equiv (s : State) :\n\
-             \x20 stepL1 s = project (iterL0 (callIters s + 1) (lift s)) := by\n\
-             \x20 unfold callIters; rw [iterL0_sim s.v{t} s rfl, project_lift]; unfold stepL1 evalCall\n\
+             theorem l1_reduce_stuttering_lift (s : State) :\n\
+             \x20 iterL0 (callIters s + 1) (lift s) = lift (stepL1 s) := by\n\
+             \x20 unfold callIters; rw [iterL0_sim s.v{t} s rfl]; congr 1; unfold stepL1 evalCall\n\
              \x20 by_cases ht : s.v{t} > 0\n\
              \x20 · simp only [ht, ite_true]; congr 1\n\
              \x20   have hpt := iterBody_pres_v{t} s.v{t} s\n\
@@ -331,8 +334,33 @@ pub(super) fn emit_lean4_stuttering(region: &RegionIr, red: &L1Reduction) -> Opt
              \x20   dsimp only [withTC]; congr 1 <;> omega\n\
              \x20 · have ht0 : s.v{t} = 0 := by omega\n\
              \x20   simp only [ht, ite_false]; simp only [ht0, iterBody]; congr 1\n\
-             \x20   cases s; simp only [withTC] at * <;> grind"
+             \x20   cases s; simp only [withTC] at * <;> grind\n\n\
+             theorem l1_reduce_stuttering_equiv (s : State) :\n\
+             \x20 stepL1 s = project (iterL0 (callIters s + 1) (lift s)) := by\n\
+             \x20 rw [l1_reduce_stuttering_lift, project_lift]"
         );
     }
+    let _ = writeln!(
+        out,
+        "\ntheorem iterL0_add (a b : Nat) (f : FlatState) :\n\
+         \x20 iterL0 (a + b) f = iterL0 b (iterL0 a f) := by\n\
+         \x20 induction a generalizing f with\n\
+         \x20 | zero => rw [Nat.zero_add]; rfl\n\
+         \x20 | succ m ih => rw [Nat.succ_add]; exact ih (stepL0 f)\n\n\
+         def runRegion : Nat → State → State\n\
+         \x20 | 0, s => s\n\
+         \x20 | t + 1, s => runRegion t (stepL1 s)\n\n\
+         def totalL0Steps : Nat → State → Nat\n\
+         \x20 | 0, _ => 0\n\
+         \x20 | t + 1, s => (callIters s + 1) + totalL0Steps t (stepL1 s)\n\n\
+         theorem iterL0_runRegion (t : Nat) (s : State) :\n\
+         \x20 iterL0 (totalL0Steps t s) (lift s) = lift (runRegion t s) := by\n\
+         \x20 induction t generalizing s with\n\
+         \x20 | zero => rfl\n\
+         \x20 | succ m ih =>\n\
+         \x20   unfold totalL0Steps runRegion\n\
+         \x20   rw [iterL0_add, l1_reduce_stuttering_lift]\n\
+         \x20   exact ih (stepL1 s)"
+    );
     Some(out)
 }

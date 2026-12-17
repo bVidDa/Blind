@@ -24,7 +24,10 @@ mod cone_router;
 mod cones;
 pub mod hier;
 mod hier_its;
+mod hier_its_summaries;
 mod hier_multiloc;
+mod hier_multiloc_lemmas;
+mod hier_slice;
 pub mod parametric;
 mod past;
 mod periodic;
@@ -116,7 +119,10 @@ pub fn export_lean4_theorem(
             );
             s.push_str(&body);
         }
-        ProofAxiom::HierarchicalItsSummary(_) | ProofAxiom::HierarchicalMultiLocIts(_) => {
+        ProofAxiom::HierarchicalItsSummary(_)
+        | ProofAxiom::HierarchicalMultiLocIts(_)
+        | ProofAxiom::HierSinkProjected { .. }
+        | ProofAxiom::HierBackwardBasin(_) => {
             let _ = writeln!(
                 s,
                 "-- Use export_lean4_region_theorem for hierarchical regions."

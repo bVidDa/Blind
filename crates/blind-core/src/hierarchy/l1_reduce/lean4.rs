@@ -7,6 +7,7 @@ use core::fmt::Write;
 use crate::hierarchy::compositional_prove::{compute_body_must_zero, extract_flat_call_ops};
 use crate::lean4_export::common::{emit_struct_decl, target_mults};
 
+use super::lean4_multi::emit_lean4_multi_call;
 use super::lean4_stutter::emit_lean4_stuttering;
 use super::{
     choose_relay_plan, classify_idempotent_body, propagate_must_zero, split_single_call, IdempKind,
@@ -899,8 +900,16 @@ pub fn emit_lean4_l1_reduce(region: &RegionIr, red: &L1Reduction) -> Option<Stri
         return None;
     }
     match red.regime {
-        L1ReduceRegime::DeadCallElim => emit_lean4_dead_call(region, red),
-        L1ReduceRegime::IdempotentPreGuard => emit_lean4_idempotent(region, red, None),
+        L1ReduceRegime::DeadCallElim => {
+            emit_lean4_dead_call(region, red).or_else(|| emit_lean4_multi_call(region, red))
+        }
+        L1ReduceRegime::IdempotentPreGuard => {
+            if split_single_call(region).is_some() {
+                emit_lean4_idempotent(region, red, None)
+            } else {
+                emit_lean4_multi_call(region, red)
+            }
+        }
         L1ReduceRegime::IdempotentGuardRelay => {
             let sp = split_single_call(region)?;
             let plan = choose_relay_plan(&sp)?;

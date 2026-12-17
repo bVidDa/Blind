@@ -22,6 +22,7 @@ use crate::hierarchy::compositional_prove::{
 use crate::hierarchy::l1_flatten::flatten_l1_to_l0;
 
 mod lean4;
+mod lean4_multi;
 mod lean4_stutter;
 
 pub use lean4::emit_lean4_l1_reduce;
@@ -153,7 +154,7 @@ pub(super) fn propagate_must_zero(ops: &[CompactOp], z: &mut [bool]) {
     }
 }
 
-fn is_valid_tipl_op(op: &CompactOp, width: usize) -> bool {
+pub(super) fn is_valid_tipl_op(op: &CompactOp, width: usize) -> bool {
     if !(1..=2).contains(&op.nsrc) || op.nguard > 2 || op.ntarget > 2 {
         return false;
     }
@@ -185,7 +186,7 @@ fn no_target_feeds_read(ops: &[CompactOp]) -> bool {
         .all(|op| op.target_slice().iter().all(|t| !reads.contains(t)))
 }
 
-fn sorted_compact_op(srcs: &[u32], guards: &[u32], targets: &[u32]) -> CompactOp {
+pub(super) fn sorted_compact_op(srcs: &[u32], guards: &[u32], targets: &[u32]) -> CompactOp {
     let sort2 = |xs: &[u32]| {
         let mut a = [0u32; 2];
         for (i, &v) in xs.iter().enumerate() {
@@ -391,8 +392,78 @@ pub(super) fn split_single_call(region: &RegionIr) -> Option<SingleCallSplit> {
     })
 }
 
+fn try_idempotent_pre_guard_multi(region: &RegionIr) -> Option<L1Reduction> {
+    let w = region.width;
+    let mut must_zero = vec![false; w];
+    let mut raw_ops: Vec<CompactOp> = Vec::new();
+    let mut idemp_calls = 0usize;
+
+    for item in &region.items {
+        match item {
+            RegionItem::FlatBlock(ops) => {
+                if !ops.iter().all(|op| is_valid_tipl_op(op, w)) {
+                    return None;
+                }
+                propagate_must_zero(ops, &mut must_zero);
+                raw_ops.extend_from_slice(ops);
+            }
+            RegionItem::CallNode {
+                timer,
+                guard,
+                counter,
+                child,
+                local_to_parent,
+            } => {
+                let body =
+                    extract_flat_call_ops(w, *timer, *guard, *counter, child, local_to_parent)?;
+                if body.is_empty() || !body.iter().all(|op| is_valid_tipl_op(op, w)) {
+                    return None;
+                }
+                if must_zero[*timer as usize] || guard.is_some_and(|g| must_zero[g as usize]) {
+                    continue;
+                }
+                if guard.is_some_and(|g| ops_write_var(&body, g as usize)) {
+                    return None;
+                }
+                classify_idempotent_body(&body, w)?;
+                let mut seg = Vec::with_capacity(body.len() + 1);
+                for op in &body {
+                    let mut g: SmallVec<[u32; 2]> = op.guard_slice().iter().copied().collect();
+                    if !g.contains(timer) {
+                        if g.len() >= 2 {
+                            return None;
+                        }
+                        g.push(*timer);
+                    }
+                    if let Some(gv) = *guard {
+                        if !g.contains(&gv) {
+                            if g.len() >= 2 {
+                                return None;
+                            }
+                            g.push(gv);
+                        }
+                    }
+                    seg.push(sorted_compact_op(op.src_slice(), &g, op.target_slice()));
+                }
+                let hdr_g: SmallVec<[u32; 1]> = (*guard).into_iter().collect();
+                let hdr_c: SmallVec<[u32; 1]> = (*counter).into_iter().collect();
+                seg.push(sorted_compact_op(&[*timer], &hdr_g, &hdr_c));
+                propagate_must_zero(&seg, &mut must_zero);
+                raw_ops.extend(seg);
+                idemp_calls += 1;
+            }
+        }
+    }
+    if idemp_calls == 0 || raw_ops.is_empty() {
+        return None;
+    }
+    finalize_exact_one_pass(raw_ops, w, 0, L1ReduceRegime::IdempotentPreGuard)
+}
+
 fn try_idempotent_pre_guard(region: &RegionIr) -> Option<L1Reduction> {
-    let sp = split_single_call(region)?;
+    let Some(sp) = split_single_call(region) else {
+        return try_idempotent_pre_guard_multi(region);
+    };
     if sp
         .guard
         .is_some_and(|g| ops_write_var(&sp.body_ops, g as usize))

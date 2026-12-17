@@ -513,6 +513,55 @@ pub fn export_smt2_region_theorem(
     if region.width == 0 || initial.len() != region.width || cert.stop_var >= region.width {
         return None;
     }
+    if let ProofAxiom::HierSinkProjected { kept_vars, inner } = &cert.axiom {
+        let proj = crate::hierarchy::hier_slice::validate_and_project_hier_slice(
+            region,
+            initial,
+            cert.stop_var,
+            kept_vars,
+        )
+        .ok()?;
+        let inner_cert = crate::hierarchy::hier_slice::make_inner_region_cert(&proj, inner);
+        let inner_smt =
+            export_smt2_region_theorem(&proj.slice.sliced_ir, &proj.initial, &inner_cert)?;
+        return Some(format!(
+            "; HierSinkProjected kept_vars={kept_vars:?} (width {} -> {}, depth {} -> {})\n{inner_smt}",
+            region.width, proj.slice.sliced_ir.width, region.depth, proj.slice.sliced_ir.depth
+        ));
+    }
+    if let ProofAxiom::HierBackwardBasin(hbb) = &cert.axiom {
+        if !crate::l0::hier_past_basin::verify_hier_backward_basin_cert(region, initial, hbb) {
+            return None;
+        }
+        if let crate::l0::hier_past_basin::HierBackwardBasinKind::StutteringFlatBasin {
+            flat_cert,
+            ..
+        } = &hbb.kind
+        {
+            let flat = crate::hierarchy::l1_flatten::flatten_l1_to_l0(region)?;
+            let flat_init = flat.map_initial(initial)?;
+            let flat_sv = *flat.orig_to_flat.get(hbb.stop_var)?;
+            let flat_pcert = ProofCertificate {
+                pid: flat.pid_dec.clone(),
+                width: flat.flat_width,
+                stop_var: flat_sv,
+                initial: flat_init.iter().map(Nat::to_decimal_string).collect(),
+                ops_count: flat.flat_ops.len(),
+                axiom: ProofAxiom::BackwardBasinSaturation(flat_cert.clone()),
+            };
+            let smt = super::export_smt2_theorem(
+                &flat.flat_ops,
+                flat.flat_width,
+                &flat_init,
+                &flat_pcert,
+            );
+            return Some(format!(
+                "; HierBackwardBasin (StutteringFlatBasin orig_sv={} -> flat_sv={flat_sv})\n{smt}",
+                hbb.stop_var
+            ));
+        }
+        return None;
+    }
     let sv = cert.stop_var;
     let axiom_label = match &cert.axiom {
         ProofAxiom::NoReachableConsumer => "NoReachableConsumer".to_string(),

@@ -31,6 +31,7 @@ mod hierarchy_past_lean4;
 mod hierarchy_projections;
 mod hierarchy_siblings;
 mod hierarchy_synth;
+mod hierarchy_v310_proofs;
 mod l0_bounds_exact;
 mod l0_bounds_returns;
 mod l0_census_ram;

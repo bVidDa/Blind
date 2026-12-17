@@ -320,6 +320,8 @@ fn find_termination_lasso(its: &MultiLocIts) -> Option<MultiLocVerdict> {
 // Engine 3: Per-Location Modular Residue-Set (`PerLocModular`)
 // ============================================================================
 
+const MAX_MOD_CANDIDATES: usize = 128;
+
 fn discover_per_loc_modular(
     spec: &MultiLocSpec,
     query: &MultiLocSafetyQuery,
@@ -330,7 +332,8 @@ fn discover_per_loc_modular(
 
     let mut candidates: Vec<(i64, Vec<i64>)> = Vec::new();
     let mut push_cand = |m: i64, coeffs: Vec<i64>| {
-        if (2..=64).contains(&m)
+        if candidates.len() < MAX_MOD_CANDIDATES
+            && (2..=64).contains(&m)
             && coeffs.len() == n
             && coeffs.iter().any(|&c| c.rem_euclid(m) != 0)
             && !candidates.iter().any(|(cm, cc)| *cm == m && *cc == coeffs)
@@ -350,23 +353,60 @@ fn discover_per_loc_modular(
             push_cand(mg.modulus, mg.coeffs);
         }
     }
-    if n <= 4 {
+    if n <= 12 {
+        // Prioritize variables appearing in `bad_guard`, then rule guards/updates, then remaining.
+        let mut var_order: Vec<usize> = Vec::with_capacity(n);
+        let mut add_var = |v: usize| {
+            if v < n && !var_order.contains(&v) {
+                var_order.push(v);
+            }
+        };
+        for iq in &query.bad_guard.ineqs {
+            for (v, &c) in iq.coeffs.iter().enumerate() {
+                if c != 0 {
+                    add_var(v);
+                }
+            }
+        }
+        for rule in &its.rules {
+            for iq in &rule.guard.ineqs {
+                for (v, &c) in iq.coeffs.iter().enumerate() {
+                    if c != 0 {
+                        add_var(v);
+                    }
+                }
+            }
+            for (v, upd) in rule.update.iter().enumerate() {
+                if upd.constant != 0 || upd.coeffs.get(v).copied().unwrap_or(0) != 1 {
+                    add_var(v);
+                }
+            }
+        }
+        for v in 0..n {
+            add_var(v);
+        }
+
         for m in [2i64, 3, 4, 6] {
-            for i in 0..n {
+            for &v in &var_order {
                 let mut c = vec![0i64; n];
-                c[i] = 1;
+                c[v] = 1;
                 push_cand(m, c);
             }
-            for i in 0..n {
-                for j in (i + 1)..n {
-                    let mut c1 = vec![0i64; n];
-                    c1[i] = 1;
-                    c1[j] = 1;
-                    push_cand(m, c1);
-                    let mut c2 = vec![0i64; n];
-                    c2[i] = 1;
-                    c2[j] = -1;
-                    push_cand(m, c2);
+            for iq in &query.bad_guard.ineqs {
+                push_cand(m, iq.coeffs.clone());
+            }
+            if n <= 8 {
+                for (ai, &i) in var_order.iter().enumerate() {
+                    for &j in var_order.iter().skip(ai + 1) {
+                        let mut c1 = vec![0i64; n];
+                        c1[i] = 1;
+                        c1[j] = 1;
+                        push_cand(m, c1);
+                        let mut c2 = vec![0i64; n];
+                        c2[i] = 1;
+                        c2[j] = -1;
+                        push_cand(m, c2);
+                    }
                 }
             }
         }
