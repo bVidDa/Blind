@@ -1,5 +1,5 @@
 use super::common::{
-    and_omega, emit_disj_cases, emit_op_split_leaves, emit_runsteps_ind, fmt_int_linexpr,
+    and_omega, and_tac, emit_disj_cases, emit_op_split_leaves, emit_runsteps_ind, fmt_int_linexpr,
     op_branch_eq_prop, target_mults, wrap_disj, OpBranch,
 };
 use super::*;
@@ -141,12 +141,13 @@ impl LeanCtx<'_> {
                 "  have {h}_eq : {} := by\n    unfold stepOp{i} at {h}",
                 op_branch_eq_prop(op, self.width, &prev, &next, tracked, br[i])
             );
+            let rfl_tac = and_tac(tracked.len(), "rfl", "rfl");
             emit_op_split_leaves(
                 s,
                 op,
                 Some(&h),
                 4,
-                &format!("rw [← {h}]; (try dsimp only); {}", and_omega(tracked.len())),
+                &format!("rw [← {h}]; (try dsimp only); (first | {rfl_tac} | omega)"),
             );
             let _ = writeln!(s, "  clear {h}");
         }

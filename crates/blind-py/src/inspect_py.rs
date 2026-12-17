@@ -71,44 +71,63 @@ pub(crate) fn prove_never(
             "initial values must be >= 0",
         )?);
     }
-    let nodes = blind_codec::decode(&pid_nat, &lim, None).map_err(crate::codec_err_to_py)?;
-    let ir = blind_ir::lower_tree(&nodes).map_err(|e| PyValueError::new_err(e.to_string()))?;
-    if init.len() > ir.width {
-        return Err(PyValueError::new_err(
-            "initial length exceeds program width",
-        ));
-    }
-    init.resize(ir.width, blind_bigint::Nat::ZERO);
-    let Some(cert) = blind_core::proof_cert::prove_never_region_certificate(
-        &ir,
-        &init,
-        stop_variable,
-        Some(&pid_nat),
-    ) else {
+    let result = py.allow_threads(move || -> PyResult<_> {
+        let nodes = blind_codec::decode(&pid_nat, &lim, None).map_err(crate::codec_err_to_py)?;
+        let ir = blind_ir::lower_tree(&nodes).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        if init.len() > ir.width {
+            return Err(PyValueError::new_err(
+                "initial length exceeds program width",
+            ));
+        }
+        init.resize(ir.width, blind_bigint::Nat::ZERO);
+        let Some(cert) = blind_core::proof_cert::prove_never_region_certificate(
+            &ir,
+            &init,
+            stop_variable,
+            Some(&pid_nat),
+        ) else {
+            return Ok(None);
+        };
+        let param_src = if parametric {
+            ir.flat_ops().and_then(|ops| {
+                blind_core::lean4_export::export_lean4_parametric_theorem(
+                    ops, ir.width, &init, &cert,
+                )
+            })
+        } else {
+            None
+        };
+        let is_parametric = param_src.is_some();
+        let lean_src = if lean4 {
+            Some(param_src.unwrap_or_else(|| {
+                blind_core::proof_cert::export_lean4_region_theorem(&ir, &init, &cert)
+            }))
+        } else {
+            None
+        };
+        let smt2_src = if smt2 {
+            blind_core::smt2_export::export_smt2_region_theorem(&ir, &init, &cert)
+        } else {
+            None
+        };
+        let cert_json = serde_json::to_string(&cert)
+            .map_err(|e| PyRuntimeError::new_err(format!("serialize error: {e}")))?;
+        let split_bundle = split_spec.then(|| {
+            let bundle =
+                blind_core::lean4_export::export_lean4_split_bundle(&ir, &init, &cert, parametric);
+            (bundle.spec_lean, bundle.proof_lean)
+        });
+        Ok(Some((
+            cert_json,
+            lean_src,
+            smt2_src,
+            is_parametric,
+            split_bundle,
+        )))
+    })?;
+    let Some((cert_json, lean_src, smt2_src, is_parametric, split_bundle)) = result else {
         return Ok(py.None());
     };
-    let param_src = if parametric {
-        ir.flat_ops().and_then(|ops| {
-            blind_core::lean4_export::export_lean4_parametric_theorem(ops, ir.width, &init, &cert)
-        })
-    } else {
-        None
-    };
-    let is_parametric = param_src.is_some();
-    let lean_src = if lean4 {
-        Some(param_src.unwrap_or_else(|| {
-            blind_core::proof_cert::export_lean4_region_theorem(&ir, &init, &cert)
-        }))
-    } else {
-        None
-    };
-    let smt2_src = if smt2 {
-        blind_core::smt2_export::export_smt2_region_theorem(&ir, &init, &cert)
-    } else {
-        None
-    };
-    let cert_json = serde_json::to_string(&cert)
-        .map_err(|e| PyRuntimeError::new_err(format!("serialize error: {e}")))?;
     let out = PyDict::new(py);
     out.set_item("certificate", parse_json_exact(py, &cert_json)?)?;
     out.set_item("lean4", lean_src)?;
@@ -116,11 +135,9 @@ pub(crate) fn prove_never(
     if parametric || split_spec {
         out.set_item("parametric", is_parametric)?;
     }
-    if split_spec {
-        let bundle =
-            blind_core::lean4_export::export_lean4_split_bundle(&ir, &init, &cert, parametric);
-        out.set_item("lean4_spec", bundle.spec_lean)?;
-        out.set_item("lean4_proof", bundle.proof_lean)?;
+    if let Some((spec_lean, proof_lean)) = split_bundle {
+        out.set_item("lean4_spec", spec_lean)?;
+        out.set_item("lean4_proof", proof_lean)?;
     }
     Ok(out.into_any().unbind())
 }

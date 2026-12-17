@@ -15,7 +15,7 @@ use super::common::{
 };
 use super::LeanCtx;
 use crate::l0::pass_polyhedron::{parse_signed_dec, PassLinearInvariantCert};
-use crate::l0::tropical_octagon::{OctagonBound, OctagonDbm, OctagonNeverCert};
+use crate::l0::tropical_octagon::{OctagonDbm, OctagonNeverCert};
 use crate::proof_cert::{ProofAxiom, ProofCertificate};
 
 /// `Comparator`-style split Lean 4 bundle separating the immutable target specification
@@ -26,35 +26,6 @@ pub struct Lean4SplitBundle {
     pub proof_lean: String,
     pub is_parametric: bool,
     pub has_non_vacuity_witness: bool,
-}
-
-fn fmt_nat_oct_bound(st: &str, b: &OctagonBound) -> String {
-    let (mut lhs, mut rhs) = (Vec::new(), Vec::new());
-    let mut push = |v: usize, neg: bool| {
-        if neg {
-            rhs.push(format!("{st}.x{v}"));
-        } else {
-            lhs.push(format!("{st}.x{v}"));
-        }
-    };
-    push(b.lhs_var, b.lhs_neg);
-    push(b.rhs_var, b.rhs_neg);
-    if b.rhs_const > 0 {
-        rhs.push(b.rhs_const.to_string());
-    } else if b.rhs_const < 0 {
-        lhs.push(b.rhs_const.unsigned_abs().to_string());
-    }
-    let l = if lhs.is_empty() {
-        "0".into()
-    } else {
-        lhs.join(" + ")
-    };
-    let r = if rhs.is_empty() {
-        "0".into()
-    } else {
-        rhs.join(" + ")
-    };
-    format!("{l} <= {r}")
 }
 
 fn emit_prefix_check_def(s: &mut String, sv: usize, p_name: &str, tr: usize) {
@@ -240,13 +211,9 @@ fn emit_inv_parametric_shell(
 }
 
 fn build_octagon_parametric(ctx: &LeanCtx<'_>, oct: &OctagonNeverCert) -> (String, String) {
-    let cl: Vec<String> = oct
-        .invariants
-        .iter()
-        .map(|b| fmt_nat_oct_bound("s", b))
-        .collect();
     let dbm = OctagonDbm::from_bounds(ctx.width, &oct.invariants)
         .unwrap_or_else(|| OctagonDbm::top_nonneg(ctx.width));
+    let cl = dbm.minimal_nat_clauses("s");
     emit_inv_parametric_shell(
         ctx,
         &cl,

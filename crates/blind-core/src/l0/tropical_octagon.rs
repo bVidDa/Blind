@@ -673,4 +673,272 @@ impl OctagonDbm {
         }
         dbm.close_strong().then_some(dbm)
     }
+
+    fn minimal_nat_constraints(&self) -> Option<Vec<NatOctConstraint>> {
+        let mut target = self.clone();
+        if !target.close_strong() {
+            return None;
+        }
+        let w = target.w;
+        let lo: Vec<i128> = (0..w)
+            .map(|v| target.lower(v).unwrap_or(0).max(0))
+            .collect();
+        let hi: Vec<Option<i128>> = (0..w).map(|v| target.upper(v)).collect();
+
+        let mut unary = Vec::new();
+        for v in 0..w {
+            if hi[v] == Some(lo[v]) {
+                unary.push(NatOctConstraint::Eq(v, lo[v]));
+            } else {
+                if lo[v] > 0 {
+                    unary.push(NatOctConstraint::Lower(v, lo[v]));
+                }
+                if let Some(h) = hi[v] {
+                    unary.push(NatOctConstraint::Upper(v, h));
+                }
+            }
+        }
+        let unary_len = unary.len();
+
+        let mut pair_eq = Vec::new();
+        let mut pair_ineq = Vec::new();
+        for i in 0..w {
+            for j in (i + 1)..w {
+                let s_hi = target.sum_upper(i, j);
+                let s_lo = target.sum_lower(i, j).filter(|&c| c > 0);
+                let s_hi_tight = s_hi.filter(|&c| {
+                    hi[i]
+                        .zip(hi[j])
+                        .and_then(|(a, b)| a.checked_add(b))
+                        .is_none_or(|ub| c < ub)
+                });
+                let s_lo_tight = s_lo.filter(|&c| lo[i].checked_add(lo[j]).is_none_or(|lb| c > lb));
+                if let (Some(sh), Some(sl)) = (s_hi, s_lo) {
+                    if sh == sl && (s_hi_tight.is_some() || s_lo_tight.is_some()) {
+                        pair_eq.push(NatOctConstraint::SumEq(i, j, sh));
+                    } else {
+                        if let Some(c) = s_hi_tight {
+                            pair_ineq.push(NatOctConstraint::SumLe(i, j, c));
+                        }
+                        if let Some(c) = s_lo_tight {
+                            pair_ineq.push(NatOctConstraint::SumGe(i, j, c));
+                        }
+                    }
+                } else {
+                    if let Some(c) = s_hi_tight {
+                        pair_ineq.push(NatOctConstraint::SumLe(i, j, c));
+                    }
+                    if let Some(c) = s_lo_tight {
+                        pair_ineq.push(NatOctConstraint::SumGe(i, j, c));
+                    }
+                }
+
+                let d_ij = target.diff_upper(i, j);
+                let d_ji = target.diff_upper(j, i);
+                let d_ij_tight = d_ij.filter(|&c| {
+                    hi[i]
+                        .and_then(|h| h.checked_sub(lo[j]))
+                        .is_none_or(|ub| c < ub)
+                });
+                let d_ji_tight = d_ji.filter(|&c| {
+                    hi[j]
+                        .and_then(|h| h.checked_sub(lo[i]))
+                        .is_none_or(|ub| c < ub)
+                });
+                if let (Some(a), Some(b)) = (d_ij, d_ji) {
+                    if a.checked_add(b) == Some(0) && (d_ij_tight.is_some() || d_ji_tight.is_some())
+                    {
+                        pair_eq.push(NatOctConstraint::DiffEq(i, j, a));
+                    } else {
+                        if let Some(c) = d_ij_tight {
+                            pair_ineq.push(NatOctConstraint::DiffLe(i, j, c));
+                        }
+                        if let Some(c) = d_ji_tight {
+                            pair_ineq.push(NatOctConstraint::DiffLe(j, i, c));
+                        }
+                    }
+                } else {
+                    if let Some(c) = d_ij_tight {
+                        pair_ineq.push(NatOctConstraint::DiffLe(i, j, c));
+                    }
+                    if let Some(c) = d_ji_tight {
+                        pair_ineq.push(NatOctConstraint::DiffLe(j, i, c));
+                    }
+                }
+            }
+        }
+
+        let mut all = unary;
+        all.extend(pair_eq);
+        all.extend(pair_ineq);
+        let mut keep = vec![true; all.len()];
+        let rebuild = |keep: &[bool]| -> Option<Self> {
+            let mut dbm = Self::top_nonneg(w);
+            for (c, &k) in all.iter().zip(keep.iter()) {
+                if k {
+                    c.apply(&mut dbm);
+                }
+            }
+            dbm.close_strong().then_some(dbm)
+        };
+        if rebuild(&keep).as_ref() == Some(&target) {
+            // Greedily drop redundant pairwise inequalities, then pairwise equalities,
+            // then unary upper bounds already implied by sum/diff constraints.
+            for idx in (unary_len..all.len()).rev() {
+                keep[idx] = false;
+                if rebuild(&keep).as_ref() != Some(&target) {
+                    keep[idx] = true;
+                }
+            }
+            for idx in 0..unary_len {
+                if matches!(all[idx], NatOctConstraint::Upper(_, _)) {
+                    keep[idx] = false;
+                    if rebuild(&keep).as_ref() != Some(&target) {
+                        keep[idx] = true;
+                    }
+                }
+            }
+        }
+        Some(
+            all.into_iter()
+                .zip(keep)
+                .filter_map(|(c, k)| k.then_some(c))
+                .collect(),
+        )
+    }
+
+    /// Emit a minimal, 100% `close_strong()`-equivalent set of pure-`Nat` Lean 4 clauses
+    /// (zero `Int` casts, zero `Nat` underflow subtraction).
+    #[must_use]
+    pub(crate) fn minimal_nat_clauses(&self, st: &str) -> Vec<String> {
+        match self.minimal_nat_constraints() {
+            Some(cs) => cs.iter().map(|c| c.fmt_lean(st)).collect(),
+            None => vec!["False".into()],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NatOctConstraint {
+    Eq(usize, i128),
+    Lower(usize, i128),
+    Upper(usize, i128),
+    SumEq(usize, usize, i128),
+    SumLe(usize, usize, i128),
+    SumGe(usize, usize, i128),
+    DiffEq(usize, usize, i128),
+    DiffLe(usize, usize, i128),
+}
+
+impl NatOctConstraint {
+    fn apply(self, dbm: &mut OctagonDbm) {
+        match self {
+            Self::Eq(v, c) => {
+                dbm.constrain_lower(v, c);
+                dbm.constrain_upper(v, c);
+            }
+            Self::Lower(v, c) => dbm.constrain_lower(v, c),
+            Self::Upper(v, c) => dbm.constrain_upper(v, c),
+            Self::SumEq(i, j, c) => {
+                dbm.constrain_sum_lower(i, j, c);
+                dbm.constrain_sum_upper(i, j, c);
+            }
+            Self::SumLe(i, j, c) => dbm.constrain_sum_upper(i, j, c),
+            Self::SumGe(i, j, c) => dbm.constrain_sum_lower(i, j, c),
+            Self::DiffEq(i, j, d) => {
+                dbm.constrain_diff(i, j, d);
+                if let Some(nd) = d.checked_neg() {
+                    dbm.constrain_diff(j, i, nd);
+                }
+            }
+            Self::DiffLe(i, j, d) => dbm.constrain_diff(i, j, d),
+        }
+    }
+
+    fn fmt_lean(self, st: &str) -> String {
+        match self {
+            Self::Eq(v, c) => format!("{st}.x{v} = {c}"),
+            Self::Lower(v, c) => format!("{c} <= {st}.x{v}"),
+            Self::Upper(v, c) => format!("{st}.x{v} <= {c}"),
+            Self::SumEq(i, j, c) => format!("{st}.x{i} + {st}.x{j} = {c}"),
+            Self::SumLe(i, j, c) => format!("{st}.x{i} + {st}.x{j} <= {c}"),
+            Self::SumGe(i, j, c) => format!("{c} <= {st}.x{i} + {st}.x{j}"),
+            Self::DiffEq(i, j, d) => match d.cmp(&0) {
+                core::cmp::Ordering::Equal => format!("{st}.x{i} = {st}.x{j}"),
+                core::cmp::Ordering::Greater => format!("{st}.x{i} = {st}.x{j} + {d}"),
+                core::cmp::Ordering::Less => {
+                    format!("{st}.x{i} + {} = {st}.x{j}", d.unsigned_abs())
+                }
+            },
+            Self::DiffLe(i, j, d) => match d.cmp(&0) {
+                core::cmp::Ordering::Equal => format!("{st}.x{i} <= {st}.x{j}"),
+                core::cmp::Ordering::Greater => format!("{st}.x{i} <= {st}.x{j} + {d}"),
+                core::cmp::Ordering::Less => {
+                    format!("{st}.x{i} + {} <= {st}.x{j}", d.unsigned_abs())
+                }
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_strong_closure_equiv(dbm: &OctagonDbm) -> Vec<String> {
+        let cs = dbm
+            .minimal_nat_constraints()
+            .expect("consistent octagon must produce minimal constraints");
+        let mut rebuilt = OctagonDbm::top_nonneg(dbm.w);
+        for c in &cs {
+            c.apply(&mut rebuilt);
+        }
+        assert!(rebuilt.close_strong());
+        assert_eq!(rebuilt, *dbm);
+        let clauses = dbm.minimal_nat_clauses("st");
+        assert_eq!(clauses.len(), cs.len());
+        for cl in &clauses {
+            assert!(
+                !cl.contains('-'),
+                "unexpected subtraction in Nat clause: {cl}"
+            );
+            assert!(
+                !cl.contains("Int"),
+                "unexpected Int cast in Nat clause: {cl}"
+            );
+        }
+        clauses
+    }
+
+    #[test]
+    fn minimal_nat_clauses_preserves_strong_closure() {
+        // 1. Conservation sum equality: unary uppers implied by `x0 + x1 = 5` must be omitted.
+        let mut dimer = OctagonDbm::top_nonneg(3);
+        dimer.constrain_sum_lower(0, 1, 5);
+        dimer.constrain_sum_upper(0, 1, 5);
+        dimer.constrain_lower(2, 1);
+        dimer.constrain_upper(2, 1);
+        assert!(dimer.close_strong());
+        let cl = assert_strong_closure_equiv(&dimer);
+        assert_eq!(cl, vec!["st.x2 = 1", "st.x0 + st.x1 = 5"]);
+
+        // 2. Transitive difference equalities and mixed pairwise inequalities.
+        let mut chain = OctagonDbm::top_nonneg(4);
+        chain.constrain_lower(0, 2);
+        chain.constrain_upper(0, 2);
+        chain.constrain_diff(1, 2, 3);
+        chain.constrain_diff(2, 1, -3);
+        chain.constrain_diff(2, 3, 0);
+        chain.constrain_diff(3, 2, 0);
+        chain.constrain_sum_upper(2, 3, 10);
+        chain.constrain_lower(3, 1);
+        assert!(chain.close_strong());
+        let cl_chain = assert_strong_closure_equiv(&chain);
+        assert!(cl_chain.len() < chain.export_bounds().len());
+
+        // 3. Unconstrained nonneg orthant emits zero clauses.
+        let mut top = OctagonDbm::top_nonneg(3);
+        assert!(top.close_strong());
+        assert!(assert_strong_closure_equiv(&top).is_empty());
+    }
 }

@@ -1,6 +1,6 @@
 //! Zero-axiom, zero-sorry Lean 4.37.0 exporter for `ConeRouterLock` (Axiom 17).
 
-use super::common::{and_omega, and_omega_strict, emit_disj_cases, emit_runsteps_ind, wrap_disj};
+use super::common::{and_omega_strict, emit_disj_cases, emit_runsteps_ind, wrap_disj};
 use super::*;
 
 impl LeanCtx<'_> {
@@ -44,10 +44,11 @@ impl LeanCtx<'_> {
             if !cr.core_vars.contains(&self.sv) {
                 cl.push(format!("st.x{} > 0", self.sv));
             }
-            if cl.is_empty() {
+            let is_empty = cl.is_empty();
+            if is_empty {
                 cl.push("True".into());
             }
-            cone_lens.push(cl.len());
+            cone_lens.push(if is_empty { 0 } else { cl.len() });
             let _ = writeln!(
                 s,
                 "def routerCone{q} (st : State) : Prop :=\n  {}\n",
@@ -87,10 +88,12 @@ impl LeanCtx<'_> {
                     &id_sym,
                 );
                 let end_st = self.emit_linear_chain(s, &tracked, &br, "st", "");
-                let prf = format!(
-                    "by simp only [routerCone{target}]; {}",
-                    and_omega(cone_lens[target])
-                );
+                let tac = if cone_lens[target] == 0 {
+                    "trivial"
+                } else {
+                    "omega"
+                };
+                let prf = format!("by simp only [routerCone{target}]; {tac}");
                 let _ = writeln!(
                     s,
                     "  unfold routerInv\n  exact {}\n",
@@ -143,10 +146,12 @@ impl LeanCtx<'_> {
                         "theorem routerStep{q}_br{j} (st : State) (h : routerCone{q} st) (hg : {g_prop}) : routerInv (stepPass st) := by\n  simp only [routerCone{q}] at h\n  unfold stepPass"
                     );
                     let end_st = self.emit_linear_chain(s, &tracked, &br, "st", "");
-                    let prf = format!(
-                        "by simp only [routerCone{target}]; {}",
-                        and_omega(cone_lens[target])
-                    );
+                    let tac = if cone_lens[target] == 0 {
+                        "trivial"
+                    } else {
+                        "omega"
+                    };
+                    let prf = format!("by simp only [routerCone{target}]; {tac}");
                     let _ = writeln!(
                         s,
                         "  unfold routerInv\n  exact {}\n",
