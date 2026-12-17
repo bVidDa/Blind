@@ -44,7 +44,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fast_check.ps1 -Mode
 Minimum manual checks if running targeted commands:
 1. `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`
 2. `wasm32-unknown-unknown` checks (pure crates, `blind-dispatch --features extended`, `blind-store --no-default-features`)
-3. `cargo test --release --workspace`
+3. `cargo test --profile release-fast --workspace` (or `--release` for full LTO)
 4. `ruff check python tests scripts benchmarks` and `python -B scripts/run_py_tests.py --backend both`
 5. `python -B benchmarks/run.py --mode smoke`
 6. `python -B scripts/lean4_v240_corpus.py` (Lean `4.37.0` from `lean-toolchain`)

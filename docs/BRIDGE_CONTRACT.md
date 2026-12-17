@@ -1,4 +1,4 @@
-# Blind-TIPL Bridge & Interface Contract (`v3.0.2`)
+# Blind-TIPL Bridge & Interface Contract (`v3.1.0`)
 
 This document specifies the external machine-readable interfaces exposed by **Blind-TIPL** (`blind mcp`, CLI `--json`, `blind-wasm`, and `blind_tipl` Python bindings) and the strict ownership boundary across the three-repository ecosystem.
 
@@ -55,5 +55,5 @@ Launch with `blind mcp [--db <sqlite-wal-path>] [--max-ram-mb <MiB>]`. The serve
 
 - **CLI (`blind`):** 13 subcommands (`decode`, `translate`, `eval`, `repl`, `census`, `synth-matrix`, `leaf-matrix`, `inspect`, `search-seq`, `mcp`, `prove`, `sweep-succinct`, `store`). Structured `--json` flags emit exact base-10 strings for big integers and zero floats in mathematical fields.
 - **WebAssembly (`blind-wasm`):** exports 5 raw C ABI symbols (`blind_wasm_alloc`, `blind_wasm_dealloc`, `blind_wasm_version_ptr`, `blind_wasm_version_len`, `blind_wasm_dispatch`) backed by `blind_dispatch::dispatch_wasm_json` (`19` actions: `health`, `table_window`, `table_cell`, `phase_atlas`, `phase_atlas_classify`, `past_age`, `inverse_hier`, `reduce_l1`, `compile_tipl`, `prime_sieve`, `macro_pyramid`, `query_programs`, `genealogy`, `universal_cts`, `universal_bct`, `universal_rc2cm`, `universal_rc2cm_lean4`, `champion_catalog`, `two_op_decidable_lean4`).
-- **Python (`blind_tipl`):** primary PyO3 extension (`blind_tipl._core`) with automatic panic-safe `ctypes` fallback (`blind_ffi.dll` / `libblind_ffi.so`, selectable via `BLIND_FORCE_CTYPES=1`). Both backends are continuously tested for 100% behavioral parity (`scripts/run_py_tests.py --backend both`).
+- **Python (`blind_tipl`):** primary PyO3 extension (`blind_tipl._core`) with automatic panic-safe `ctypes` fallback (`blind_ffi.dll` / `libblind_ffi.so`, selectable via `BLIND_FORCE_CTYPES=1`; exposes `blind_prime_decompose_query_json` alongside `blind_prime_decompose_json` and `"l1h1_d0"` limits support across `render_macro_pyramid` / `prime_decompose`). Both backends are continuously tested for 100% behavioral parity (`scripts/run_py_tests.py --backend both`).
 - **Rust Crate API Stability:** downstream workspace consumers (`Pimp-PLIM`, `Limb/crates/limb-blind`) depend directly on `blind-bigint`, `blind-codec`, `blind-ir`, and `blind-core` (`Nat`, `decode`, `encode`, `Limits`, `Node`, `Row`, `lower_tree`, `RegionIr`, `Pool`, `PoolConfig`, `StopResult`, `proof_cert::*`).

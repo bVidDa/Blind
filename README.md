@@ -1,4 +1,4 @@
-# Blind-TIPL (`v3.0.2`)
+# Blind-TIPL (`v3.1.0`)
 
 **Blind-TIPL** is an exact, zero-float execution, backward-inversion, and formal verification engine for **TIPL** (*The Integer Programming Language*). Every positive integer $p \in \mathbb{N}^+$ decodes bijectively via `pid-tree-v1` to a deterministic counter-machine AST over $\mathbb{N}^W$ composed of guarded/unguarded delta transfers and nested `CALL` loops. All fast evaluators, `PhaseAtlas` partitions, and non-halting certificates preserve bit-exact equivalence with the literal step-by-step semantics and export standalone proofs checked by **Lean 4.37.0** without `sorry`, custom axioms, or Mathlib.
 
@@ -6,17 +6,17 @@
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
-│  Pimp-PLIM  (v0.5.2) — Unified .xd language & dual-engine compiler      │
+│  Pimp-PLIM  (v0.6.0) — Unified .xd language & dual-engine compiler      │
 │  github.com/bVidDa/Plim · EID / FID / PEID / PFID · pimp-rpc-1          │
-│  Pure-β functions + loops fused into Blind PIDs & Limb LIDs · Lean 4    │
+│  FastDag/Tetrate · 0-open census · Compact loops · --opt · 13 Lean mods │
 └───────────────────┬─────────────────────────────────┬───────────────────┘
                     │ depends on                      │ depends on
                     ▼                                 ▼
 ┌────────────────────────────────────┐  ┌─────────────────────────────────┐
-│  Blind-TIPL  (v3.0.2)              │  │  Limb-TILC  (v1.0.2)            │
+│  Blind-TIPL  (v3.1.0)              │  │  Limb-TILC  (v1.1.0)            │
 │  github.com/bVidDa/Blind           │  │  github.com/bVidDa/Limb         │
 │  Bijective counter machines (PID)  │  │  Bijective pure-β λ-calc (LID)  │
-│  PhaseAtlas · La Gran Tabla · ITS  │  │  BLC 4..=42 · Ω_λ · BB_λ · Golf │
+│  PhaseAtlas · La Gran Tabla · ITS  │  │  BLC 4..=43 · Ω_λ · BB_λ · Golf │
 │  GF(2)/MCM · MCP · WASM · Lean 4   │  │  limb-rpc-1 · 5 deps · Lean 4   │
 └────────────────────────────────────┘  └────────────────┬────────────────┘
                                                          │ opt-in crate
@@ -30,7 +30,7 @@
 
 | Domain | Verified Result | Reproduce (1 Command) | Formal Proof |
 | :--- | :--- | :--- | :--- |
-| **`PhaseAtlas` & Universality Bounds** | `771 / 771` (`100%`) irreducible `k = 2` L0 primes closed; formal `k >= 3` lower bound; `340`-bit guarded `UniversalBctL0` & `785`-bit guardless `UniversalCtsL0` | `cargo test --release -p blind-core --test suite l0_phase_atlas` | `export_two_op_decidable_lean4()`, `UniversalBctL0`, `UniversalCtsL0` |
+| **`PhaseAtlas`, `L1H1-D0` & Universality Bounds** | `771 / 771` (`100%`) irreducible `k = 2` L0 primes closed (`k >= 3` lower bound); Canonical `L2` `PhaseAtlas(0)` `288/368` via `HierSinkSlice`; native `L1H1-D0` `PhaseAtlas` & `|B| = 1` dichotomy; `340`-bit guarded `UniversalBctL0` & `785`-bit guardless `UniversalCtsL0` | `cargo test --profile release-fast -p blind-core --test suite l0_phase_atlas` | `export_two_op_decidable_lean4()`, `BlindL1H1D0Decidable`, `UniversalBctL0`, `UniversalCtsL0` |
 | **L0 Census & Cryptid Closure** | `0` open in 20M 24-bit L0 windows; `0` survivors in `1..=100M` L0 cryptids and `0` open primes in `1..=200M` (Axioms 1–19 incl. `PisanoDoubling`) | `cargo test --release -p blind-core --test suite axioms_pisano_census` | Live Lean 4.37.0 (`0` `sorry`, standard axioms) |
 | **La Gran Tabla & Backward Past ($P^{-1}$)** | Exact 2D `Fate` / `Past` / `Age` rendering in Gödel & Morton coordinates; exact `10^18+` primordial ancestor leaping (`trace_genealogy`) | `cargo test --release -p blind-table` | `HierPast::InfiniteRay`, `BackwardBasinSaturation` |
 | **Linear Circuits (`GF(2)` / `MCM` / `CMM`)** | `Whirlpool` & `Khazad` `64x64` `414` XOR, `AES InvMixColumns` `94` XOR, `AES MixColumns` `90` XOR; optimal `SCM 699829` (`6` ops) & `HEVC`/`VVC` | `cargo test --release -p blind-circuit` | O(k) term-mode `BlindCircuit` / `BlindMcm` / `BlindCmm` Lean 4.37.0 |
@@ -41,26 +41,26 @@
 Requirements: Rust `stable` (with `wasm32-unknown-unknown` target), Python `>= 3.10`, and optionally Lean `4.37.0` (pinned in [`lean-toolchain`](lean-toolchain)).
 
 ```powershell
-# 1. Build and run all Rust tests (--release)
-cargo build --release --workspace
-cargo test --release --workspace
+# 1. Build and run all Rust tests (`--profile release-fast`; use `--release` for LTO binaries)
+cargo build --profile release-fast --workspace --exclude blind-py
+cargo test --profile release-fast --workspace
 
 # 2. Build the PyO3 extension and verify PyO3 == ctypes parity
-cargo build --release -p blind-py --features extension-module
-Copy-Item target\release\_core.dll python\blind_tipl\_core.pyd -Force
-Copy-Item target\release\blind_ffi.dll python\blind_tipl\blind_ffi.dll -Force
+cargo build --profile release-fast -p blind-py --features extension-module
+Copy-Item target\release-fast\_core.dll python\blind_tipl\_core.pyd -Force
+Copy-Item target\release-fast\blind_ffi.dll python\blind_tipl\blind_ffi.dll -Force
 python -B scripts/run_py_tests.py --backend both
 
 # 3. Run the CLI, North Star smoke benchmarks, and Lean 4.37.0 corpus
-.\target\release\blind.exe decode 5633207
-.\target\release\blind.exe eval 7 --input "3 4" --steps 2 --stop 0
+.\target\release-fast\blind.exe decode 5633207
+.\target\release-fast\blind.exe eval 7 --input "3 4" --steps 2 --stop 0
 python -B benchmarks/run.py --mode smoke
 python -B scripts/lean4_v240_corpus.py
 ```
 
 ### Offline WebAssembly Demo
 
-A static, zero-server browser demo built from `crates/blind-wasm` (`wasm32-unknown-unknown`, `[profile.wasm-release]`) lives in [`web/blind-wasm-demo/`](web/blind-wasm-demo/). Serve the folder locally (e.g., `python -m http.server -d web/blind-wasm-demo 8000`) or open `index.html` and select `blind_wasm.wasm`.
+A static, zero-server browser demo built from `crates/blind-wasm` (`wasm32-unknown-unknown`, `[profile.wasm-release]`) lives in [`web/blind-wasm-demo/`](web/blind-wasm-demo/). From a clean checkout, build the `.wasm` module first (`cargo build --profile wasm-release -p blind-wasm --target wasm32-unknown-unknown` and copy `target/wasm32-unknown-unknown/wasm-release/blind_wasm.wasm` into `web/blind-wasm-demo/`), then serve the folder locally (e.g., `python -m http.server -d web/blind-wasm-demo 8000`) or open `index.html` and select `blind_wasm.wasm`.
 
 ## For AI Agents
 
