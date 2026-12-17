@@ -27,16 +27,24 @@ def find_library() -> Path:
     names = _library_names()
     here = Path(__file__).resolve()
     repo_root = here.parents[2]
-    candidates = [
-        here.parent / names[0],
+    bundled = here.parent / names[0]
+    if bundled.is_file():
+        return bundled
+
+    release_cands = [
         repo_root / "target" / "release" / names[0],
-        repo_root / "target" / "debug" / names[0],
+        repo_root / "target" / "release-fast" / names[0],
     ]
-    for c in candidates:
-        if c.is_file():
-            return c
+    existing_rel = [c for c in release_cands if c.is_file()]
+    if existing_rel:
+        return max(existing_rel, key=lambda p: p.stat().st_mtime_ns)
+
+    dbg = repo_root / "target" / "debug" / names[0]
+    if dbg.is_file():
+        return dbg
     raise FileNotFoundError(
-        f"Cannot find {names[0]}. Build with `cargo build --release` or set BLIND_LIB."
+        f"Cannot find {names[0]}. Build with `cargo build --release` "
+        f"(or `--profile release-fast`) or set BLIND_LIB."
     )
 
 

@@ -390,9 +390,9 @@ class Wave46ItsTests(unittest.TestCase):
         self.assertEqual(p_pyo3.stdout, p_ctypes.stdout)
 
     def test_mcp_blind_verify_its_roundtrip(self) -> None:
-        cli_bin = REPO_ROOT / "target" / "release" / "blind.exe"
-        if not cli_bin.exists():
-            cli_bin = REPO_ROOT / "target" / "release" / "blind"
+        from tests._cli_util import find_cli_binary
+
+        cli_bin = find_cli_binary(REPO_ROOT)
         if not cli_bin.exists():
             self.skipTest("release blind CLI binary not built")
 

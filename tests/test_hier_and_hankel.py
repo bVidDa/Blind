@@ -19,10 +19,11 @@ import json
 import os
 import re
 import subprocess
-import sys
 import time
 import unittest
 from pathlib import Path
+
+from tests._cli_util import find_cli_binary
 
 import blind_tipl as ba
 from blind_tipl import _circuit, _programs, _verify, bb_bridge
@@ -31,7 +32,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _blind_exe() -> Path:
-    return REPO_ROOT / "target" / "release" / ("blind.exe" if sys.platform == "win32" else "blind")
+    return find_cli_binary(REPO_ROOT)
 
 
 def _send_rpc(proc: subprocess.Popen[str], msg: dict) -> dict:

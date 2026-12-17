@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import random
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+from tests._cli_util import find_cli_binary
 
 import blind_tipl as ba
 from blind_tipl.oracle import oracle_decode, oracle_evaluate, tree_width
@@ -17,8 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _blind_exe_path() -> Path:
-    name = "blind.exe" if sys.platform == "win32" else "blind"
-    return REPO_ROOT / "target" / "release" / name
+    return find_cli_binary(REPO_ROOT)
 
 
 class CensusAndFuzzTests(unittest.TestCase):

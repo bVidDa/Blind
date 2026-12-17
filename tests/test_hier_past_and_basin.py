@@ -16,6 +16,7 @@ if str(PYTHON_DIR) not in sys.path:
     sys.path.insert(0, str(PYTHON_DIR))
 
 import blind_tipl as ba  # noqa: E402
+from tests._cli_util import find_cli_binary  # noqa: E402
 
 
 def _skip_dup_ctypes_parity() -> bool:
@@ -26,8 +27,7 @@ def _skip_dup_ctypes_parity() -> bool:
 
 
 def _blind_exe() -> Path:
-    name = "blind.exe" if os.name == "nt" else "blind"
-    return REPO_ROOT / "target" / "release" / name
+    return find_cli_binary(REPO_ROOT)
 
 
 def _find_depth2_canonical_pid() -> int:

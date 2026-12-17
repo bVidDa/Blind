@@ -161,11 +161,19 @@ class ApiDispatchAndHygieneTests(unittest.TestCase):
         self.assertIn(4693, [int(p) for p in sw["frontier_pids"]])
 
     def test_wasm_demo_offline_security_hygiene(self) -> None:
-        self.assertTrue((WASM_DEMO_DIR / "blind_wasm.wasm").is_file())
+        wasm_bin = WASM_DEMO_DIR / "blind_wasm.wasm"
+        if wasm_bin.is_file():
+            head = wasm_bin.read_bytes()[:8]
+            self.assertEqual(head, b"\x00asm\x01\x00\x00\x00")
+            self.assertGreater(wasm_bin.stat().st_size, 1024)
         for name in ("index.html", "blind_wasm.js", "style.css"):
-            txt = (WASM_DEMO_DIR / name).read_text(encoding="utf-8")
+            path = WASM_DEMO_DIR / name
+            self.assertTrue(path.is_file(), f"Missing tracked WASM demo asset: {name}")
+            txt = path.read_text(encoding="utf-8")
             self.assertNotIn("http://", txt.lower(), name)
             self.assertNotIn("https://", txt.lower(), name)
+            if name == "blind_wasm.js":
+                self.assertIn("./blind_wasm.wasm", txt)
             if name != "style.css":
                 for bad in ("innerHTML", "outerHTML", "document.write"):
                     self.assertNotIn(bad, txt, f"{name} must not contain {bad}")

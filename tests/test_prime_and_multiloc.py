@@ -31,10 +31,11 @@ if str(PYTHON_DIR) not in sys.path:
 
 import blind_tipl as ba  # noqa: E402
 from blind_tipl import Call, Limits  # noqa: E402
+from tests._cli_util import find_cli_binary  # noqa: E402
 
 
 def _blind_exe() -> Path:
-    return REPO_ROOT / "target" / "release" / ("blind.exe" if sys.platform == "win32" else "blind")
+    return find_cli_binary(REPO_ROOT)
 
 
 def _eq(coeffs: list[int], rhs: int) -> list[dict[str, Any]]:

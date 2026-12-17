@@ -43,14 +43,26 @@ class ModuleResult:
     end_t: float = 0.0
 
 
+def _shared_lib_name() -> str:
+    if sys.platform == "win32":
+        return "blind_ffi.dll"
+    if sys.platform == "darwin":
+        return "libblind_ffi.dylib"
+    return "libblind_ffi.so"
+
+
 def _resolve_blind_lib() -> Path | None:
-    for cand in (
-        REPO_ROOT / "target" / "release" / "blind_ffi.dll",
-        REPO_ROOT / "target" / "release-fast" / "blind_ffi.dll",
-        REPO_ROOT / "python" / "blind_tipl" / "blind_ffi.dll",
-    ):
-        if cand.is_file():
-            return cand
+    lib_name = _shared_lib_name()
+    built = [
+        REPO_ROOT / "target" / "release-fast" / lib_name,
+        REPO_ROOT / "target" / "release" / lib_name,
+    ]
+    existing = [cand for cand in built if cand.is_file()]
+    if existing:
+        return max(existing, key=lambda p: p.stat().st_mtime_ns)
+    bundled = REPO_ROOT / "python" / "blind_tipl" / lib_name
+    if bundled.is_file():
+        return bundled
     return None
 
 

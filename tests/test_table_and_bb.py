@@ -18,6 +18,7 @@ if str(PYTHON_DIR) not in sys.path:
 
 import blind_tipl as ba  # noqa: E402
 from blind_tipl import bb_decider  # noqa: E402
+from tests._cli_util import find_cli_binary  # noqa: E402
 
 _SKINNY_4X4 = [
     [1, 0, 1, 1],
@@ -73,8 +74,7 @@ def _aes_mixcolumns_row_masks() -> list[int]:
 
 
 def _blind_exe() -> Path:
-    name = "blind.exe" if os.name == "nt" else "blind"
-    return REPO_ROOT / "target" / "release" / name
+    return find_cli_binary(REPO_ROOT)
 
 
 def _strip_timing(win: dict[str, Any]) -> dict[str, Any]:

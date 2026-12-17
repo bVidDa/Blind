@@ -12,6 +12,7 @@ from pathlib import Path
 
 import blind_tipl as ba
 from blind_tipl import Call, Limits, prove_never
+from tests._cli_util import find_cli_binary
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,7 +25,7 @@ def _skip_dup_ctypes_parity() -> bool:
 
 
 def _blind_exe() -> Path:
-    return REPO_ROOT / "target" / "release" / ("blind.exe" if sys.platform == "win32" else "blind")
+    return find_cli_binary(REPO_ROOT)
 
 
 def _remap_init(order: dict[int, int], orig: list[int]) -> list[int]:

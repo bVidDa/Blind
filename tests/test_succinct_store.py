@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 
 from blind_tipl import BlindError, Limits, Pool, SuccinctStore, behavioral_hash, build_succinct_store
+from tests._cli_util import find_cli_binary
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 _FNV1A_128_OFFSET = 0x6C62272E07BB014262B821756295C58D
@@ -29,7 +30,7 @@ def _skip_dup_ctypes_parity() -> bool:
 
 
 def _blind_exe() -> Path:
-    return REPO_ROOT / "target" / "release" / ("blind.exe" if sys.platform == "win32" else "blind")
+    return find_cli_binary(REPO_ROOT)
 
 
 def _fnv1a_128(data: bytes) -> str:

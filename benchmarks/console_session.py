@@ -21,11 +21,18 @@ def _find_blind_bin(explicit: Path | None) -> Path:
             raise FileNotFoundError(f"CLI binary not found: {explicit}")
         return explicit
     names = ("blind.exe", "blind") if sys.platform.startswith("win") else ("blind",)
-    for name in names:
-        cand = REPO_ROOT / "target" / "release" / name
-        if cand.is_file():
-            return cand
-    raise FileNotFoundError("Release CLI binary not found. Run: cargo build --release -p blind-cli")
+    built = [
+        REPO_ROOT / "target" / prof / name
+        for prof in ("release-fast", "release")
+        for name in names
+        if (REPO_ROOT / "target" / prof / name).is_file()
+    ]
+    if built:
+        return max(built, key=lambda p: p.stat().st_mtime_ns)
+    raise FileNotFoundError(
+        "Release CLI binary not found. Run: cargo build --release -p blind-cli "
+        "(or --profile release-fast)"
+    )
 
 
 def _run_repl_batch(

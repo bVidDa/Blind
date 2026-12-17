@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+from tests._cli_util import find_cli_binary
 
 import blind_tipl as ba
 from blind_tipl import Limits, Pool, cone_densities, prove_never, simd_census_l0, synthesize_sequence
@@ -16,7 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _blind_exe() -> Path:
-    return REPO_ROOT / "target" / "release" / ("blind.exe" if sys.platform == "win32" else "blind")
+    return find_cli_binary(REPO_ROOT)
 
 
 class Wave28To31Tests(unittest.TestCase):

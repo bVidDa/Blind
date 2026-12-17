@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 import blind_tipl as ba
+from tests._cli_util import find_cli_binary
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PYTHON_DIR = REPO_ROOT / "python"
@@ -24,8 +25,7 @@ def _skip_dup_ctypes_parity() -> bool:
 
 
 def _blind_exe() -> Path:
-    name = "blind.exe" if os.name == "nt" else "blind"
-    return REPO_ROOT / "target" / "release" / name
+    return find_cli_binary(REPO_ROOT)
 
 
 _PARITY_PROBE_SCRIPT = r"""
