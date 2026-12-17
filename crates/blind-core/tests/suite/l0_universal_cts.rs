@@ -23,8 +23,6 @@ use blind_core::l0::universal_cts_lean4::{
 use blind_core::literal::step_ops_nat;
 use blind_core::Pool;
 use blind_ir::lower_tree;
-use std::process::Command;
-use std::time::Instant;
 
 fn nats(xs: &[u64]) -> Vec<Nat> {
     xs.iter().copied().map(Nat::from_u64).collect()
@@ -323,57 +321,9 @@ fn assert_clean_cts_lean4(src: &str, label: &str) {
     }
 }
 
-fn lean_executable() -> std::path::PathBuf {
-    let name = if cfg!(windows) { "lean.exe" } else { "lean" };
-    if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths) {
-            let cand = dir.join(name);
-            if cand.is_file() {
-                return cand;
-            }
-        }
-    }
-    for env_key in ["HOME", "USERPROFILE"] {
-        if let Some(home) = std::env::var_os(env_key) {
-            let cand = std::path::PathBuf::from(home)
-                .join(".elan")
-                .join("bin")
-                .join(name);
-            if cand.is_file() {
-                return cand;
-            }
-        }
-    }
-    std::path::PathBuf::from("lean")
-}
-
-fn verify_live_lean4(src: &str, label: &str) -> f64 {
-    let tmp_file = std::env::temp_dir().join(format!(
-        "blind_w74_cts_{}_{}.lean",
-        label,
-        std::process::id()
-    ));
-    std::fs::write(&tmp_file, src).expect("write temp lean file");
-    let t0 = Instant::now();
-    let out = Command::new(lean_executable())
-        .arg(&tmp_file)
-        .output()
-        .expect("run Lean 4.37.0 via PATH or ~/.elan/bin");
-    let elapsed_s = t0.elapsed().as_secs_f64();
-    let _ = std::fs::remove_file(&tmp_file);
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        out.status.success(),
-        "[{label}] lean failed (exit={:?}) in {elapsed_s:.2}s\n--- STDOUT ---\n{stdout}\n--- STDERR ---\n{stderr}",
-        out.status.code()
-    );
-    elapsed_s
-}
-
 #[test]
 fn lean4_universal_cts_live_verified_zero_axiom_fast() {
-    // 1. Live-verify a small generic fused machine first.
+    // 1. Live-verify a small generic fused machine + FULL 25-state, 52-op, 38-var Universal CTS machine (`785`-bit PID) in 1 Lean batch!
     use FusedL0Instr::{Halt, Inc, JzDecIncZInc};
     let small_prog = vec![
         JzDecIncZInc {
@@ -388,19 +338,25 @@ fn lean4_universal_cts_live_verified_zero_axiom_fast() {
     ];
     let small_src = export_lean4_fused_soundness(2, &small_prog).expect("small fused lean4");
     assert_clean_cts_lean4(&small_src, "small_fused");
-    let small_s = verify_live_lean4(&small_src, "small_fused");
-    println!("Lean 4.37.0 small_fused verified in {small_s:.2}s");
 
-    // 2. Live-verify the FULL 25-state, 52-op, 38-var Universal CTS machine (`785`-bit PID)!
     let cts_src = export_lean4_universal_cts_soundness().expect("export universal CTS lean4");
     assert_clean_cts_lean4(&cts_src, "universal_cts_25s_52op_38v");
-    let cts_s = verify_live_lean4(&cts_src, "universal_cts_25s_52op_38v");
+
+    let batch_ms = crate::lean_batch::verify_lean4_batch(
+        "w74_universal_cts",
+        &[
+            ("small_fused", &small_src),
+            ("universal_cts_25s_52op_38v", &cts_src),
+        ],
+    );
+    let batch_s = batch_ms as f64 / 1000.0;
     println!(
-        "Lean 4.37.0 UniversalCTS (25 states, 52 ops, 38 vars, {} lines) verified in {cts_s:.2}s",
+        "Lean 4.37.0 UniversalCTS batch (small_fused + 25s/52op/38v {} lines) verified in {batch_s:.2}s",
         cts_src.lines().count()
     );
+    let ceiling_s = crate::lean_batch::perf_ceiling_f64(15.0);
     assert!(
-        cts_s < 15.0,
-        "UniversalCTS Lean 4 proof took {cts_s:.2}s (must be < 15.0s)"
+        batch_s < ceiling_s,
+        "UniversalCTS Lean 4 batch took {batch_s:.2}s (must be < {ceiling_s:.1}s)"
     );
 }

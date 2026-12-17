@@ -13,36 +13,10 @@ use blind_core::l0::{synthesize_program_for_sequence, SeqSynthMethod, Synthesize
 use blind_core::literal::eval_region_literal;
 use blind_core::Pool;
 use blind_ir::lower_tree;
-use std::io::Write;
-use std::process::{Command, Stdio};
 use std::time::Instant;
 
-/// Strict zero-axiom, zero-sorry, zero-Mathlib, zero-float audit + live Lean 4.37.0 verification.
-fn lean_executable() -> std::path::PathBuf {
-    let name = if cfg!(windows) { "lean.exe" } else { "lean" };
-    if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths) {
-            let cand = dir.join(name);
-            if cand.is_file() {
-                return cand;
-            }
-        }
-    }
-    for env_key in ["HOME", "USERPROFILE"] {
-        if let Some(home) = std::env::var_os(env_key) {
-            let cand = std::path::PathBuf::from(home)
-                .join(".elan")
-                .join("bin")
-                .join(name);
-            if cand.is_file() {
-                return cand;
-            }
-        }
-    }
-    std::path::PathBuf::from("lean")
-}
-
-fn audit_and_verify_lean4(src: &str, label: &str) -> u128 {
+/// Strict zero-axiom, zero-sorry, zero-Mathlib, zero-float static audit for QDQ Lean 4 modules.
+fn audit_qdq_lean4(src: &str, label: &str) {
     for forbidden in [
         "axiom ",
         "\naxiom",
@@ -87,32 +61,6 @@ fn audit_and_verify_lean4(src: &str, label: &str) -> u128 {
             "[{label}] missing `{required}` in exported Lean 4 module"
         );
     }
-
-    let t0 = Instant::now();
-    let mut child = Command::new(lean_executable())
-        .arg("--stdin")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("run Lean 4.37.0 via PATH or ~/.elan/bin");
-    child
-        .stdin
-        .as_mut()
-        .expect("lean stdin")
-        .write_all(src.as_bytes())
-        .expect("write lean src");
-    let out = child.wait_with_output().expect("wait for lean");
-    let elapsed_ms = t0.elapsed().as_millis();
-    assert!(
-        out.status.success(),
-        "[{label}] live lean failed (status={:?}):\nstdout:\n{}\nstderr:\n{}\n---SRC---\n{}",
-        out.status,
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr),
-        src
-    );
-    elapsed_ms
 }
 
 fn decode_prog(prog: &SynthesizedSequenceProgram) -> (blind_ir::RegionIr, Vec<Nat>) {
@@ -216,11 +164,7 @@ fn wave52_qdq_lean4_ibp_2layer_signed_shift2_and_live_lean() {
 
     let lean_src = export_qdq_lean4(&net, &safe_prop, 64)
         .expect("export_qdq_lean4 must succeed for Safe 2-layer IBP net");
-    let ms = audit_and_verify_lean4(&lean_src, "2layer_ibp_shift2");
-    eprintln!(
-        "[wave52] live lean 2-layer IBP shift=2: {ms} ms ({} lines)",
-        lean_src.lines().count()
-    );
+    audit_qdq_lean4(&lean_src, "2layer_ibp_shift2");
 
     // Negative rounding exactness: y = (-1 + x) >> 1 over x in [-4, 0]
     let net_floor = QdqNetwork {
@@ -240,8 +184,15 @@ fn wave52_qdq_lean4_ibp_2layer_signed_shift2_and_live_lean() {
     // Floor truncation is Safe -> live Lean 4 proof passes!
     let lean_floor = export_qdq_lean4(&net_floor, &prop_nonneg, 64)
         .expect("floor rounding y <= -1 must export Lean 4 proof");
-    let ms_floor = audit_and_verify_lean4(&lean_floor, "neg_shift_floor");
-    eprintln!("[wave52] live lean neg_shift_floor: {ms_floor} ms");
+    audit_qdq_lean4(&lean_floor, "neg_shift_floor");
+    let ms = crate::lean_batch::verify_lean4_batch(
+        "w52_qdq_ibp",
+        &[
+            ("2layer_ibp_shift2", &lean_src),
+            ("neg_shift_floor", &lean_floor),
+        ],
+    );
+    eprintln!("[wave52] live lean IBP batch (2 proofs): {ms} ms");
 
     // Half-up rounding hits y = 0 at x = 0 -> UNSAFE -> MUST return None!
     assert_eq!(eval_qdq_network(&net_halfup, &[0]), vec![0]);
@@ -308,19 +259,11 @@ fn wave52_qdq_lean4_bab_mixed_sign_cancellation_and_live_lean() {
         lean_neg.contains("by_cases"),
         "BaB Lean 4 proof must contain case-splitting `by_cases`"
     );
-    let ms_neg = audit_and_verify_lean4(&lean_neg, "bab_cancel_neg");
-    eprintln!(
-        "[wave52] live lean BaB cancellation (y0 <= -1): {ms_neg} ms ({} lines)",
-        lean_neg.lines().count()
-    );
+    audit_qdq_lean4(&lean_neg, "bab_cancel_neg");
 
     let lean_pos = export_qdq_lean4(&net_cancel, &prop_pos, 512)
         .expect("BaB cancellation y0 >= 1 must export Lean 4 proof");
-    let ms_pos = audit_and_verify_lean4(&lean_pos, "bab_cancel_pos");
-    eprintln!(
-        "[wave52] live lean BaB cancellation (y0 >= 1): {ms_pos} ms ({} lines)",
-        lean_pos.lines().count()
-    );
+    audit_qdq_lean4(&lean_pos, "bab_cancel_pos");
 
     // Non-trivial BaB + shift=1 + multi-clause unsafe property:
     // y0 = ((ReLU(x0 - x1) + ReLU(x1 - x0)) + 2) >> 1 >= 1 everywhere,
@@ -360,11 +303,16 @@ fn wave52_qdq_lean4_bab_mixed_sign_cancellation_and_live_lean() {
     };
     let lean_shift = export_qdq_lean4(&net_cancel_shift, &prop_shift_multi, 512)
         .expect("BaB shift=1 multi-clause net must export Lean 4 proof");
-    let ms_shift = audit_and_verify_lean4(&lean_shift, "bab_cancel_shift1_multi");
-    eprintln!(
-        "[wave52] live lean BaB shift=1 multi-clause: {ms_shift} ms ({} lines)",
-        lean_shift.lines().count()
+    audit_qdq_lean4(&lean_shift, "bab_cancel_shift1_multi");
+    let ms_bab = crate::lean_batch::verify_lean4_batch(
+        "w52_qdq_bab",
+        &[
+            ("bab_cancel_neg", &lean_neg),
+            ("bab_cancel_pos", &lean_pos),
+            ("bab_cancel_shift1_multi", &lean_shift),
+        ],
     );
+    eprintln!("[wave52] live lean BaB batch (3 proofs): {ms_bab} ms");
 
     // Budget exhaustion (`Unknown`) MUST return `None`, NEVER emit a broken proof!
     assert!(
@@ -470,10 +418,13 @@ fn wave52_hankel_fp_arithmetic_and_fast_screen() {
     assert!(checksum > 0);
     eprintln!("[wave52] hankel_fast_screen avg latency: {avg_ns} ns/call");
     #[cfg(not(debug_assertions))]
-    assert!(
-        avg_ns < 5_000,
-        "hankel_fast_screen expected sub-microsecond, got {avg_ns} ns"
-    );
+    {
+        let ceiling = crate::lean_batch::perf_ceiling_u128(5_000);
+        assert!(
+            avg_ns < ceiling,
+            "hankel_fast_screen expected < {ceiling} ns, got {avg_ns} ns"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -551,10 +502,13 @@ fn wave52_birkhoff_b4_deg9_and_deg10_tipl_synthesis() {
     assert_eq!(got_1e12.values[prog.output_var], exp_1e12);
     eprintln!("[wave52] Pool::evaluate H_4(10^12) exact in {eval_us} us");
     #[cfg(not(debug_assertions))]
-    assert!(
-        eval_us < 1_000,
-        "Pool::evaluate H_4(10^12) must complete in < 1 ms, took {eval_us} us"
-    );
+    {
+        let ceiling = crate::lean_batch::perf_ceiling_u128(1_000);
+        assert!(
+            eval_us < ceiling,
+            "Pool::evaluate H_4(10^12) must complete in < {ceiling} us, took {eval_us} us"
+        );
+    }
 
     // Degree-10 polynomial synthesis: 10-simplex Ehrhart polynomial C(n + 10, 10)
     let deg10_prefix: Vec<Nat> = (0u64..12)

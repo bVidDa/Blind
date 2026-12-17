@@ -11,20 +11,6 @@ fn nats(xs: &[u64]) -> Vec<Nat> {
     xs.iter().copied().map(Nat::from_u64).collect()
 }
 
-fn find_lean_exe() -> Option<std::path::PathBuf> {
-    if let Ok(out) = std::process::Command::new("lean").arg("--version").output() {
-        if out.status.success() {
-            return Some(std::path::PathBuf::from("lean"));
-        }
-    }
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    let cand = std::path::PathBuf::from(home)
-        .join(".elan")
-        .join("bin")
-        .join(if cfg!(windows) { "lean.exe" } else { "lean" });
-    cand.is_file().then_some(cand)
-}
-
 fn audit_zero_axiom(src: &str, theorem_name: &str, label: &str) {
     assert!(!src.trim().is_empty(), "[{label}] empty Lean 4 output");
     for (lineno, raw) in src.lines().enumerate() {
@@ -55,26 +41,6 @@ fn audit_zero_axiom(src: &str, theorem_name: &str, label: &str) {
     );
 }
 
-fn verify_live_lean4(src: &str, label: &str) {
-    let lean = find_lean_exe().expect("live Lean 4.37.0 (`lean.exe`) must be available");
-    let tmp = std::env::temp_dir().join(format!(
-        "blind_w68_hier_past_{label}_{}.lean",
-        std::process::id()
-    ));
-    std::fs::write(&tmp, src).expect("write temp lean file");
-    let out = std::process::Command::new(&lean)
-        .arg(&tmp)
-        .output()
-        .expect("run lean");
-    let _ = std::fs::remove_file(&tmp);
-    assert!(
-        out.status.success(),
-        "[{label}] live Lean 4.37.0 rejected proof!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{src}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr),
-    );
-}
-
 #[test]
 fn wave68_flagship_call_pids_19_20_21_41_live_lean4() {
     let cases: &[(u64, &[u64], &str)] = &[
@@ -84,6 +50,7 @@ fn wave68_flagship_call_pids_19_20_21_41_live_lean4() {
         (41, &[0, 0, 0], "pid41_infinite_predecessors"),
     ];
 
+    let mut batch: Vec<(String, String)> = Vec::new();
     for &(pid, target_u64, thm) in cases {
         let nodes = decode(&Nat::from_u64(pid), &Limits::default(), None).expect("decode PID");
         let ir = lower_tree(&nodes).expect("lower PID");
@@ -95,12 +62,19 @@ fn wave68_flagship_call_pids_19_20_21_41_live_lean4() {
         assert!(lean_src.contains("def evalOp0"));
         assert!(lean_src.contains("def iterBody"));
         assert!(lean_src.contains("def evalCall"));
-        verify_live_lean4(&lean_src, &format!("pid_{pid}"));
+        batch.push((format!("pid_{pid}"), lean_src));
     }
+    let refs: Vec<(&str, &str)> = batch
+        .iter()
+        .map(|(l, s)| (l.as_str(), s.as_str()))
+        .collect();
+    crate::lean_batch::verify_lean4_batch("w68_flagship_call_rays", &refs);
 }
 
 #[test]
 fn wave68_general_depth1_call_rays_live_lean4() {
+    let mut batch: Vec<(&str, String)> = Vec::new();
+
     // 1. Counter-bounded delta body sink ray:
     //    Call(header=((0,), (), (1,)), body=(((2, 3), (), ()),)) at [0, 2, 0, 0]
     let delta_sink_tree = vec![Node::Call {
@@ -116,7 +90,7 @@ fn wave68_general_depth1_call_rays_live_lean4() {
         export_lean4_call_infinite_ray(&delta_ir, &nats(&[0, 2, 0, 0]), "delta_counter_body_sink")
             .expect("must certify counter-bounded delta sink CALL");
     audit_zero_axiom(&delta_src, "delta_counter_body_sink", "delta_sink");
-    verify_live_lean4(&delta_src, "delta_sink");
+    batch.push(("delta_sink", delta_src));
 
     // 2. Guarded counter-bounded body sink ray:
     //    Call(header=((0,), (1,), (2,)), body=(((3,), (), ()),)) at [0, 1, 2, 0]
@@ -136,7 +110,7 @@ fn wave68_general_depth1_call_rays_live_lean4() {
     )
     .expect("must certify guarded counter-bounded body sink CALL");
     audit_zero_axiom(&guarded_src, "guarded_counter_body_sink", "guarded_sink");
-    verify_live_lean4(&guarded_src, "guarded_sink");
+    batch.push(("guarded_sink", guarded_src));
 
     // 3. Period-2 body cycle header-draining ray (canonical order: 0=timer, 1=a, 2=tmp, 3=b):
     //    Call(header=((0,), (), ()), body=[(1||2), (3||1), (2||3)]) at [0, 1, 0, 2]
@@ -153,7 +127,7 @@ fn wave68_general_depth1_call_rays_live_lean4() {
         export_lean4_call_infinite_ray(&period2_ir, &nats(&[0, 1, 0, 2]), "period2_header_drain")
             .expect("must certify period-2 header-draining CALL");
     audit_zero_axiom(&period2_src, "period2_header_drain", "period2");
-    verify_live_lean4(&period2_src, "period2");
+    batch.push(("period2", period2_src));
 
     // 4. Multi-item depth-1 region: FlatBlock prefix + CallNode + FlatBlock suffix
     //    Canonical order: Prefix (0||1); Call (2||) [(3||)]; Suffix (1||4) at [0, 0, 0, 0, 5]
@@ -175,7 +149,10 @@ fn wave68_general_depth1_call_rays_live_lean4() {
             .expect("must certify multi-item depth-1 CALL region");
     audit_zero_axiom(&multi_src, "multi_item_call_ray", "multi_item");
     assert!(multi_src.contains("def evalRegion"));
-    verify_live_lean4(&multi_src, "multi_item");
+    batch.push(("multi_item", multi_src));
+
+    let refs: Vec<(&str, &str)> = batch.iter().map(|(l, s)| (*l, s.as_str())).collect();
+    crate::lean_batch::verify_lean4_batch("w68_general_depth1_call_rays", &refs);
 }
 
 #[test]

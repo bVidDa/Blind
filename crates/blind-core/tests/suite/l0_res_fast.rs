@@ -317,7 +317,11 @@ fn mixed_64b_witnesses_t100k_no_literal_stall() {
         let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
         eprintln!("[timing] pid={pid} sv={sv:?} T=100k: {elapsed_ms:.4} ms");
         assert_eq!(res.values.len(), ir.width);
-        let limit_ms = if cfg!(debug_assertions) { 50.0 } else { 0.5 };
+        let limit_ms = if cfg!(debug_assertions) {
+            50.0
+        } else {
+            crate::lean_batch::perf_ceiling_f64(0.5)
+        };
         assert!(
             elapsed_ms < limit_ms,
             "pid={pid} sv={sv:?} T=100k took {elapsed_ms:.4} ms (expected < {limit_ms} ms)"

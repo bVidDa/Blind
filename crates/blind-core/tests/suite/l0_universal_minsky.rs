@@ -17,7 +17,6 @@ use blind_core::l0::universal_l0::{
 use blind_core::literal::step_ops_nat;
 use blind_core::Pool;
 use blind_ir::lower_tree;
-use std::process::Command;
 
 fn nats(xs: &[u64]) -> Vec<Nat> {
     xs.iter().copied().map(Nat::from_u64).collect()
@@ -258,59 +257,17 @@ fn assert_clean_universal_lean4(src: &str, label: &str) {
     }
 }
 
-fn lean_executable() -> std::path::PathBuf {
-    let name = if cfg!(windows) { "lean.exe" } else { "lean" };
-    if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths) {
-            let cand = dir.join(name);
-            if cand.is_file() {
-                return cand;
-            }
-        }
-    }
-    for env_key in ["HOME", "USERPROFILE"] {
-        if let Some(home) = std::env::var_os(env_key) {
-            let cand = std::path::PathBuf::from(home)
-                .join(".elan")
-                .join("bin")
-                .join(name);
-            if cand.is_file() {
-                return cand;
-            }
-        }
-    }
-    std::path::PathBuf::from("lean")
-}
-
-fn verify_live_lean4(src: &str, label: &str) {
-    let tmp_file = std::env::temp_dir().join(format!(
-        "blind_w49_universal_{}_{}.lean",
-        label,
-        std::process::id()
-    ));
-    std::fs::write(&tmp_file, src).expect("write temp lean file");
-    let out = Command::new(lean_executable())
-        .arg(&tmp_file)
-        .output()
-        .expect("run Lean 4.37.0 via PATH or ~/.elan/bin");
-    let _ = std::fs::remove_file(&tmp_file);
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        out.status.success(),
-        "[{label}] lean failed (exit={:?})\n--- STDOUT ---\n{stdout}\n--- STDERR ---\n{stderr}\n--- SOURCE ---\n{src}",
-        out.status.code()
-    );
-}
-
 #[test]
 fn lean4_jzdec_soundness_live_verified_zero_axiom_zero_sorry() {
+    let mut batch: Vec<(&str, String)> = Vec::new();
     for (label, (num_regs, prog)) in [
         ("minsky_add", minsky_add_machine()),
         ("minsky_double", minsky_double_machine()),
     ] {
         let lean_src = export_lean4_jzdec_soundness(num_regs, &prog).expect(label);
         assert_clean_universal_lean4(&lean_src, label);
-        verify_live_lean4(&lean_src, label);
+        batch.push((label, lean_src));
     }
+    let refs: Vec<(&str, &str)> = batch.iter().map(|(l, s)| (*l, s.as_str())).collect();
+    crate::lean_batch::verify_lean4_batch("w49_universal_minsky", &refs);
 }

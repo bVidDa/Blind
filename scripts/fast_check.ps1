@@ -19,6 +19,7 @@ param(
     [ValidateSet("pyo3", "ctypes", "both")]
     [string]$Backends = "both",
     [switch]$SkipBuild,
+    [switch]$Dist,
     [int]$PyJobs = 8
 )
 
@@ -58,33 +59,38 @@ if ($Mode -eq "Quick") {
         python -B scripts/run_py_tests.py --backend pyo3 --jobs $PyJobs
     }
 } else {
+    $TargetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
+    $ProfileDir = if ($Dist) { "release" } else { "release-fast" }
+    $ProfileArgs = if ($Dist) { @("--release") } else { @("--profile", "release-fast") }
+    $ProfileLabel = if ($Dist) { "--release" } else { "--profile release-fast" }
+
     if (-not $SkipBuild) {
-        Invoke-Step "Cargo build --release --workspace + sync _core.pyd & blind_ffi.dll" {
-            cargo build --release --workspace
+        Invoke-Step "Cargo build $ProfileLabel --workspace + sync _core.pyd & blind_ffi.dll" {
+            cargo build @ProfileArgs --workspace --exclude blind-py
             if ($LASTEXITCODE -ne 0) { return }
-            cargo build --release -p blind-py --features extension-module
+            cargo build @ProfileArgs -p blind-py --features extension-module
             if ($LASTEXITCODE -ne 0) { return }
-            Copy-Item -LiteralPath target\release\_core.dll -Destination python\blind_tipl\_core.pyd -Force
-            Copy-Item -LiteralPath target\release\blind_ffi.dll -Destination python\blind_tipl\blind_ffi.dll -Force
+            Copy-Item -LiteralPath "$TargetRoot\$ProfileDir\_core.dll" -Destination python\blind_tipl\_core.pyd -Force
+            Copy-Item -LiteralPath "$TargetRoot\$ProfileDir\blind_ffi.dll" -Destination python\blind_tipl\blind_ffi.dll -Force
         }
     }
 
-    Invoke-Step "Rust non-core crates --release (parallel)" {
-        cargo test --release -p blind-bigint -p blind-codec -p blind-cone -p blind-ir -p blind-its -p blind-bb -p blind-circuit -p blind-ehrhart -p blind-table -p blind-store -p blind-dispatch -p blind-ffi -p blind-cli -p blind-py -p blind-wasm
+    Invoke-Step "Rust non-core crates $ProfileLabel (parallel)" {
+        cargo test @ProfileArgs -p blind-bigint -p blind-codec -p blind-cone -p blind-ir -p blind-its -p blind-bb -p blind-circuit -p blind-ehrhart -p blind-table -p blind-store -p blind-dispatch -p blind-ffi -p blind-cli -p blind-wasm
     }
 
-    Invoke-Step "Rust blind-core functional/Lean/Z3 --release (parallel)" {
+    Invoke-Step "Rust blind-core functional/Lean/Z3 $ProfileLabel (parallel)" {
         $skipArgs = @()
         foreach ($f in $SerialCoreFilters) {
             $skipArgs += "--skip"
             $skipArgs += $f
         }
-        cargo test --release -p blind-core -- @skipArgs
+        cargo test @ProfileArgs -p blind-core -- @skipArgs
     }
 
-    Invoke-Step "Rust blind-core latency-sensitive tests --release (serial)" {
+    Invoke-Step "Rust blind-core latency-sensitive tests $ProfileLabel (serial)" {
         foreach ($f in $SerialCoreFilters) {
-            cargo test --release -p blind-core --test suite $f -- --test-threads=1
+            cargo test @ProfileArgs -p blind-core --test suite $f -- --test-threads=1
             if ($LASTEXITCODE -ne 0) { return }
         }
     }
@@ -95,7 +101,7 @@ if ($Mode -eq "Quick") {
 
     if ($Mode -eq "Full") {
         Invoke-Step "Rust 100k SQLite v5 WAL audit" {
-            cargo test --release -p blind-store --test suite scale_100k_pids_sqlite_v5_wal_audit -- --ignored --test-threads=1
+            cargo test @ProfileArgs -p blind-store --test suite scale_100k_pids_sqlite_v5_wal_audit -- --ignored --test-threads=1
         }
         Invoke-Step "cargo fmt --check + clippy -D warnings + wasm32 + ruff" {
             cargo fmt --check

@@ -47,20 +47,6 @@ fn halts_within(ops: &[CompactOp], init: &[Nat], sv: usize, max_steps: usize) ->
     None
 }
 
-fn find_lean_exe() -> Option<std::path::PathBuf> {
-    if let Ok(out) = std::process::Command::new("lean").arg("--version").output() {
-        if out.status.success() {
-            return Some(std::path::PathBuf::from("lean"));
-        }
-    }
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    let cand = std::path::PathBuf::from(home)
-        .join(".elan")
-        .join("bin")
-        .join(if cfg!(windows) { "lean.exe" } else { "lean" });
-    cand.is_file().then_some(cand)
-}
-
 fn audit_lean4_phase_region(src: &str, sv: usize, label: &str) {
     for bad in [
         "axiom ",
@@ -87,69 +73,10 @@ fn audit_lean4_phase_region(src: &str, sv: usize, label: &str) {
     );
 }
 
-fn verify_live_lean4(src: &str, label: &str) {
-    let lean = find_lean_exe().expect("live Lean 4.37.0 (`lean.exe`) must be available");
-    let tmp = std::env::temp_dir().join(format!(
-        "blind_w71_atlas_{label}_{}.lean",
-        std::process::id()
-    ));
-    std::fs::write(&tmp, src).expect("write temp lean file");
-    let out = std::process::Command::new(&lean)
-        .arg(&tmp)
-        .output()
-        .expect("run lean.exe");
-    let _ = std::fs::remove_file(&tmp);
-    assert!(
-        out.status.success(),
-        "[{label}] live Lean 4.37.0 rejected proof!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{src}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr),
-    );
-}
-
-fn verify_live_z3_qflia(smt2: &str, label: &str) {
+fn audit_smt2_qflia(smt2: &str, label: &str) {
     assert!(
         smt2.contains("(set-logic QF_LIA)"),
         "[{label}] expected QF_LIA logic header"
-    );
-    let tmp = std::env::temp_dir().join(format!(
-        "blind_w71_atlas_{label}_{}.smt2",
-        std::process::id()
-    ));
-    std::fs::write(&tmp, smt2).expect("write temp smt2 file");
-    let script = r#"
-import shutil, subprocess, sys
-src = open(sys.argv[1], encoding="utf-8").read()
-z3_bin = shutil.which("z3")
-if z3_bin:
-    p = subprocess.run([z3_bin, sys.argv[1]], capture_output=True, text=True)
-    if p.returncode != 0:
-        print(p.stdout, p.stderr, file=sys.stderr)
-        sys.exit(p.returncode)
-    lines = [l.strip() for l in p.stdout.splitlines() if l.strip()]
-    assert lines == ["unsat", "unsat", "unsat"], f"unexpected z3 output: {lines}"
-    sys.exit(0)
-import z3
-chunks = src.split("(push 1)")
-header = chunks[0]
-results = []
-for ch in chunks[1:]:
-    body = ch.split("(check-sat)")[0]
-    s = z3.Solver()
-    s.from_string(header + "\n" + body)
-    results.append(str(s.check()))
-assert results == ["unsat", "unsat", "unsat"], f"unexpected z3 results: {results}"
-"#;
-    let out = std::process::Command::new("python")
-        .args(["-c", script, tmp.to_str().unwrap()])
-        .output()
-        .expect("run python z3 verifier");
-    let _ = std::fs::remove_file(&tmp);
-    assert!(
-        out.status.success(),
-        "[{label}] live Z3 rejected QF_LIA SMT2 proof!\nstdout:\n{}\nstderr:\n{}\n--- SMT2 ---\n{smt2}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr),
     );
 }
 
@@ -417,6 +344,9 @@ fn wave71_accuracy_sweep_l0_primes_1_to_1000_and_named_pids() {
 
 #[test]
 fn wave71_live_lean4_and_z3_parametric_phase_region_proofs() {
+    let mut lean_batch: Vec<(String, String)> = Vec::new();
+    let mut z3_batch: Vec<(String, String)> = Vec::new();
+
     // Test 1: Delta `((0, 1) || 2)`, sv=0 -> relaxed super-cone `x0 > x1` (InductiveCone!).
     let ops_delta = vec![op(&[0, 1], &[], &[2])];
     let atlas_delta = build_phase_atlas(&ops_delta, 3, 0).expect("delta atlas");
@@ -438,8 +368,9 @@ fn wave71_live_lean4_and_z3_parametric_phase_region_proofs() {
     let smt_delta =
         emit_smt2_phase_atlas_region(&ops_delta, 3, 0, non_halt_region).expect("smt2 delta region");
     audit_lean4_phase_region(&lean_delta, 0, "delta");
-    verify_live_lean4(&lean_delta, "delta");
-    verify_live_z3_qflia(&smt_delta, "delta");
+    audit_smt2_qflia(&smt_delta, "delta");
+    lean_batch.push(("delta".into(), lean_delta));
+    z3_batch.push(("delta".into(), smt_delta));
 
     // Test 2: 2-layer backward-basin program `Op0: (0, 1 || ); Op1: (2 || 1)`, sv=0:
     //   Basin = {x0 == 0} U {x0 <= x1 + x2}; cone `x0 > x1 + x2` proved by BackwardBasinComplement or InductiveCone!
@@ -454,8 +385,9 @@ fn wave71_live_lean4_and_z3_parametric_phase_region_proofs() {
         emit_lean4_phase_atlas_region(&ops_bb, 3, 0, reg_bb).expect("lean4 2-layer basin");
     let smt_bb = emit_smt2_phase_atlas_region(&ops_bb, 3, 0, reg_bb).expect("smt2 2-layer basin");
     audit_lean4_phase_region(&lean_bb, 0, "basin2");
-    verify_live_lean4(&lean_bb, "basin2");
-    verify_live_z3_qflia(&smt_bb, "basin2");
+    audit_smt2_qflia(&smt_bb, "basin2");
+    lean_batch.push(("basin2".into(), lean_bb));
+    z3_batch.push(("basin2".into(), smt_bb));
 
     // Test 3: Non-convex complement (`Op0: (0,1||); Op1: (1||0); Op2: (2||1)`, sv=0):
     //   `x1 > x0 + x2` flips to `x0' > x1' + x2'` in 1 step -> exercises `BackwardBasinComplement`!
@@ -479,11 +411,12 @@ fn wave71_live_lean4_and_z3_parametric_phase_region_proofs() {
                 emit_smt2_phase_atlas_region(&ops_flip, 3, 0, reg).expect("smt2 flip region");
             let lbl = format!("flip_r{idx}");
             audit_lean4_phase_region(&lean_src, 0, &lbl);
-            verify_live_lean4(&lean_src, &lbl);
-            verify_live_z3_qflia(&smt_src, &lbl);
+            audit_smt2_qflia(&smt_src, &lbl);
             if lean_src.contains("def inBasin") {
                 saw_basin_comp = true;
             }
+            lean_batch.push((lbl.clone(), lean_src));
+            z3_batch.push((lbl, smt_src));
         }
     }
     assert!(
@@ -526,14 +459,15 @@ fn wave71_live_lean4_and_z3_parametric_phase_region_proofs() {
                     .expect("smt2 must succeed whenever lean4 succeeds");
                 let label = format!("pid{pid}_sv{sv}_r{ridx}");
                 audit_lean4_phase_region(&lean_src, sv, &label);
-                verify_live_lean4(&lean_src, &label);
-                verify_live_z3_qflia(&smt_src, &label);
-                live_verified += 1;
+                audit_smt2_qflia(&smt_src, &label);
                 if lean_src.contains("def inBasin") {
                     used_basin_complement += 1;
                 } else {
                     used_inductive_cone += 1;
                 }
+                lean_batch.push((label.clone(), lean_src));
+                z3_batch.push((label, smt_src));
+                live_verified += 1;
                 if live_verified >= 8 && used_inductive_cone >= 2 {
                     break 'outer;
                 }
@@ -541,9 +475,20 @@ fn wave71_live_lean4_and_z3_parametric_phase_region_proofs() {
             }
         }
     }
+
+    let lean_refs: Vec<(&str, &str)> = lean_batch
+        .iter()
+        .map(|(l, s)| (l.as_str(), s.as_str()))
+        .collect();
+    let z3_refs: Vec<(&str, &str)> = z3_batch
+        .iter()
+        .map(|(l, s)| (l.as_str(), s.as_str()))
+        .collect();
+    let ms = crate::lean_batch::verify_lean4_batch("w71_phase_atlas", &lean_refs);
+    crate::lean_batch::verify_z3_3unsat_batch("w71_phase_atlas", &z3_refs);
     eprintln!(
-        "[Wave 71 live Lean 4 + Z3] verified={} (inductive_cone={}, basin_complement={})",
-        live_verified + 2 + usize::from(saw_basin_comp),
+        "[Wave 71 live Lean 4 + Z3] batched {} proofs in {ms}ms (inductive_cone={}, basin_complement={})",
+        lean_refs.len(),
         used_inductive_cone,
         used_basin_complement + usize::from(saw_basin_comp)
     );

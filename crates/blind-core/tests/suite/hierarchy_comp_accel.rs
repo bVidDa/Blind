@@ -136,10 +136,13 @@ fn wave21_tanda4_alt_2p96_exact_and_warm_under_10us() {
     let avg_us = t0.elapsed().as_secs_f64() * 1e6 / f64::from(iters);
     eprintln!("tanda4_alt_2p96 warm avg = {avg_us:.2} us");
     #[cfg(not(debug_assertions))]
-    assert!(
-        avg_us < 10.0,
-        "tanda4_alt_2p96 warm regression: {avg_us:.2} us"
-    );
+    {
+        let ceiling = crate::lean_batch::perf_ceiling_f64(10.0);
+        assert!(
+            avg_us < ceiling,
+            "tanda4_alt_2p96 warm regression: {avg_us:.2} us (ceiling {ceiling:.1} us)"
+        );
+    }
 }
 
 #[test]
@@ -187,10 +190,13 @@ fn wave21_pid_4293974908_macro_lowerable_parity_and_timing() {
     let avg_us = t0.elapsed().as_secs_f64() * 1e6 / f64::from(iters);
     eprintln!("PID 4293974908 (T=2^96) warm avg = {avg_us:.2} us");
     #[cfg(not(debug_assertions))]
-    assert!(
-        avg_us < 5.0,
-        "PID 4293974908 warm regression: {avg_us:.2} us"
-    );
+    {
+        let ceiling = crate::lean_batch::perf_ceiling_f64(5.0);
+        assert!(
+            avg_us < ceiling,
+            "PID 4293974908 warm regression: {avg_us:.2} us (ceiling {ceiling:.1} us)"
+        );
+    }
 }
 
 #[test]

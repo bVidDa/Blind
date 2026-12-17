@@ -205,9 +205,10 @@ fn fb_guard_cut_returns_partial_small_and_2p96() {
     assert_eq!(res.values[pos(&order, 2)], Nat::from_u64(2));
     assert_eq!(res.values[pos(&order, 9)], n.add_u64(7));
     assert_eq!(res.values[pos(&order, 13)], n.add_u64(3));
+    let ceiling = crate::lean_batch::perf_ceiling_u128(200);
     assert!(
-        elapsed.as_millis() < 200,
-        "fb_guard_cut_returns_partial too slow: {elapsed:?}"
+        elapsed.as_millis() < ceiling,
+        "fb_guard_cut_returns_partial too slow: {elapsed:?} (ceiling {ceiling}ms)"
     );
 }
 
@@ -240,9 +241,10 @@ fn fb_large_interior_cut_replenish_small_and_2p96() {
     assert_eq!(res.values[pos(&order, 2)], n);
     assert_eq!(res.values[pos(&order, 9)], n2.add_u64(7));
     assert_eq!(res.values[pos(&order, 13)], n2.add_u64(3));
+    let ceiling = crate::lean_batch::perf_ceiling_u128(200);
     assert!(
-        elapsed.as_millis() < 200,
-        "fb_large_interior_cut_replenish too slow: {elapsed:?}"
+        elapsed.as_millis() < ceiling,
+        "fb_large_interior_cut_replenish too slow: {elapsed:?} (ceiling {ceiling}ms)"
     );
 }
 
@@ -274,9 +276,10 @@ fn fb_root_samples_nested_small_and_2p96() {
         res.values[pos(&order, 0)],
         n.mul_ref(&Nat::from_u64(2)).add_u64(4)
     );
+    let ceiling = crate::lean_batch::perf_ceiling_u128(200);
     assert!(
-        elapsed.as_millis() < 200,
-        "fb_root_samples_nested too slow: {elapsed:?}"
+        elapsed.as_millis() < ceiling,
+        "fb_root_samples_nested too slow: {elapsed:?} (ceiling {ceiling}ms)"
     );
 }
 

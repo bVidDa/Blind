@@ -314,7 +314,17 @@ mod tests {
         PathBuf::from("lean")
     }
 
-    fn run_lean_with_axioms(label: &str, src: &str, thm: &str) -> (u128, String) {
+    fn run_lean_batch_with_axioms(cases: &[(&str, String, &str)]) -> (u128, String) {
+        let mut combined = String::new();
+        for (i, (label, src, thm)) in cases.iter().enumerate() {
+            for bad in ["sorry", "axiom", "omega", "native_decide"] {
+                assert!(!src.contains(bad), "{label} contains forbidden {bad}");
+            }
+            let _ = writeln!(combined, "namespace Case_{i}");
+            combined.push_str(src);
+            let _ = writeln!(combined, "\n#print axioms BlindCircuit.{thm}");
+            let _ = writeln!(combined, "end Case_{i}\n");
+        }
         let start = Instant::now();
         let mut child = Command::new(lean_executable())
             .arg("--stdin")
@@ -327,7 +337,7 @@ mod tests {
             .stdin
             .take()
             .unwrap()
-            .write_all(format!("{src}\n#print axioms BlindCircuit.{thm}\n").as_bytes())
+            .write_all(combined.as_bytes())
             .unwrap();
         let out = child.wait_with_output().unwrap();
         let ms = start.elapsed().as_millis();
@@ -335,18 +345,29 @@ mod tests {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr),
         );
-        assert!(out.status.success(), "{label} failed:\n{stdout}\n{stderr}");
+        assert!(
+            out.status.success(),
+            "CMM batch failed:\n{stdout}\n{stderr}"
+        );
         assert!(
             !stdout.contains("sorryAx")
                 && !stdout.contains("warning:")
                 && !stderr.contains("warning:"),
-            "{label}: {stdout}\n{stderr}"
+            "CMM batch axioms/warnings: {stdout}\n{stderr}"
         );
+        for (i, (label, _, thm)) in cases.iter().enumerate() {
+            let needle = format!("Case_{i}.BlindCircuit.{thm}");
+            assert!(
+                stdout.contains(&needle),
+                "{label}: missing axiom summary `{needle}` in stdout:\n{stdout}"
+            );
+        }
         (ms, stdout.trim().to_string())
     }
 
     #[test]
     fn lean4_cmm_live_vvc_dst7_dct2_and_16x16() {
+        let mut batch: Vec<(&str, String, &str)> = Vec::new();
         for (name, thm, mat) in [
             ("VVC DST-VII 8x8", "vvc_dst7_8x8_equiv", vvc_dst7_8x8()),
             ("VVC DCT-II 8x8", "vvc_dct2_8x8_equiv", vvc_dct2_8x8()),
@@ -355,23 +376,16 @@ mod tests {
             let circ = synthesize_cmm_shl(&mat, CmmOptions::default());
             verify_cmm_circuit(&mat, &circ).unwrap();
             let src = export_cmm_circuit_lean4_named(&circ, thm);
-            for bad in ["sorry", "axiom", "omega", "native_decide"] {
-                assert!(!src.contains(bad), "{name} contains forbidden {bad}");
-            }
-            let (ms, ax) = run_lean_with_axioms(name, &src, thm);
-            println!(
-                "[lean4_cmm] {name} ({} ops, depth {}): exit 0 in {ms}ms | {ax}",
-                circ.op_count, circ.depth
-            );
+            batch.push((name, src, thm));
         }
         let edge = vec![vec![0, 0, 0, 0], vec![-3, 6, -12, 24], vec![0, -8, 0, 0]];
         let c_edge = synthesize_cmm_shl(&edge, CmmOptions::default());
         verify_cmm_circuit(&edge, &c_edge).unwrap();
-        let (ms_e, ax_e) =
-            run_lean_with_axioms("CMM edge", &export_cmm_circuit_lean4(&c_edge), "cmm_equiv");
+        batch.push(("CMM edge", export_cmm_circuit_lean4(&c_edge), "cmm_equiv"));
+        let (ms, ax) = run_lean_batch_with_axioms(&batch);
         println!(
-            "[lean4_cmm] CMM edge ({} ops): exit 0 in {ms_e}ms | {ax_e}",
-            c_edge.op_count
+            "[lean4_cmm] batched {} CMM proofs: exit 0 in {ms}ms | {ax}",
+            batch.len()
         );
     }
 }

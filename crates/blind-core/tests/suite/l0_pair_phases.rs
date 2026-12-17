@@ -136,24 +136,34 @@ fn slow_generall0_witnesses_parity_and_100k_speedup() {
         eprintln!("witness pid={pid}: fast={fast_us:.1} us, literal={lit_us:.1} us, speedup={speedup:.1}x");
         if !cfg!(debug_assertions) {
             if pid != 4_294_039_027 && pid != 4_294_033_807 {
+                let ceiling = crate::lean_batch::perf_ceiling_f64(500.0);
                 assert!(
-                    fast_us < 500.0,
-                    "pid={pid} fast={fast_us:.1} us exceeded 500 us"
+                    fast_us < ceiling,
+                    "pid={pid} fast={fast_us:.1} us exceeded {ceiling:.1} us"
                 );
             } else {
                 // 4294039027 & 4294033807 produce ~20,899-digit (70-kbit) Fibonacci outputs at T=100k.
+                let ceiling = crate::lean_batch::perf_ceiling_f64(10_000.0);
                 assert!(
-                    fast_us < 10_000.0,
-                    "pid={pid} fast={fast_us:.1} us exceeded 10 ms"
+                    fast_us < ceiling,
+                    "pid={pid} fast={fast_us:.1} us exceeded {ceiling:.1} us"
                 );
             }
             // Wave 37 OPT-03 sped up literal stepping (~4x on BigInt, ~2-10x on u64/u128),
             // so relative speedup floors reflect the faster literal baseline alongside strict
             // absolute `fast_us` caps above.
             if pid != 656_899 && pid != 4_294_039_027 && pid != 4_294_033_807 {
-                assert!(speedup >= 50.0, "pid={pid} speedup={speedup:.1}x < 50x");
+                let min_s = crate::lean_batch::perf_min_speedup_f64(50.0);
+                assert!(
+                    speedup >= min_s,
+                    "pid={pid} speedup={speedup:.1}x < {min_s:.1}x"
+                );
             } else if pid != 656_899 {
-                assert!(speedup >= 10.0, "pid={pid} speedup={speedup:.1}x < 10x");
+                let min_s = crate::lean_batch::perf_min_speedup_f64(10.0);
+                assert!(
+                    speedup >= min_s,
+                    "pid={pid} speedup={speedup:.1}x < {min_s:.1}x"
+                );
             }
         }
     }

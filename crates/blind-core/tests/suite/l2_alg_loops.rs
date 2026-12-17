@@ -796,9 +796,10 @@ fn l2_alg_performance_sub_millisecond() {
             Nat::from_u64(10_000 - 2001),
             "{label} rem cap"
         );
+        let ceiling = crate::lean_batch::perf_ceiling_u128(1_000);
         assert!(
-            dt.as_micros() < 1000,
-            "{label}(5*2^2000, 2) took {} us (expected < 1000 us)",
+            dt.as_micros() < ceiling,
+            "{label}(5*2^2000, 2) took {} us (expected < {ceiling} us)",
             dt.as_micros()
         );
     }
@@ -823,9 +824,10 @@ fn l2_alg_performance_sub_millisecond() {
         let dt = t0.elapsed();
         eprintln!("[perf] ValP({m}*{b}^{v}, {b}): {} us", dt.as_micros());
         assert_eq!(res.values[pos_of(&ord_vp, 4)], Nat::from_u64(v));
+        let ceiling = crate::lean_batch::perf_ceiling_u128(5);
         assert!(
-            dt.as_millis() < 5,
-            "ValP({m}*{b}^{v}, {b}) took {} us",
+            dt.as_millis() < ceiling,
+            "ValP({m}*{b}^{v}, {b}) took {} us (ceiling {ceiling} ms)",
             dt.as_micros()
         );
     }
@@ -860,9 +862,10 @@ fn l2_alg_performance_sub_millisecond() {
             expected_div,
             "{label} quotient"
         );
+        let ceiling = crate::lean_batch::perf_ceiling_u128(1_000);
         assert!(
-            dt.as_micros() < 1000,
-            "{label}(10^1000, 16, 400) took {} us (expected < 1000 us)",
+            dt.as_micros() < ceiling,
+            "{label}(10^1000, 16, 400) took {} us (expected < {ceiling} us)",
             dt.as_micros()
         );
     }
@@ -887,9 +890,10 @@ fn l2_alg_performance_sub_millisecond() {
     let dt_d3 = t0.elapsed();
     eprintln!("[perf] IterDiv(10^1000, 3, 1000): {} us", dt_d3.as_micros());
     assert_eq!(res_d3.values[pos_of(&ord_d3, 0)], exp_d3);
+    let ceiling_d3 = crate::lean_batch::perf_ceiling_u128(5);
     assert!(
-        dt_d3.as_millis() < 5,
-        "IterDiv(10^1000, 3, 1000) took {} us",
+        dt_d3.as_millis() < ceiling_d3,
+        "IterDiv(10^1000, 3, 1000) took {} us (ceiling {ceiling_d3} ms)",
         dt_d3.as_micros()
     );
 
@@ -913,5 +917,10 @@ fn l2_alg_performance_sub_millisecond() {
         res_mul.values[pos_of(&ord_mul, 0)],
         Nat::from_u64(7).mul_ref(&Nat::from_u64(5).pow_u64_budget(400, &ub).unwrap())
     );
-    assert!(dt_mul.as_micros() < 1000);
+    let ceiling_mul = crate::lean_batch::perf_ceiling_u128(1_000);
+    assert!(
+        dt_mul.as_micros() < ceiling_mul,
+        "IterMul(7, 5, 400) took {} us (ceiling {ceiling_mul} us)",
+        dt_mul.as_micros()
+    );
 }

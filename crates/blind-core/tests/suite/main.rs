@@ -1,6 +1,7 @@
 //! Unified integration test suite for $crate (single link binary for fast builds).
 
 mod axiom_leap;
+mod axioms_pisano_census;
 mod codec_inspect_radiograph;
 mod cone_router_and_exact;
 mod d0_algebraic_ring;
@@ -69,6 +70,7 @@ mod l0_universal_cts;
 mod l0_universal_minsky;
 mod l2_alg_loops;
 mod lean4_axiom_free;
+mod lean_batch;
 mod phase3_l0_convergence;
 mod stress_audit;
 

@@ -1,8 +1,11 @@
 //! Wave 59B: Real Busy Beaver (`bbchallenge`) formal decider, zero-false-positive
 //! adversarial suite, CTL micro-verifier soundness tests, and live Lean 4.37.0 kernel checking.
 
+use std::fmt::Write as _;
+use std::io::Write as _;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use blind_bb::{
@@ -10,25 +13,44 @@ use blind_bb::{
     BbVerdict, SimOutcome, TuringMachine,
 };
 
-fn find_lean_exe() -> std::path::PathBuf {
-    if let Ok(out) = Command::new("lean").arg("--version").output() {
-        if out.status.success() {
-            return std::path::PathBuf::from("lean");
+fn find_lean_exe() -> &'static PathBuf {
+    static LEAN_EXE: OnceLock<PathBuf> = OnceLock::new();
+    LEAN_EXE.get_or_init(|| {
+        let name = if cfg!(windows) { "lean.exe" } else { "lean" };
+        for key in ["USERPROFILE", "HOME"] {
+            if let Some(home) = std::env::var_os(key) {
+                let toolchains = PathBuf::from(&home).join(".elan").join("toolchains");
+                if let Ok(entries) = std::fs::read_dir(&toolchains) {
+                    let mut cands: Vec<PathBuf> = entries
+                        .filter_map(|e| e.ok().map(|d| d.path()))
+                        .filter(|dir| dir.join("lib").join("lean").join("Init.olean").is_file())
+                        .map(|dir| dir.join("bin").join(name))
+                        .filter(|p| p.is_file())
+                        .collect();
+                    cands.sort();
+                    if let Some(p) = cands.pop() {
+                        return p;
+                    }
+                }
+                let shim = PathBuf::from(home).join(".elan").join("bin").join(name);
+                if shim.is_file() {
+                    return shim;
+                }
+            }
         }
-    }
-    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
-        let cand = std::path::PathBuf::from(home)
-            .join(".elan")
-            .join("bin")
-            .join(if cfg!(windows) { "lean.exe" } else { "lean" });
-        if cand.is_file() {
-            return cand;
+        if let Some(paths) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&paths) {
+                let cand = dir.join(name);
+                if cand.is_file() {
+                    return cand;
+                }
+            }
         }
-    }
-    std::path::PathBuf::from("lean")
+        PathBuf::from("lean")
+    })
 }
 
-fn assert_clean_lean4_and_check(label: &str, code: &str) -> u128 {
+fn assert_clean_lean4_static(label: &str, code: &str) {
     for forbidden in [
         "axiom ",
         "sorry",
@@ -49,31 +71,51 @@ fn assert_clean_lean4_and_check(label: &str, code: &str) -> u128 {
         code.contains("theorem tm_never_halts : ∀ n : Nat, (tmRun n).halted = false"),
         "[{label}] missing tm_never_halts theorem"
     );
+}
 
-    let mut path: PathBuf = std::env::temp_dir();
-    let unique = format!(
-        "blind_bb_{}_{}.lean",
-        label.replace(|c: char| !c.is_ascii_alphanumeric(), "_"),
-        std::process::id()
-    );
-    path.push(unique);
-    std::fs::write(&path, code).expect("write temp .lean file");
-
+fn check_lean4_batch(cases: &[(&str, String)]) -> u128 {
+    let mut combined = String::new();
+    for (i, (label, code)) in cases.iter().enumerate() {
+        assert_clean_lean4_static(label, code);
+        let _ = writeln!(combined, "namespace Case_{i}");
+        combined.push_str(code);
+        let _ = writeln!(combined, "\n#print axioms BlindBB.tm_never_halts");
+        let _ = writeln!(combined, "end Case_{i}\n");
+    }
     let start = Instant::now();
-    let output = Command::new(find_lean_exe())
-        .arg(&path)
-        .output()
+    let mut child = Command::new(find_lean_exe())
+        .arg("--stdin")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .expect("failed to invoke lean 4.37.0");
+    child
+        .stdin
+        .take()
+        .expect("lean stdin")
+        .write_all(combined.as_bytes())
+        .expect("write Lean 4 batch to stdin");
+    let output = child.wait_with_output().expect("wait for lean");
     let elapsed_ms = start.elapsed().as_millis();
-    let _ = std::fs::remove_file(&path);
-
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "[{label}] lean.exe failed (exit {:?}) in {elapsed_ms}ms:\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}",
+        "[blind-bb batch] lean.exe failed (exit {:?}) in {elapsed_ms}ms:\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}",
         output.status.code()
     );
+    assert!(
+        !stdout.contains("sorryAx") && !stdout.contains("ofReduceBool"),
+        "[blind-bb batch] forbidden axiom in stdout:\n{stdout}"
+    );
+    for (i, (label, _)) in cases.iter().enumerate() {
+        let needle = format!("Case_{i}.BlindBB.tm_never_halts");
+        assert!(
+            stdout.contains(&needle),
+            "[{label}] missing axiom summary `{needle}` in stdout:\n{stdout}"
+        );
+    }
     elapsed_ms
 }
 
@@ -322,6 +364,7 @@ fn live_lean4_verification_periodic_translated_and_real_ctl() {
     ];
 
     let mut ctl_verified = 0usize;
+    let mut batch: Vec<(&str, String)> = Vec::with_capacity(cases.len());
     for &(label, spec, expected_cat) in cases {
         let dec = decide_bb_tm(spec, 5_000, true).expect("decide_bb_tm with lean4");
         assert_eq!(dec.status, "non_halting", "[{label}] expected non_halting");
@@ -330,9 +373,8 @@ fn live_lean4_verification_periodic_translated_and_real_ctl() {
             "[{label}] category mismatch: got {}",
             dec.category
         );
-        let lean = dec.lean4.as_deref().expect("expected lean4 proof string");
-        let ms = assert_clean_lean4_and_check(label, lean);
-        eprintln!("[LEAN4 4.37.0 PASS] {label:22} cat={expected_cat:17} spec={spec} ({ms} ms)");
+        let lean = dec.lean4.expect("expected lean4 proof string");
+        batch.push((label, lean));
         if let BbVerdict::NonHalting {
             proof: BbNonHaltingProof::Ctl { certificate },
         } = &dec.verdict
@@ -342,6 +384,11 @@ fn live_lean4_verification_periodic_translated_and_real_ctl() {
             ctl_verified += 1;
         }
     }
+    let ms = check_lean4_batch(&batch);
+    eprintln!(
+        "[LEAN4 4.37.0 PASS] batched {} BlindBB proofs in {ms} ms",
+        batch.len()
+    );
     assert!(ctl_verified >= 5, "expected >= 5 real CTL Lean 4 proofs");
 }
 
