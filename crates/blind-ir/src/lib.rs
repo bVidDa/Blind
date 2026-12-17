@@ -3,6 +3,7 @@ pub mod cone_prune;
 pub mod decompose;
 pub mod hash;
 pub mod hier_hoist;
+pub mod hier_prime_sieve;
 pub mod ir;
 pub mod lower;
 pub mod mazurkiewicz;
@@ -26,6 +27,10 @@ pub use hash::{Hasher128, IrHash};
 pub use hier_hoist::{
     analyze_hoist_plan, verify_hoist_soundness, HoistPlan, HoistedBlock, LevelTimerLaw, TripLaw,
 };
+pub use hier_prime_sieve::{
+    classify_prime_sieve_region, prime_factorize_region, prime_normalize_region, RegionPrimeFactor,
+    RegionPrimeFactorization, RegionStrictNormalForm,
+};
 pub use ir::{CompactOp, PortIds, PortSignature, RegionIr, RegionItem};
 pub use lower::{lower_tree, region_from_flat_ops};
 pub use mazurkiewicz::{
@@ -36,9 +41,10 @@ pub use past::{
     box_goe_permille, box_goe_permille_fast, compute_backward_basin, compute_past_age,
     compute_past_age_region, cone_subsumes, has_concrete_predecessor, has_concrete_predecessor_u64,
     inv_prog_concrete, inv_region_concrete, is_conservative_ops, is_symbolic_garden_of_eden,
-    past_ancestor_tree, pullback_op, pullback_op_checked, pullback_prog, state_in_basin,
-    step_op_nat, step_ops_nat, step_ops_nat_in_place, AgeKind, AgeResult, BackwardBasinResult,
-    InDegreeKind, PastCellInfo, PastCone, PastConeLimit, PastExpr, PastTreeResult, PreparedPastOps,
+    partition_region_static_wccs, past_ancestor_tree, pullback_op, pullback_op_checked,
+    pullback_prog, state_in_basin, step_op_nat, step_ops_nat, step_ops_nat_in_place, AgeKind,
+    AgeResult, BackwardBasinResult, InDegreeKind, PastCellInfo, PastCone, PastConeLimit, PastExpr,
+    PastTreeResult, PreparedL1H1D0Past, PreparedPastOps, RegionImageConstraints, WccComponent,
     MAX_PAST_INEQS, MAX_PAST_NESTING_DEPTH, MAX_PAST_VARS,
 };
 pub use prime_sieve::{

@@ -2,6 +2,7 @@ use super::*;
 use crate::lower_tree;
 use crate::past::concrete::step_ops_nat;
 use blind_codec::{decode, Limits};
+use rustc_hash::FxHashSet;
 use std::time::Instant;
 
 fn nats(xs: &[u64]) -> Vec<Nat> {

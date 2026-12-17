@@ -119,7 +119,7 @@ fn map_role(xs: &[u32], f: &mut impl FnMut(u32) -> u32) -> [u32; 2] {
 }
 
 #[inline]
-fn map_and_sort_op(op: &CompactOp, mut f: impl FnMut(u32) -> u32) -> CompactOp {
+pub(crate) fn map_and_sort_op(op: &CompactOp, mut f: impl FnMut(u32) -> u32) -> CompactOp {
     let (ns, ng, nt) = (op.nsrc.min(2), op.nguard.min(2), op.ntarget.min(2));
     CompactOp {
         sources: map_role(&op.sources[..ns as usize], &mut f),
@@ -303,7 +303,7 @@ fn forward_pass1_wide(ops: &mut Vec<CompactOp>) -> usize {
 }
 
 #[inline]
-fn drop_targets_matching(op: &mut CompactOp, pred: impl Fn(u32) -> bool) -> usize {
+pub(crate) fn drop_targets_matching(op: &mut CompactOp, pred: impl Fn(u32) -> bool) -> usize {
     let (mut kept, mut nkept, mut dropped) = ([0u32; 2], 0usize, 0usize);
     for &t in op.target_slice() {
         if pred(t) {
@@ -356,17 +356,17 @@ fn backward_dead_targets(ops: &mut [CompactOp], eff_width: usize) -> usize {
     removed
 }
 
-type OpLexKey = (u8, u8, u8, [u32; 2], [u32; 2], [u32; 2]);
+pub(crate) type OpLexKey = (u8, u8, u8, [u32; 2], [u32; 2], [u32; 2]);
 
 #[inline]
-const fn op_key(op: &CompactOp) -> OpLexKey {
+pub(crate) const fn op_key(op: &CompactOp) -> OpLexKey {
     (
         op.nsrc, op.nguard, op.ntarget, op.sources, op.guards, op.targets,
     )
 }
 
 #[inline]
-fn tentative_op_key(
+pub(crate) fn tentative_op_key(
     op: &CompactOp,
     lookup: impl Fn(u32) -> Option<u32>,
     mut cur_next: u32,
@@ -388,7 +388,7 @@ fn tentative_op_key(
 }
 
 #[inline]
-fn hash_op(h: &mut Hasher128, op: &CompactOp) {
+pub(crate) fn hash_op(h: &mut Hasher128, op: &CompactOp) {
     h.write_u8(op.nsrc);
     h.write_u8(op.nguard);
     h.write_u8(op.ntarget);

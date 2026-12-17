@@ -14,7 +14,9 @@ use crate::ir::{RegionIr, RegionItem};
 use crate::past::concrete::{
     inv_prog_concrete, is_conservative_ops, step_ops_nat_in_place, InDegreeKind, PastCellInfo,
 };
-use crate::past::hier_past_call::{add_scaled, inv_call_node, push_unique, try_extract_flat_ray};
+use crate::past::hier_past_call::{
+    add_scaled, certify_flat_ray_linear, inv_call_node, push_unique, try_extract_flat_ray,
+};
 
 /// Maximum `CALL` nesting depth supported by [`inv_region_concrete`].
 pub const MAX_PAST_NESTING_DEPTH: usize = 4;
@@ -60,38 +62,127 @@ pub(crate) struct ItemInvResult {
     pub ray: Option<RayWitness>,
 }
 
-/// Returns `true` iff variable `var` is read or written by any item in `items`.
-fn items_mention_var(items: &[RegionItem], var: u32) -> bool {
-    for item in items {
-        match item {
-            RegionItem::FlatBlock(ops) => {
-                for op in ops {
-                    if op.src_slice().contains(&var)
-                        || op.guard_slice().contains(&var)
-                        || op.target_slice().contains(&var)
-                    {
-                        return true;
+/// Returns `true` iff variable `var` is written by `item`.
+fn item_writes_var(item: &RegionItem, var: u32) -> bool {
+    match item {
+        RegionItem::FlatBlock(ops) => ops
+            .iter()
+            .any(|op| op.src_slice().contains(&var) || op.target_slice().contains(&var)),
+        RegionItem::CallNode {
+            timer,
+            counter,
+            child,
+            local_to_parent,
+            ..
+        } => {
+            *timer == var
+                || *counter == Some(var)
+                || local_to_parent
+                    .iter()
+                    .enumerate()
+                    .any(|(li, &pv)| pv == var && region_writes_var(child, li as u32))
+        }
+    }
+}
+
+/// Pull a suffix ray `base + m * dir` (`m >= start_m`) backwards across `prefix = items[..idx]`
+/// using (a) read-only guard passthrough (shifting `base` so guard coords are `> 0`),
+/// (b) `FlatBlock` linear pullback verified via `certify_flat_ray_linear`, and
+/// (c) O(1) `CallNode k = 0` passthrough (`base[t]==dir[t]==0 || (g && base[g]==dir[g]==0)`).
+fn pullback_ray_across_prefix(
+    prefix: &[RegionItem],
+    width: usize,
+    ray: &RayWitness,
+    depth: usize,
+    budget: &mut usize,
+) -> Option<(Vec<Nat>, Vec<Nat>)> {
+    let mut cur_base = add_scaled(&ray.base, &ray.dir, ray.start_m);
+    let mut cur_dir = ray.dir.clone();
+
+    for item in prefix.iter().rev() {
+        // (c) O(1) CallNode k=0 passthrough when timer or guard is identically zero on the ray.
+        if let RegionItem::CallNode { timer, guard, .. } = item {
+            let t = *timer as usize;
+            let t_zero = cur_base[t].is_zero() && cur_dir[t].is_zero();
+            let g_zero = guard
+                .is_some_and(|g| cur_base[g as usize].is_zero() && cur_dir[g as usize].is_zero());
+            if t_zero || g_zero {
+                continue;
+            }
+        }
+
+        // (a) Independent or read-only guard passthrough: no ray coordinate is written by `item`.
+        let writes_ray = cur_dir
+            .iter()
+            .enumerate()
+            .any(|(v, dv)| !dv.is_zero() && item_writes_var(item, v as u32));
+        if !writes_ray {
+            // Shift along `cur_dir` by 1 if any ray coordinate is currently 0 so all read-only
+            // guards on the ray stay strictly positive for every `m >= 0`.
+            let need_shift = cur_base
+                .iter()
+                .zip(cur_dir.iter())
+                .any(|(b, d)| b.is_zero() && !d.is_zero());
+            if need_shift {
+                cur_base = add_scaled(&cur_base, &cur_dir, 1);
+            }
+            let sub = inv_single_item(item, width, &cur_base, 1, depth, budget);
+            let x0 = sub.info.predecessors.into_iter().next()?;
+            cur_base = x0;
+            continue;
+        }
+
+        // (b) FlatBlock ray pullback verified via `certify_flat_ray_linear`.
+        let RegionItem::FlatBlock(ops) = item else {
+            return None;
+        };
+        let z0 = if cur_base
+            .iter()
+            .zip(cur_dir.iter())
+            .any(|(b, d)| b.is_zero() && !d.is_zero())
+        {
+            add_scaled(&cur_base, &cur_dir, 1)
+        } else {
+            cur_base.clone()
+        };
+        let z1 = add_scaled(&z0, &cur_dir, 1);
+        let p0 = inv_prog_concrete(ops, width, &z0, 8);
+        let p1 = inv_prog_concrete(ops, width, &z1, 8);
+        let mut pulled = None;
+        'pair: for x0 in &p0.predecessors {
+            for x1 in &p1.predecessors {
+                let mut cand_dir = Vec::with_capacity(width);
+                let mut any_nz = false;
+                let mut nonneg = true;
+                for (a, b) in x1.iter().zip(x0.iter()) {
+                    match a.sub_checked(b) {
+                        Some(d) => {
+                            any_nz |= !d.is_zero();
+                            cand_dir.push(d);
+                        }
+                        None => {
+                            nonneg = false;
+                            break;
+                        }
+                    }
+                }
+                if !nonneg || !any_nz {
+                    continue;
+                }
+                if let Some((out_b, out_d)) = certify_flat_ray_linear(ops, x0, &cand_dir) {
+                    if out_b == z0 && out_d == cur_dir {
+                        pulled = Some((x0.clone(), cand_dir));
+                        break 'pair;
                     }
                 }
             }
-            RegionItem::CallNode {
-                timer,
-                guard,
-                counter,
-                local_to_parent,
-                ..
-            } => {
-                if *timer == var
-                    || *guard == Some(var)
-                    || *counter == Some(var)
-                    || local_to_parent.contains(&var)
-                {
-                    return true;
-                }
-            }
         }
+        let (nb, nd) = pulled?;
+        cur_base = nb;
+        cur_dir = nd;
     }
-    false
+
+    Some((cur_base, cur_dir))
 }
 
 /// Returns `true` iff local variable `local_var` is written by `ir`.
@@ -378,44 +469,28 @@ fn inv_items_rec(
         }
         InDegreeKind::InfiniteRay => {
             if let Some(ray) = &suffix_res.ray {
-                let ray_independent = ray
-                    .dir
-                    .iter()
-                    .enumerate()
-                    .all(|(v, dv)| dv.is_zero() || !items_mention_var(prefix, v as u32));
-                if ray_independent {
-                    let probe_z = add_scaled(&ray.base, &ray.dir, ray.start_m);
-                    let sub = inv_items_rec(
-                        prefix,
-                        idx - 1,
-                        width,
-                        &probe_z,
-                        1,
-                        has_sink_op,
-                        depth,
-                        budget,
-                    );
-                    if let Some(x0) = sub.info.predecessors.first() {
-                        let mut preds = Vec::with_capacity(max_preds.min(16));
-                        let mut seen: FxHashSet<Vec<Nat>> = FxHashSet::default();
-                        for m in 0..max_preds as u64 {
-                            push_unique(&mut preds, &mut seen, add_scaled(x0, &ray.dir, m));
-                        }
-                        return ItemInvResult {
-                            info: PastCellInfo {
-                                kind: InDegreeKind::InfiniteRay,
-                                exact_count: None,
-                                truncated: true,
-                                predecessors: preds,
-                                has_sink_op,
-                            },
-                            ray: Some(RayWitness {
-                                base: x0.clone(),
-                                dir: ray.dir.clone(),
-                                start_m: 0,
-                            }),
-                        };
+                if let Some((x0, final_dir)) =
+                    pullback_ray_across_prefix(prefix, width, ray, depth, budget)
+                {
+                    let mut preds = Vec::with_capacity(max_preds.min(16));
+                    let mut seen: FxHashSet<Vec<Nat>> = FxHashSet::default();
+                    for m in 0..max_preds as u64 {
+                        push_unique(&mut preds, &mut seen, add_scaled(&x0, &final_dir, m));
                     }
+                    return ItemInvResult {
+                        info: PastCellInfo {
+                            kind: InDegreeKind::InfiniteRay,
+                            exact_count: None,
+                            truncated: true,
+                            predecessors: preds,
+                            has_sink_op,
+                        },
+                        ray: Some(RayWitness {
+                            base: x0,
+                            dir: final_dir,
+                            start_m: 0,
+                        }),
+                    };
                 }
             }
             probe_prefix_samples(
@@ -442,7 +517,7 @@ fn inv_items_rec(
     }
 }
 
-pub(crate) fn inv_region_concrete_budgeted(
+pub(crate) fn inv_region_concrete_direct_budgeted(
     ir: &RegionIr,
     y: &[Nat],
     max_preds: usize,
@@ -502,6 +577,16 @@ pub(crate) fn inv_region_concrete_budgeted(
         depth,
         budget,
     )
+}
+
+pub(crate) fn inv_region_concrete_budgeted(
+    ir: &RegionIr,
+    y: &[Nat],
+    max_preds: usize,
+    depth: usize,
+    budget: &mut usize,
+) -> ItemInvResult {
+    crate::past::wcc_past::inv_region_wcc_budgeted(ir, y, max_preds, depth, budget)
 }
 
 /// Exact 1-pass concrete backward pre-image `R^{-1}(y)` for any `RegionIr`.

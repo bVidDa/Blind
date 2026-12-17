@@ -469,13 +469,9 @@ fn inv_rec(ops: &[CompactOp], width: usize, idx: usize, y: &[Nat], acc: &mut Inv
     }
 }
 
-/// Exact 1-pass concrete backward pre-image `P^{-1}(y)` of a state `y ∈ N^width`.
-///
-/// Chaining backwards over `ops.iter().rev()`, returns up to `max_preds` concrete predecessors,
-/// a proven `InDegreeKind` (or `Unknown` when the budget is exhausted), exact predecessor
-/// count when finite and untruncated, and whether `ops` contains a pure sink op.
+/// Direct single-component flat 1-pass pre-image inverter (called by WCC dispatcher).
 #[must_use]
-pub fn inv_prog_concrete(
+pub(crate) fn inv_prog_concrete_direct(
     ops: &[CompactOp],
     width: usize,
     y: &[Nat],
@@ -533,6 +529,21 @@ pub fn inv_prog_concrete(
             has_sink_op,
         }
     }
+}
+
+/// Exact 1-pass concrete backward pre-image `P^{-1}(y)` of a state `y ∈ N^width`.
+///
+/// Chaining backwards over `ops.iter().rev()`, returns up to `max_preds` concrete predecessors,
+/// a proven `InDegreeKind` (or `Unknown` when the budget is exhausted), exact predecessor
+/// count when finite and untruncated, and whether `ops` contains a pure sink op.
+#[must_use]
+pub fn inv_prog_concrete(
+    ops: &[CompactOp],
+    width: usize,
+    y: &[Nat],
+    max_preds: usize,
+) -> PastCellInfo {
+    crate::past::wcc_past::inv_flat_wcc(ops, width, y, max_preds)
 }
 
 /// Conservative existence filter. Only proven absence returns false.

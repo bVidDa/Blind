@@ -172,7 +172,7 @@ impl<'a> RowFateCtx<'a> {
             filter: OpNoOpFilter::from_flat_ops(&[], region.width),
             has_deltas: region.has_deltas,
             has_guards: region.has_guards,
-            var0_consumed: true,
+            var0_consumed: region.ports.consumes().contains(&0),
             d0_support: None,
             cache: ParametricRowCache::default(),
             cached_ir: None,

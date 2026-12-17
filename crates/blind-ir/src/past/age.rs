@@ -8,17 +8,18 @@
 //! Zero floating-point arithmetic, zero `blind-core` dependency, `wasm32`-clean.
 
 use blind_bigint::Nat;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use serde::Serialize;
 
-use crate::ir::{CompactOp, RegionIr};
+use crate::ir::CompactOp;
 use crate::past::age_bounds::{
     all_predecessors_guaranteed_goe, certify_unbounded_backward_ray, try_certify_ray_from_preds,
 };
 use crate::past::concrete::{inv_prog_concrete, step_ops_nat, InDegreeKind};
-use crate::past::hier_past::{inv_region_concrete, MAX_PAST_NESTING_DEPTH};
 
-const SPINE_INV_MAX_PREDS: usize = 128;
+pub use crate::past::wcc_past::compute_past_age_region;
+
+pub(crate) const SPINE_INV_MAX_PREDS: usize = 128;
 const PARAM_ENUM_MAX_D: u64 = 32;
 
 /// Exact classification of the backward age `sup { k >= 0 : exists x, P^k(x) = y }`.
@@ -43,7 +44,7 @@ pub struct AgeResult {
 }
 
 impl AgeResult {
-    fn goe(y: &[Nat]) -> Self {
+    pub(crate) fn goe(y: &[Nat]) -> Self {
         Self {
             kind: AgeKind::GardenOfEden,
             age: Some(Nat::ZERO),
@@ -54,7 +55,7 @@ impl AgeResult {
         }
     }
 
-    fn finite(
+    pub(crate) fn finite(
         age: Nat,
         primordial: Option<Vec<Nat>>,
         accelerated_steps: Nat,
@@ -70,7 +71,7 @@ impl AgeResult {
         }
     }
 
-    fn terminal(
+    pub(crate) fn terminal(
         kind: AgeKind,
         cycle_period: Option<u64>,
         accelerated_steps: Nat,
@@ -848,9 +849,14 @@ fn explore_flat_branch(
     }
 }
 
-/// Compute the exact backward age of concrete state `y` under flat TIPL program `ops`.
+/// Single-component flat backward age solver (called by WCC dispatcher).
 #[must_use]
-pub fn compute_past_age(ops: &[CompactOp], width: usize, y: &[Nat], max_steps: usize) -> AgeResult {
+pub(crate) fn compute_past_age_direct(
+    ops: &[CompactOp],
+    width: usize,
+    y: &[Nat],
+    max_steps: usize,
+) -> AgeResult {
     assert_eq!(y.len(), width, "state length must equal program width");
     if ops.is_empty() {
         return AgeResult::terminal(AgeKind::InfiniteCycle, Some(1), Nat::ZERO, 1);
@@ -878,100 +884,10 @@ pub fn compute_past_age(ops: &[CompactOp], width: usize, y: &[Nat], max_steps: u
     )
 }
 
-/// Compute the exact backward age of concrete state `y` under any `RegionIr` (`depth <= 4`).
+/// Compute the exact backward age of concrete state `y` under flat TIPL program `ops`.
 #[must_use]
-pub fn compute_past_age_region(ir: &RegionIr, y: &[Nat], max_steps: usize) -> AgeResult {
-    assert_eq!(y.len(), ir.width, "state length must equal region width");
-    if let Some(ops) = ir.flat_ops() {
-        return compute_past_age(ops, ir.width, y, max_steps);
-    }
-    if ir.items.is_empty() {
-        return AgeResult::terminal(AgeKind::InfiniteCycle, Some(1), Nat::ZERO, 1);
-    }
-    if ir.depth > MAX_PAST_NESTING_DEPTH {
-        return AgeResult::terminal(AgeKind::Unknown, None, Nat::ZERO, 0);
-    }
-
-    let first = inv_region_concrete(ir, y, SPINE_INV_MAX_PREDS);
-    match first.kind {
-        InDegreeKind::GardenOfEden => return AgeResult::goe(y),
-        InDegreeKind::InfiniteRay => {
-            if first.predecessors.iter().any(|p| p.as_slice() == y) {
-                return AgeResult::terminal(AgeKind::InfiniteCycle, Some(1), Nat::ZERO, 1);
-            }
-            return AgeResult::terminal(AgeKind::Unknown, None, Nat::ZERO, 0);
-        }
-        InDegreeKind::Unknown => return AgeResult::terminal(AgeKind::Unknown, None, Nat::ZERO, 0),
-        InDegreeKind::Finite if first.truncated => {
-            return AgeResult::terminal(AgeKind::Unknown, None, Nat::ZERO, 0)
-        }
-        InDegreeKind::Finite => {}
-    }
-
-    let mut visited: FxHashSet<Vec<Nat>> = FxHashSet::default();
-    visited.insert(y.to_vec());
-    let mut frontier: Vec<Vec<Nat>> = first.predecessors;
-    if frontier.iter().any(|p| p.as_slice() == y) {
-        return AgeResult::terminal(AgeKind::InfiniteCycle, Some(1), Nat::ZERO, 1);
-    }
-    let (mut depth, mut spine_steps, mut budget) = (1u64, 1u64, max_steps.max(1));
-    let mut deepest_prim: Option<Vec<Nat>> = frontier.first().cloned();
-
-    while !frontier.is_empty() {
-        let mut next_frontier: Vec<Vec<Nat>> = Vec::new();
-        for u in &frontier {
-            if budget == 0 {
-                return AgeResult::terminal(AgeKind::Unknown, None, Nat::ZERO, spine_steps);
-            }
-            budget -= 1;
-            let info = inv_region_concrete(ir, u, SPINE_INV_MAX_PREDS);
-            match info.kind {
-                InDegreeKind::GardenOfEden => deepest_prim = Some(u.clone()),
-                InDegreeKind::InfiniteRay => {
-                    if info
-                        .predecessors
-                        .iter()
-                        .any(|p| p.as_slice() == u.as_slice() || visited.contains(p))
-                    {
-                        return AgeResult::terminal(
-                            AgeKind::InfiniteCycle,
-                            Some(depth + 1),
-                            Nat::ZERO,
-                            spine_steps,
-                        );
-                    }
-                    return AgeResult::terminal(AgeKind::Unknown, None, Nat::ZERO, spine_steps);
-                }
-                InDegreeKind::Unknown => {
-                    return AgeResult::terminal(AgeKind::Unknown, None, Nat::ZERO, spine_steps)
-                }
-                InDegreeKind::Finite if info.truncated => {
-                    return AgeResult::terminal(AgeKind::Unknown, None, Nat::ZERO, spine_steps)
-                }
-                InDegreeKind::Finite => {
-                    for p in info.predecessors {
-                        if !visited.insert(p.clone()) {
-                            return AgeResult::terminal(
-                                AgeKind::InfiniteCycle,
-                                Some(depth + 1),
-                                Nat::ZERO,
-                                spine_steps,
-                            );
-                        }
-                        next_frontier.push(p);
-                    }
-                }
-            }
-        }
-        if next_frontier.is_empty() {
-            return AgeResult::finite(Nat::from_u64(depth), deepest_prim, Nat::ZERO, spine_steps);
-        }
-        depth += 1;
-        spine_steps += 1;
-        deepest_prim = next_frontier.first().cloned();
-        frontier = next_frontier;
-    }
-    AgeResult::finite(Nat::from_u64(depth), deepest_prim, Nat::ZERO, spine_steps)
+pub fn compute_past_age(ops: &[CompactOp], width: usize, y: &[Nat], max_steps: usize) -> AgeResult {
+    crate::past::region_age::compute_past_age_flat_wcc(ops, width, y, max_steps)
 }
 
 #[cfg(test)]

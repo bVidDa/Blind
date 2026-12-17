@@ -1,13 +1,16 @@
 //! Deep single-cell inspection (`inspect_table_cell`) for La Gran Tabla.
 
+use std::sync::Arc;
+
 use blind_bigint::{Nat, SignedInt};
 use blind_codec::{decode, Node, Row};
 use blind_core::literal::step_ops_nat;
 use blind_core::Pool;
 use blind_ir::past::{
-    box_goe_permille, compute_backward_basin, inv_region_concrete, InDegreeKind, MAX_PAST_VARS,
+    box_goe_permille, compute_backward_basin, inv_region_concrete, partition_region_static_wccs,
+    InDegreeKind, PreparedL1H1D0Past, PreparedPastOps, MAX_PAST_NESTING_DEPTH, MAX_PAST_VARS,
 };
-use blind_ir::{lower_tree, prime_factorize_l0, RegionIr, RegionItem};
+use blind_ir::{lower_tree, prime_factorize_l0, prime_factorize_region, RegionIr, RegionItem};
 
 use crate::fate::RowFateCtx;
 use crate::godel::{compute_godel_delta_and_multiplier, first_primes, godel_decode_single};
@@ -33,8 +36,8 @@ pub fn inspect_table_cell(query: &TableCellQuery) -> Result<TableCellDetail, Str
             (fact.is_irreducible_prime, fact.factors.len())
         }
     } else {
-        // L0 factorization is undefined for a CALL region.
-        (false, 0)
+        let fact = prime_factorize_region(&ir);
+        (fact.is_irreducible_prime, fact.factors.len())
     };
 
     let state_in: Vec<Nat> = match query.coord {
@@ -163,7 +166,8 @@ pub fn inspect_table_cell(query: &TableCellQuery) -> Result<TableCellDetail, Str
         .map(|p| p.iter().map(Nat::to_decimal_string).collect())
         .collect();
     let (row_goe_permille, backward_basin_depth) = if let Some(ops) = ir.flat_ops() {
-        let (goe_pm, _) = box_goe_permille(ops, width, 3);
+        let goe_pm =
+            box_goe_permille_region(&ir, 3).unwrap_or_else(|| box_goe_permille(ops, width, 3).0);
         let basin_depth = if width > 0 && width <= MAX_PAST_VARS {
             let basin = compute_backward_basin(ops, width, 0, 4, 16);
             basin.saturated.then_some(basin.layers as u32)
@@ -172,7 +176,7 @@ pub fn inspect_table_cell(query: &TableCellQuery) -> Result<TableCellDetail, Str
         };
         (Some(goe_pm), basin_depth)
     } else {
-        (None, None)
+        (box_goe_permille_region(&ir, 3), None)
     };
 
     Ok(TableCellDetail {
@@ -243,6 +247,149 @@ fn format_nodes_compact(nodes: &[Node]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+#[inline]
+fn splitmix64_box(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// Exact zero-float `Nat` box-GoE density in permille (`0..=1000`) via WCC product formula
+/// `1 - rho = Prod_c (1 - rho_c)` across flat, multi-WCC, and hierarchical `RegionIr`.
+/// Soundness: `Unknown` is NEVER counted as Garden of Eden.
+fn box_goe_permille_region(ir: &RegionIr, bound: u64) -> Option<u32> {
+    const BOX_EXACT_MAX: u64 = 4_096;
+    const BOX_SAMPLES: u64 = 512;
+
+    if ir.depth > MAX_PAST_NESTING_DEPTH {
+        return None;
+    }
+    if ir.width == 0 || ir.items.is_empty() {
+        return Some(0);
+    }
+    let comps = partition_region_static_wccs(ir);
+    if comps.is_empty() {
+        return Some(0);
+    }
+    if comps.len() == 1 {
+        if let Some(ops) = ir.flat_ops() {
+            return Some(box_goe_permille(ops, ir.width, bound).0);
+        }
+    }
+
+    let side = bound.saturating_add(1);
+    let mut prod_num = Nat::ONE;
+    let mut prod_den = Nat::ONE;
+
+    for comp in &comps {
+        let w = comp.region.width;
+        if w == 0 {
+            continue;
+        }
+        let exact_total = if w <= 4 {
+            side.checked_pow(w as u32).filter(|&n| n <= BOX_EXACT_MAX)
+        } else {
+            None
+        };
+
+        let (goe_c, total_c) = if let Some(ops) = comp.region.flat_ops() {
+            let prep = PreparedPastOps::new(ops, w);
+            let mut st = vec![0u64; w];
+            if let Some(total) = exact_total {
+                let mut goe = 0u64;
+                for idx in 0..total {
+                    let mut rem = idx;
+                    for slot in &mut st {
+                        *slot = rem % side;
+                        rem /= side;
+                    }
+                    if !prep.has_concrete_predecessor_u64(&st) {
+                        goe += 1;
+                    }
+                }
+                (goe, total)
+            } else {
+                let mut rng = 0x51A7_E9C3_B04D_2211u64 ^ ((w as u64) << 32) ^ bound;
+                let mut goe = 0u64;
+                for s in 0..BOX_SAMPLES {
+                    match s {
+                        0 => st.fill(0),
+                        1 => st.fill(1.min(bound)),
+                        2 => st.fill(bound),
+                        _ => {
+                            for slot in &mut st {
+                                *slot = splitmix64_box(&mut rng) % side;
+                            }
+                        }
+                    }
+                    if !prep.has_concrete_predecessor_u64(&st) {
+                        goe += 1;
+                    }
+                }
+                (goe, BOX_SAMPLES)
+            }
+        } else {
+            let prep = PreparedL1H1D0Past::new(Arc::clone(&comp.region));
+            let mut st_u64 = vec![0u64; w];
+            let mut st_nat = vec![Nat::ZERO; w];
+            let mut is_goe = |vals: &[u64]| -> bool {
+                if prep.is_state_guaranteed_goe_u64(vals) {
+                    return true;
+                }
+                for (slot, &v) in st_nat.iter_mut().zip(vals.iter()) {
+                    *slot = Nat::from_u64(v);
+                }
+                prep.inv_concrete(&st_nat, 1).kind == InDegreeKind::GardenOfEden
+            };
+            if let Some(total) = exact_total {
+                let mut goe = 0u64;
+                for idx in 0..total {
+                    let mut rem = idx;
+                    for slot in &mut st_u64 {
+                        *slot = rem % side;
+                        rem /= side;
+                    }
+                    if is_goe(&st_u64) {
+                        goe += 1;
+                    }
+                }
+                (goe, total)
+            } else {
+                let mut rng = 0x51A7_E9C3_B04D_2211u64 ^ ((w as u64) << 32) ^ bound;
+                let mut goe = 0u64;
+                for s in 0..BOX_SAMPLES {
+                    match s {
+                        0 => st_u64.fill(0),
+                        1 => st_u64.fill(1.min(bound)),
+                        2 => st_u64.fill(bound),
+                        _ => {
+                            for slot in &mut st_u64 {
+                                *slot = splitmix64_box(&mut rng) % side;
+                            }
+                        }
+                    }
+                    if is_goe(&st_u64) {
+                        goe += 1;
+                    }
+                }
+                (goe, BOX_SAMPLES)
+            }
+        };
+
+        prod_num = prod_num.mul_ref(&Nat::from_u64(total_c.saturating_sub(goe_c)));
+        prod_den = prod_den.mul_ref(&Nat::from_u64(total_c));
+    }
+
+    if prod_den.is_zero() {
+        return Some(0);
+    }
+    let goe_num = prod_den.sub_checked(&prod_num).unwrap_or(Nat::ZERO);
+    let (pm, _) = goe_num.mul_ref(&Nat::from_u64(1_000)).div_rem(&prod_den);
+    Some(pm.to_u64().unwrap_or(1_000).min(1_000) as u32)
 }
 
 fn format_nat_preview(n: &Nat) -> String {
