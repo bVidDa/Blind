@@ -11,8 +11,12 @@
 
 use blind_bigint::{Nat, SignedInt};
 use blind_ir::CompactOp;
+use rustc_hash::FxHashSet;
 
-use crate::literal::step_ops_nat;
+use crate::literal::{step_ops_nat, try_step_ops_u64};
+
+/// Maximum `prefix_steps` accepted by `RecurrentGuardLock` detector and verifier.
+pub const MAX_GUARD_LOCK_PREFIX: usize = 2048;
 
 /// Exact verifiable proof that `x[stop_var] > 0` for all reachable states from `initial`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -566,15 +570,83 @@ fn run_bland_pivots(
     false
 }
 
-#[inline]
-fn support_mask(st: &[Nat]) -> u32 {
-    let mut mask = 0u32;
-    for (v, val) in st.iter().enumerate() {
-        if !val.is_zero() {
-            mask |= 1u32 << v;
+fn has_consumer_from_mask(ops: &[CompactOp], mut can_pos: u32, stop_var: usize) -> bool {
+    let mut active = 0u32;
+    loop {
+        let prev = can_pos;
+        for (i, op) in ops.iter().enumerate() {
+            if ((active >> i) & 1) == 0
+                && op.src_slice().iter().all(|&s| ((can_pos >> s) & 1) != 0)
+                && op.guard_slice().iter().all(|&g| ((can_pos >> g) & 1) != 0)
+            {
+                if op.src_slice().contains(&(stop_var as u32)) {
+                    return true;
+                }
+                active |= 1u32 << i;
+                for &t in op.target_slice() {
+                    can_pos |= 1u32 << t;
+                }
+            }
+        }
+        if can_pos == prev {
+            return false;
         }
     }
-    mask
+}
+
+fn probe_guard_lock(ops: &[CompactOp], init: &[Nat], sv: usize) -> Option<Result<usize, ()>> {
+    enum Sim {
+        U64(Vec<u64>, Vec<u64>, Vec<u64>),
+        Nat(Vec<Nat>, Vec<Nat>),
+    }
+    fn mask_of<T>(s: &[T], nz: impl Fn(&T) -> bool) -> u32 {
+        s.iter()
+            .enumerate()
+            .fold(0, |m, (v, x)| m | (u32::from(nz(x)) << v))
+    }
+    let mut seen_masks = FxHashSet::default();
+    seen_masks.insert(mask_of(init, |x| !x.is_zero()));
+    let bit_cap = init.iter().map(Nat::bit_len).max().unwrap_or(0) + 4096;
+    let mut sim = match init.iter().map(Nat::to_u64).collect::<Option<Vec<_>>>() {
+        Some(u) => Sim::U64(u.clone(), u.clone(), u),
+        None => Sim::Nat(init.to_vec(), init.to_vec()),
+    };
+    let (mut power, mut lam) = (1usize, 0usize);
+    for step in 1..=MAX_GUARD_LOCK_PREFIX {
+        if let Sim::U64(cur, prev, tort) = &mut sim {
+            prev.copy_from_slice(cur);
+            if !try_step_ops_u64(ops, cur) {
+                let to_nat = |v: &[u64]| v.iter().copied().map(Nat::from_u64).collect();
+                sim = Sim::Nat(to_nat(prev), to_nat(tort));
+            }
+        }
+        let (sv_zero, done, mask) = match &mut sim {
+            Sim::U64(c, _, t) => (c[sv] == 0, c == t, mask_of(c, |&x| x != 0)),
+            Sim::Nat(s, t) => {
+                step_ops_nat(ops, s);
+                let ovf = s.iter().any(|v| v.bit_len() > bit_cap);
+                (s[sv].is_zero(), s == t || ovf, mask_of(s, |x| !x.is_zero()))
+            }
+        };
+        if sv_zero {
+            return Some(Err(()));
+        }
+        lam += 1;
+        if done {
+            return None;
+        }
+        if seen_masks.insert(mask) && !has_consumer_from_mask(ops, mask, sv) {
+            return Some(Ok(step));
+        }
+        if lam == power {
+            match &mut sim {
+                Sim::U64(c, _, t) => t.copy_from_slice(c),
+                Sim::Nat(s, t) => t.clone_from(s),
+            }
+            (power, lam) = (power << 1, 0);
+        }
+    }
+    None
 }
 
 /// Attempt to construct a mathematically sound, independently verified `NeverCertificate`
@@ -601,48 +673,12 @@ pub fn try_prove_never_cvass_mod(
             return Some(NeverCertificate::FarkasDual(y));
         }
     }
-
-    // Recurrent guard-lock probe (`LoAT` style): advance up to 16 exact literal passes;
-    // stop early only if `stop_var` hits 0, an exact state repeats (deterministic cycle),
-    // or values exceed the bit guard. Repeated support masks skip `reachable_ops_from_state`
-    // without breaking so countdown guards (`k -> k-1 -> ... -> 0`) still lock!
+    // Recurrent guard-lock probe (`LoAT` style): up to 2048 passes (`u64` + Brent `O(1)`).
     if ops.len() <= 24 && width <= 32 {
-        let mut st = initial.to_vec();
-        let mut seen_masks = [0u32; 17];
-        seen_masks[0] = support_mask(&st);
-        let mut seen_mask_len = 1usize;
-        let mut seen_states: Vec<Vec<Nat>> = Vec::with_capacity(17);
-        seen_states.push(st.clone());
-        let bit_cap = initial
-            .iter()
-            .map(Nat::bit_len)
-            .max()
-            .unwrap_or(0)
-            .saturating_add(4096);
-        for step in 1..=16 {
-            step_ops_nat(ops, &mut st);
-            if st[stop_var].is_zero() {
-                return None;
-            }
-            if seen_states.iter().any(|prev| prev == &st) {
-                break;
-            }
-            let mask = support_mask(&st);
-            if !seen_masks[..seen_mask_len].contains(&mask) {
-                seen_masks[seen_mask_len] = mask;
-                seen_mask_len += 1;
-                let r2 = reachable_ops_from_state(ops, width, &st);
-                if !r2
-                    .iter()
-                    .any(|op| op.src_slice().contains(&(stop_var as u32)))
-                {
-                    return Some(NeverCertificate::RecurrentGuardLock { prefix_steps: step });
-                }
-            }
-            if st.iter().any(|v| v.bit_len() > bit_cap) {
-                break;
-            }
-            seen_states.push(st.clone());
+        if let Some(res) = probe_guard_lock(ops, initial, stop_var) {
+            return res
+                .ok()
+                .map(|prefix_steps| NeverCertificate::RecurrentGuardLock { prefix_steps });
         }
     }
     if let Some((modulus, residue, support_zero_mask)) =

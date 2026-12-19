@@ -8,6 +8,7 @@ use crate::d0::mortality::prove_d0_never;
 use crate::d0::{MaskKey, NatMatrix, SupportGraph, SupportHash, SupportMatrix};
 use crate::l0::bounds::{first_zero_saturated, try_eval_core_quotient_first_zero};
 use crate::l0::cvass_never::try_prove_never_cvass_mod;
+use crate::l0::macro_step::try_first_zero_macro_step;
 use crate::l0::parametric_util::try_prove_never_parametric;
 use crate::l0::past_basin::try_prove_never_backward_basin;
 use crate::l0::periodic_stride::try_prove_never_periodic_stride;
@@ -604,6 +605,13 @@ pub(crate) fn try_first_zero_fast(
             || try_prove_never_backward_basin(ops, w, initial, stop_var).is_some())
     {
         return Ok(FastStopOutcome::Resolved(StopResult::Never));
+    }
+    if eff_steps.to_u64().is_none_or(|t| t > 256) {
+        match try_first_zero_macro_step(ops, w, initial, eff_steps, stop_var, &bgt, 512, 256) {
+            Ok(Some(sr)) => return Ok(FastStopOutcome::Resolved(sr)),
+            Ok(None) | Err(EvalError::Budget(_)) => {}
+            Err(e) => return Err(e),
+        }
     }
     Ok(FastStopOutcome::Fallback { budget_upto })
 }

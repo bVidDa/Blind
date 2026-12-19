@@ -26,9 +26,10 @@ pub use crate::hierarchy::multiloc_prove::HierMultiLocCert;
 use crate::l0::cone_router::{
     try_prove_never_cone_router, verify_cone_router_cert, ConeRouterCert,
 };
+use crate::l0::const_guard::{try_prove_never_const_guard, verify_const_guard_cert};
 use crate::l0::cvass_never::{
     reachable_ops_from_state, try_prove_never_cvass_mod, verify_farkas_cert,
-    verify_pass_modular_cert, NeverCertificate,
+    verify_pass_modular_cert, NeverCertificate, MAX_GUARD_LOCK_PREFIX,
 };
 use crate::l0::euclidean_never::{
     try_prove_never_euclidean, verify_euclidean_never_cert, EuclideanNeverCert,
@@ -37,6 +38,12 @@ use crate::l0::geometric_accel::{
     try_prove_never_geometric, verify_geometric_never_cert, GeometricNeverCert,
 };
 pub use crate::l0::hier_past_basin::HierBackwardBasinCert;
+use crate::l0::homogeneous_scaling::{
+    try_prove_never_homogeneous_scaling, verify_homogeneous_scaling_cert, HomogeneousScalingCert,
+};
+use crate::l0::modular_cone_router::{
+    try_prove_never_modular_cone_router, verify_modular_cone_router_cert, ModularConeRouterCert,
+};
 use crate::l0::modular_epoch::{
     try_prove_never_modular_epoch, verify_modular_epoch_cert, ModularEpochCert,
 };
@@ -59,11 +66,13 @@ use crate::l0::pisano_never::{
 use crate::l0::positive_regime::{
     try_prove_never_positive_regime, verify_positive_regime_cert, PositiveRegimeCert,
 };
-use crate::l0::sink_slice::{try_prove_never_sink_sliced, verify_sink_slice_cert};
+use crate::l0::sink_slice::{
+    backward_dep_cone, try_prove_never_sink_sliced, verify_sink_slice_cert,
+};
 use crate::l0::tropical_octagon::{
     try_prove_never_octagon, verify_octagon_never_cert, OctagonNeverCert,
 };
-use crate::literal::step_ops_nat;
+use crate::literal::{step_ops_nat, try_step_ops_u64};
 
 /// Independent verification failure reason.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,6 +92,9 @@ pub enum ProofError {
     InvalidModularEpochCertificate,
     InvalidPisanoDoublingCertificate,
     InvalidConeRouterCertificate,
+    InvalidModularConeRouterCertificate,
+    InvalidHomogeneousScalingCertificate,
+    InvalidConstGuardCertificate,
     InvalidBackwardBasinCertificate,
     InvalidSinkSliceCertificate,
     InvalidHierarchicalItsCertificate,
@@ -127,9 +139,16 @@ pub enum ProofAxiom {
     ModularEpochReturn(ModularEpochCert),
     PisanoDoubling(PisanoDoublingCert),
     ConeRouterLock(ConeRouterCert),
+    ModularConeRouter(ModularConeRouterCert),
+    HomogeneousScaling(HomogeneousScalingCert),
     BackwardBasinSaturation(BackwardBasinCert),
     SinkProjected {
         kept_vars: Vec<usize>,
+        inner: Box<ProofAxiom>,
+    },
+    ConstGuardProjected {
+        pos_guards: Vec<usize>,
+        zero_guards: Vec<usize>,
         inner: Box<ProofAxiom>,
     },
     HierarchicalItsSummary(HierItsSummaryCert),
@@ -238,6 +257,11 @@ pub fn prove_never_certificate(
         }
     }
 
+    let kept_vars = backward_dep_cone(ops, width, stop_var);
+    if !kept_vars.is_empty() && kept_vars.len() < width {
+        return try_prove_never_sink_sliced(ops, width, initial, stop_var).and_then(&make_verified);
+    }
+
     let orb = try_prove_never_periodic_orbit(ops, width, initial, stop_var);
     if let Some(ref po) = orb {
         if po.period >= 4 && !orbit_has_linear_ray(ops, initial, po) {
@@ -325,12 +349,22 @@ pub fn prove_never_certificate(
                 .and_then(&make_verified)
         })
         .or_else(|| {
-            try_prove_never_sink_sliced(ops, width, initial, stop_var).and_then(&make_verified)
-        })
-        .or_else(|| {
             try_prove_never_pisano_doubling(ops, width, initial, stop_var)
                 .map(ProofAxiom::PisanoDoubling)
                 .and_then(&make_verified)
+        })
+        .or_else(|| {
+            try_prove_never_homogeneous_scaling(ops, width, initial, stop_var)
+                .map(ProofAxiom::HomogeneousScaling)
+                .and_then(&make_verified)
+        })
+        .or_else(|| {
+            try_prove_never_modular_cone_router(ops, width, initial, stop_var)
+                .map(ProofAxiom::ModularConeRouter)
+                .and_then(&make_verified)
+        })
+        .or_else(|| {
+            try_prove_never_const_guard(ops, width, initial, stop_var).and_then(&make_verified)
         })
 }
 
@@ -420,13 +454,40 @@ pub fn verify_proof_certificate(
             Ok(())
         }
         ProofAxiom::RecurrentGuardLock { prefix_steps } => {
-            if *prefix_steps > 16 {
+            if *prefix_steps > MAX_GUARD_LOCK_PREFIX {
                 return Err(ProofError::InvalidGuardLock);
             }
+            let init_bits = initial.iter().map(Nat::bit_len).max().unwrap_or(0);
+            let bit_cap = init_bits.saturating_add(16_384);
             let mut st = initial.to_vec();
-            for _ in 0..*prefix_steps {
+            let mut done = 0usize;
+            if let Some(mut cur) = initial
+                .iter()
+                .map(Nat::to_u64)
+                .collect::<Option<Vec<u64>>>()
+            {
+                let mut prev = cur.clone();
+                let mut ovf = false;
+                for _ in 0..*prefix_steps {
+                    prev.copy_from_slice(&cur);
+                    if !try_step_ops_u64(ops, &mut cur) {
+                        cur = prev;
+                        ovf = true;
+                        break;
+                    }
+                    if cur[sv] == 0 {
+                        return Err(ProofError::InvalidGuardLock);
+                    }
+                    done += 1;
+                }
+                st = cur.into_iter().map(Nat::from_u64).collect();
+                if !ovf {
+                    done = *prefix_steps;
+                }
+            }
+            for _ in done..*prefix_steps {
                 step_ops_nat(ops, &mut st);
-                if st[sv].is_zero() {
+                if st[sv].is_zero() || st.iter().any(|v| v.bit_len() > bit_cap) {
                     return Err(ProofError::InvalidGuardLock);
                 }
             }
@@ -498,6 +559,18 @@ pub fn verify_proof_certificate(
             }
             Ok(())
         }
+        ProofAxiom::ModularConeRouter(mcr) => {
+            if mcr.stop_var != sv || !verify_modular_cone_router_cert(ops, width, initial, mcr) {
+                return Err(ProofError::InvalidModularConeRouterCertificate);
+            }
+            Ok(())
+        }
+        ProofAxiom::HomogeneousScaling(hs) => {
+            if hs.stop_var != sv || !verify_homogeneous_scaling_cert(ops, width, initial, hs) {
+                return Err(ProofError::InvalidHomogeneousScalingCertificate);
+            }
+            Ok(())
+        }
         ProofAxiom::BackwardBasinSaturation(bb) => {
             if bb.stop_var != sv || !verify_backward_basin_cert(ops, width, initial, bb) {
                 return Err(ProofError::InvalidBackwardBasinCertificate);
@@ -507,6 +580,11 @@ pub fn verify_proof_certificate(
         ProofAxiom::SinkProjected { kept_vars, inner } => {
             verify_sink_slice_cert(ops, width, initial, sv, kept_vars, inner)
         }
+        ProofAxiom::ConstGuardProjected {
+            pos_guards,
+            zero_guards,
+            inner,
+        } => verify_const_guard_cert(ops, width, initial, sv, pos_guards, zero_guards, inner),
         ProofAxiom::HierarchicalItsSummary(_) => Err(ProofError::InvalidHierarchicalItsCertificate),
         ProofAxiom::HierarchicalMultiLocIts(_) => {
             Err(ProofError::InvalidHierarchicalMultiLocCertificate)

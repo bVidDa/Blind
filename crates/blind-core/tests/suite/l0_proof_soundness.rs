@@ -216,13 +216,29 @@ fn wave37_opt04_recurrent_guard_lock_pid_389701053447688_and_depth_16() {
     let init_cd_hit = nats(&[4, 5, 1, 0, 1, 0]);
     assert!(prove_never_certificate(&cd_ops, 6, &init_cd_hit, 0, None).is_none());
 
-    // 4. Depth 17 exceeds the 16-step cap -> must not emit unverified RecurrentGuardLock.
+    // 4. Depth 17 now succeeds under the raised 2048-step cap, while a forged 2049-step cert fails.
     let (ops17, w17) = build_n_step_guard_lock(17);
     let mut init17 = vec![Nat::ONE; w17];
     init17[0] = Nat::from_u64(40);
     init17[2] = Nat::from_u64(2);
     init17[3] = Nat::ZERO;
-    assert!(prove_never_certificate(&ops17, w17, &init17, 0, None).is_none());
+    let c17 = prove_never_certificate(&ops17, w17, &init17, 0, None)
+        .expect("17-step guard lock must prove Never under 2048 cap");
+    assert_eq!(
+        c17.axiom,
+        ProofAxiom::RecurrentGuardLock { prefix_steps: 17 }
+    );
+    verify_proof_certificate(&ops17, w17, &init17, &c17).unwrap();
+    let lean17 = export_lean4_theorem(&ops17, w17, &init17, &c17);
+    assert_clean_lean4(&lean17, 0);
+    assert!(lean17.contains("def lockStep : Nat := 17"));
+
+    let mut forged2049 = c17;
+    forged2049.axiom = ProofAxiom::RecurrentGuardLock { prefix_steps: 2049 };
+    assert!(
+        verify_proof_certificate(&ops17, w17, &init17, &forged2049).is_err(),
+        "forged 2049-step RecurrentGuardLock must be rejected"
+    );
 }
 
 #[test]

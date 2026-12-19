@@ -15,6 +15,8 @@ use super::common::{
 use crate::l0::cone_router::ConeRouterCert;
 use crate::l0::euclidean_never::{EuclideanNeverCert, EuclideanTerminalKind};
 use crate::l0::geometric_accel::{GeometricNeverCert, SaturatedTerminalCert};
+use crate::l0::homogeneous_scaling::HomogeneousScalingCert;
+use crate::l0::modular_cone_router::ModularConeRouterCert;
 use crate::l0::past_basin::BackwardBasinCert;
 use crate::l0::periodic_orbit::PeriodicOrbitCert;
 use crate::l0::periodic_stride::PeriodicAffineStrideCert;
@@ -65,6 +67,12 @@ pub fn export_smt2_theorem(
             build_positive_regime_spec(ops, width, initial, sv, reg)
         }
         ProofAxiom::ConeRouterLock(cr) => build_cone_router_spec(ops, width, initial, sv, cr),
+        ProofAxiom::ModularConeRouter(mcr) => {
+            build_modular_cone_router_spec(ops, width, initial, sv, mcr)
+        }
+        ProofAxiom::HomogeneousScaling(hs) => {
+            return emit_homogeneous_scaling_smt2(ops, width, initial, sv, pid, hs);
+        }
         ProofAxiom::BackwardBasinSaturation(bb) => build_backward_basin_spec(bb),
         ProofAxiom::PassModularInvariant {
             modulus,
@@ -88,6 +96,22 @@ pub fn export_smt2_theorem(
         ProofAxiom::SinkProjected { kept_vars, inner } => {
             return crate::l0::sink_slice::emit_smt2_sink_projected_module(
                 ops, width, initial, sv, pid, kept_vars, inner,
+            );
+        }
+        ProofAxiom::ConstGuardProjected {
+            pos_guards,
+            zero_guards,
+            inner,
+        } => {
+            return crate::l0::const_guard::emit_smt2_const_guard_module(
+                ops,
+                width,
+                initial,
+                sv,
+                pid,
+                pos_guards,
+                zero_guards,
+                inner,
             );
         }
         ProofAxiom::HierarchicalItsSummary(_)
@@ -376,8 +400,9 @@ fn build_octagon_spec(oct: &OctagonNeverCert) -> SmtInvariantSpec {
 
 mod cones;
 use cones::{
-    analyze_component, build_euclidean_spec, build_geometric_spec, compute_exit_steps,
-    cone_clauses, lat_mask_for, profile_formula, ray_formula_ex, ro_clauses,
+    analyze_component, build_euclidean_spec, build_geometric_spec, build_modular_cone_router_spec,
+    compute_exit_steps, cone_clauses, emit_homogeneous_scaling_smt2, lat_mask_for, profile_formula,
+    ray_formula_ex, ro_clauses,
 };
 
 fn build_periodic_orbit_spec(
