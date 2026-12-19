@@ -16,6 +16,7 @@ use blind_bigint::{BitBudget, Nat, SignedInt};
 use blind_ir::CompactOp;
 use serde::Serialize;
 
+use crate::l0::cone_algebra::split_core_and_sinks;
 use crate::literal::{check_state_budget, step_ops_nat, try_step_ops_u64};
 use crate::proof_cert::ProofError;
 use crate::types::{EvalError, EvalResult, StopResult};
@@ -126,27 +127,73 @@ fn apply_delta_branch(
     }
 }
 
-/// Synthesize exact per-pass/per-op branch choices for candidate `(s0, d, period)`.
-#[allow(clippy::type_complexity)]
-fn synthesize_stride_choices(
+struct CoreStrideSynthesis {
+    choices: Vec<Vec<StrideOpChoice>>,
+    boundaries: Vec<(Vec<Nat>, Vec<Nat>)>,
+    d_non_sink: Vec<Nat>,
+    sink_u: Vec<Nat>,
+    sink_du: Vec<Nat>,
+}
+
+/// Synthesize exact per-pass/per-op branch choices over ALL ops for core-projected stride
+/// `(s0, d_core, period)` (`d_core >= 0`, including `d_core == 0` for linear-sink cycles),
+/// proving branch invariance for all `k >= 0` and extracting nonnegative sink increments `(u_s, du_s)`.
+#[allow(clippy::too_many_arguments)]
+fn synthesize_stride_choices_core(
     ops: &[CompactOp],
     width: usize,
+    core_vars: &[usize],
+    sink_vars: &[usize],
+    is_sink: &[bool],
     s0: &[Nat],
-    d: &[Nat],
+    d_core: &[Nat],
     period: usize,
     sv_opt: Option<usize>,
-) -> Option<(Vec<Vec<StrideOpChoice>>, Vec<(Vec<Nat>, Vec<Nat>)>)> {
-    let mut a: Vec<SignedInt> = s0.iter().map(SignedInt::from_nat).collect();
-    let mut b: Vec<SignedInt> = d.iter().map(SignedInt::from_nat).collect();
-    let (mut choices, mut boundaries) = (Vec::with_capacity(period), Vec::with_capacity(period));
-    for _ in 0..period {
-        if sv_opt.is_some_and(|sv| !a[sv].is_positive() || b[sv].is_negative()) {
+) -> Option<CoreStrideSynthesis> {
+    if let Some(sv) = sv_opt {
+        if is_sink[sv] && s0[sv].is_zero() {
             return None;
         }
-        boundaries.push((
-            a.iter().map(SignedInt::to_nat).collect::<Option<_>>()?,
-            b.iter().map(SignedInt::to_nat).collect::<Option<_>>()?,
-        ));
+    }
+    let mut d_non_sink = vec![Nat::ZERO; width];
+    for (&cv, dc) in core_vars.iter().zip(d_core) {
+        d_non_sink[cv] = dc.clone();
+    }
+    let mut a: Vec<SignedInt> = (0..width)
+        .map(|v| {
+            if is_sink[v] {
+                SignedInt::ZERO
+            } else {
+                SignedInt::from_nat(&s0[v])
+            }
+        })
+        .collect();
+    let mut b: Vec<SignedInt> = (0..width)
+        .map(|v| {
+            if is_sink[v] {
+                SignedInt::ZERO
+            } else {
+                SignedInt::from_nat(&d_non_sink[v])
+            }
+        })
+        .collect();
+    let (mut choices, mut boundaries) = (Vec::with_capacity(period), Vec::with_capacity(period));
+    for _ in 0..period {
+        if sv_opt.is_some_and(|sv| !is_sink[sv] && (!a[sv].is_positive() || b[sv].is_negative())) {
+            return None;
+        }
+        let mut ba = Vec::with_capacity(width);
+        let mut bb = Vec::with_capacity(width);
+        for v in 0..width {
+            if is_sink[v] {
+                ba.push(Nat::ZERO);
+                bb.push(Nat::ZERO);
+            } else {
+                ba.push(a[v].to_nat()?);
+                bb.push(b[v].to_nat()?);
+            }
+        }
+        boundaries.push((ba, bb));
         let mut pass_choices = Vec::with_capacity(ops.len());
         for op in ops {
             if let Some((gi, _)) = op
@@ -181,12 +228,26 @@ fn synthesize_stride_choices(
         choices.push(pass_choices);
     }
     for v in 0..width {
-        if a[v] != SignedInt::from_nat(&s0[v].add_ref(&d[v])) || b[v] != SignedInt::from_nat(&d[v])
+        if !is_sink[v]
+            && (a[v] != SignedInt::from_nat(&s0[v].add_ref(&d_non_sink[v]))
+                || b[v] != SignedInt::from_nat(&d_non_sink[v]))
         {
             return None;
         }
     }
-    Some((choices, boundaries))
+    let mut sink_u = Vec::with_capacity(sink_vars.len());
+    let mut sink_du = Vec::with_capacity(sink_vars.len());
+    for &sv in sink_vars {
+        sink_u.push(a[sv].to_nat()?);
+        sink_du.push(b[sv].to_nat()?);
+    }
+    Some(CoreStrideSynthesis {
+        choices,
+        boundaries,
+        d_non_sink,
+        sink_u,
+        sink_du,
+    })
 }
 
 #[allow(clippy::type_complexity)]
@@ -345,38 +406,51 @@ pub fn verify_periodic_stride_cert(
     Ok(())
 }
 
-/// Zero-alloc `u64` 3-point nonnegative arithmetic progression check.
-fn extract_stride_u64(s0: &[u64], s1: &[u64], s2: &[u64]) -> Option<Vec<Nat>> {
+/// Zero-alloc `u64` 3-point nonnegative arithmetic progression check on `core_vars`.
+fn extract_core_stride_u64(
+    s0: &[u64],
+    s1: &[u64],
+    s2: &[u64],
+    core_vars: &[usize],
+    allow_zero_core: bool,
+) -> Option<Vec<Nat>> {
     let mut nz = false;
-    for ((&v0, &v1), &v2) in s0.iter().zip(s1).zip(s2) {
+    for &v in core_vars {
+        let (v0, v1, v2) = (s0[v], s1[v], s2[v]);
         if v1 < v0 || v2 < v1 || (v2 - v1) != (v1 - v0) {
             return None;
         }
         nz |= v1 > v0;
     }
-    nz.then(|| {
-        s0.iter()
-            .zip(s1)
-            .map(|(&a, &b)| Nat::from_u64(b - a))
+    (nz || allow_zero_core).then(|| {
+        core_vars
+            .iter()
+            .map(|&v| Nat::from_u64(s1[v] - s0[v]))
             .collect()
     })
 }
 
-/// Fast 3-point nonnegative arithmetic progression check: `s1 >= s0`, `s1 != s0`, `s0 + s2 == 2*s1`.
-fn extract_monotone_stride(s0: &[Nat], s1: &[Nat], s2: &[Nat]) -> Option<Vec<Nat>> {
-    if !s0
-        .iter()
-        .zip(s1)
-        .zip(s2)
-        .all(|((a, b), c)| b >= a && c >= b)
-        || !s0.iter().zip(s1).any(|(a, b)| b > a)
-    {
+/// Fast 3-point nonnegative arithmetic progression check on `core_vars`: `s1 >= s0`, `s0 + s2 == 2*s1`.
+fn extract_core_stride_nat(
+    s0: &[Nat],
+    s1: &[Nat],
+    s2: &[Nat],
+    core_vars: &[usize],
+    allow_zero_core: bool,
+) -> Option<Vec<Nat>> {
+    if !core_vars.iter().all(|&v| s1[v] >= s0[v] && s2[v] >= s1[v]) {
         return None;
     }
-    s0.iter()
-        .zip(s1)
-        .zip(s2)
-        .map(|((a, b), c)| b.sub_checked(a).filter(|d| b.add_ref(d) == *c))
+    if !allow_zero_core && !core_vars.iter().any(|&v| s1[v] > s0[v]) {
+        return None;
+    }
+    core_vars
+        .iter()
+        .map(|&v| {
+            s1[v]
+                .sub_checked(&s0[v])
+                .filter(|d| s1[v].add_ref(d) == s2[v])
+        })
         .collect()
 }
 
@@ -384,12 +458,33 @@ struct DiscoveredStride {
     prefix_steps: usize,
     period: usize,
     s0: Vec<Nat>,
-    d: Vec<Nat>,
+    d_non_sink: Vec<Nat>,
+    sink_vars: Vec<usize>,
+    sink_u: Vec<Nat>,
+    sink_du: Vec<Nat>,
     choices: Vec<Vec<StrideOpChoice>>,
     boundaries: Vec<(Vec<Nat>, Vec<Nat>)>,
     traj: Vec<Vec<Nat>>,
 }
 
+fn accept_core_synthesis(
+    syn: CoreStrideSynthesis,
+    allow_quad_sinks: bool,
+) -> Option<CoreStrideSynthesis> {
+    if !allow_quad_sinks {
+        if syn.sink_du.iter().any(|du| !du.is_zero()) {
+            return None;
+        }
+        let any_nz =
+            syn.d_non_sink.iter().any(|v| !v.is_zero()) || syn.sink_u.iter().any(|u| !u.is_zero());
+        if !any_nz {
+            return None;
+        }
+    }
+    Some(syn)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn discover_periodic_stride(
     ops: &[CompactOp],
     width: usize,
@@ -397,6 +492,7 @@ fn discover_periodic_stride(
     sv_opt: Option<usize>,
     max_prefix: usize,
     max_period: usize,
+    allow_quad_sinks: bool,
 ) -> Option<DiscoveredStride> {
     if !(1..=MAX_STRIDE_WIDTH).contains(&width)
         || initial.len() != width
@@ -406,6 +502,12 @@ fn discover_periodic_stride(
     {
         return None;
     }
+    let (core_vars, sink_vars, _) = split_core_and_sinks(ops, width);
+    if core_vars.is_empty() {
+        return None;
+    }
+    let is_sink: Vec<bool> = (0..width).map(|v| sink_vars.contains(&v)).collect();
+    let allow_zero_core = allow_quad_sinks || !sink_vars.is_empty();
     let bit_cap = initial
         .iter()
         .map(Nat::bit_len)
@@ -431,7 +533,9 @@ fn discover_periodic_stride(
                 overflow_t = Some(t);
                 break;
             }
-            if sv_opt.is_some_and(|sv| next_u[sv] == 0) || next_u[..width] == st_u[..width] {
+            if sv_opt.is_some_and(|sv| next_u[sv] == 0)
+                || (!allow_quad_sinks && next_u[..width] == st_u[..width])
+            {
                 return None;
             }
             st_u = next_u;
@@ -440,10 +544,12 @@ fn discover_periodic_stride(
         if overflow_t.is_none() {
             let t_end = traj_u.len() - 1;
             let chk = |i: usize, p: usize| {
-                extract_stride_u64(
+                extract_core_stride_u64(
                     &traj_u[i][..width],
                     &traj_u[i + p][..width],
                     &traj_u[i + 2 * p][..width],
+                    &core_vars,
+                    allow_zero_core,
                 )
             };
             for p in 1..=max_period.min(t_end / 2) {
@@ -452,19 +558,24 @@ fn discover_periodic_stride(
                     continue;
                 }
                 for t0 in 0..=ta {
-                    if let Some(d) = chk(t0, p) {
+                    if let Some(d_core) = chk(t0, p) {
                         let s0 = to_nat(&traj_u[t0][..width]);
-                        if let Some((choices, boundaries)) =
-                            synthesize_stride_choices(ops, width, &s0, &d, p, sv_opt)
+                        if let Some(syn) = synthesize_stride_choices_core(
+                            ops, width, &core_vars, &sink_vars, &is_sink, &s0, &d_core, p, sv_opt,
+                        )
+                        .and_then(|s| accept_core_synthesis(s, allow_quad_sinks))
                         {
                             let traj = traj_u[..=t0].iter().map(|r| to_nat(&r[..width])).collect();
                             return Some(DiscoveredStride {
                                 prefix_steps: t0,
                                 period: p,
                                 s0,
-                                d,
-                                choices,
-                                boundaries,
+                                d_non_sink: syn.d_non_sink,
+                                sink_vars,
+                                sink_u: syn.sink_u,
+                                sink_du: syn.sink_du,
+                                choices: syn.choices,
+                                boundaries: syn.boundaries,
                                 traj,
                             });
                         }
@@ -497,22 +608,41 @@ fn discover_periodic_stride(
     let t_end = traj.len().saturating_sub(1);
     for p in 1..=max_period.min(t_end / 2) {
         let ta = max_prefix.min(t_end - 2 * p);
-        if extract_monotone_stride(&traj[ta], &traj[ta + p], &traj[ta + 2 * p]).is_none() {
+        if extract_core_stride_nat(
+            &traj[ta],
+            &traj[ta + p],
+            &traj[ta + 2 * p],
+            &core_vars,
+            allow_zero_core,
+        )
+        .is_none()
+        {
             continue;
         }
         for t0 in 0..=ta {
-            if let Some(d) = extract_monotone_stride(&traj[t0], &traj[t0 + p], &traj[t0 + 2 * p]) {
+            if let Some(d_core) = extract_core_stride_nat(
+                &traj[t0],
+                &traj[t0 + p],
+                &traj[t0 + 2 * p],
+                &core_vars,
+                allow_zero_core,
+            ) {
                 let s0 = traj[t0].clone();
-                if let Some((choices, boundaries)) =
-                    synthesize_stride_choices(ops, width, &s0, &d, p, sv_opt)
+                if let Some(syn) = synthesize_stride_choices_core(
+                    ops, width, &core_vars, &sink_vars, &is_sink, &s0, &d_core, p, sv_opt,
+                )
+                .and_then(|s| accept_core_synthesis(s, allow_quad_sinks))
                 {
                     return Some(DiscoveredStride {
                         prefix_steps: t0,
                         period: p,
                         s0,
-                        d,
-                        choices,
-                        boundaries,
+                        d_non_sink: syn.d_non_sink,
+                        sink_vars,
+                        sink_u: syn.sink_u,
+                        sink_du: syn.sink_du,
+                        choices: syn.choices,
+                        boundaries: syn.boundaries,
                         traj,
                     });
                 }
@@ -537,13 +667,18 @@ pub fn try_prove_never_periodic_stride(
         Some(stop_var),
         MAX_STRIDE_PREFIX,
         MAX_STRIDE_PERIOD,
+        false,
     )?;
+    let mut full_stride = f.d_non_sink;
+    for (&sv, u) in f.sink_vars.iter().zip(&f.sink_u) {
+        full_stride[sv] = u.clone();
+    }
     let cert = PeriodicAffineStrideCert {
         stop_var,
         prefix_steps: f.prefix_steps,
         period: f.period,
         base_state: f.s0.iter().map(Nat::to_decimal_string).collect(),
-        stride: f.d.iter().map(Nat::to_decimal_string).collect(),
+        stride: full_stride.iter().map(Nat::to_decimal_string).collect(),
         choices: f.choices,
     };
     verify_periodic_stride_cert(ops, width, initial, stop_var, &cert)
@@ -551,7 +686,8 @@ pub fn try_prove_never_periodic_stride(
         .map(|()| cert)
 }
 
-/// Evaluate `T^{steps}(initial)` in `O(1)` exact arithmetic via a verified `PeriodicAffineStride`.
+/// Evaluate `T^{steps}(initial)` in `O(1)` exact arithmetic via a verified `PeriodicAffineStride`
+/// (including core-projected cycles and quadratic passive-sink accumulators `x_s + q*u_s + C(q,2)*du_s`).
 pub fn try_eval_periodic_stride(
     ops: &[CompactOp],
     width: usize,
@@ -584,6 +720,7 @@ pub fn try_eval_periodic_stride(
         stop_variable,
         MAX_STRIDE_PREFIX,
         MAX_STRIDE_PERIOD,
+        true,
     ) else {
         return Ok(None);
     };
@@ -619,9 +756,33 @@ pub fn try_eval_periodic_stride(
     let mut sk: Vec<Nat> = found
         .s0
         .iter()
-        .zip(&found.d)
+        .zip(&found.d_non_sink)
         .map(|(a, b)| affine_add_budget(a, b, &k, budget))
         .collect::<Result<_, _>>()?;
+    let k_choose_2 = if found.sink_du.iter().any(|du| !du.is_zero()) && k >= Nat::from_u64(2) {
+        let km1 = k.sub_u64_checked(1).unwrap();
+        let (hk, rk) = k.div_rem_u64(2);
+        let c2 = if rk == 0 {
+            hk.checked_mul_budget(&km1, budget)?
+        } else {
+            let hkm1 = km1.div_rem_u64(2).0;
+            k.checked_mul_budget(&hkm1, budget)?
+        };
+        Some(c2)
+    } else {
+        None
+    };
+    for (si, &sv) in found.sink_vars.iter().enumerate() {
+        let mut val = affine_add_budget(&found.s0[sv], &found.sink_u[si], &k, budget)?;
+        if let Some(ref c2) = k_choose_2 {
+            if !found.sink_du[si].is_zero() {
+                let quad = c2.checked_mul_budget(&found.sink_du[si], budget)?;
+                val = val.add_ref(&quad);
+                budget.check_value_bits(val.bit_len())?;
+            }
+        }
+        sk[sv] = val;
+    }
     for _ in 0..r {
         step_ops_nat(ops, &mut sk);
         check_state_budget(&sk, budget)?;

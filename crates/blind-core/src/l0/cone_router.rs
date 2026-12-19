@@ -240,20 +240,30 @@ fn cone_guarantees_sv_pos(
     }
 }
 
-/// Strategy A: Discover a closed cycle of `p` cones (`C_0 -> C_1 -> ... -> C_{p-1} -> C_0`)
-/// for `p in 3..=MAX_ROUTER_CONES` (and optionally `1..=2` when invoked directly) using exact
-/// backward pullbacks verified via `blind-cone`.
-fn try_discover_cone_cycle(
+/// Verified `p`-cone cycle witness (`C_0 -> C_1 -> ... -> C_{p-1} -> C_0`) where every cone
+/// executes as a single deterministic linear branch (`PassOut`).
+pub(super) struct ConeCycleWitness {
+    pub transient_steps: usize,
+    pub cones: Vec<Cone>,
+    pub leaves: Vec<PassOut>,
+}
+
+/// Strategy A core: Discover a closed cycle of `p` cones (`C_0 -> C_1 -> ... -> C_{p-1} -> C_0`)
+/// using exact backward pullbacks verified via `blind-cone`.
+/// When `stop_var` is `Some(sv)`, enforces `x[sv] > 0` on all transient steps and every cone.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn discover_cone_cycle_witness(
     comp_ops: &[CompactOp],
     width: usize,
     core_vars: &[usize],
     sink_vars: &[usize],
     core_idx: &[Option<usize>],
     initial: &[Nat],
-    stop_var: usize,
-) -> Option<ConeRouterCert> {
+    stop_var: Option<usize>,
+    periods: &[usize],
+) -> Option<ConeCycleWitness> {
     let k = core_vars.len();
-    let sv_ci = core_vars.iter().position(|&v| v == stop_var);
+    let sv_ci = stop_var.and_then(|sv| core_vars.iter().position(|&v| v == sv));
 
     // Collect up to MAX_DETECT_TRANSIENT + MAX_ROUTER_CONES concrete trace steps.
     let max_total = MAX_DETECT_TRANSIENT + MAX_ROUTER_CONES;
@@ -263,23 +273,21 @@ fn try_discover_cone_cycle(
     let mut traces: Vec<TraceStep> = Vec::with_capacity(max_total);
     for _ in 0..max_total {
         let cur = states.last().unwrap();
-        if cur[stop_var].is_zero() || cur.iter().any(|x| x.bit_len() > bit_cap) {
+        if stop_var.is_some_and(|sv| cur[sv].is_zero()) || cur.iter().any(|x| x.bit_len() > bit_cap)
+        {
             break;
         }
         let Some(tr) = trace_concrete_step(comp_ops, core_vars, core_idx, cur) else {
             break;
         };
-        if tr.end_state[stop_var].is_zero() {
+        if stop_var.is_some_and(|sv| tr.end_state[sv].is_zero()) {
             break;
         }
         states.push(tr.end_state.clone());
         traces.push(tr);
     }
 
-    // Try periods 3..=MAX_ROUTER_CONES first (higher periods that PositiveRegimeLock cannot see),
-    // then 1..=2 as fallback.
-    let periods = [3usize, 4, 5, 6, 7, 8, 1, 2];
-    for &p in &periods {
+    for &p in periods {
         if traces.len() < p {
             continue;
         }
@@ -410,13 +418,15 @@ fn try_discover_cone_cycle(
             }
 
             // Verify each cone executes cleanly as a single linear branch and enters the next cone!
-            let mut nodes: Vec<RouterConeNode> = Vec::with_capacity(p);
+            let mut leaves: Vec<PassOut> = Vec::with_capacity(p);
             let mut all_valid = true;
             for q in 0..p {
                 let nq = (q + 1) % p;
-                if !cone_guarantees_sv_pos(&cones[q], core_vars, stop_var, &states[t0], comp_ops) {
-                    all_valid = false;
-                    break;
+                if let Some(sv) = stop_var {
+                    if !cone_guarantees_sv_pos(&cones[q], core_vars, sv, &states[t0], comp_ops) {
+                        all_valid = false;
+                        break;
+                    }
                 }
                 let Some(leaf) =
                     step_cone_single_leaf(comp_ops, width, core_vars, sink_vars, &cones[q])
@@ -428,30 +438,65 @@ fn try_discover_cone_cycle(
                     all_valid = false;
                     break;
                 }
-                nodes.push(RouterConeNode {
-                    zero_mask: cones[q].zero_mask,
-                    pos_mask: cones[q].pos_mask,
-                    ineqs: cone_to_ineqs_vec(&cones[q]),
-                    transitions: vec![RouterTransition {
-                        guard_ineqs: Vec::new(),
-                        target_cone: nq,
-                    }],
-                });
+                leaves.push(leaf);
             }
             if all_valid {
-                let cert = ConeRouterCert {
-                    stop_var,
-                    transient_steps: t0 as u64,
-                    core_vars: core_vars.to_vec(),
-                    cones: nodes,
-                };
-                if verify_cone_router_cert(comp_ops, width, initial, &cert) {
-                    return Some(cert);
-                }
+                return Some(ConeCycleWitness {
+                    transient_steps: t0,
+                    cones,
+                    leaves,
+                });
             }
         }
     }
     None
+}
+
+/// Strategy A: Discover a closed cycle of `p` cones (`C_0 -> C_1 -> ... -> C_{p-1} -> C_0`)
+/// for `p in 3..=MAX_ROUTER_CONES` (and optionally `1..=2` when invoked directly) using exact
+/// backward pullbacks verified via `blind-cone`.
+fn try_discover_cone_cycle(
+    comp_ops: &[CompactOp],
+    width: usize,
+    core_vars: &[usize],
+    sink_vars: &[usize],
+    core_idx: &[Option<usize>],
+    initial: &[Nat],
+    stop_var: usize,
+) -> Option<ConeRouterCert> {
+    let periods = [3usize, 4, 5, 6, 7, 8, 1, 2];
+    let w = discover_cone_cycle_witness(
+        comp_ops,
+        width,
+        core_vars,
+        sink_vars,
+        core_idx,
+        initial,
+        Some(stop_var),
+        &periods,
+    )?;
+    let p = w.cones.len();
+    let nodes: Vec<RouterConeNode> = w
+        .cones
+        .iter()
+        .enumerate()
+        .map(|(q, c)| RouterConeNode {
+            zero_mask: c.zero_mask,
+            pos_mask: c.pos_mask,
+            ineqs: cone_to_ineqs_vec(c),
+            transitions: vec![RouterTransition {
+                guard_ineqs: Vec::new(),
+                target_cone: (q + 1) % p,
+            }],
+        })
+        .collect();
+    let cert = ConeRouterCert {
+        stop_var,
+        transient_steps: w.transient_steps as u64,
+        core_vars: core_vars.to_vec(),
+        cones: nodes,
+    };
+    verify_cone_router_cert(comp_ops, width, initial, &cert).then_some(cert)
 }
 
 /// Check exact inclusion `M(leaf.cone) ⊆ target` directly via `MixedCone::linear_image_satisfies_hrep_closed`

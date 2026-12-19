@@ -563,6 +563,11 @@ fn try_eval_periodic_block_probe(
     plan: &PeriodicBlockPlan,
 ) -> Result<Option<EvalResult>, EvalError> {
     let width = plan.width;
+    if stop_variable.is_some_and(|sv| initial[sv].is_zero()) {
+        return Ok(Some(stopped_res(initial.to_vec(), Nat::ZERO)));
+    }
+    let (core_vars, sink_vars, _) = crate::l0::cone_algebra::split_core_and_sinks(ops, width);
+    let core_key = |st: &[Nat]| -> Vec<Nat> { core_vars.iter().map(|&v| st[v].clone()).collect() };
 
     let (mut state, mut done, mut rem) = (initial.to_vec(), Nat::ZERO, steps.clone());
     let (mut jumps_done, mut any_progress) = (0usize, false);
@@ -577,7 +582,7 @@ fn try_eval_periodic_block_probe(
         );
         let mut seen: FxHashMap<Vec<Nat>, usize> = FxHashMap::default();
         history.push(state.clone());
-        seen.insert(state.clone(), 0);
+        seen.insert(core_key(&state), 0);
 
         let mut jumped = false;
         for step_i in 1..=probe_lim {
@@ -597,16 +602,32 @@ fn try_eval_periodic_block_probe(
                     budget,
                 )));
             }
-            if let Some(&t0) = seen.get(&state) {
-                let rem_mod = rem.div_rem_u64((step_i - t0) as u64).1 as usize;
+            let ck = core_key(&state);
+            if let Some(&t0) = seen.get(&ck) {
+                let p = (step_i - t0) as u64;
+                let (q, r_u64) = rem.div_rem_u64(p);
+                let mut out = history[t0 + r_u64 as usize].clone();
+                if !sink_vars.is_empty() {
+                    let q_plus_1 = q.add_u64(1);
+                    for &s in &sink_vars {
+                        let u_s = state[s]
+                            .sub_checked(&history[t0][s])
+                            .expect("passive sink must be non-decreasing");
+                        if !u_s.is_zero() {
+                            let inc = q_plus_1.checked_mul_budget(&u_s, budget)?;
+                            out[s] = out[s].add_ref(&inc);
+                            budget.check_value_bits(out[s].bit_len())?;
+                        }
+                    }
+                }
                 return Ok(Some(mk_res(
-                    history[t0 + rem_mod].clone(),
+                    out,
                     done.add_ref(&rem),
                     StopResult::Never,
                     false,
                 )));
             }
-            seen.insert(state.clone(), step_i);
+            seen.insert(ck, step_i);
             history.push(state.clone());
 
             'scan: for p in 1..=plan.max_period.min(step_i / 2) {

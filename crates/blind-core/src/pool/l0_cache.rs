@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use blind_bigint::{BitBudget, Nat};
 use blind_ir::{
-    decompose_region, region_from_flat_ops, CompactOp, IrHash, RegionDecomposition, RegionIr,
+    decompose_region, prime_normalize_l0, region_from_flat_ops, CompactOp, IrHash,
+    RegionDecomposition, RegionIr,
 };
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -33,6 +34,126 @@ pub struct L0PlanCache {
 pub(super) struct CachedPlan {
     plan: Arc<L0Plan>,
     residual: Option<Arc<Residual>>,
+    strict_redirect: Option<Arc<StrictRedirect>>,
+}
+
+/// Ephemeral strict normal-form redirect (`prime_normalize_l0`) stored solely inside `L0PlanCache`.
+/// Never mutates `RegionIr::ir_hash`, `ir_cache`, or `DiskStore v5`.
+#[derive(Debug)]
+pub(super) struct StrictRedirect {
+    reduced_hash: IrHash,
+    reduced_ops: Box<[CompactOp]>,
+    canonical_to_orig: Box<[u32]>,
+}
+
+impl StrictRedirect {
+    fn build(ops: &[CompactOp], width: usize) -> Option<Arc<Self>> {
+        if !ops.iter().any(CompactOp::is_delta) {
+            return None;
+        }
+        let nf = prime_normalize_l0(ops, width);
+        if !nf.is_strictly_reduced() {
+            return None;
+        }
+        let reduced_hash = region_from_flat_ops(nf.ops.clone(), nf.active_width).ir_hash;
+        Some(Arc::new(Self {
+            reduced_hash,
+            reduced_ops: nf.ops.into_boxed_slice(),
+            canonical_to_orig: nf.canonical_to_orig.into_boxed_slice(),
+        }))
+    }
+
+    fn bytes(&self) -> usize {
+        size_of::<Self>()
+            + size_of_val(self.reduced_ops.as_ref())
+            + size_of_val(self.canonical_to_orig.as_ref())
+    }
+
+    fn evaluate(
+        &self,
+        pool: &mut Pool,
+        init: &[Nat],
+        steps: &Nat,
+        sv: Option<usize>,
+    ) -> Result<EvalResult, EvalError> {
+        if sv.is_some_and(|i| init[i].is_zero()) {
+            return Ok(stopped_res(init.to_vec(), Nat::ZERO));
+        }
+        if self.reduced_ops.is_empty() || self.canonical_to_orig.is_empty() {
+            return Ok(mk_res(
+                init.to_vec(),
+                steps.clone(),
+                StopResult::Never,
+                false,
+            ));
+        }
+        let sub_init: Vec<Nat> = self
+            .canonical_to_orig
+            .iter()
+            .map(|&orig| init[orig as usize].clone())
+            .collect();
+        let (sub_sv, sv_untouched) = match sv {
+            None => (None, false),
+            Some(s) => match self
+                .canonical_to_orig
+                .iter()
+                .position(|&orig| orig as usize == s)
+            {
+                Some(pos) => (Some(pos), false),
+                None => (None, true),
+            },
+        };
+        let rw = self.canonical_to_orig.len();
+        let sub_res = if !self.reduced_ops.iter().any(CompactOp::is_delta) {
+            if self.reduced_ops.iter().any(|op| op.nguard > 0) {
+                pool.eval_guard_flow(
+                    self.reduced_hash,
+                    &self.reduced_ops,
+                    rw,
+                    &sub_init,
+                    steps,
+                    sub_sv,
+                )?
+            } else {
+                pool.eval_pure_d0_cached(
+                    self.reduced_hash,
+                    &self.reduced_ops,
+                    rw,
+                    &sub_init,
+                    steps,
+                    sub_sv,
+                )?
+            }
+        } else {
+            pool.eval_l0_by_hash(
+                self.reduced_hash,
+                rw,
+                &self.reduced_ops,
+                &sub_init,
+                steps,
+                sub_sv,
+            )?
+        };
+        let mut out = init.to_vec();
+        for (&orig, val) in self.canonical_to_orig.iter().zip(sub_res.values) {
+            out[orig as usize] = val;
+        }
+        check_state_budget(&out, &pool.config.bit_budget)?;
+        Ok(EvalResult {
+            values: out,
+            steps: sub_res.steps,
+            first_zero: if sv_untouched {
+                StopResult::Never
+            } else {
+                sub_res.first_zero
+            },
+            terminated: if sv_untouched {
+                false
+            } else {
+                sub_res.terminated
+            },
+        })
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -185,7 +306,12 @@ impl Pool {
             return arc;
         }
         let plan = Arc::new(L0Plan::compile(ops, width));
-        let bytes = plan.approx_bytes() + size_of::<Option<Arc<Residual>>>();
+        let strict_redirect = StrictRedirect::build(ops, width);
+        let sr_bytes = strict_redirect.as_ref().map_or(0, |s| s.bytes());
+        let bytes = plan.approx_bytes()
+            + size_of::<Option<Arc<Residual>>>()
+            + size_of::<Option<Arc<StrictRedirect>>>()
+            + sr_bytes;
         self.tracked_bytes += bytes;
         self.evict_heap.l0_plans.misses += 1;
         self.evict_heap.l0_plans.entries.insert(
@@ -194,6 +320,7 @@ impl Pool {
                 value: CachedPlan {
                     plan: Arc::clone(&plan),
                     residual: None,
+                    strict_redirect,
                 },
                 bytes,
                 last_used: now,
@@ -225,7 +352,7 @@ impl Pool {
         let ops = ir.flat_ops().expect("flat reduction");
         // Even the general D0 matrix path may skip a transient overflow if
         // a sibling deletes a merged value before the requested horizon.
-        let split = (width > 4
+        let split = (width >= 2
             && ir.has_deltas
             && matches!(key, Reduction::Reachable(_))
             && ops.iter().all(|op| op.ntarget != 0))
@@ -321,20 +448,87 @@ impl Pool {
         rem: &Nat,
         sv: Option<usize>,
     ) -> Result<Option<EvalResult>, EvalError> {
-        let has = |p: &L0Plan| matches!(p.kind, L0PlanKind::Delta(ref d) if matches!(d.cone_plan, Some(Some(_))));
-        let ok = match &dp.cone_plan {
-            Some(opt) => opt.is_some(),
-            None => self
-                .update_l0_plan(h, |p| {
+        let bgt = self.config.bit_budget;
+        let (cone_arc, cached_neg) = match &dp.cone_plan {
+            Some(opt) => (opt.clone(), opt.is_none()),
+            None => {
+                let u = self.update_l0_plan(h, |p| {
                     let _ = p.ensure_cone_plan();
-                })
-                .is_none_or(|u| has(&u)),
+                });
+                match u.as_ref().map(|p| &p.kind) {
+                    Some(L0PlanKind::Delta(udp)) => match &udp.cone_plan {
+                        Some(opt) => (opt.clone(), opt.is_none()),
+                        None => (None, false),
+                    },
+                    _ => (None, false),
+                }
+            }
         };
-        if !ok {
-            return Ok(None);
+        if let Some(arc) = cone_arc {
+            let guard = arc.lock().unwrap();
+            return crate::l0::cone_unroll::try_eval_cone_unroll_with_plan(
+                &plan.pruned_ops,
+                &guard,
+                st,
+                rem,
+                sv,
+                &bgt,
+            );
         }
-        let (ops, w, bgt) = (&plan.pruned_ops, plan.width, self.config.bit_budget);
-        crate::l0::cone_unroll::try_eval_cone_unroll(ops, w, st, rem, sv, &bgt)
+        if cached_neg {
+            return crate::l0::cone_unroll::try_eval_cone_unroll_peeled(
+                &plan.pruned_ops,
+                plan.width,
+                st,
+                rem,
+                sv,
+                &bgt,
+            );
+        }
+        crate::l0::cone_unroll::try_eval_cone_unroll(
+            &plan.pruned_ops,
+            plan.width,
+            st,
+            rem,
+            sv,
+            &bgt,
+        )
+    }
+
+    pub(super) fn eval_wave18_static_cached(
+        &mut self,
+        h: IrHash,
+        plan: &L0Plan,
+        dp: &DeltaPlan,
+        st: &[Nat],
+        rem: &Nat,
+        sv: Option<usize>,
+    ) -> Result<Option<EvalResult>, EvalError> {
+        let (bgt, dyn_en) = (self.config.bit_budget, self.config.enable_dynamic_induction);
+        let has_static = |w18: &Wave18Plan| {
+            w18.grading.is_some()
+                || w18.periodic.quotient.has_outer_d0
+                || w18.periodic.quotient.disjoint_components.len() >= 2
+        };
+        let run = |ops: &[CompactOp], w18: &Wave18Plan| -> Result<Option<EvalResult>, EvalError> {
+            if !has_static(w18) {
+                return Ok(None);
+            }
+            let (p, g) = (&w18.periodic, w18.grading.as_ref());
+            try_eval_wave18_with_plan(ops, st, rem, sv, &bgt, dyn_en, p, g)
+        };
+        if let L0PlanExt::Wave18(ref w18) = dp.ext {
+            return run(&plan.pruned_ops, w18);
+        }
+        let u = self.update_l0_plan(h, |p| {
+            let _ = p.ensure_wave18_plan();
+        });
+        if let Some(L0PlanKind::Delta(ref udp)) = u.as_ref().map(|p| &p.kind) {
+            if let L0PlanExt::Wave18(ref w18) = udp.ext {
+                return run(&u.as_ref().unwrap().pruned_ops, w18);
+            }
+        }
+        Ok(None)
     }
 
     /// Evaluate a flat L0 component with `L0PlanCache` acceleration.
@@ -363,6 +557,15 @@ impl Pool {
             return eval_l0_collaborative(ops, w, init, steps, sv, &bgt, dyn_en);
         }
         let plan = self.get_or_compile_l0_plan(hash, ops, w);
+        if let Some(sr) = self
+            .evict_heap
+            .l0_plans
+            .entries
+            .get(&hash)
+            .and_then(|e| e.value.strict_redirect.clone())
+        {
+            return sr.evaluate(self, init, steps, sv);
+        }
         let noop = || mk_res(init.to_vec(), steps.clone(), StopResult::Never, false);
         if plan.raw_ops().is_empty() {
             return Ok(noop());

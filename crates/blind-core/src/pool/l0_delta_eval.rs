@@ -3,7 +3,10 @@ use blind_ir::{CompactOp, IrHash, L0Topology};
 
 use crate::d0::MaskKey;
 use crate::l0::bounds::try_prove_never_after_horizon;
+use crate::l0::cone_router_eval::try_eval_cone_router;
 use crate::l0::dynamic::{try_dynamic_leap_phase, DynamicLeapOutcome};
+use crate::l0::macro_step::{detect_macro_step_budget, MAX_MACRO_PERIOD};
+use crate::l0::modular_epoch::try_eval_modular_epoch;
 use crate::l0::pair::try_eval_synchronized_pair;
 use crate::l0::parametric_util::try_eval_parametric_l0;
 use crate::l0::periodic_block::try_eval_wave18_with_plan;
@@ -125,8 +128,13 @@ struct DeltaLoopState {
     param_tried: bool,
     pisano_tried: bool,
     stride_tried: bool,
+    epoch_tried: bool,
+    router_tried: bool,
     dyn_jumps: usize,
     nofit_streak: u32,
+    fast_fails: u8,
+    short_dormancies: u8,
+    macro_fails: u8,
     w18_attempts: u8,
     param_attempts: u8,
     dormant_resets: u8,
@@ -134,7 +142,7 @@ struct DeltaLoopState {
 
 impl DeltaLoopState {
     fn on_jump(&mut self, clear_fast: bool) {
-        (self.poly_cooldown, self.nofit_streak) = (0, 0);
+        (self.poly_cooldown, self.nofit_streak, self.macro_fails) = (0, 0, 0);
         if clear_fast {
             self.fast_tried = false;
         }
@@ -142,11 +150,18 @@ impl DeltaLoopState {
     }
     fn on_dormant(&mut self, jumped: bool) {
         self.dyn_jumps = 0;
-        if jumped && self.dormant_resets < 4 {
-            self.dormant_resets += 1;
-            (self.fast_tried, self.poly_cooldown, self.nofit_streak) = (false, 0, 0);
-        } else if self.nofit_streak < 4 {
-            self.fast_tried = false;
+        if jumped {
+            self.short_dormancies = 0;
+            self.macro_fails = 0;
+            if self.dormant_resets < 4 {
+                self.dormant_resets += 1;
+                (self.fast_tried, self.poly_cooldown, self.nofit_streak) = (false, 0, 0);
+            }
+        } else {
+            self.short_dormancies = self.short_dormancies.saturating_add(1);
+            if self.fast_fails < 2 && self.nofit_streak < 4 {
+                self.fast_tried = false;
+            }
         }
         self.w18_tried = self.w18_attempts >= 2;
         self.param_tried = self.param_attempts >= 2;
@@ -186,28 +201,38 @@ fn step_one_checked(
         .then(|| mk_res(st.to_vec(), done.add_ref(rem), StopResult::Never, false)))
 }
 
+enum BurstOutcome {
+    Terminated(EvalResult),
+    Completed,
+    Dormant,
+    ReachLost,
+    NatFallback,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn try_u64_burst(
     plan: &L0Plan,
     burst: u64,
+    allow_single_dormant: bool,
     st: &mut [Nat],
     done: &mut Nat,
     rem: &mut Nat,
     sv: Option<usize>,
     bgt: &BitBudget,
-) -> Result<Option<EvalResult>, bool> {
+) -> BurstOutcome {
     let (ops, w) = (&plan.pruned_ops, plan.width);
     if w == 0 || w > 32 || !bgt.max_value_bits.is_none_or(|b| b >= 64) {
-        return Err(false);
+        return BurstOutcome::NatFallback;
     }
     let (mut u, mut pm) = ([0u64; 32], 0u64);
     for (i, v) in st.iter().enumerate() {
         let Some(val) = v.to_u64() else {
-            return Err(false);
+            return BurstOutcome::NatFallback;
         };
         (u[i], pm) = (val, pm | (u64::from(val != 0) << i));
     }
-    let (mut taken, mut exit, mut term) = (0u64, false, None);
+    let (mut taken, mut term, mut consec_dormant) = (0u64, None, 0u8);
+    let mut exit_kind: Option<BurstOutcome> = None;
     while taken < burst {
         let saved = u;
         if !try_step_ops_u64(ops, &mut u[..w]) {
@@ -223,34 +248,84 @@ fn try_u64_burst(
             .iter()
             .enumerate()
             .fold(0u64, |m, (i, &v)| m | (u64::from(v != 0) << i));
-        if !any_delta_can_fire_mask(ops, cm)
-            || ((pm & !cm) != 0 && !plan.all_ops_reachable_mask(cm))
-        {
-            exit = true;
+        if (pm & !cm) != 0 && !plan.all_ops_reachable_mask(cm) {
+            exit_kind = Some(BurstOutcome::ReachLost);
             break;
+        }
+        if !any_delta_can_fire_mask(ops, cm) {
+            consec_dormant = consec_dormant.saturating_add(1);
+            if !allow_single_dormant || consec_dormant >= 2 {
+                exit_kind = Some(BurstOutcome::Dormant);
+                break;
+            }
+        } else {
+            consec_dormant = 0;
         }
         pm = cm;
     }
     if taken == 0 {
-        return Err(false);
+        return BurstOutcome::NatFallback;
     }
     st.iter_mut()
         .zip(&u[..w])
         .for_each(|(d, &v)| *d = Nat::from_u64(v));
     if term == Some(false) {
-        return Ok(Some(mk_res(
+        return BurstOutcome::Terminated(mk_res(
             st.to_vec(),
             done.add_ref(rem),
             StopResult::Never,
             false,
-        )));
+        ));
     }
     (*done, *rem) = (done.add_u64(taken), rem.sub_u64_checked(taken).unwrap());
-    match (term, exit) {
-        (Some(true), _) => Ok(Some(stopped_res(st.to_vec(), done.clone()))),
-        (_, true) => Err(true),
-        _ => Ok(None),
+    if term == Some(true) {
+        return BurstOutcome::Terminated(stopped_res(st.to_vec(), done.clone()));
     }
+    exit_kind.unwrap_or(BurstOutcome::Completed)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_macro_step_jump(
+    ops: &[CompactOp],
+    w: usize,
+    st: &mut Vec<Nat>,
+    done: &mut Nat,
+    rem: &mut Nat,
+    sv: Option<usize>,
+    bgt: &BitBudget,
+) -> Result<Option<Option<EvalResult>>, EvalError> {
+    if rem.to_u64().is_some_and(|r| r < 4) {
+        return Ok(None);
+    }
+    let max_p = rem
+        .div_rem_u64(2)
+        .0
+        .to_usize()
+        .map_or(MAX_MACRO_PERIOD, |v| v.min(MAX_MACRO_PERIOD));
+    if max_p == 0 {
+        return Ok(None);
+    }
+    let Some(accel) = detect_macro_step_budget(ops, w, st, max_p, bgt)? else {
+        return Ok(None);
+    };
+    let rem_blocks = rem.div_rem_u64(accel.period as u64).0;
+    let safe_blocks = match sv {
+        Some(s) => accel.max_blocks_keeping_nonzero(s),
+        None => accel.max_blocks.clone(),
+    };
+    let q = safe_blocks.min(rem_blocks);
+    if q < Nat::from_u64(2) {
+        return Ok(None);
+    }
+    let next = accel.apply_blocks_budget(st, &q, bgt)?;
+    let skipped = q.mul_ref(&Nat::from_u64(accel.period as u64));
+    *st = next;
+    *done = done.add_ref(&skipped);
+    *rem = rem.sub_checked(&skipped).unwrap();
+    if sv.is_some_and(|i| st[i].is_zero()) {
+        return Ok(Some(Some(stopped_res(st.clone(), done.clone()))));
+    }
+    Ok(Some(None))
 }
 
 #[inline]
@@ -289,6 +364,18 @@ impl Pool {
         if run_w18 && !ls.w18_tried {
             (ls.w18_tried, ls.w18_attempts) = (true, ls.w18_attempts.saturating_add(1));
             if let Some(t) = self.eval_wave18_cached(h, plan, dp, st, rem, sv)? {
+                return Ok(Some(t));
+            }
+        }
+        if !ls.epoch_tried {
+            ls.epoch_tried = true;
+            if let Some(t) = try_eval_modular_epoch(ops, w, st, rem, sv, &bgt)? {
+                return Ok(Some(t));
+            }
+        }
+        if !ls.router_tried {
+            ls.router_tried = true;
+            if let Some(t) = try_eval_cone_router(ops, w, st, rem, sv, &bgt)? {
                 return Ok(Some(t));
             }
         }
@@ -437,10 +524,18 @@ impl Pool {
                         if let Some(t) = self.eval_cone_unroll_cached(h, plan, dp, &st, &rem, sv)? {
                             return fin(t, &done);
                         }
+                        if !ls.w18_tried {
+                            if let Some(t) =
+                                self.eval_wave18_static_cached(h, plan, dp, &st, &rem, sv)?
+                            {
+                                return fin(t, &done);
+                            }
+                        }
                     }
-                    if ls.dyn_jumps >= 2 {
+                    if ls.dyn_jumps >= 2 || ls.short_dormancies >= 2 {
+                        let run_w18 = ls.short_dormancies >= 2;
                         if let Some(t) =
-                            self.try_general_solvers(h, plan, dp, &st, &rem, sv, false, &mut ls)?
+                            self.try_general_solvers(h, plan, dp, &st, &rem, sv, run_w18, &mut ls)?
                         {
                             return fin(t, &done);
                         }
@@ -466,7 +561,10 @@ impl Pool {
                                 ls.w18_tried &= ls.w18_attempts >= 2;
                                 continue;
                             }
-                            None => ls.fast_tried = true,
+                            None => {
+                                ls.fast_tried = true;
+                                ls.fast_fails = ls.fast_fails.saturating_add(1);
+                            }
                         }
                     }
                     if dp.pair_capable {
@@ -487,12 +585,23 @@ impl Pool {
                         8
                     };
                     let burst = tgt.min(rem.to_u64().unwrap_or(tgt));
+                    let allow_single_dormant = ls.short_dormancies >= 2;
                     let mut exit_early = false;
-                    match try_u64_burst(plan, burst, &mut st, &mut done, &mut rem, sv, &bgt) {
-                        Ok(Some(r)) => return Ok(r),
-                        Err(true) => exit_early = true,
-                        Ok(None) => ls.poly_cooldown = 0,
-                        Err(false) => {
+                    match try_u64_burst(
+                        plan,
+                        burst,
+                        allow_single_dormant,
+                        &mut st,
+                        &mut done,
+                        &mut rem,
+                        sv,
+                        &bgt,
+                    ) {
+                        BurstOutcome::Terminated(r) => return Ok(r),
+                        BurstOutcome::Dormant | BurstOutcome::ReachLost => exit_early = true,
+                        BurstOutcome::Completed => ls.poly_cooldown = 0,
+                        BurstOutcome::NatFallback => {
+                            let mut consec_dormant = 0u8;
                             for _ in 0..8u64.min(rem.to_u64().unwrap_or(8)) {
                                 let pm = MaskKey::from_state(&st);
                                 if let Some(r) =
@@ -506,17 +615,23 @@ impl Pool {
                                 let cm = MaskKey::from_state(&st);
                                 let lost =
                                     pm.words.iter().zip(&cm.words).any(|(&p, &c)| (p & !c) != 0);
-                                if !plan.any_delta_can_fire(&cm)
-                                    || (lost && !plan.all_ops_reachable(&st))
-                                {
+                                if lost && !plan.all_ops_reachable(&st) {
                                     exit_early = true;
                                     break;
+                                }
+                                if !plan.any_delta_can_fire(&cm) {
+                                    consec_dormant = consec_dormant.saturating_add(1);
+                                    if !allow_single_dormant || consec_dormant >= 2 {
+                                        exit_early = true;
+                                        break;
+                                    }
+                                } else {
+                                    consec_dormant = 0;
                                 }
                             }
                         }
                     }
                     if rem.is_zero() || exit_early {
-                        ls.fast_tried &= ls.nofit_streak >= 4;
                         continue;
                     }
                     if dyn_en {
@@ -527,9 +642,12 @@ impl Pool {
                                     ls.on_jump(true);
                                     continue;
                                 }
-                                None => {}
+                                None => {
+                                    ls.fast_fails = ls.fast_fails.saturating_add(1);
+                                }
                             }
-                            let is_d = |s: &[Nat]| !can_fire_delta(plan, s);
+                            let ignore_d = ls.short_dormancies >= 2;
+                            let is_d = |s: &[Nat]| !ignore_d && !can_fire_delta(plan, s);
                             match try_dynamic_leap_phase(
                                 ops, &mut st, &mut done, &mut rem, sv, &bgt, is_d,
                             )? {
@@ -541,6 +659,20 @@ impl Pool {
                                         h, plan, dp, &st, &rem, sv, true, &mut ls,
                                     )? {
                                         return fin(t, &done);
+                                    }
+                                    if ls.macro_fails < 3 {
+                                        match try_macro_step_jump(
+                                            ops, w, &mut st, &mut done, &mut rem, sv, &bgt,
+                                        )? {
+                                            Some(Some(r)) => return Ok(r),
+                                            Some(None) => {
+                                                ls.on_jump(false);
+                                                continue;
+                                            }
+                                            None => {
+                                                ls.macro_fails = ls.macro_fails.saturating_add(1);
+                                            }
+                                        }
                                     }
                                     ls.nofit_streak = ls.nofit_streak.saturating_add(1);
                                     ls.poly_cooldown = (1usize << ls.nofit_streak.min(6)).min(64);

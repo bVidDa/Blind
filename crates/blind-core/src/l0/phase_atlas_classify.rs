@@ -565,6 +565,7 @@ pub(super) fn classify_leaf(
                             transient,
                             stride,
                             matrix,
+                            ..
                         } => ctx
                             .classify_linear_matrix(ec, *transient, *stride, matrix)
                             .map(|p| (p, PhaseCertKind::LinearMatrix)),
