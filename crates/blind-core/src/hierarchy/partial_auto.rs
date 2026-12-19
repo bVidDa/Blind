@@ -14,6 +14,7 @@ use crate::hierarchy::{
     step_region_with_pool, DriverBuilder,
 };
 use crate::literal::check_state_budget;
+use crate::pool::hier_aux::{DISPATCH_NO_FINITE_PREFIX_FAST, DISPATCH_NO_PARTIAL_AUTO};
 use crate::pool::Pool;
 use crate::types::{EvalError, EvalResult, StopResult};
 
@@ -492,21 +493,26 @@ pub fn try_eval_partial_autonomous(
     if !region.has_calls
         || steps.to_u64().is_some_and(|t| t < 8)
         || stop_variable.is_some_and(|sv| initial[sv].is_zero())
+        || (pool.hier_dispatch_mask(region.ir_hash) & DISPATCH_NO_PARTIAL_AUTO) != 0
     {
         return Ok(None);
     }
     let n = region.items.len();
-    let plan = pool.with_partial_auto_cache(
+    let (plan, never_partial) = pool.with_partial_auto_cache(
         region.ir_hash,
         || PartialAutoCacheEntry::build(region),
         |entry| {
             let (mut dead, mut g_true) = (vec![false; n], vec![false; n]);
             let (mut d_mask, mut g_mask) = (0u64, 0u64);
+            let mut any_killable = false;
             for (idx, item) in region.items.iter().enumerate() {
                 if let RegionItem::CallNode {
                     guard: Some(gv), ..
                 } = item
                 {
+                    if !entry.has_prod[*gv as usize] {
+                        any_killable = true;
+                    }
                     let d = !entry.has_prod[*gv as usize] && initial[*gv as usize].is_zero();
                     let gt = !entry.has_cons[*gv as usize] && !initial[*gv as usize].is_zero();
                     (dead[idx], g_true[idx]) = (d, gt);
@@ -520,22 +526,50 @@ pub fn try_eval_partial_autonomous(
                     }
                 }
             }
-            if n <= 64 {
+            let plan = if n <= 64 {
                 let key = (d_mask, g_mask, stop_variable);
                 if let Some((_, hit)) = entry.variants.iter().find(|(k, _)| *k == key) {
-                    return hit.clone();
+                    hit.clone()
+                } else {
+                    let built =
+                        compile_partial_auto_plan(region, entry, &dead, &g_true, stop_variable);
+                    if entry.variants.len() < 8 {
+                        entry.variants.push((key, built.clone()));
+                    }
+                    built
                 }
-                let built = compile_partial_auto_plan(region, entry, &dead, &g_true, stop_variable);
-                if entry.variants.len() < 8 {
-                    entry.variants.push((key, built.clone()));
-                }
-                built
             } else {
                 compile_partial_auto_plan(region, entry, &dead, &g_true, stop_variable)
-            }
+            };
+            let never = plan.is_none()
+                && !any_killable
+                && !region.items.iter().enumerate().any(|(idx, it)| {
+                    matches!(
+                        it,
+                        RegionItem::CallNode {
+                            timer,
+                            guard,
+                            counter,
+                            local_to_parent: l2p,
+                            ..
+                        } if guard.is_none_or(|g| !entry.has_cons[g as usize])
+                            && !l2p.contains(timer)
+                            && counter.is_none_or(|c| !l2p.contains(&c) && c != *timer)
+                            && has_no_duplicates(l2p)
+                            && l2p.iter().all(|&pv| {
+                                !entry.written[pv as usize]
+                                    || entry.is_wo[pv as usize]
+                                    || (0..n).all(|j| j == idx || !entry.ivs[j][pv as usize])
+                            })
+                    )
+                });
+            (plan, never)
         },
     );
     let Some(plan) = plan else {
+        if never_partial {
+            pool.set_hier_dispatch_flag(region.ir_hash, DISPATCH_NO_PARTIAL_AUTO);
+        }
         return Ok(None);
     };
     let Some(drv_ir) = plan.drv_ir else {
@@ -844,20 +878,29 @@ pub fn try_eval_finite_prefix_controller(
             )?));
         }
     }
-    let fast_ex = pool.with_partial_auto_cache(
+    if (pool.hier_dispatch_mask(region.ir_hash) & DISPATCH_NO_FINITE_PREFIX_FAST) != 0 {
+        return Ok(None);
+    }
+    let (fast_ex, never_fast) = pool.with_partial_auto_cache(
         region.ir_hash,
         || PartialAutoCacheEntry::build(region),
         |entry| {
-            entry.has_unrefilled_timer
-                || (0..region.width).any(|v| {
-                    entry.has_cons[v]
-                        && !entry.has_prod[v]
-                        && !initial[v].is_zero()
-                        && initial[v].to_u64().is_some_and(|x| x <= MAX_PREFIX_STEPS)
-                })
+            let any_drain_var = (0..region.width).any(|v| entry.has_cons[v] && !entry.has_prod[v]);
+            let fast = entry.has_unrefilled_timer
+                || (any_drain_var
+                    && (0..region.width).any(|v| {
+                        entry.has_cons[v]
+                            && !entry.has_prod[v]
+                            && !initial[v].is_zero()
+                            && initial[v].to_u64().is_some_and(|x| x <= MAX_PREFIX_STEPS)
+                    }));
+            (fast, !entry.has_unrefilled_timer && !any_drain_var)
         },
     );
     if !fast_ex {
+        if never_fast {
+            pool.set_hier_dispatch_flag(region.ir_hash, DISPATCH_NO_FINITE_PREFIX_FAST);
+        }
         return Ok(None);
     }
     let (budget, mut state) = (pool.config().bit_budget, initial.to_vec());

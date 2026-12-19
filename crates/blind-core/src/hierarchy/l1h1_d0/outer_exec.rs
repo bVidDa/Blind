@@ -24,6 +24,7 @@ const MAX_NONLINEAR_PASSES: usize = 64;
 const MAX_STOP_STEPS: usize = 512;
 
 fn finish_r1_cycle(
+    pool: Option<&mut Pool>,
     state: &[Nat],
     trace: &[NatMatrix],
     cyc_start: usize,
@@ -39,6 +40,8 @@ fn finish_r1_cycle(
     let (q, r) = rem.div_rem_u64(cyc_len as u64);
     let mut cur = if q.is_zero() {
         state.to_vec()
+    } else if let Some(p) = pool {
+        p.eval_matrix_power_cached_ephemeral(&m_cyc, state, &q)?
     } else {
         m_cyc.apply_power(state, &q, budget)?
     };
@@ -56,6 +59,7 @@ fn finish_r1_cycle(
 
 #[allow(clippy::too_many_arguments)]
 fn try_gt_countdown_jump(
+    pool: Option<&mut Pool>,
     plan: &L1H1D0Plan,
     state: &[Nat],
     k: &Nat,
@@ -105,7 +109,10 @@ fn try_gt_countdown_jump(
     let b_aug = m_post.mul_mat(&b_call.mul_mat(m_pre, budget)?, budget)?;
     let mut aug = state.to_vec();
     aug[plan.timer] = Nat::ONE;
-    let mut next_state = b_aug.apply_power(&aug, &jump, budget)?;
+    let mut next_state = match pool {
+        Some(p) => p.eval_matrix_power_cached_ephemeral(&b_aug, &aug, &jump)?,
+        None => b_aug.apply_power(&aug, &jump, budget)?,
+    };
     next_state[plan.timer] = k
         .sub_checked(&jump.mul_ref(&Nat::from_u64(k_stop as u64)))
         .unwrap();
@@ -164,11 +171,22 @@ pub fn try_eval_l1h1_d0(
     let Some(plan) = pool.get_or_compile_l1h1_d0(region) else {
         return Ok(None);
     };
-    try_eval_l1h1_d0_with_plan(&plan, initial, steps, stop_var, &budget)
+    try_eval_l1h1_d0_with_plan_opt(Some(pool), &plan, initial, steps, stop_var, &budget)
 }
 
 /// Evaluate a precompiled [`L1H1D0Plan`] directly (used by `eval_call_fast` via `RegionSummary`).
 pub(crate) fn try_eval_l1h1_d0_with_plan(
+    plan: &L1H1D0Plan,
+    initial: &[Nat],
+    steps: &Nat,
+    stop_var: Option<usize>,
+    budget: &BitBudget,
+) -> Result<Option<EvalResult>, EvalError> {
+    try_eval_l1h1_d0_with_plan_opt(None, plan, initial, steps, stop_var, budget)
+}
+
+fn try_eval_l1h1_d0_with_plan_opt(
+    mut pool: Option<&mut Pool>,
     plan: &L1H1D0Plan,
     initial: &[Nat],
     steps: &Nat,
@@ -215,7 +233,7 @@ pub(crate) fn try_eval_l1h1_d0_with_plan(
         let sig_in = PhaseSig::from_state(&state, cap_lim, modulus);
         if let Some(&cyc_start) = seen.get(&sig_in) {
             return Ok(Some(finish_r1_cycle(
-                &state, &trace, cyc_start, &rem, steps, budget,
+                pool, &state, &trace, cyc_start, &rem, steps, budget,
             )?));
         }
 
@@ -268,6 +286,7 @@ pub(crate) fn try_eval_l1h1_d0_with_plan(
         } = &*summary
         {
             if let Some((next_state, jump)) = try_gt_countdown_jump(
+                pool.as_deref_mut(),
                 plan,
                 &state,
                 &k,

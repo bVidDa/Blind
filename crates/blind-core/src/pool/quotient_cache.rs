@@ -12,6 +12,9 @@ use crate::d0::{compile_edge_dd, compile_leaf_matrix, NatMatrix};
 use crate::hierarchy::summary::quotient::quotient_key;
 
 const DEFAULT_LEAF_BUDGET: usize = 8;
+pub const MAX_QUOTIENT_ENTRIES: usize = 65_536;
+pub const MAX_STRICT_CLASSES: usize = 131_072;
+pub const MAX_COLLIDED_PIDS_PER_ENTRY: usize = 64;
 
 /// Cached semantic outcome for a `(quotient_hash, stop_var)` key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -231,7 +234,9 @@ impl QuotientCache {
             let mut new_duality = false;
             if !pid.is_empty() && pid != entry.canonical_pid && !entry.collided_pids.contains(&pid)
             {
-                entry.collided_pids.push(pid);
+                if entry.collided_pids.len() < MAX_COLLIDED_PIDS_PER_ENTRY {
+                    entry.collided_pids.push(pid);
+                }
                 self.dualities_detected += 1;
                 new_duality = true;
             }
@@ -249,7 +254,9 @@ impl QuotientCache {
             hit_count: 0,
             collided_pids: Vec::new(),
         };
-        self.entries.insert(key, entry.clone());
+        if self.entries.len() < MAX_QUOTIENT_ENTRIES {
+            self.entries.insert(key, entry.clone());
+        }
         QuotientLookupResult::Miss(entry)
     }
 
@@ -297,7 +304,9 @@ impl QuotientCache {
             }
             (*min_pid, true)
         } else {
-            self.strict_min_pid.insert(strict_hash, pid);
+            if self.strict_min_pid.len() < MAX_STRICT_CLASSES {
+                self.strict_min_pid.insert(strict_hash, pid);
+            }
             (pid, false)
         }
     }

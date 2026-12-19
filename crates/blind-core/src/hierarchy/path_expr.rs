@@ -19,6 +19,7 @@ use crate::hierarchy::partial_auto::{
 };
 use crate::hierarchy::step_region_with_pool;
 use crate::literal::step_ops_nat;
+use crate::pool::hier_aux::DISPATCH_NO_PATH_EXPR;
 use crate::pool::Pool;
 use crate::types::{EvalError, EvalResult, StopResult};
 
@@ -587,10 +588,13 @@ pub fn try_eval_path_expr(
     if !region.has_calls || region.width == 0 || region.width > 128 {
         return Ok(None);
     }
-    if steps.to_u64().is_some_and(|t| t <= 4) {
+    if steps.to_u64().is_some_and(|t| t <= 4)
+        || (pool.hier_dispatch_mask(region.ir_hash) & DISPATCH_NO_PATH_EXPR) != 0
+    {
         return Ok(None);
     }
     let Some(plan) = peel_hybrid_wcc_region(region) else {
+        pool.set_hier_dispatch_flag(region.ir_hash, DISPATCH_NO_PATH_EXPR);
         return Ok(None);
     };
     if let Some(sv) = stop_variable {

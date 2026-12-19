@@ -184,7 +184,10 @@ fn apply_mat_poly_timer(
     b: &BitBudget,
 ) -> Option<Vec<NewtonPoly>> {
     if tp.c[1..].iter().all(Z::is_zero) {
-        let mp = mat.pow(&tp.c[0].to_nat()?, b).ok()?;
+        let mp = sx
+            .pool
+            .pow_matrix_cached_ephemeral(mat, &tp.c[0].to_nat()?)
+            .ok()?;
         return Some(apply_nat_matrix_to_polys(&mp, sub, sx.deg));
     }
     if let Some(o) = apply_unipotent_poly_timer(mat, sub, tp, sx.deg) {
@@ -495,7 +498,8 @@ pub(crate) fn eval_pure_d0_poly_or_tree(
             let mut sg = SupportGraph::new(SupportMatrix::from_nat_matrix(&bm));
             match sg.first_zero(&mask_from_flags(&flags), g) {
                 StopResult::Found(zn) if !child.has_calls => {
-                    if let Some(hit) = finish_early(&bm.pow(&zn, &b).ok()?, sub_in, tp, &zn, sx) {
+                    let mp = sx.pool.pow_matrix_cached_ephemeral(&bm, &zn).ok()?;
+                    if let Some(hit) = finish_early(&mp, sub_in, tp, &zn, sx) {
                         return Some(hit);
                     }
                     t_const.then_some(())?;

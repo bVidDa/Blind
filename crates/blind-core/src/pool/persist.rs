@@ -1,7 +1,6 @@
 use blind_bigint::Nat;
 use blind_codec::Limits;
 use blind_ir::{CompactOp, IrHash, RegionIr};
-use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
 use crate::d0::power::{CachedPlan, PowerPlanEntry, PowerProductEntry};
@@ -9,86 +8,13 @@ use crate::d0::{
     compile_leaf_matrix, GuardFlowPlan, LeafMatrix, LeafMatrixHash, MatrixHash, MatrixPowerPlan,
     NatMatrix, SupportGraph, SupportHash,
 };
-use crate::hierarchy::stop::DateSlice;
 use crate::hierarchy::summary::ChildSummary;
 use crate::pool::evict::{
     insert_cold, leaf_matrix_approx_bytes, update_min_pid, CacheEntry, EvictKey, GuardKey,
     HierEntry,
 };
+use crate::pool::pid_index::PidIndex;
 use crate::pool::{Pool, MAX_LEAF_REL_VARS};
-
-#[inline]
-fn mix64(mut x: u64) -> u64 {
-    x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    x ^ (x >> 31)
-}
-
-#[must_use]
-pub(super) fn hier_fingerprint(he: &HierEntry) -> u64 {
-    let mut fp = match he.stop.as_deref() {
-        None => mix64(0),
-        Some(stop) => {
-            let mut f = match stop.dag_bound {
-                None => mix64(0),
-                Some(None) => mix64(1),
-                Some(Some((b, s))) => mix64(2 ^ b ^ (u64::from(s) << 63)),
-            };
-            f ^= mix64((stop.support_edges.len() as u64).wrapping_mul(0x517c_c1b7_2722_0a95));
-            for (&mask, &(next_mask, cost)) in &stop.support_edges {
-                f ^= mix64(mask ^ next_mask.rotate_left(17) ^ (cost as u64).rotate_left(41));
-            }
-            f ^= mix64((stop.date_slices.len() as u64).wrapping_mul(0x94d0_49bb_1331_11eb));
-            for (&sv, opt_slice) in &stop.date_slices {
-                let tag = match opt_slice {
-                    None => 0u64,
-                    Some(DateSlice::ConstantNever) => 1u64,
-                    Some(DateSlice::Projected { sliced_stop, .. }) => {
-                        2u64 ^ ((*sliced_stop as u64) << 8)
-                    }
-                };
-                f ^= mix64((sv as u64) ^ tag.rotate_left(23));
-            }
-            f
-        }
-    };
-
-    if let Some(ref pay) = he.payment {
-        fp ^= mix64(
-            1u64 ^ (pay.shape.width as u64).rotate_left(7)
-                ^ (pay.shape.items.len() as u64).rotate_left(19)
-                ^ (pay.calendars.len() as u64).rotate_left(31),
-        );
-        for c in &pay.calendars {
-            let mut ch = mix64(
-                c.mask
-                    ^ (c.repeat as u64).rotate_left(13)
-                    ^ (u64::from(c.compiled.is_some()) << 29)
-                    ^ (c.masks.len() as u64).rotate_left(43),
-            );
-            for (idx, n) in c.exact_control.iter().enumerate() {
-                ch = mix64(
-                    ch ^ n.bit_len().rotate_left(((idx * 11) % 64) as u32)
-                        ^ n.to_u64().unwrap_or(u64::MAX),
-                );
-            }
-            fp ^= ch;
-        }
-    }
-
-    fp ^= mix64((he.child_orbits.len() as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9));
-    for o in &he.child_orbits {
-        fp ^= mix64(
-            o.mask
-                ^ (o.stop_var as u64).rotate_left(19)
-                ^ (o.orbit.prefix as u64).rotate_left(37)
-                ^ (o.orbit.zeros.len() as u64).rotate_left(51),
-        );
-    }
-
-    fp
-}
 
 impl Pool {
     #[must_use]
@@ -102,8 +28,8 @@ impl Pool {
     }
 
     #[must_use]
-    pub const fn pid_index(&self) -> &FxHashMap<(Nat, Limits), IrHash> {
-        &self.pid_index.forward
+    pub const fn pid_index(&self) -> &PidIndex {
+        &self.pid_index
     }
 
     pub fn ir_entries(&self) -> impl Iterator<Item = (&IrHash, &Arc<RegionIr>)> {
@@ -113,14 +39,14 @@ impl Pool {
     pub fn matrix_entries(&self) -> impl Iterator<Item = (&MatrixHash, &Arc<NatMatrix>)> {
         self.matrix_cache
             .iter()
-            .filter(|(h, _)| !self.ephemeral_matrices.contains(*h))
+            .filter(|(_, e)| !e.is_ephemeral())
             .map(|(h, e)| (h, &e.value))
     }
 
     pub fn support_entries(&self) -> impl Iterator<Item = (&SupportHash, &SupportGraph)> {
         self.support_cache
             .iter()
-            .filter(|(h, _)| !self.ephemeral_supports.contains(*h))
+            .filter(|(_, e)| !e.is_ephemeral())
             .map(|(h, e)| (h, &e.value))
     }
 
@@ -135,8 +61,8 @@ impl Pool {
             .chain(self.d0_sub_links.iter())
     }
 
-    pub fn pid_index_entries(&self) -> impl Iterator<Item = (&(Nat, Limits), &IrHash)> {
-        self.pid_index.forward.iter()
+    pub fn pid_index_entries(&self) -> impl Iterator<Item = ((Nat, Limits), &IrHash)> {
+        self.pid_index.forward.iter().map(|(a, h)| (a.to_key(), h))
     }
 
     pub fn dirty_ir_hashes(&self) -> impl Iterator<Item = &IrHash> {
@@ -159,7 +85,7 @@ impl Pool {
         self.dirty_d0_links.iter()
     }
 
-    pub fn dirty_pid_index_entries(&self) -> impl Iterator<Item = (&(Nat, Limits), &IrHash)> {
+    pub fn dirty_pid_index_entries(&self) -> impl Iterator<Item = ((Nat, Limits), &IrHash)> {
         self.pid_index.pending()
     }
 
@@ -185,7 +111,7 @@ impl Pool {
         self.power_cache
             .plans
             .iter()
-            .filter(|(h, _)| !self.ephemeral_matrices.contains(*h))
+            .filter(|(_, e)| !e.ephemeral)
             .filter_map(|(h, e)| e.plan.persistent().map(|plan| (h, plan)))
     }
 
@@ -202,7 +128,7 @@ impl Pool {
         self.power_cache
             .products
             .iter()
-            .filter(|((h, _), _)| !self.ephemeral_matrices.contains(h))
+            .filter(|(_, e)| !e.ephemeral)
             .map(|(k, e)| (k, e.matrix.as_ref()))
     }
 
@@ -253,12 +179,9 @@ impl Pool {
     }
 
     pub fn dirty_hier_entries(&self) -> impl Iterator<Item = (&IrHash, &HierEntry)> {
-        self.hier_cache.iter().filter_map(|(h, e)| {
-            if !self.is_canonical_ir(h) || !e.value.has_persisted_data() {
-                return None;
-            }
-            let fp = hier_fingerprint(&e.value);
-            (self.clean_hier_fps.get(h) != Some(&fp)).then_some((h, &e.value))
+        self.dirty_hier.iter().filter_map(|h| {
+            let e = self.hier_cache.get(h)?;
+            (self.is_canonical_ir(h) && e.value.has_persisted_data()).then_some((h, &e.value))
         })
     }
 
@@ -280,6 +203,7 @@ impl Pool {
                 plan,
                 bytes,
                 last_used: ts,
+                ephemeral: false,
             },
         );
         self.record_touch(ts, EvictKey::PowerPlan(mat_hash));
@@ -318,6 +242,7 @@ impl Pool {
                 matrix: Arc::new(mat),
                 bytes,
                 last_used: ts,
+                ephemeral: false,
             },
         );
         self.record_touch(ts, EvictKey::PowerProduct(id));
@@ -374,7 +299,6 @@ impl Pool {
         if !self.ir_cache.contains_key(&ir_hash) {
             self.canonical_sub_irs.insert(ir_hash);
         }
-        let fp = hier_fingerprint(&entry);
         let b = entry.approx_bytes();
         if let Some(ts) = insert_cold(
             &mut self.hier_cache,
@@ -384,7 +308,6 @@ impl Pool {
             &mut self.clock,
             &mut self.tracked_bytes,
         ) {
-            self.clean_hier_fps.insert(ir_hash, fp);
             self.record_touch(ts, EvictKey::Hier(ir_hash));
             self.stats.disk_loads += 1;
         }
@@ -429,7 +352,7 @@ impl Pool {
         now: u64,
     ) -> Option<LeafMatrixHash> {
         if let Some(entry) = self.leaf_matrices.get_mut(&ir_hash) {
-            entry.last_used = now;
+            entry.set_timestamp(now);
             let h = entry.value.hash;
             self.record_touch(now, EvictKey::LeafMatrix(ir_hash));
             return Some(h);
@@ -557,7 +480,11 @@ impl Pool {
                 .dirty_guard_flows
                 .iter()
                 .any(|k| self.guard_flows.contains_key(k))
-            || self.dirty_hier_entries().next().is_some()
+            || self.dirty_hier.iter().any(|h| {
+                self.hier_cache
+                    .get(h)
+                    .is_some_and(|e| e.value.has_persisted_data())
+            })
     }
 
     pub fn clear_dirty(&mut self) {
@@ -576,19 +503,14 @@ impl Pool {
         self.dirty_power_products.clear();
         self.dirty_leaf_matrices.clear();
         self.dirty_guard_flows.clear();
-        self.clean_hier_fps.clear();
-        for (&ih, e) in &self.hier_cache {
-            if self.is_canonical_ir(&ih) && e.value.has_persisted_data() {
-                self.clean_hier_fps.insert(ih, hier_fingerprint(&e.value));
-            }
-        }
+        self.dirty_hier.clear();
     }
 
     pub fn note_disk_save(&mut self, count: u64) {
         self.stats.disk_saves += count;
     }
 
-    pub(crate) fn intern_matrix_and_support_opt(
+    pub(crate) fn intern_matrix_only_opt(
         &mut self,
         mat: NatMatrix,
         persist: bool,
@@ -596,10 +518,10 @@ impl Pool {
         let mhash = mat.hash;
         let now = self.tick();
         let mat_arc = if let Some(entry) = self.matrix_cache.get_mut(&mhash) {
-            entry.last_used = now;
+            entry.set_timestamp(now);
             let arc = Arc::clone(&entry.value);
             self.stats.matrix_hits += 1;
-            if persist && self.ephemeral_matrices.remove(&mhash) {
+            if persist && entry.clear_ephemeral() {
                 self.dirty_matrices.insert(mhash);
             }
             self.record_touch(now, EvictKey::Matrix(mhash));
@@ -613,16 +535,47 @@ impl Pool {
             self.tracked_bytes += bytes;
             self.matrix_cache.insert(
                 mhash,
-                CacheEntry {
-                    value: Arc::clone(&arc),
-                    bytes,
-                    last_used: now,
-                },
+                CacheEntry::new_ephemeral(Arc::clone(&arc), bytes, now, !persist),
             );
             if persist {
                 self.dirty_matrices.insert(mhash);
-            } else {
-                self.ephemeral_matrices.insert(mhash);
+            }
+            self.record_touch(now, EvictKey::Matrix(mhash));
+            arc
+        };
+        let shash = crate::d0::SupportMatrix::from_nat_matrix(&mat_arc).hash;
+        (mhash, shash, mat_arc)
+    }
+
+    pub(crate) fn intern_matrix_and_support_opt(
+        &mut self,
+        mat: NatMatrix,
+        persist: bool,
+    ) -> (MatrixHash, SupportHash, Arc<NatMatrix>) {
+        let mhash = mat.hash;
+        let now = self.tick();
+        let mat_arc = if let Some(entry) = self.matrix_cache.get_mut(&mhash) {
+            entry.set_timestamp(now);
+            let arc = Arc::clone(&entry.value);
+            self.stats.matrix_hits += 1;
+            if persist && entry.clear_ephemeral() {
+                self.dirty_matrices.insert(mhash);
+            }
+            self.record_touch(now, EvictKey::Matrix(mhash));
+            arc
+        } else {
+            if persist {
+                self.stats.matrix_misses += 1;
+            }
+            let bytes = mat.approx_bytes();
+            let arc = Arc::new(mat);
+            self.tracked_bytes += bytes;
+            self.matrix_cache.insert(
+                mhash,
+                CacheEntry::new_ephemeral(Arc::clone(&arc), bytes, now, !persist),
+            );
+            if persist {
+                self.dirty_matrices.insert(mhash);
             }
             self.record_touch(now, EvictKey::Matrix(mhash));
             arc
@@ -631,9 +584,9 @@ impl Pool {
         let smat = crate::d0::SupportMatrix::from_nat_matrix(&mat_arc);
         let shash = smat.hash;
         if let Some(entry) = self.support_cache.get_mut(&shash) {
-            entry.last_used = now;
+            entry.set_timestamp(now);
             self.stats.support_hits += 1;
-            if persist && self.ephemeral_supports.remove(&shash) {
+            if persist && entry.clear_ephemeral() {
                 self.dirty_supports.insert(shash);
             }
             self.record_touch(now, EvictKey::Support(shash));
@@ -646,16 +599,10 @@ impl Pool {
             self.tracked_bytes += bytes;
             self.support_cache.insert(
                 shash,
-                CacheEntry {
-                    value: sgraph,
-                    bytes,
-                    last_used: now,
-                },
+                CacheEntry::new_ephemeral(sgraph, bytes, now, !persist),
             );
             if persist {
                 self.dirty_supports.insert(shash);
-            } else {
-                self.ephemeral_supports.insert(shash);
             }
             self.record_touch(now, EvictKey::Support(shash));
         }

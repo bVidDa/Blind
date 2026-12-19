@@ -6,6 +6,7 @@ use smallvec::SmallVec;
 use super::{clocks, eval_call_fast, eval_region_with_pool, stop};
 use crate::hierarchy::lift::{collect_item_vars, compute_written_vars, has_no_duplicates};
 use crate::literal::check_state_budget;
+use crate::pool::hier_aux::DISPATCH_NO_AUTO_CALLS;
 use crate::pool::Pool;
 use crate::types::{EvalError, EvalResult, StopResult};
 
@@ -144,6 +145,10 @@ pub(super) fn try_eval_autonomous_calls(
     steps: &Nat,
     stop_variable: Option<usize>,
 ) -> Result<Option<EvalResult>, EvalError> {
+    if !region.has_calls || (pool.hier_dispatch_mask(region.ir_hash) & DISPATCH_NO_AUTO_CALLS) != 0
+    {
+        return Ok(None);
+    }
     let written = compute_written_vars(region);
     let mut has_producer = vec![false; region.width];
     mark_producers(region, &|v| v, &mut has_producer);
@@ -240,6 +245,15 @@ pub(super) fn try_eval_autonomous_calls(
     }
 
     if !any_autonomous && !any_dead_call {
+        let any_killable_guard = region.items.iter().any(|it| {
+            matches!(
+                it,
+                RegionItem::CallNode { guard: Some(gv), .. } if !has_producer[*gv as usize]
+            )
+        });
+        if !any_killable_guard {
+            pool.set_hier_dispatch_flag(region.ir_hash, DISPATCH_NO_AUTO_CALLS);
+        }
         return Ok(None);
     }
 

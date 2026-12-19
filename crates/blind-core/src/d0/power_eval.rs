@@ -202,12 +202,8 @@ fn fold_ladder<T: Clone>(
     init: T,
     mut step: impl FnMut(&NatMatrix, T) -> Result<T, EvalError>,
 ) -> Result<T, EvalError> {
-    let (bytes, total_bits) = (steps.to_le_bytes(), steps.bit_len() as usize);
-    let mut cur = if (bytes[0] & 1) == 1 {
-        step(mat, init)?
-    } else {
-        init
-    };
+    let total_bits = steps.bit_len() as usize;
+    let mut cur = if steps.bit(0) { step(mat, init)? } else { init };
     let mut prev = Arc::new(mat.clone());
     let mut lb: usize = ladder.iter().map(|m| m.approx_bytes()).sum();
     for bit_idx in 1..total_bits {
@@ -223,7 +219,7 @@ fn fold_ladder<T: Clone>(
             }
             next
         };
-        if ((bytes[bit_idx / 8] >> (bit_idx % 8)) & 1) == 1 {
+        if steps.bit(bit_idx as u64) {
             cur = step(&cp, cur)?;
         }
         prev = cp;
@@ -236,6 +232,7 @@ pub struct PowerPlanEntry<P = MatrixPowerPlan> {
     pub plan: P,
     pub bytes: usize,
     pub last_used: u64,
+    pub ephemeral: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -244,6 +241,7 @@ pub struct PowerProductEntry {
     pub matrix: Arc<NatMatrix>,
     pub bytes: usize,
     pub last_used: u64,
+    pub ephemeral: bool,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum PowerTouch {
@@ -285,6 +283,30 @@ impl MatrixPowerCache {
         now: u64,
         tracked_bytes: &mut usize,
     ) -> Result<(Vec<Nat>, Vec<PowerTouch>), EvalError> {
+        self.eval_power_opt(
+            mat,
+            x,
+            steps,
+            budget,
+            max_ram_bytes,
+            now,
+            tracked_bytes,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn eval_power_opt(
+        &mut self,
+        mat: &NatMatrix,
+        x: &[Nat],
+        steps: &Nat,
+        budget: &BitBudget,
+        max_ram_bytes: usize,
+        now: u64,
+        tracked_bytes: &mut usize,
+        persist: bool,
+    ) -> Result<(Vec<Nat>, Vec<PowerTouch>), EvalError> {
         let mut touches = Vec::new();
         if steps.is_zero() || mat.is_identity() {
             return Ok((x.to_vec(), touches));
@@ -304,6 +326,9 @@ impl MatrixPowerCache {
         let prod_key = (mat.hash, steps.clone());
         if let Some(pe) = self.products.get_mut(&prod_key) {
             pe.last_used = now;
+            if persist {
+                pe.ephemeral = false;
+            }
             self.product_hits += 1;
             touches.push(PowerTouch::Product(pe.id, now));
             return Ok((pe.matrix.mul_vec(x, budget)?, touches));
@@ -324,6 +349,9 @@ impl MatrixPowerCache {
                     check_matrix_power_budget(mat, x, steps, budget)?;
                 }
                 pe.last_used = now;
+                if persist {
+                    pe.ephemeral = false;
+                }
                 pe
             }
             Entry::Vacant(e) => {
@@ -339,6 +367,7 @@ impl MatrixPowerCache {
                     plan,
                     bytes,
                     last_used: now,
+                    ephemeral: !persist,
                 })
             }
         };
@@ -351,7 +380,10 @@ impl MatrixPowerCache {
             unreachable!()
         };
         let old_b = pe.bytes;
-        let try_mat = plan.unipotent.is_none() && mat.rows <= 16 && *steps > Nat::from_u64(8);
+        let try_mat = plan.unipotent.is_none()
+            && mat.rows <= 12
+            && (mat.rows <= 4 || steps.bit_len() <= 64)
+            && *steps > Nat::from_u64(8);
         let mut mat_prod = None;
         if try_mat {
             self.product_misses += 1;
@@ -379,12 +411,108 @@ impl MatrixPowerCache {
                     matrix,
                     bytes,
                     last_used: now,
+                    ephemeral: !persist,
                 };
                 self.products.insert(prod_key, entry);
                 touches.push(PowerTouch::Product(id, now));
             }
         }
         Ok((out, touches))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn pow_matrix_cached(
+        &mut self,
+        mat: &NatMatrix,
+        steps: &Nat,
+        budget: &BitBudget,
+        max_ram_bytes: usize,
+        now: u64,
+        tracked_bytes: &mut usize,
+        persist: bool,
+    ) -> Result<(NatMatrix, Vec<PowerTouch>), EvalError> {
+        let mut touches = Vec::new();
+        if steps.is_zero() {
+            return Ok((NatMatrix::identity(mat.rows), touches));
+        }
+        if steps.is_one() || mat.is_identity() {
+            return Ok((mat.clone(), touches));
+        }
+        if mat.is_zero() {
+            return Ok((NatMatrix::zeros(mat.rows, mat.cols), touches));
+        }
+        let prod_key = (mat.hash, steps.clone());
+        if let Some(pe) = self.products.get_mut(&prod_key) {
+            pe.last_used = now;
+            if persist {
+                pe.ephemeral = false;
+            }
+            self.product_hits += 1;
+            touches.push(PowerTouch::Product(pe.id, now));
+            return Ok(((*pe.matrix).clone(), touches));
+        }
+        let max_b = max_ram_bytes / 4;
+        if max_b < 128 || mat.rows > 32 {
+            return Ok((mat.pow(steps, budget)?, touches));
+        }
+        let mhash = mat.hash;
+        let pe = match self.plans.entry(mhash) {
+            Entry::Occupied(e) => {
+                self.plan_hits += 1;
+                let pe = e.into_mut();
+                pe.last_used = now;
+                if persist {
+                    pe.ephemeral = false;
+                }
+                pe
+            }
+            Entry::Vacant(e) => {
+                self.plan_misses += 1;
+                let plan = CachedPlan::new(mat, budget, max_b);
+                let bytes = plan.approx_bytes();
+                if bytes > max_b {
+                    return Ok((mat.pow(steps, budget)?, touches));
+                }
+                *tracked_bytes += bytes;
+                e.insert(PowerPlanEntry {
+                    plan,
+                    bytes,
+                    last_used: now,
+                    ephemeral: !persist,
+                })
+            }
+        };
+        let prod = match &mut pe.plan {
+            CachedPlan::Matrix(plan) => {
+                let old_b = pe.bytes;
+                let built = plan.pow_matrix(mat, steps, budget, max_b);
+                pe.bytes = pe.plan.approx_bytes();
+                *tracked_bytes = tracked_bytes.saturating_sub(old_b) + pe.bytes;
+                match built? {
+                    Some(p) => p,
+                    None => mat.pow(steps, budget)?,
+                }
+            }
+            CachedPlan::Periodic(_) => mat.pow(steps, budget)?,
+        };
+        touches.push(PowerTouch::Plan(mhash, now));
+        let bytes = prod.approx_bytes() + core::mem::size_of::<PowerProductEntry>() + 32;
+        if bytes <= max_b {
+            self.next_product_id = self.next_product_id.wrapping_add(1);
+            let id = self.next_product_id;
+            *tracked_bytes += bytes;
+            self.product_ids.insert(id, prod_key.clone());
+            let entry = PowerProductEntry {
+                id,
+                matrix: Arc::new(prod.clone()),
+                bytes,
+                last_used: now,
+                ephemeral: !persist,
+            };
+            self.products.insert(prod_key, entry);
+            touches.push(PowerTouch::Product(id, now));
+        }
+        Ok((prod, touches))
     }
 }
 

@@ -37,6 +37,166 @@ pub fn eval_region_inductive(
     eval_region_inductive_inner(pool, region, initial, steps, stop_variable, budget)
 }
 
+pub(super) struct BrentState {
+    pub(super) tortoise: Vec<Nat>,
+    power: u64,
+    lam: u64,
+}
+
+impl BrentState {
+    fn new(state: &[Nat]) -> Self {
+        Self {
+            tortoise: state.to_vec(),
+            power: 1,
+            lam: 0,
+        }
+    }
+
+    pub(super) fn reset(&mut self, state: &[Nat]) {
+        self.tortoise.clear();
+        self.tortoise.extend_from_slice(state);
+        self.power = 1;
+        self.lam = 0;
+    }
+
+    pub(super) fn observe(&mut self, state: &[Nat], is_write_only: &[bool]) -> Option<u64> {
+        self.lam += 1;
+        if cores_equal(state, &self.tortoise, is_write_only) {
+            return Some(self.lam);
+        }
+        if self.lam == self.power {
+            self.tortoise.clear();
+            self.tortoise.extend_from_slice(state);
+            self.power = self.power.saturating_mul(2);
+            self.lam = 0;
+        }
+        None
+    }
+}
+
+pub(super) struct BrentTracker<'a> {
+    pub(super) state: &'a mut BrentState,
+    pub(super) write_only: &'a [usize],
+    pub(super) is_write_only: &'a [bool],
+}
+
+impl BrentTracker<'_> {
+    pub(super) fn observe_or_finish(
+        &mut self,
+        pool: &mut Pool,
+        region: &RegionIr,
+        state: &mut [Nat],
+        done: &mut Nat,
+        rem: &mut Nat,
+        budget: &BitBudget,
+    ) -> Result<Option<EvalResult>, EvalError> {
+        let Some(lam) = self.state.observe(state, self.is_write_only) else {
+            return Ok(None);
+        };
+        Ok(Some(
+            self.finish_lam(pool, region, state, done, rem, budget, lam)?,
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn finish_lam(
+        &self,
+        pool: &mut Pool,
+        region: &RegionIr,
+        state: &mut [Nat],
+        done: &mut Nat,
+        rem: &mut Nat,
+        budget: &BitBudget,
+        lam: u64,
+    ) -> Result<EvalResult, EvalError> {
+        if !rem.is_zero() {
+            let (laps, tail) = rem.div_rem_u64(lam);
+            if !laps.is_zero() {
+                for &wo in self.write_only {
+                    let delta = state[wo]
+                        .sub_checked(&self.state.tortoise[wo])
+                        .expect("write_only observer must be nondecreasing");
+                    if !delta.is_zero() {
+                        let add = delta.checked_mul_budget(&laps, budget)?;
+                        state[wo].add_assign_owned(&add);
+                        budget.check_value_bits(state[wo].bit_len())?;
+                    }
+                }
+                let jumped = laps.mul_ref(&Nat::from_u64(lam));
+                *done = done.add_ref(&jumped);
+                *rem = Nat::from_u64(tail);
+            }
+            while !rem.is_zero() {
+                crate::hierarchy::step_region_with_pool(pool, region, state)?;
+                check_state_budget(state, budget)?;
+                *done = done.add_u64(1);
+                *rem = rem.sub_u64_checked(1).unwrap();
+            }
+        }
+        Ok(EvalResult {
+            values: state.to_vec(),
+            steps: done.clone(),
+            first_zero: StopResult::Never,
+            terminated: false,
+        })
+    }
+}
+
+struct IndCtx<'a> {
+    pool: &'a mut Pool,
+    region: &'a RegionIr,
+    sv: Option<usize>,
+    budget: &'a BitBudget,
+    write_only: &'a [usize],
+    is_write_only: &'a [bool],
+    brent: &'a mut BrentState,
+}
+
+impl IndCtx<'_> {
+    fn step_one(
+        &mut self,
+        state: &mut [Nat],
+        done: &mut Nat,
+        rem: &mut Nat,
+    ) -> Result<Option<EvalResult>, EvalError> {
+        crate::hierarchy::step_region_with_pool(self.pool, self.region, state)?;
+        check_state_budget(state, self.budget)?;
+        *done = done.add_u64(1);
+        *rem = rem.sub_u64_checked(1).unwrap();
+        if self.sv.is_some_and(|sv| state[sv].is_zero()) {
+            return Ok(Some(EvalResult {
+                values: state.to_vec(),
+                steps: done.clone(),
+                first_zero: StopResult::Found(done.clone()),
+                terminated: true,
+            }));
+        }
+        let mut tr = BrentTracker {
+            state: self.brent,
+            write_only: self.write_only,
+            is_write_only: self.is_write_only,
+        };
+        tr.observe_or_finish(self.pool, self.region, state, done, rem, self.budget)
+    }
+
+    fn extend_samples(
+        &mut self,
+        samples: &mut Vec<Vec<Nat>>,
+        target_len: usize,
+        done: &mut Nat,
+        rem: &mut Nat,
+    ) -> Result<Option<EvalResult>, EvalError> {
+        while samples.len() < target_len && !rem.is_zero() {
+            let mut next = samples.last().unwrap().clone();
+            if let Some(res) = self.step_one(&mut next, done, rem)? {
+                return Ok(Some(res));
+            }
+            samples.push(next);
+        }
+        Ok(None)
+    }
+}
+
 pub(crate) fn eval_region_inductive_inner(
     pool: &mut Pool,
     region: &RegionIr,
@@ -51,6 +211,16 @@ pub(crate) fn eval_region_inductive_inner(
     let write_only: Vec<_> = region.ports.write_only().map(|v| v as usize).collect();
     let mut is_write_only = vec![false; width];
     write_only.iter().for_each(|&wo| is_write_only[wo] = true);
+    let mut brent = BrentState::new(&state);
+    let mut cx = IndCtx {
+        pool,
+        region,
+        sv: stop_variable,
+        budget,
+        write_only: &write_only,
+        is_write_only: &is_write_only,
+        brent: &mut brent,
+    };
 
     while !rem.is_zero() {
         if in_stall_burst {
@@ -59,34 +229,19 @@ pub(crate) fn eval_region_inductive_inner(
                 2 => 4,
                 _ => (16usize << (stall_count - 3).min(4)).min(256),
             } as u64;
-            if let Some(res) = run_brent_core_probe(
-                pool,
-                region,
-                &mut state,
-                &mut done,
-                &mut rem,
-                stop_variable,
-                budget,
-                probe_limit,
-                &write_only,
-                &is_write_only,
-            )? {
-                return Ok(res);
+            let mut taken = 0u64;
+            while taken < probe_limit && !rem.is_zero() {
+                if let Some(res) = cx.step_one(&mut state, &mut done, &mut rem)? {
+                    return Ok(res);
+                }
+                taken += 1;
             }
             in_stall_burst = false;
             continue;
         }
         if rem.to_u64().is_some_and(|t| t < 8) {
             while !rem.is_zero() {
-                if let Some(res) = step_one_checked(
-                    pool,
-                    region,
-                    &mut state,
-                    &mut done,
-                    &mut rem,
-                    stop_variable,
-                    budget,
-                )? {
+                if let Some(res) = cx.step_one(&mut state, &mut done, &mut rem)? {
                     return Ok(res);
                 }
             }
@@ -98,16 +253,7 @@ pub(crate) fn eval_region_inductive_inner(
 
         // Stride-1 polynomial induction (degrees 1..=4).
         for deg in 1usize..=4 {
-            if let Some(res) = extend_samples(
-                pool,
-                region,
-                &mut samples,
-                deg + 2,
-                &mut done,
-                &mut rem,
-                stop_variable,
-                budget,
-            )? {
+            if let Some(res) = cx.extend_samples(&mut samples, deg + 2, &mut done, &mut rem)? {
                 return Ok(res);
             }
             if samples.len() < deg + 2 {
@@ -117,7 +263,7 @@ pub(crate) fn eval_region_inductive_inner(
                 let m = (samples.len() - 1) as u64;
                 let total_cap = rem.add_u64(m);
                 if let Some(opt_k_safe) =
-                    verify_symbolic_region_pass(pool, region, &polys, &total_cap)
+                    verify_symbolic_region_pass(cx.pool, cx.region, &polys, &total_cap)
                 {
                     match try_apply_poly_jump(
                         &polys,
@@ -128,12 +274,13 @@ pub(crate) fn eval_region_inductive_inner(
                         &mut state,
                         &mut done,
                         &mut rem,
-                        stop_variable,
-                        budget,
+                        cx.sv,
+                        cx.budget,
                         &mut proven_never_zero,
                     )? {
                         JumpOutcome::Terminated(term) => return Ok(term),
                         JumpOutcome::Jumped => {
+                            cx.brent.reset(&state);
                             jumped = true;
                             break;
                         }
@@ -146,14 +293,11 @@ pub(crate) fn eval_region_inductive_inner(
         // Stride-2 (period-2) polynomial induction (degrees 1..=2).
         if !jumped && !rem.is_zero() {
             if let Some(res) = try_period2_induction(
-                pool,
-                region,
+                &mut cx,
                 &mut samples,
                 &mut state,
                 &mut done,
                 &mut rem,
-                stop_variable,
-                budget,
                 &mut jumped,
                 &mut proven_never_zero,
             )? {
@@ -166,10 +310,9 @@ pub(crate) fn eval_region_inductive_inner(
         } else {
             state = samples.pop().unwrap();
             if !rem.is_zero() {
-                let sv = stop_variable;
                 if stall_count == 0 {
                     if let Some(mut res) =
-                        lower::try_eval_lowered(pool, region, &state, &rem, sv, budget)?
+                        lower::try_eval_lowered(cx.pool, cx.region, &state, &rem, cx.sv, cx.budget)?
                     {
                         if !res.terminated && matches!(res.first_zero, StopResult::Found(_)) {
                             res.first_zero = StopResult::UpTo(rem.clone());
@@ -181,9 +324,21 @@ pub(crate) fn eval_region_inductive_inner(
                         return Ok(res);
                     }
                 }
-                if let Some((res, done_all)) =
-                    feedback::step(pool, region, &mut state, &mut done, &mut rem, sv, budget)?
-                {
+                let mut tr = BrentTracker {
+                    state: cx.brent,
+                    write_only: cx.write_only,
+                    is_write_only: cx.is_write_only,
+                };
+                if let Some((res, done_all)) = feedback::step_with_brent(
+                    cx.pool,
+                    cx.region,
+                    &mut state,
+                    &mut done,
+                    &mut rem,
+                    cx.sv,
+                    cx.budget,
+                    Some(&mut tr),
+                )? {
                     if done_all {
                         return Ok(res);
                     }
@@ -212,54 +367,6 @@ enum JumpOutcome {
     NoJump,
     Jumped,
     Terminated(EvalResult),
-}
-
-#[allow(clippy::too_many_arguments)]
-fn step_one_checked(
-    pool: &mut Pool,
-    region: &RegionIr,
-    state: &mut [Nat],
-    done: &mut Nat,
-    rem: &mut Nat,
-    stop_variable: Option<usize>,
-    budget: &BitBudget,
-) -> Result<Option<EvalResult>, EvalError> {
-    crate::hierarchy::step_region_with_pool(pool, region, state)?;
-    check_state_budget(state, budget)?;
-    *done = done.add_u64(1);
-    *rem = rem.sub_u64_checked(1).unwrap();
-    if stop_variable.is_some_and(|sv| state[sv].is_zero()) {
-        return Ok(Some(EvalResult {
-            values: state.to_vec(),
-            steps: done.clone(),
-            first_zero: StopResult::Found(done.clone()),
-            terminated: true,
-        }));
-    }
-    Ok(None)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn extend_samples(
-    pool: &mut Pool,
-    region: &RegionIr,
-    samples: &mut Vec<Vec<Nat>>,
-    target_len: usize,
-    done: &mut Nat,
-    rem: &mut Nat,
-    stop_variable: Option<usize>,
-    budget: &BitBudget,
-) -> Result<Option<EvalResult>, EvalError> {
-    while samples.len() < target_len && !rem.is_zero() {
-        let mut next = samples.last().unwrap().clone();
-        if let Some(res) =
-            step_one_checked(pool, region, &mut next, done, rem, stop_variable, budget)?
-        {
-            return Ok(Some(res));
-        }
-        samples.push(next);
-    }
-    Ok(None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -349,32 +456,19 @@ fn try_apply_poly_jump(
     Ok(JumpOutcome::Jumped)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn try_period2_induction(
-    pool: &mut Pool,
-    region: &RegionIr,
+    cx: &mut IndCtx<'_>,
     samples: &mut Vec<Vec<Nat>>,
     state: &mut Vec<Nat>,
     done: &mut Nat,
     rem: &mut Nat,
-    stop_variable: Option<usize>,
-    budget: &BitBudget,
     jumped: &mut bool,
     proven_never_zero: &mut bool,
 ) -> Result<Option<EvalResult>, EvalError> {
-    let width = region.width;
+    let width = cx.region.width;
     // Try deg=1 on [1, 3, 5], then deg=2 on [0, 2, 4, 6] and [1, 3, 5, 7].
     for (deg, start_idx, needed_len) in [(1usize, 1usize, 6usize), (2, 0, 7), (2, 1, 8)] {
-        if let Some(res) = extend_samples(
-            pool,
-            region,
-            samples,
-            needed_len,
-            done,
-            rem,
-            stop_variable,
-            budget,
-        )? {
+        if let Some(res) = cx.extend_samples(samples, needed_len, done, rem)? {
             return Ok(Some(res));
         }
         if samples.len() < needed_len {
@@ -387,7 +481,7 @@ fn try_period2_induction(
             let m_laps = (deg + 1) as u64;
             let cap_laps = rem.div_rem_u64(2).0.add_u64(m_laps);
             if let Some((opt_k_safe, odd_unbounded)) =
-                verify_symbolic_region_stride2(pool, region, &polys, &cap_laps, stop_variable)
+                verify_symbolic_region_stride2(cx.pool, cx.region, &polys, &cap_laps, cx.sv)
             {
                 match try_apply_poly_jump(
                     &polys,
@@ -398,86 +492,19 @@ fn try_period2_induction(
                     state,
                     done,
                     rem,
-                    stop_variable,
-                    budget,
+                    cx.sv,
+                    cx.budget,
                     proven_never_zero,
                 )? {
                     JumpOutcome::Terminated(term) => return Ok(Some(term)),
                     JumpOutcome::Jumped => {
+                        cx.brent.reset(state);
                         *jumped = true;
                         return Ok(None);
                     }
                     JumpOutcome::NoJump => {}
                 }
             }
-        }
-    }
-    Ok(None)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn run_brent_core_probe(
-    pool: &mut Pool,
-    region: &RegionIr,
-    state: &mut [Nat],
-    done: &mut Nat,
-    rem: &mut Nat,
-    stop_variable: Option<usize>,
-    budget: &BitBudget,
-    probe_limit: u64,
-    write_only: &[usize],
-    is_write_only: &[bool],
-) -> Result<Option<EvalResult>, EvalError> {
-    let mut power = 1u64;
-    let mut lam = 0u64;
-    let mut tortoise = state.to_vec();
-    let mut taken = 0u64;
-
-    while taken < probe_limit && !rem.is_zero() {
-        if let Some(res) = step_one_checked(pool, region, state, done, rem, stop_variable, budget)?
-        {
-            return Ok(Some(res));
-        }
-        taken += 1;
-        lam += 1;
-
-        if cores_equal(state, &tortoise, is_write_only) {
-            if !rem.is_zero() {
-                let (laps, tail) = rem.div_rem_u64(lam);
-                if !laps.is_zero() {
-                    for &wo in write_only {
-                        let delta = state[wo]
-                            .sub_checked(&tortoise[wo])
-                            .expect("write_only observer must be nondecreasing");
-                        if !delta.is_zero() {
-                            let add = delta.checked_mul_budget(&laps, budget)?;
-                            state[wo].add_assign_owned(&add);
-                            budget.check_value_bits(state[wo].bit_len())?;
-                        }
-                    }
-                    let jumped = laps.mul_ref(&Nat::from_u64(lam));
-                    *done = done.add_ref(&jumped);
-                    *rem = Nat::from_u64(tail);
-                }
-                while !rem.is_zero() {
-                    crate::hierarchy::step_region_with_pool(pool, region, state)?;
-                    check_state_budget(state, budget)?;
-                    *done = done.add_u64(1);
-                    *rem = rem.sub_u64_checked(1).unwrap();
-                }
-            }
-            return Ok(Some(EvalResult {
-                values: state.to_vec(),
-                steps: done.clone(),
-                first_zero: StopResult::Never,
-                terminated: false,
-            }));
-        }
-
-        if lam == power {
-            tortoise = state.to_vec();
-            power = power.saturating_mul(2);
-            lam = 0;
         }
     }
     Ok(None)

@@ -626,11 +626,31 @@ pub fn step(
     sv: Option<usize>,
     budget: &BitBudget,
 ) -> Result<Option<(EvalResult, bool)>, EvalError> {
+    step_with_brent(pool, region, state, done, rem, sv, budget, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn step_with_brent(
+    pool: &mut Pool,
+    region: &RegionIr,
+    state: &mut [Nat],
+    done: &mut Nat,
+    rem: &mut Nat,
+    sv: Option<usize>,
+    budget: &BitBudget,
+    mut brent: Option<&mut super::BrentTracker<'_>>,
+) -> Result<Option<(EvalResult, bool)>, EvalError> {
     if !region.has_calls || region.width > 128 || rem.to_u64().is_some_and(|t| t < 8) {
         return Ok(None);
     }
-    if let Some(hit) = try_run_split(pool, region, state, done, rem, sv, budget, false)? {
-        return Ok(Some(hit));
+    if let Some((res, done_all)) = try_run_split(pool, region, state, done, rem, sv, budget, false)?
+    {
+        if !done_all {
+            if let Some(tr) = brent.as_deref_mut() {
+                tr.state.reset(state);
+            }
+        }
+        return Ok(Some((res, done_all)));
     }
     let id: Vec<u32> = (0..region.width as u32).collect();
     let Some(body) = build_body(region, &id, 0, &mut 0) else {
@@ -660,8 +680,17 @@ pub fn step(
             check_state_budget(state, ctx.budget)?;
             (br, *done, *rem) = (br + 1, done.add_u64(1), rem.sub_u64_checked(1).unwrap());
             if ctx.sv.is_some_and(|v| state[v].is_zero()) {
-                let res = finish(state.to_vec(), done.clone(), ctx.sv, true, false);
-                return Ok(Some((res, true)));
+                return Ok(Some((
+                    finish(state.to_vec(), done.clone(), ctx.sv, true, false),
+                    true,
+                )));
+            }
+            if let Some(tr) = brent.as_deref_mut() {
+                if let Some(res) =
+                    tr.observe_or_finish(ctx.pool, ctx.region, state, done, rem, ctx.budget)?
+                {
+                    return Ok(Some((res, true)));
+                }
             }
             continue;
         };
@@ -674,59 +703,110 @@ pub fn step(
         if da {
             return Ok(Some((res, true)));
         }
+        if let Some(tr) = brent.as_deref_mut() {
+            tr.state.reset(state);
+        }
     }
     if rem.to_u64().is_none_or(|t| t >= 16) {
         let (mut smp, mut cr) = (vec![state.to_vec()], rem.clone());
-        for per in 1usize..=8 {
+        'search: for per in 1usize..=8 {
             if per > 1 && (rem.to_u64().is_some_and(|t| t < 64) || region.width > 64) {
                 break;
             }
             for deg in 2usize..=4 {
-                let need = (deg + 1) * per;
-                if !extend_smp(&mut ctx, &mut smp, &mut cr, need)? {
-                    break;
+                match extend_smp(&mut ctx, done, &mut smp, &mut cr, (deg + 1) * per)? {
+                    ExtendOutcome::Ready => {}
+                    ExtendOutcome::Exhausted => break 'search,
+                    ExtendOutcome::Terminated(res) => return Ok(Some((res, true))),
                 }
                 let fit_off = |o: usize| {
                     let s: Vec<_> = (0..=deg).map(|i| smp[o + i * per].as_slice()).collect();
                     fit_polys(&s, 4)
                 };
-                let anchor = fit_off(0);
-                let kd = Nat::from_u64((deg + 1) as u64);
-                let ok = anchor
+                let (anchor, kd) = (fit_off(0), Nat::from_u64((deg + 1) as u64));
+                if !anchor
                     .iter()
                     .zip(&smp[(deg + 1) * per])
-                    .all(|(q, s)| q.eval(&kd) == Z::from_nat(s));
-                if !ok {
+                    .all(|(q, s)| q.eval(&kd) == Z::from_nat(s))
+                {
                     continue;
                 }
-                let phs: Vec<_> = (0..per).map(fit_off).collect();
-                let min_l = Nat::from_u64(((deg + 2) * per) as u64);
-                if let Some(hit) = check_curves(&mut ctx, &body, &phs, state, done, rem, min_l)? {
-                    return Ok(Some(hit));
+                let (phs, min_l): (Vec<_>, _) = (
+                    (0..per).map(fit_off).collect(),
+                    Nat::from_u64(((deg + 2) * per) as u64),
+                );
+                if let Some((res, da)) =
+                    check_curves(&mut ctx, &body, &phs, state, done, rem, min_l)?
+                {
+                    if !da {
+                        if let Some(tr) = brent.as_deref_mut() {
+                            tr.state.reset(state);
+                        }
+                    }
+                    return Ok(Some((res, da)));
                 }
+            }
+        }
+        // Commit already-stepped `smp` states and sync BrentState without resetting `stall_count`.
+        if smp.len() > 1 {
+            if let Some(tr) = brent {
+                for (idx, s) in smp.iter().enumerate().skip(1) {
+                    if let Some(lam) = tr.state.observe(s, tr.is_write_only) {
+                        state.clone_from_slice(s);
+                        (*done, *rem) = (
+                            done.add_u64(idx as u64),
+                            rem.sub_u64_checked(idx as u64).unwrap(),
+                        );
+                        let res =
+                            tr.finish_lam(ctx.pool, ctx.region, state, done, rem, ctx.budget, lam)?;
+                        return Ok(Some((res, true)));
+                    }
+                }
+            }
+            let taken = (smp.len() - 1) as u64;
+            state.clone_from_slice(smp.last().unwrap());
+            (*done, *rem) = (done.add_u64(taken), cr);
+            if rem.is_zero() {
+                return Ok(Some((
+                    finish(state.to_vec(), done.clone(), ctx.sv, false, false),
+                    true,
+                )));
             }
         }
     }
     Ok(jumped_curve.then(|| (finish(Vec::new(), Nat::ZERO, None, false, false), false)))
 }
 
+enum ExtendOutcome {
+    Ready,
+    Exhausted,
+    Terminated(EvalResult),
+}
+
 fn extend_smp(
     ctx: &mut Ctx<'_>,
+    base_done: &Nat,
     smp: &mut Vec<Vec<Nat>>,
     cr: &mut Nat,
     need: usize,
-) -> Result<bool, EvalError> {
+) -> Result<ExtendOutcome, EvalError> {
     while smp.len() <= need {
         if cr.is_zero() {
-            return Ok(false);
+            return Ok(ExtendOutcome::Exhausted);
         }
         let mut nx = smp.last().unwrap().clone();
         step_region_with_pool(ctx.pool, ctx.region, &mut nx)?;
         check_state_budget(&nx, ctx.budget)?;
-        smp.push(nx);
         *cr = cr.sub_u64_checked(1).unwrap();
+        let step_num = base_done.add_u64(smp.len() as u64);
+        if ctx.sv.is_some_and(|v| nx[v].is_zero()) {
+            return Ok(ExtendOutcome::Terminated(finish(
+                nx, step_num, ctx.sv, true, false,
+            )));
+        }
+        smp.push(nx);
     }
-    Ok(true)
+    Ok(ExtendOutcome::Ready)
 }
 
 fn try_proj_cycle(
