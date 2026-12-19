@@ -18,36 +18,12 @@ use blind_core::proof_cert::{
 use blind_ir::lower_tree;
 use blind_its::{ItsLinIneq, MultiLocCert};
 use smallvec::smallvec;
-use std::io::Write as IoWrite;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
 
 fn nats(xs: &[u64]) -> Vec<Nat> {
     xs.iter().copied().map(Nat::from_u64).collect()
 }
 
-fn lean_executable() -> PathBuf {
-    let name = if cfg!(windows) { "lean.exe" } else { "lean" };
-    if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths) {
-            let cand = dir.join(name);
-            if cand.is_file() {
-                return cand;
-            }
-        }
-    }
-    for env_key in ["HOME", "USERPROFILE"] {
-        if let Some(home) = std::env::var_os(env_key) {
-            let cand = PathBuf::from(home).join(".elan").join("bin").join(name);
-            if cand.is_file() {
-                return cand;
-            }
-        }
-    }
-    PathBuf::from("lean")
-}
-
-fn assert_clean_lean4_and_verify_live(lean_src: &str, label: &str) {
+fn assert_clean_lean4(lean_src: &str, label: &str) {
     for bad in [
         "axiom ",
         "\naxiom",
@@ -70,33 +46,14 @@ fn assert_clean_lean4_and_verify_live(lean_src: &str, label: &str) {
         lean_src.contains("theorem never_zero (t : Nat)"),
         "[{label}] missing theorem never_zero"
     );
-
-    let safe_label: String = label
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    let file_path = std::env::temp_dir().join(format!(
-        "blind_w54b_{safe_label}_{}.lean",
-        std::process::id()
-    ));
-    std::fs::write(&file_path, lean_src).expect("write temp lean file");
-    let output = Command::new(lean_executable())
-        .arg(&file_path)
-        .output()
-        .unwrap_or_else(|e| {
-            panic!("[{label}] failed to run Lean 4.37.0 via PATH or ~/.elan/bin: {e}")
-        });
-    let _ = std::fs::remove_file(&file_path);
-    assert!(
-        output.status.success(),
-        "[{label}] live lean failed (exit={:?}):\nstdout:\n{}\nstderr:\n{}\n--- LEAN SRC ---\n{lean_src}",
-        output.status.code(),
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
 }
 
-fn assert_balanced_smt2_and_z3_unsat(smt2: &str, label: &str) {
+fn assert_clean_lean4_and_verify_live(lean_src: &str, label: &str) {
+    assert_clean_lean4(lean_src, label);
+    crate::lean_batch::verify_lean4_batch(label, &[(label, lean_src)]);
+}
+
+fn assert_balanced_smt2(smt2: &str, label: &str) -> usize {
     assert!(smt2.contains("(set-logic LIA)"), "[{label}] missing LIA");
     let n_push = smt2.matches("(push 1)").count();
     let n_chk = smt2.matches("(check-sat)").count();
@@ -118,57 +75,12 @@ fn assert_balanced_smt2_and_z3_unsat(smt2: &str, label: &str) {
         }
     }
     assert_eq!(depth, 0, "[{label}] unbalanced SMT2 parens (depth={depth})");
+    n_push
+}
 
-    let py = r#"
-import sys, z3
-src = sys.stdin.read()
-hdr, blocks, cur = [], [], None
-for ln in src.splitlines():
-    s = ln.strip()
-    if s == "(push 1)":
-        cur = []
-    elif s == "(pop 1)" and cur is not None:
-        blocks.append("\n".join(cur))
-        cur = None
-    elif cur is not None:
-        if not s.startswith("(check-sat)"):
-            cur.append(ln)
-    elif not s.startswith("(set-logic"):
-        hdr.append(ln)
-h = "\n".join(hdr)
-s_hdr = z3.Solver()
-s_hdr.set("timeout", 5000)
-s_hdr.from_string(h)
-hdr_st = str(s_hdr.check())
-out = []
-for b in blocks:
-    sv = z3.Solver()
-    sv.set("timeout", 5000)
-    sv.from_string(h + "\n" + b)
-    out.append(str(sv.check()))
-print(hdr_st + "|" + ",".join(out))
-"#;
-    let mut child = Command::new("python")
-        .arg("-B")
-        .arg("-c")
-        .arg(py)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("[{label}] failed to spawn python z3: {e}"));
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(smt2.as_bytes()).unwrap();
-    }
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "[{label}] python z3 error:\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let res = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let expected = format!("sat|{}", vec!["unsat"; n_push].join(","));
-    assert_eq!(res, expected, "[{label}] Z3 result: {res}\n{smt2}");
+fn assert_balanced_smt2_and_z3_unsat(smt2: &str, label: &str) {
+    let n_push = assert_balanced_smt2(smt2, label);
+    crate::lean_batch::verify_z3_lia_batch(label, &[(label, smt2, n_push)]);
 }
 
 #[test]
@@ -244,6 +156,8 @@ fn prove_never_hier_multiloc_pid_342709206928087_live_z3_and_lean4() {
     let init = nats(&[2, 3, 5, 7, 11]);
 
     // Both sv=0 (timer drops to 0 at Post_0 and restores in post-op) AND sv=2 (growing body var).
+    let mut smt_batch: Vec<(String, String, usize)> = Vec::new();
+    let mut lean_batch: Vec<(String, String)> = Vec::new();
     for sv in [0usize, 2usize] {
         let cert = prove_never_region_certificate(&ir, &init, sv, Some(&pid))
             .unwrap_or_else(|| panic!("PID 342709206928087 sv={sv} MUST prove Never"));
@@ -254,12 +168,33 @@ fn prove_never_hier_multiloc_pid_342709206928087_live_z3_and_lean4() {
         );
         verify_proof_region_certificate(&ir, &init, &cert).unwrap();
 
+        let label = format!("PID-342709206928087-sv{sv}");
         let smt2 = export_smt2_region_theorem(&ir, &init, &cert).expect("export smt2");
-        assert_balanced_smt2_and_z3_unsat(&smt2, &format!("PID-342709206928087-sv{sv}"));
+        let n_push = assert_balanced_smt2(&smt2, &label);
+        smt_batch.push((label.clone(), smt2, n_push));
 
         let lean4 = export_lean4_region_theorem(&ir, &init, &cert);
-        assert_clean_lean4_and_verify_live(&lean4, &format!("PID-342709206928087-sv{sv}"));
+        assert_clean_lean4(&lean4, &label);
+        lean_batch.push((label, lean4));
     }
+    let smt_refs: Vec<(&str, &str, usize)> = smt_batch
+        .iter()
+        .map(|(l, s, n)| (l.as_str(), s.as_str(), *n))
+        .collect();
+    let lean_refs: Vec<(&str, &str)> = lean_batch
+        .iter()
+        .map(|(l, s)| (l.as_str(), s.as_str()))
+        .collect();
+    std::thread::scope(|s| {
+        let h_z3 = s.spawn(|| {
+            crate::lean_batch::verify_z3_lia_batch("w54b_pid_342709206928087", &smt_refs)
+        });
+        let h_lean = s.spawn(|| {
+            crate::lean_batch::verify_lean4_batch("w54b_pid_342709206928087", &lean_refs)
+        });
+        h_z3.join().unwrap();
+        h_lean.join().unwrap();
+    });
 }
 
 #[test]
@@ -341,9 +276,9 @@ fn prove_never_hier_multiloc_mid_pass_zero_drop_before_call_live_z3_and_lean4() 
         axiom: ProofAxiom::HierarchicalMultiLocIts(hml_real),
     };
     let smt_real = export_smt2_region_theorem(&ir_real, &init_real, &cert_real).unwrap();
-    assert_balanced_smt2_and_z3_unsat(&smt_real, "PID-6264373090639825-midpass");
+    let n_real = assert_balanced_smt2(&smt_real, "PID-6264373090639825-midpass");
     let lean_real = export_lean4_region_theorem(&ir_real, &init_real, &cert_real);
-    assert_clean_lean4_and_verify_live(&lean_real, "PID-6264373090639825-midpass");
+    assert_clean_lean4(&lean_real, "PID-6264373090639825-midpass");
 
     // 2. Non-periodic variant where PeriodicOrbit does NOT apply:
     //    (0||1)                                        -- drops x0 to 0 before CALL!
@@ -383,9 +318,32 @@ fn prove_never_hier_multiloc_mid_pass_zero_drop_before_call_live_z3_and_lean4() 
     verify_proof_region_certificate(&ir_np, &init_np, &cert_np).unwrap();
 
     let smt_np = export_smt2_region_theorem(&ir_np, &init_np, &cert_np).unwrap();
-    assert_balanced_smt2_and_z3_unsat(&smt_np, "MidPassDrop-NonPeriodic");
+    let n_np = assert_balanced_smt2(&smt_np, "MidPassDrop-NonPeriodic");
     let lean_np = export_lean4_region_theorem(&ir_np, &init_np, &cert_np);
-    assert_clean_lean4_and_verify_live(&lean_np, "MidPassDrop-NonPeriodic");
+    assert_clean_lean4(&lean_np, "MidPassDrop-NonPeriodic");
+
+    std::thread::scope(|s| {
+        let h_z3 = s.spawn(|| {
+            crate::lean_batch::verify_z3_lia_batch(
+                "w54b_midpass",
+                &[
+                    ("PID-6264373090639825-midpass", &smt_real, n_real),
+                    ("MidPassDrop-NonPeriodic", &smt_np, n_np),
+                ],
+            );
+        });
+        let h_lean = s.spawn(|| {
+            crate::lean_batch::verify_lean4_batch(
+                "w54b_midpass",
+                &[
+                    ("PID-6264373090639825-midpass", &lean_real),
+                    ("MidPassDrop-NonPeriodic", &lean_np),
+                ],
+            );
+        });
+        h_z3.join().unwrap();
+        h_lean.join().unwrap();
+    });
 }
 
 #[test]

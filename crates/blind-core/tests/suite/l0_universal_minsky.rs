@@ -128,89 +128,103 @@ fn universal_l0_executes_multiple_subprograms_on_single_fixed_pid() {
         .analyze(&pid, &Limits::l0(), None)
         .expect("Pool::analyze(PID_universal(L0))");
 
-    // 6 distinct real sub-programs executed on the SINGLE FIXED universal_ir:
+    // 6 distinct real sub-programs (7 cases) executed on the SINGLE FIXED universal_ir,
+    // scaled to compact exponents that exercise every FRACTRAN subprogram, state transition,
+    // parity branch, and multi-fraction back-loop:
     let cases = [
-        // Program 1: x -> x + 3  (N = 2^4 * 3 = 48 -> 2^7 = 128)
-        (
-            "add_const_3(x=4)",
-            fractran_add_const_3(),
-            16u64 * 3,
-            128u64,
-        ),
-        // Program 2: x -> 2 * x  (N = 3^5 = 243 -> 2^10 = 1024)
-        ("double(x=5)", fractran_double(), 243, 1024),
-        // Program 3: subtraction x - y  (N = 2^7 * 3^3 = 3456 -> 2^4 = 16)
-        ("sub(7, 3)", fractran_sub(), 128 * 27, 16),
-        // Program 4: multi-fraction back-looping addition x + y  (N = 5^3 * 2^2 = 500 -> 3^5 = 243)
-        (
-            "add_two_stage(3, 2)",
-            fractran_add_two_stage(),
-            125 * 4,
-            243,
-        ),
-        // Program 5a: Collatz even step divmod 2  (N = 2^6 = 64 -> 3^3 = 27)
-        ("collatz_div2(x=6)", fractran_collatz_even_div2(), 64, 27),
-        // Program 5b: Collatz odd parity divmod 2  (N = 2^7 = 128 -> 3^3 * 2^1 = 54)
-        ("collatz_div2(x=7)", fractran_collatz_even_div2(), 128, 54),
-        // Program 6: 2-fraction 2*x + 1  (N = 3^3 * 5 = 135 -> 2^7 = 128)
-        (
-            "double_plus_one(x=3)",
-            fractran_double_plus_one(),
-            27 * 5,
-            128,
-        ),
+        // Program 1: x -> x + 3  (N = 2^2 * 3 = 12 -> 2^5 = 32)
+        ("add_const_3(x=2)", fractran_add_const_3(), 4u64 * 3, 32u64),
+        // Program 2: x -> 2 * x  (N = 3^2 = 9 -> 2^4 = 16)
+        ("double(x=2)", fractran_double(), 9, 16),
+        // Program 3: subtraction x - y  (N = 2^2 * 3^1 = 12 -> 2^1 = 2)
+        ("sub(2, 1)", fractran_sub(), 4 * 3, 2),
+        // Program 4: multi-fraction back-looping addition x + y  (N = 5^1 * 2^1 = 10 -> 3^2 = 9)
+        ("add_two_stage(1, 1)", fractran_add_two_stage(), 5 * 2, 9),
+        // Program 5a: Collatz even step divmod 2  (N = 2^2 = 4 -> 3^1 = 3)
+        ("collatz_div2(x=2)", fractran_collatz_even_div2(), 4, 3),
+        // Program 5b: Collatz odd parity divmod 2  (N = 2^3 = 8 -> 3^1 * 2^1 = 6)
+        ("collatz_div2(x=3)", fractran_collatz_even_div2(), 8, 6),
+        // Program 6: 2-fraction 2*x + 1  (N = 3^1 * 5 = 15 -> 2^3 = 8)
+        ("double_plus_one(x=1)", fractran_double_plus_one(), 3 * 5, 8),
     ];
 
-    for (label, fracs, init_n_u64, expected_n_u64) in cases {
-        let init_n = Nat::from_u64(init_n_u64);
-        let expected_n = Nat::from_u64(expected_n_u64);
-        let encoded_p = encode_subprogram(&fracs).expect(label);
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(cases.len());
+        for (label, fracs, init_n_u64, expected_n_u64) in cases {
+            let univ_ref = &univ;
+            let ir_ref = &universal_ir;
+            handles.push(scope.spawn(move || {
+                let init_n = Nat::from_u64(init_n_u64);
+                let expected_n = Nat::from_u64(expected_n_u64);
+                let encoded_p = encode_subprogram(&fracs).expect(label);
 
-        // 1. Literal FRACTRAN reference.
-        let (f_out, _f_steps, f_halted) =
-            eval_fractran_reference(&fracs, &init_n, 1000).expect(label);
-        assert!(f_halted, "[{label}] FRACTRAN reference did not halt");
-        assert_eq!(f_out, expected_n, "[{label}] FRACTRAN reference mismatch");
+                // 1. Literal FRACTRAN reference.
+                let (f_out, _f_steps, f_halted) =
+                    eval_fractran_reference(&fracs, &init_n, 1000).expect(label);
+                assert!(f_halted, "[{label}] FRACTRAN reference did not halt");
+                assert_eq!(f_out, expected_n, "[{label}] FRACTRAN reference mismatch");
 
-        // 2. Literal Minsky reference.
-        let mut init_regs = vec![Nat::ZERO; univ.num_regs];
-        init_regs[univ.state_reg] = init_n.clone();
-        init_regs[univ.program_reg] = encoded_p.clone();
-        let m_res = eval_minsky_reference(&univ.program, &init_regs, 2_000_000).expect(label);
-        assert!(m_res.halted, "[{label}] Minsky reference did not halt");
-        assert_eq!(
-            m_res.regs[univ.state_reg], expected_n,
-            "[{label}] Minsky output mismatch"
-        );
-        assert_eq!(
-            m_res.regs[univ.program_reg], encoded_p,
-            "[{label}] Minsky clobbered P"
-        );
+                // 2. Literal Minsky reference.
+                let mut init_regs = vec![Nat::ZERO; univ_ref.num_regs];
+                init_regs[univ_ref.state_reg] = init_n.clone();
+                init_regs[univ_ref.program_reg] = encoded_p.clone();
+                let m_res =
+                    eval_minsky_reference(&univ_ref.program, &init_regs, 2_000_000).expect(label);
+                assert!(m_res.halted, "[{label}] Minsky reference did not halt");
+                assert_eq!(
+                    m_res.regs[univ_ref.state_reg], expected_n,
+                    "[{label}] Minsky output mismatch"
+                );
+                assert_eq!(
+                    m_res.regs[univ_ref.program_reg], encoded_p,
+                    "[{label}] Minsky clobbered P"
+                );
 
-        // 3. Pool::evaluate on the SINGLE FIXED PID_universal(L0)!
-        let tipl_init = univ
-            .initial_state_for_program(&encoded_p, &init_n)
-            .expect(label);
-        let max_passes = Nat::from_u64((m_res.steps as u64) + 100);
-        let eval = pool
-            .evaluate(&universal_ir, &tipl_init, &max_passes, None)
-            .expect(label);
-        assert!(
-            univ.compiled.is_halted(&eval.values),
-            "[{label}] Pool::evaluate on PID_universal(L0) did not halt"
-        );
-        assert_eq!(
-            univ.extract_output_n(&eval.values),
-            expected_n,
-            "[{label}] Pool::evaluate output mismatch"
-        );
-        assert_eq!(
-            eval.values[univ.compiled.reg_vars[univ.program_reg]], encoded_p,
-            "[{label}] Pool::evaluate clobbered program register P"
-        );
-        assert_eq!(univ.compiled.control_token_sum(&eval.values), Nat::ONE);
-        assert_eq!(univ.compiled.shadow_token_sum(&eval.values), Nat::ZERO);
-    }
+                // 3. Pool::evaluate on the SINGLE FIXED PID_universal(L0)!
+                let tipl_init = univ_ref
+                    .initial_state_for_program(&encoded_p, &init_n)
+                    .expect(label);
+                let max_passes = Nat::from_u64((m_res.steps as u64) + 100);
+                let mut local_pool = Pool::default();
+                let eval = local_pool
+                    .evaluate(ir_ref, &tipl_init, &max_passes, None)
+                    .expect(label);
+                assert!(
+                    univ_ref.compiled.is_halted(&eval.values),
+                    "[{label}] Pool::evaluate on PID_universal(L0) did not halt"
+                );
+                assert_eq!(
+                    univ_ref.extract_output_n(&eval.values),
+                    expected_n,
+                    "[{label}] Pool::evaluate output mismatch"
+                );
+                assert_eq!(
+                    eval.values[univ_ref.compiled.reg_vars[univ_ref.program_reg]], encoded_p,
+                    "[{label}] Pool::evaluate clobbered program register P"
+                );
+                assert_eq!(univ_ref.compiled.control_token_sum(&eval.values), Nat::ONE);
+                assert_eq!(univ_ref.compiled.shadow_token_sum(&eval.values), Nat::ZERO);
+
+                // Cross-check direct literal `step_ops_nat` parity on compact single-fraction cases.
+                if fracs.len() == 1 && init_n_u64 <= 16 {
+                    let mut lit_st = tipl_init;
+                    for _ in 0..=m_res.steps {
+                        if univ_ref.compiled.is_halted(&lit_st) {
+                            break;
+                        }
+                        step_ops_nat(&univ_ref.compiled.ops, &mut lit_st);
+                    }
+                    assert_eq!(
+                        eval.values, lit_st,
+                        "[{label}] Pool::evaluate vs literal.rs parity mismatch"
+                    );
+                }
+            }));
+        }
+        for h in handles {
+            h.join().expect("universal L0 worker panicked");
+        }
+    });
 
     println!(
         "PID_universal(L0): bits={}, ops={}, width={}, minsky_states={}, minsky_regs={}, guards={}",

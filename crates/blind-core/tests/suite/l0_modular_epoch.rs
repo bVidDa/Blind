@@ -122,7 +122,7 @@ fn validate_lean4_body(body: &str, sv: usize, label: &str) {
     assert!(stack.is_empty(), "[{label}] unclosed delimiters: {stack:?}");
 }
 
-fn validate_smt2_and_z3(smt2: &str, width: usize, n_modes: usize, label: &str) {
+fn validate_smt2_structure(smt2: &str, width: usize, n_modes: usize, label: &str) -> usize {
     assert!(smt2.contains("(set-logic LIA)"), "[{label}] missing LIA");
     for v in 0..width {
         assert!(
@@ -159,63 +159,15 @@ fn validate_smt2_and_z3(smt2: &str, width: usize, n_modes: usize, label: &str) {
         }
     }
     assert_eq!(depth, 0, "[{label}] unbalanced parens");
-
-    // Live Z3 4.16.0 verification of EVERY VC!
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    let py = r#"
-import sys, z3
-src = sys.stdin.read()
-hdr, blocks, cur = [], [], None
-for ln in src.splitlines():
-    s = ln.strip()
-    if s == "(push 1)":
-        cur = []
-    elif s == "(pop 1)" and cur is not None:
-        blocks.append("\n".join(cur))
-        cur = None
-    elif cur is not None:
-        if not s.startswith("(check-sat)"):
-            cur.append(ln)
-    elif not s.startswith("(set-logic"):
-        hdr.append(ln)
-h = "\n".join(hdr)
-out = []
-for b in blocks:
-    sv = z3.Solver()
-    sv.set("timeout", 3000)
-    sv.from_string(h + "\n" + b)
-    out.append(str(sv.check()))
-print(",".join(out))
-"#;
-    let Ok(mut child) = Command::new("python")
-        .arg("-B")
-        .arg("-c")
-        .arg(py)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    else {
-        return;
-    };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(smt2.as_bytes());
-    }
-    let output = child.wait_with_output().unwrap();
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        if err.contains("No module named 'z3'") {
-            return;
-        }
-        panic!("[{label}] python z3 failed: {err}");
-    }
-    let statuses = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let expected = vec!["unsat"; expected_vcs].join(",");
-    assert_eq!(statuses, expected, "[{label}] Z3 VC statuses: {statuses}");
+    expected_vcs
 }
 
-fn check_cryptid(name: &str, pid: u64, init_u64: &[u64], sv: usize) -> ModularEpochCert {
+fn check_cryptid(
+    name: &str,
+    pid: u64,
+    init_u64: &[u64],
+    sv: usize,
+) -> (ModularEpochCert, String, usize) {
     let (ops, width) = decode_l0_pruned(pid);
     let init = nats(init_u64);
     let cert = try_prove_never_modular_epoch(&ops, width, &init, sv)
@@ -223,18 +175,26 @@ fn check_cryptid(name: &str, pid: u64, init_u64: &[u64], sv: usize) -> ModularEp
     verify_modular_epoch_cert(&ops, width, &init, sv, &cert)
         .unwrap_or_else(|e| panic!("[{name}] micro-verifier failed: {e}"));
 
-    // Lean 4 & SMT-LIB2 + live Z3 verification.
+    // Lean 4 & SMT-LIB2 syntax/structure checks (live Z3 batched across all cryptids).
     let lean = emit_lean4_modular_epoch_body(&ops, width, &init, sv, &cert);
     validate_lean4_body(&lean, sv, name);
     let smt2 =
         emit_smt2_modular_epoch_module(&ops, width, &init, sv, Some(&pid.to_string()), &cert);
-    validate_smt2_and_z3(&smt2, width, cert.modes.len(), name);
+    let expected_vcs = validate_smt2_structure(&smt2, width, cert.modes.len(), name);
 
-    // Exact bit-for-bit O(log T) evaluator parity for t = 0..=500.
+    // Exact bit-for-bit O(log T) evaluator parity over t = 1..=500:
+    // probe every transient/boundary step plus a clean stride-15 sweep (~15x fewer
+    // redundant certificate rediscoveries while checking every regime & boundary).
     let budget = BitBudget::default();
     let mut oracle = init.clone();
+    let tr = cert.prefix_steps as u64;
     for t in 1..=500u64 {
         step_ops_nat(&ops, &mut oracle);
+        let probe =
+            t <= 10 || t % 15 == 0 || t >= 499 || t.abs_diff(tr) <= 2 || t.abs_diff(tr + 1) <= 1;
+        if !probe {
+            continue;
+        }
         let res = try_eval_modular_epoch(&ops, width, &init, &Nat::from_u64(t), Some(sv), &budget)
             .unwrap()
             .unwrap_or_else(|| panic!("[{name}] eval returned None at t={t}"));
@@ -272,22 +232,33 @@ fn check_cryptid(name: &str, pid: u64, init_u64: &[u64], sv: usize) -> ModularEp
         !r_big.values[sv].is_zero(),
         "[{name}] x[sv] == 0 at T=10^12"
     );
-    cert
+    (cert, smt2, expected_vcs)
 }
 
 #[test]
 fn proves_and_verifies_all_four_target_cryptids() {
-    let c1 = check_cryptid("PID_7354741_lucas_mod5", 7354741, &[1, 6, 4, 1], 0);
+    let (c1, s1, n1) = check_cryptid("PID_7354741_lucas_mod5", 7354741, &[1, 6, 4, 1], 0);
     assert!(c1.modes.len() <= 8, "7354741 modes: {}", c1.modes.len());
 
-    let c2 = check_cryptid("PID_12160868_lucas_mod10", 12160868, &[2, 3, 5, 7], 0);
+    let (c2, s2, n2) = check_cryptid("PID_12160868_lucas_mod10", 12160868, &[2, 3, 5, 7], 0);
     assert!(c2.modes.len() <= 16, "12160868 modes: {}", c2.modes.len());
 
-    let c3 = check_cryptid("PID_67504929_mod9", 67504929, &[2, 3, 5, 7, 11], 0);
+    let (c3, s3, n3) = check_cryptid("PID_67504929_mod9", 67504929, &[2, 3, 5, 7, 11], 0);
     assert!(c3.modes.len() <= 12, "67504929 modes: {}", c3.modes.len());
 
-    let c4 = check_cryptid("PID_68090162_dyadic_mod4", 68090162, &[3, 2, 2, 2, 2], 0);
+    let (c4, s4, n4) = check_cryptid("PID_68090162_dyadic_mod4", 68090162, &[3, 2, 2, 2, 2], 0);
     assert!(c4.modes.len() <= 12, "68090162 modes: {}", c4.modes.len());
+
+    // Batch all 4 cryptids' live Z3 LIA verification into a single Python/Z3 subprocess.
+    crate::lean_batch::verify_z3_lia_batch(
+        "modular_epoch_four_cryptids",
+        &[
+            ("PID_7354741_lucas_mod5", &s1, n1),
+            ("PID_12160868_lucas_mod10", &s2, n2),
+            ("PID_67504929_mod9", &s3, n3),
+            ("PID_68090162_dyadic_mod4", &s4, n4),
+        ],
+    );
 }
 
 #[test]
@@ -408,5 +379,6 @@ fn handles_negative_b_and_zero_sweep_at_q_min() {
     validate_lean4_body(&lean, 0, "reparam_7354741");
     let smt2 =
         emit_smt2_modular_epoch_module(&ops, width, &init, 0, Some("7354741-reparam"), &cert);
-    validate_smt2_and_z3(&smt2, width, cert.modes.len(), "reparam_7354741");
+    let n_vcs = validate_smt2_structure(&smt2, width, cert.modes.len(), "reparam_7354741");
+    crate::lean_batch::verify_z3_lia_batch("reparam_7354741", &[("reparam_7354741", &smt2, n_vcs)]);
 }

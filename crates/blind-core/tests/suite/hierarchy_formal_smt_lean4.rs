@@ -66,69 +66,6 @@ fn assert_balanced_smt2(src: &str, label: &str) {
     assert_eq!(depth, 0, "[{label}] unbalanced SMT2 parens (depth={depth})");
 }
 
-fn assert_z3_unsat_all_vcs(smt2: &str, label: &str) {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    assert_balanced_smt2(smt2, label);
-    let py = r#"
-import sys, z3
-src = sys.stdin.read()
-hdr, blocks, cur = [], [], None
-for ln in src.splitlines():
-    s = ln.strip()
-    if s == "(push 1)":
-        cur = []
-    elif s == "(pop 1)" and cur is not None:
-        blocks.append("\n".join(cur))
-        cur = None
-    elif cur is not None:
-        if not s.startswith("(check-sat)"):
-            cur.append(ln)
-    elif not s.startswith("(set-logic"):
-        hdr.append(ln)
-h = "\n".join(hdr)
-# First confirm header alone is satisfiable (non-vacuous unrolling!)
-s_hdr = z3.Solver()
-s_hdr.set("timeout", 3000)
-s_hdr.from_string(h)
-hdr_st = str(s_hdr.check())
-out = []
-for b in blocks:
-    sv = z3.Solver()
-    sv.set("timeout", 3000)
-    sv.from_string(h + "\n" + b)
-    out.append(str(sv.check()))
-print(hdr_st + "|" + ",".join(out))
-"#;
-    let Ok(mut child) = Command::new("python")
-        .arg("-B")
-        .arg("-c")
-        .arg(py)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    else {
-        return;
-    };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(smt2.as_bytes());
-    }
-    let output = child.wait_with_output().unwrap();
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        if err.contains("No module named 'z3'") {
-            return;
-        }
-        panic!("[{label}] python z3 failed: {err}");
-    }
-    let res = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    assert_eq!(
-        res, "sat|unsat,unsat,unsat",
-        "[{label}] Z3 result: {res}\n{smt2}"
-    );
-}
-
 fn assert_clean_lean4(src: &str, label: &str) {
     for bad in [
         "axiom ",
@@ -272,7 +209,7 @@ fn hier_smt2_pid_7900273_and_all_3_axioms_verified_in_live_z3() {
     verify_proof_region_certificate(&ir_mod, &init_mod, &cert_mod).unwrap();
     let smt_mod = export_smt2_region_theorem(&ir_mod, &init_mod, &cert_mod)
         .expect("PID 7900273 must export hierarchical SMT2");
-    assert_z3_unsat_all_vcs(&smt_mod, "PID-7900273-MOD");
+    assert_balanced_smt2(&smt_mod, "PID-7900273-MOD");
 
     // 2. Period-2 depth=1 CALL oscillator with counter restoration (PeriodicOrbit period=2)
     let nodes_osc = vec![
@@ -301,7 +238,7 @@ fn hier_smt2_pid_7900273_and_all_3_axioms_verified_in_live_z3() {
         ProofAxiom::PeriodicOrbit(PeriodicOrbitCert { period: 2, .. })
     ));
     let smt_osc = export_smt2_region_theorem(&ir_osc, &init_osc, &cert_osc).unwrap();
-    assert_z3_unsat_all_vcs(&smt_osc, "depth1-PeriodicOrbit-oscillator");
+    assert_balanced_smt2(&smt_osc, "depth1-PeriodicOrbit-oscillator");
 
     // 3. Guarded CALL early-exit PeriodicOrbit (budget=5, guard clears after 2 iterations!)
     //    CALL (timer=x0, guard=x1, counter=x2) { (x1, x3 -> x4); (x4 -> x3) }
@@ -333,7 +270,7 @@ fn hier_smt2_pid_7900273_and_all_3_axioms_verified_in_live_z3() {
             .expect("guarded early-exit CALL PeriodicOrbit must certify");
     assert!(matches!(cert_early.axiom, ProofAxiom::PeriodicOrbit(_)));
     let smt_early = export_smt2_region_theorem(&ir_early, &init_early, &cert_early).unwrap();
-    assert_z3_unsat_all_vcs(&smt_early, "depth1-PeriodicOrbit-early-guard-exit");
+    assert_balanced_smt2(&smt_early, "depth1-PeriodicOrbit-early-guard-exit");
 
     // 4. Depth-2 NoReachableConsumer (nested CALL + unreachable dead CALL consuming sv)
     let nodes_nrc = vec![
@@ -370,7 +307,7 @@ fn hier_smt2_pid_7900273_and_all_3_axioms_verified_in_live_z3() {
         prove_never_region_certificate(&ir_nrc, &init_nrc, sv_nrc, Some(&pid_nrc)).unwrap();
     assert_eq!(cert_nrc.axiom, ProofAxiom::NoReachableConsumer);
     let smt_nrc = export_smt2_region_theorem(&ir_nrc, &init_nrc, &cert_nrc).unwrap();
-    assert_z3_unsat_all_vcs(&smt_nrc, "depth2-NoReachableConsumer");
+    assert_balanced_smt2(&smt_nrc, "depth2-NoReachableConsumer");
 
     // 5. Depth-1 growing RecurrentGuardLock (prefix_steps=1, unbounded growth thereafter)
     let nodes_lock = vec![
@@ -401,7 +338,19 @@ fn hier_smt2_pid_7900273_and_all_3_axioms_verified_in_live_z3() {
         ProofAxiom::RecurrentGuardLock { prefix_steps: 1 }
     );
     let smt_lock = export_smt2_region_theorem(&ir_lock, &init_lock, &cert_lock).unwrap();
-    assert_z3_unsat_all_vcs(&smt_lock, "depth1-RecurrentGuardLock");
+    assert_balanced_smt2(&smt_lock, "depth1-RecurrentGuardLock");
+
+    // Batch all 5 live Z3 LIA proofs into a single Python/Z3 subprocess invocation.
+    crate::lean_batch::verify_z3_lia_batch(
+        "w42_hier_smt2_all_5",
+        &[
+            ("PID-7900273-MOD", &smt_mod, 3),
+            ("depth1-PeriodicOrbit-oscillator", &smt_osc, 3),
+            ("depth1-PeriodicOrbit-early-guard-exit", &smt_early, 3),
+            ("depth2-NoReachableConsumer", &smt_nrc, 3),
+            ("depth1-RecurrentGuardLock", &smt_lock, 3),
+        ],
+    );
 }
 
 #[test]
