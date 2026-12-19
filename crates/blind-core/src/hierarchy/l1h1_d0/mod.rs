@@ -429,6 +429,46 @@ impl L1H1D0Plan {
     }
 }
 
+/// Direct static `L1H1-D0` regime classifier on an already-extracted local call body
+/// without constructing `RegionIr` or `pre_ops`/`post_ops`.
+#[must_use]
+pub fn classify_l1h1_d0_body_regime_direct(
+    body_ops: &[CompactOp],
+    body_width: usize,
+    guard_local: Option<usize>,
+) -> Option<&'static str> {
+    if body_width == 0
+        || body_width > 64
+        || body_ops.is_empty()
+        || body_ops.iter().any(CompactOp::is_delta)
+        || guard_local.is_some_and(|gl| gl >= body_width)
+    {
+        return None;
+    }
+    let gf = GuardFlowPlan::new(body_ops.to_vec(), body_width);
+    let body_relevant_mask = gf.relevant_mask.words[0];
+    let plan = L1H1D0Plan {
+        width: body_width,
+        pre_ops: Vec::new(),
+        post_ops: Vec::new(),
+        timer: 0,
+        guard: None,
+        guard_local,
+        counter: None,
+        body_width,
+        local_to_parent: Vec::new(),
+        body_relevant_mask,
+        timer_decoupled: true,
+        orbits: Mutex::new(OrbitCache {
+            gf,
+            entries: FxHashMap::default(),
+        }),
+        cached_orbit_bytes: AtomicUsize::new(0),
+    };
+    let mut cache = plan.orbits.lock().expect("l1h1_d0 orbit cache lock");
+    Some(compile_body_orbit(&plan, &mut cache.gf, low_bits_mask(body_width)).regime_label())
+}
+
 /// Static `L1H1-D0` regime classifier for `census` and `inspect`.
 #[must_use]
 pub fn classify_l1h1_d0_regime(region: &RegionIr) -> Option<&'static str> {

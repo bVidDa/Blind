@@ -12,6 +12,27 @@ use census_classify::{
     HIER_SUB_SLOTS, HIER_SUB_VARIANTS, L0_FRONTIER_LABELS, L1H1_D0_REGIME_LABELS,
     L1H1_D0_REGIME_SLOTS, QUOTIENT_TOP_K,
 };
+
+pub(crate) const FAST_HIER_SUB_SLOTS: usize = HIER_SUB_SLOTS;
+pub(crate) const FAST_L1H1_D0_REGIME_SLOTS: usize = L1H1_D0_REGIME_SLOTS;
+pub(crate) const FAST_L1H1_D0_REGIME_LABELS: [&str; L1H1_D0_REGIME_SLOTS] = L1H1_D0_REGIME_LABELS;
+
+#[inline]
+pub(crate) fn fast_classify_region_with_l0_slot(
+    ir: &blind_ir::RegionIr,
+) -> (EngineClass, Option<usize>) {
+    classify_region_engine_with_l0_slot(ir)
+}
+
+#[inline]
+pub(crate) fn fast_hierarchy_sub_slot(ir: &blind_ir::RegionIr, cls: HierarchyClass) -> usize {
+    hierarchy_sub_slot(ir, cls)
+}
+
+#[inline]
+pub(crate) fn fast_l1h1_d0_regime_slot(ir: &blind_ir::RegionIr) -> Option<usize> {
+    l1h1_d0_regime_slot(ir)
+}
 use core::fmt;
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
@@ -129,16 +150,16 @@ pub struct CensusReport {
 }
 
 #[derive(Default)]
-struct WorkerPartial {
-    counts: BTreeMap<EngineClass, (u64, Vec<String>)>,
-    hier_counts: [u64; HIER_SUB_SLOTS],
-    hier_samples: [Vec<String>; HIER_SUB_SLOTS],
-    l0_counts: [u64; 7],
-    l0_samples: [Vec<String>; 7],
-    l1h1_d0_counts: [u64; L1H1_D0_REGIME_SLOTS],
-    l1h1_d0_samples: [Vec<String>; L1H1_D0_REGIME_SLOTS],
-    total_decoded: u64,
-    decode_errors: u64,
+pub(crate) struct WorkerPartial {
+    pub(crate) counts: BTreeMap<EngineClass, (u64, Vec<String>)>,
+    pub(crate) hier_counts: [u64; HIER_SUB_SLOTS],
+    pub(crate) hier_samples: [Vec<String>; HIER_SUB_SLOTS],
+    pub(crate) l0_counts: [u64; 7],
+    pub(crate) l0_samples: [Vec<String>; 7],
+    pub(crate) l1h1_d0_counts: [u64; L1H1_D0_REGIME_SLOTS],
+    pub(crate) l1h1_d0_samples: [Vec<String>; L1H1_D0_REGIME_SLOTS],
+    pub(crate) total_decoded: u64,
+    pub(crate) decode_errors: u64,
     d0_total: u64,
     d0_classes: FxHashMap<[u8; 16], (u64, Nat)>,
     gf_total: u64,
@@ -171,6 +192,20 @@ fn run_census_chunk(
     with_quotient: bool,
 ) -> WorkerPartial {
     let mut wp = WorkerPartial::default();
+    if !with_quotient {
+        if let Some(mode) = crate::census_fast_tree::FastTreeLimits::from_limits(limits) {
+            if let Some(start_u64) = chunk_start.to_u64() {
+                if chunk_count == 0 || start_u64.checked_add(chunk_count - 1).is_some() {
+                    return crate::census_fast_tree::run_fast_tree_census_chunk_u64(
+                        mode,
+                        start_u64,
+                        chunk_count,
+                        sample_cap,
+                    );
+                }
+            }
+        }
+    }
     let fast_l0 = limits.max_depth == Some(0) && !with_quotient;
     if fast_l0 {
         if let Some(start_u64) = chunk_start.to_u64() {

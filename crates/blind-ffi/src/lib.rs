@@ -552,6 +552,38 @@ pub unsafe extern "C" fn blind_census_json_ext(
                 .collect();
             resp["hierarchy_breakdown"] = serde_json::Value::Array(hier);
         }
+        if !report.l0_frontier.is_empty() {
+            let l0f: Vec<serde_json::Value> = report
+                .l0_frontier
+                .into_iter()
+                .map(|f| {
+                    serde_json::json!({
+                        "class": f.label,
+                        "count": f.count,
+                        "percentage": f.percentage,
+                        "total_percentage": f.total_percentage,
+                        "samples": f.samples,
+                    })
+                })
+                .collect();
+            resp["l0_frontier"] = serde_json::Value::Array(l0f);
+        }
+        if !report.l1h1_d0_breakdown.is_empty() {
+            let l1h1: Vec<serde_json::Value> = report
+                .l1h1_d0_breakdown
+                .into_iter()
+                .map(|r| {
+                    serde_json::json!({
+                        "regime": r.regime,
+                        "count": r.count,
+                        "percentage": r.percentage,
+                        "total_percentage": r.total_percentage,
+                        "samples": r.samples,
+                    })
+                })
+                .collect();
+            resp["l1h1_d0_breakdown"] = serde_json::Value::Array(l1h1);
+        }
         if let Some(q) = report.quotient {
             let d0_ratio = if q.d0_unique_matrices > 0 {
                 (q.d0_total as f64) / (q.d0_unique_matrices as f64)

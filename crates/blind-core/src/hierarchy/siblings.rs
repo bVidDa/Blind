@@ -682,3 +682,77 @@ pub fn try_eval_coupled_siblings(
         terminated,
     }))
 }
+
+/// Strictly static, zero-simulation `O(ops)` predicate checking whether `ir` matches
+/// the coupled-siblings decoupled-controller structure handled by [`try_eval_coupled_siblings`].
+#[must_use]
+pub fn is_coupled_siblings_region(ir: &RegionIr) -> bool {
+    if !ir.has_calls || ir.width == 0 || ir.width > 64 {
+        return false;
+    }
+    type SibCallInfo<'a> = (&'a [u32], u64, u64, u64);
+    let mut calls: SmallVec<[SibCallInfo<'_>; 16]> = SmallVec::new();
+    let (mut c_src, mut c_rd, mut c_tgt, mut n_ops) = (0u64, 0u64, 0u64, 0usize);
+    for item in &ir.items {
+        if let RegionItem::FlatBlock(ops) = item {
+            n_ops += ops.len();
+            ops.iter()
+                .for_each(|o| op_p(o, None, &mut c_src, &mut c_rd, &mut c_tgt));
+        } else if let RegionItem::CallNode {
+            timer: t,
+            guard: g,
+            counter: c,
+            child,
+            local_to_parent: l,
+        } = item
+        {
+            if l.contains(t)
+                || c.is_some_and(|x| l.contains(&x) || x == *t)
+                || g.is_some_and(|x| x == *t || *c == Some(x))
+                || !has_no_duplicates(l)
+                || calls.len() >= 16
+            {
+                return false;
+            }
+            n_ops += 1;
+            c_src |= 1u64 << *t;
+            c_rd |= (1u64 << *t) | g.map_or(0, |v| 1u64 << v);
+            c_tgt |= c.map_or(0, |v| 1u64 << v);
+            let (src, rd, tgt) = reg_p(child, l);
+            calls.push((l.as_slice(), src, rd, tgt));
+        }
+    }
+    let ctrl_wr = c_src | c_tgt;
+    let bad = |c: &(&[u32], u64, u64, u64)| (ctrl_wr & c.2) != 0 || (c_rd & (c.1 | c.3)) != 0;
+    if calls.len() < 2 || n_ops > 256 || calls.iter().any(bad) {
+        return false;
+    }
+    let mut raw: SmallVec<[(usize, u64, u64, u64); 16]> = SmallVec::new();
+    for &(l, src, rd, tgt) in &calls {
+        let mut touched = 0u64;
+        for &pv in l {
+            touched |= 1u64 << pv;
+        }
+        let (mut cnt, mut ra, mut wa) = (1usize, rd, src | tgt);
+        raw.retain(|&mut (mc, a, b, t)| {
+            if (wa & a) == 0 && (ra & b) == 0 {
+                true
+            } else {
+                cnt += mc;
+                ra |= a;
+                wa |= b;
+                touched |= t;
+                false
+            }
+        });
+        raw.push((cnt, ra, wa, touched));
+    }
+    let (mut seen_wr, mut shared) = (ctrl_wr, 0u64);
+    for &(cnt, _, wr, touched) in &raw {
+        if cnt > 8 || touched.count_ones() > 20 {
+            return false;
+        }
+        (shared, seen_wr) = (shared | (wr & seen_wr), seen_wr | wr);
+    }
+    !(raw.iter().all(|&(cnt, _, _, _)| cnt == 1) && shared == 0)
+}
