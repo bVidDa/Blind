@@ -460,7 +460,7 @@ fn certify_periodic_block(
         .unwrap()
         .min_ref(&rem_cycles)
         .clone();
-    if actual_cycles.is_zero() {
+    if actual_cycles.is_zero() || (actual_cycles == Nat::ONE && actual_cycles < rem_cycles) {
         return Ok(None);
     }
     let target_k = actual_cycles.add_u64(m_cycles);
@@ -553,6 +553,84 @@ pub fn try_eval_periodic_block(
     )
 }
 
+const MAX_ORBIT_SEEN: usize = 2048;
+
+#[allow(clippy::too_many_arguments)]
+fn try_close_orbit_seen(
+    ops: &[CompactOp],
+    width: usize,
+    sink_vars: &[usize],
+    t0_done: &Nat,
+    st0: &[Nat],
+    state: &mut [Nat],
+    done: &mut Nat,
+    rem: &mut Nat,
+    stop_variable: Option<usize>,
+    budget: &BitBudget,
+    enable_dynamic: bool,
+) -> Result<Option<EvalResult>, EvalError> {
+    let Some(p_nat) = done.sub_checked(t0_done) else {
+        return Ok(None);
+    };
+    if p_nat.is_zero() {
+        return Ok(None);
+    }
+    let (q, r_nat) = rem.div_rem(&p_nat);
+    if !q.is_zero() {
+        for &s in sink_vars {
+            let u_s = state[s]
+                .sub_checked(&st0[s])
+                .expect("passive sink must be non-decreasing");
+            if !u_s.is_zero() {
+                let inc = q.checked_mul_budget(&u_s, budget)?;
+                state[s] = state[s].add_ref(&inc);
+                budget.check_value_bits(state[s].bit_len())?;
+            }
+        }
+        let skipped = q.mul_ref(&p_nat);
+        *done = done.add_ref(&skipped);
+        *rem = r_nat;
+    }
+    if rem.is_zero() {
+        return Ok(Some(mk_res(
+            state.to_vec(),
+            done.clone(),
+            StopResult::Never,
+            false,
+        )));
+    }
+    if let Some(r_steps) = rem.to_usize().filter(|&r| r <= 256) {
+        for _ in 0..r_steps {
+            step_ops_nat(ops, state);
+            check_state_budget(state, budget)?;
+            *done = done.add_u64(1);
+            *rem = rem.sub_u64_checked(1).unwrap();
+            if stop_variable.is_some_and(|sv| state[sv].is_zero()) {
+                return Ok(Some(stopped_res(state.to_vec(), done.clone())));
+            }
+        }
+        return Ok(Some(mk_res(
+            state.to_vec(),
+            done.clone(),
+            StopResult::Never,
+            false,
+        )));
+    }
+    let mut tail = eval_l0_collaborative_no_wave18(
+        ops,
+        width,
+        state,
+        rem,
+        stop_variable,
+        budget,
+        enable_dynamic,
+    )?;
+    if !tail.terminated {
+        tail.first_zero = StopResult::Never;
+    }
+    Ok(Some(offset_tail(done, tail)))
+}
+
 fn try_eval_periodic_block_probe(
     ops: &[CompactOp],
     initial: &[Nat],
@@ -571,6 +649,8 @@ fn try_eval_periodic_block_probe(
 
     let (mut state, mut done, mut rem) = (initial.to_vec(), Nat::ZERO, steps.clone());
     let (mut jumps_done, mut any_progress) = (0usize, false);
+    let mut orbit_seen: FxHashMap<Vec<Nat>, (Nat, Vec<Nat>)> = FxHashMap::default();
+    orbit_seen.insert(core_key(&state), (Nat::ZERO, state.clone()));
 
     while !rem.is_zero() && jumps_done < MAX_MULTI_JUMPS {
         let probe_lim = rem
@@ -627,6 +707,25 @@ fn try_eval_periodic_block_probe(
                     false,
                 )));
             }
+            if let Some((t0_done, st0)) = orbit_seen.get(&ck) {
+                if let Some(res) = try_close_orbit_seen(
+                    ops,
+                    width,
+                    &sink_vars,
+                    t0_done,
+                    st0,
+                    &mut state,
+                    &mut done,
+                    &mut rem,
+                    stop_variable,
+                    budget,
+                    enable_dynamic,
+                )? {
+                    return Ok(Some(res));
+                }
+            } else if orbit_seen.len() < MAX_ORBIT_SEEN {
+                orbit_seen.insert(ck.clone(), (done.clone(), state.clone()));
+            }
             seen.insert(ck, step_i);
             history.push(state.clone());
 
@@ -676,6 +775,26 @@ fn try_eval_periodic_block_probe(
                                 StopResult::UpTo(done.clone())
                             };
                             return Ok(Some(mk_res(state, done, fz, false)));
+                        }
+                        let jck = core_key(&state);
+                        if let Some((t0_done, st0)) = orbit_seen.get(&jck) {
+                            if let Some(res) = try_close_orbit_seen(
+                                ops,
+                                width,
+                                &sink_vars,
+                                t0_done,
+                                st0,
+                                &mut state,
+                                &mut done,
+                                &mut rem,
+                                stop_variable,
+                                budget,
+                                enable_dynamic,
+                            )? {
+                                return Ok(Some(res));
+                            }
+                        } else if orbit_seen.len() < MAX_ORBIT_SEEN {
+                            orbit_seen.insert(jck, (done.clone(), state.clone()));
                         }
                         (jumps_done, any_progress, jumped) = (jumps_done + 1, true, true);
                         break 'scan;

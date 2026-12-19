@@ -494,3 +494,54 @@ fn w2_strict_redirect_wcc_small_and_census_prereduction() {
         }
     }
 }
+
+#[test]
+fn w2_pid350030367_primes_p17_and_p18_exact_parity_and_sub_2ms() {
+    let tree = decode(&Nat::from_u64(350_030_367), &Limits::l0(), None).unwrap();
+    let ir = lower_tree(&tree).unwrap();
+    let bgt = BitBudget::default();
+    let t_1m = Nat::from_u64(1_000_000);
+    let cases: &[(&str, [u64; 6])] = &[
+        ("primes_p17", [2, 3, 5, 7, 11, 13]),
+        ("probe_p18", [2, 3, 5, 8, 11, 13]),
+    ];
+    for &(label, raw) in cases {
+        let init = nats(&raw);
+        let mut pool = Pool::default();
+        for &t in &[1u64, 5, 17, 18, 35, 97, 250] {
+            let tn = Nat::from_u64(t);
+            for sv in [None, Some(0), Some(5)] {
+                let fast = pool.evaluate(&ir, &init, &tn, sv).unwrap();
+                let lit = eval_region_literal(&ir, &init, &tn, sv, &bgt).unwrap();
+                assert_eval_parity(
+                    &fast,
+                    &lit,
+                    &tn,
+                    &format!("350030367/{label} t={t} sv={sv:?}"),
+                );
+            }
+        }
+        let mut cold_pool = Pool::default();
+        let tc = Instant::now();
+        let res_cold = cold_pool.evaluate(&ir, &init, &t_1m, None).unwrap();
+        let cold_ms = tc.elapsed().as_secs_f64() * 1000.0;
+        let tw = Instant::now();
+        let res_warm = cold_pool.evaluate(&ir, &init, &t_1m, None).unwrap();
+        let warm_ms = tw.elapsed().as_secs_f64() * 1000.0;
+        let res_sv = cold_pool.evaluate(&ir, &init, &t_1m, Some(0)).unwrap();
+        println!(
+            "  [w2] PID 350030367 ({label}) eval(1M): cold={cold_ms:.3}ms warm={warm_ms:.3}ms"
+        );
+        assert_eq!(res_cold.values, res_warm.values);
+        assert_eq!(res_cold.values, res_sv.values);
+        assert_eq!(res_sv.first_zero, StopResult::Never);
+        assert!(
+            warm_ms < 2.0,
+            "PID 350030367 ({label}) warm eval(1M) too slow: {warm_ms:.3} ms (cold={cold_ms:.3} ms)"
+        );
+        assert!(
+            cold_ms < 5.0,
+            "PID 350030367 ({label}) cold eval(1M) too slow: {cold_ms:.3} ms"
+        );
+    }
+}

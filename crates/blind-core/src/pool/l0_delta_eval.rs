@@ -653,7 +653,7 @@ impl Pool {
                             )? {
                                 DynamicLeapOutcome::Terminated(r) => return Ok(r),
                                 DynamicLeapOutcome::Jumped => ls.on_jump(true),
-                                DynamicLeapOutcome::Dormant => ls.on_dormant(true),
+                                DynamicLeapOutcome::Dormant => ls.dyn_jumps = 0,
                                 DynamicLeapOutcome::NoFit => {
                                     if let Some(t) = self.try_general_solvers(
                                         h, plan, dp, &st, &rem, sv, true, &mut ls,
