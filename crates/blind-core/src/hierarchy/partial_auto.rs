@@ -56,7 +56,11 @@ pub fn certify_idempotent_call(
     child: &RegionIr,
     guard_local: Option<usize>,
 ) -> Option<IdempotentCert> {
-    let ops = child.flat_ops()?;
+    let Some(ops) = child.flat_ops() else {
+        let cert = crate::hierarchy::region_summary::certify_tree_idempotent_static(child)?;
+        let full = guard_local.is_none_or(|gl| !child.ports.consumes().contains(&(gl as u32)));
+        return Some(IdempotentCert { k: cert.k, full });
+    };
     if let Some((_, mb)) =
         certify_flat_callee_bound(ops, child.width, guard_local.map(|g| g as u32))
     {

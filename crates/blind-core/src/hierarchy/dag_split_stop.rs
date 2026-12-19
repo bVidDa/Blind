@@ -1,13 +1,18 @@
-//! Downstream `stop_variable` synchronization and `PeeledClock` queries for `dag_split`.
+//! Downstream `stop_variable` synchronization and unified memoized topological `PeeledClock`
+//! queries (`O(S)` on `D <= 8` diamonds) for `dag_split`.
+//!
+//! Preserves strict `STOP`-before-`BitBudget` semantics: inside `PeeledClock::{ticks,
+//! first_reaching}` and orbit sampling, `Err(EvalError::Budget(_))` ALWAYS maps to `Ok(None)`
+//! (even when `has_shadow == false`).
 
 use blind_bigint::Nat;
 use blind_ir::RegionIr;
 
-use super::{build_sub_in, eval_drv, Stage1, Stage2};
+use super::{build_sub_in, PeeledStage, StageKind};
 use crate::d0::MaskKey;
 use crate::hierarchy::clock_query::ClockQuery;
-use crate::hierarchy::eval_call_fast;
 use crate::hierarchy::region_summary::{build_support_orbit, get_or_build_region_summary};
+use crate::hierarchy::{eval_call_fast, eval_region_with_pool};
 use crate::pool::Pool;
 use crate::types::{EvalError, StopResult};
 
@@ -21,74 +26,174 @@ fn mask_u64(vals: &[Nat]) -> u64 {
         .fold(0u64, |m, (i, v)| m | (u64::from(!v.is_zero()) << i))
 }
 
-pub(super) enum PeeledClock<'a> {
-    Stage1 {
-        clk: ClockQuery<'a>,
-        has_shadow: bool,
-    },
-    Stage2 {
-        drv: &'a RegionIr,
-        drv_init: &'a [Nat],
-        has_shadow: bool,
-        initial: &'a [Nat],
-        stage1: &'a [Stage1<'a>],
-        s2: &'a Stage2<'a>,
-    },
+pub(super) struct PeeledClock<'a> {
+    pub(super) drv: Option<(&'a RegionIr, &'a [Nat])>,
+    pub(super) initial: &'a [Nat],
+    pub(super) stages: &'a [PeeledStage<'a>],
+    pub(super) target: usize,
 }
 
-impl PeeledClock<'_> {
+impl<'a> PeeledClock<'a> {
+    #[inline]
+    fn direct_query(&self) -> Option<ClockQuery<'a>> {
+        let st = &self.stages[self.target];
+        if !st.feeders.is_empty() {
+            return None;
+        }
+        let StageKind::Call { acc, .. } = st.kind else {
+            return None;
+        };
+        let (drv_region, drv_init) = self.drv?;
+        Some(ClockQuery {
+            driver_region: drv_region,
+            driver_init: drv_init,
+            paid_slot: acc,
+        })
+    }
+
+    fn eval_drv_safe(
+        drv: Option<(&RegionIr, &[Nat])>,
+        pool: &mut Pool,
+        t: &Nat,
+    ) -> Result<Option<Vec<Nat>>, EvalError> {
+        let Some((reg, init)) = drv else {
+            return Ok(Some(Vec::new()));
+        };
+        match eval_region_with_pool(pool, reg, init, t, None) {
+            Ok(r) => Ok(Some(r.values)),
+            Err(EvalError::Budget(_)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     fn ticks(&self, pool: &mut Pool, t: &Nat) -> Result<Option<Nat>, EvalError> {
-        match self {
-            Self::Stage1 { clk, has_shadow } => match clk.ticks(pool, t) {
+        if let Some(cq) = self.direct_query() {
+            return match cq.ticks(pool, t) {
                 Ok(v) => Ok(Some(v)),
-                Err(EvalError::Budget(_)) if *has_shadow => Ok(None),
+                Err(EvalError::Budget(_)) => Ok(None),
                 Err(e) => Err(e),
-            },
-            Self::Stage2 {
-                drv,
-                drv_init,
-                has_shadow,
-                initial,
-                stage1,
-                s2,
-            } => {
-                if t.is_zero() {
-                    return Ok(Some(Nat::ZERO));
-                }
-                let Some(r) = eval_drv(pool, drv, drv_init, t, None, *has_shadow)? else {
-                    return Ok(None);
-                };
-                let mut total = r.values[s2.acc].clone();
-                let tm1 = t.sub_u64_checked(1).unwrap();
-                let mut drv_tm1: Option<Vec<Nat>> = None;
-                for &(s1_i, lvar, ra) in &s2.feeders {
-                    let s1 = &stage1[s1_i];
-                    let p1 = if !ra {
-                        r.values[s1.acc].clone()
-                    } else if tm1.is_zero() {
-                        Nat::ZERO
+            };
+        }
+        if t.is_zero() {
+            return Ok(Some(Nat::ZERO));
+        }
+        let n = self.target + 1;
+        let mut want_t = vec![false; n];
+        let mut want_tm1 = vec![false; n];
+        want_t[self.target] = true;
+        for u in (0..n).rev() {
+            if !want_t[u] && !want_tm1[u] {
+                continue;
+            }
+            for &(src, _lvar, ra) in &self.stages[u].feeders {
+                if want_t[u] {
+                    if ra {
+                        want_tm1[src] = true;
                     } else {
-                        if drv_tm1.is_none() {
-                            let Some(rm) = eval_drv(pool, drv, drv_init, &tm1, None, *has_shadow)?
-                            else {
-                                return Ok(None);
-                            };
-                            drv_tm1 = Some(rm.values);
+                        want_t[src] = true;
+                    }
+                }
+                if want_tm1[u] {
+                    want_tm1[src] = true;
+                }
+            }
+        }
+
+        let need_drv_t =
+            (0..n).any(|u| want_t[u] && matches!(self.stages[u].kind, StageKind::Call { .. }));
+        let need_drv_tm1 =
+            (0..n).any(|u| want_tm1[u] && matches!(self.stages[u].kind, StageKind::Call { .. }));
+        let drv_t = if need_drv_t {
+            let Some(v) = Self::eval_drv_safe(self.drv, pool, t)? else {
+                return Ok(None);
+            };
+            Some(v)
+        } else {
+            None
+        };
+        let tm1 = t.sub_u64_checked(1).unwrap();
+        let drv_tm1 = if need_drv_tm1 && !tm1.is_zero() {
+            let Some(v) = Self::eval_drv_safe(self.drv, pool, &tm1)? else {
+                return Ok(None);
+            };
+            Some(v)
+        } else {
+            None
+        };
+
+        let mut vals_tm1: Vec<Option<Vec<Nat>>> = vec![None; n];
+        let mut vals_t: Vec<Option<Vec<Nat>>> = vec![None; n];
+
+        for u in 0..n {
+            let st = &self.stages[u];
+            if want_tm1[u] {
+                if tm1.is_zero() {
+                    vals_tm1[u] = Some(st.zeroed_init(self.initial));
+                } else {
+                    match &st.kind {
+                        StageKind::SourceScc { region, init } => {
+                            match eval_region_with_pool(pool, region, init, &tm1, None) {
+                                Ok(r) => vals_tm1[u] = Some(r.values),
+                                Err(EvalError::Budget(_)) => return Ok(None),
+                                Err(e) => return Err(e),
+                            }
                         }
-                        drv_tm1.as_ref().unwrap()[s1.acc].clone()
-                    };
-                    if !p1.is_zero() {
-                        let sub1 = build_sub_in(s1.l2p, initial, &s1.wo, &s1.feeds);
-                        match eval_call_fast(pool, s1.child, &sub1, &p1, None) {
-                            Ok(cr) => total.add_assign_owned(&cr.values[lvar]),
+                        StageKind::Call { child, acc, .. } => {
+                            let mut p = drv_tm1.as_ref().map_or(Nat::ZERO, |v| v[*acc].clone());
+                            for &(src, lvar, _ra) in &st.feeders {
+                                p.add_assign_owned(&vals_tm1[src].as_ref().unwrap()[lvar]);
+                            }
+                            let sub_in = build_sub_in(&st.l2p, self.initial, &st.wo, &st.feeds);
+                            if p.is_zero() {
+                                vals_tm1[u] = Some(sub_in);
+                            } else {
+                                match eval_call_fast(pool, child, &sub_in, &p, None) {
+                                    Ok(r) => vals_tm1[u] = Some(r.values),
+                                    Err(EvalError::Budget(_)) => return Ok(None),
+                                    Err(e) => return Err(e),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if want_t[u] {
+                match &st.kind {
+                    StageKind::SourceScc { region, init } => {
+                        match eval_region_with_pool(pool, region, init, t, None) {
+                            Ok(r) => vals_t[u] = Some(r.values),
                             Err(EvalError::Budget(_)) => return Ok(None),
                             Err(e) => return Err(e),
                         }
                     }
+                    StageKind::Call { child, acc, .. } => {
+                        let mut p = drv_t.as_ref().map_or(Nat::ZERO, |v| v[*acc].clone());
+                        for &(src, lvar, ra) in &st.feeders {
+                            let src_vals = if ra {
+                                vals_tm1[src].as_ref().unwrap()
+                            } else {
+                                vals_t[src].as_ref().unwrap()
+                            };
+                            p.add_assign_owned(&src_vals[lvar]);
+                        }
+                        if u == self.target {
+                            return Ok(Some(p));
+                        }
+                        let sub_in = build_sub_in(&st.l2p, self.initial, &st.wo, &st.feeds);
+                        if p.is_zero() {
+                            vals_t[u] = Some(sub_in);
+                        } else {
+                            match eval_call_fast(pool, child, &sub_in, &p, None) {
+                                Ok(r) => vals_t[u] = Some(r.values),
+                                Err(EvalError::Budget(_)) => return Ok(None),
+                                Err(e) => return Err(e),
+                            }
+                        }
+                    }
                 }
-                Ok(Some(total))
             }
         }
+        Ok(None)
     }
 
     fn first_reaching(
@@ -98,10 +203,10 @@ impl PeeledClock<'_> {
         horizon: &Nat,
         mut lo: Nat,
     ) -> Result<Option<Option<Nat>>, EvalError> {
-        if let Self::Stage1 { clk, has_shadow } = self {
-            return match clk.first_tick_reaching(pool, wanted, horizon, lo) {
+        if let Some(cq) = self.direct_query() {
+            return match cq.first_tick_reaching(pool, wanted, horizon, lo) {
                 Ok(v) => Ok(Some(v)),
-                Err(EvalError::Budget(_)) if *has_shadow => Ok(None),
+                Err(EvalError::Budget(_)) => Ok(None),
                 Err(e) => Err(e),
             };
         }
@@ -164,28 +269,17 @@ pub(super) fn resolve_peeled_stop(
     let absorbing = summary.is_absorbing(lsv) || !child.ports.writes().contains(&(lsv as u32));
 
     if !absorbing {
-        if let PeeledClock::Stage1 {
-            clk: cq,
-            has_shadow,
-        } = clk
-        {
+        if let Some(cq) = clk.direct_query() {
             if let Some(res) = build_support_orbit(pool, child, sub_in, lsv)
                 .and_then(|o| cq.sample_orbit(&o, horizon))
             {
                 return match res {
                     Ok(sr) => Ok(Some(sr)),
-                    Err(EvalError::Budget(_)) if *has_shadow => Ok(None),
+                    Err(EvalError::Budget(_)) => Ok(None),
                     Err(e) => Err(e),
                 };
             }
         }
-    }
-
-    let Some(limit) = clk.ticks(pool, horizon)? else {
-        return Ok(None);
-    };
-    if limit.is_zero() {
-        return Ok(Some(StopResult::UpTo(horizon.clone())));
     }
 
     if absorbing {
@@ -197,9 +291,6 @@ pub(super) fn resolve_peeled_stop(
             if let Some(mut sg) = pool.get_support(&sh).cloned() {
                 match sg.first_zero(&MaskKey::from_u64(mask_u64(sub_in)), lsv) {
                     StopResult::Never => return Ok(Some(StopResult::Never)),
-                    StopResult::Found(z) if z > limit => {
-                        return Ok(Some(StopResult::UpTo(horizon.clone())));
-                    }
                     StopResult::Found(z) => {
                         let Some(r) = clk.first_reaching(pool, &z, horizon, Nat::ZERO)? else {
                             return Ok(None);
@@ -213,6 +304,16 @@ pub(super) fn resolve_peeled_stop(
                 }
             }
         }
+    }
+
+    let Some(limit) = clk.ticks(pool, horizon)? else {
+        return Ok(None);
+    };
+    if limit.is_zero() {
+        return Ok(Some(StopResult::UpTo(horizon.clone())));
+    }
+
+    if absorbing {
         let res = match eval_call_fast(pool, child, sub_in, &limit, Some(lsv)) {
             Ok(r) => r,
             Err(EvalError::Budget(_)) => return Ok(None),

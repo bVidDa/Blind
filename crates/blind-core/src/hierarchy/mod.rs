@@ -38,7 +38,11 @@ pub use hier_prove::{
 };
 pub use l1_atlas::build_l1_phase_atlas;
 pub use l1_flatten::{flatten_l1_to_l0, FlattenedL1};
-pub use l1_reduce::{emit_lean4_l1_reduce, reduce_l1_to_l0, L1ReduceRegime, L1Reduction};
+pub use l1_reduce::{
+    emit_lean4_call_peel, emit_lean4_l1_reduce, emit_lean4_level_reduce, peel_call_pass1,
+    reduce_l1_to_l0, reduce_level_bottom_up, CallPeelReduction, L1ReduceRegime, L1Reduction,
+    LevelReduction,
+};
 pub use l2_alg_loops::{
     analyze_l2_alg_plan, try_eval_l2_alg_loop, try_step_l2_call_item, L2AlgKind, L2AlgPlan,
 };
@@ -760,6 +764,19 @@ pub(crate) fn eval_call_fast(
                 &eff_passes,
                 eff_guard,
                 &budget,
+            )? {
+                Ok(res)
+            } else {
+                eval_region_with_pool(pool, child, sub_in, &eff_passes, eff_guard)
+            }
+        }
+        region_summary::ChildEvalPlan::CountdownClosed => {
+            if let Some(res) = countdown_timer::try_eval_countdown_timer_closed_l0(
+                pool,
+                child,
+                sub_in,
+                &eff_passes,
+                eff_guard,
             )? {
                 Ok(res)
             } else {

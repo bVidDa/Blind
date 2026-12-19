@@ -1,13 +1,14 @@
-//! Exact classifier and evaluator for `CountdownTimerClosedL0` hierarchical regions.
+//! Exact classifier and evaluator for depth-independent `CountdownTimerClosed` hierarchical regions.
 //!
-//! Matches hierarchical `RegionIr` nodes where every `CallNode` invokes a flat (`!child.has_calls`)
-//! L0 body whose read/written/consumed parent variables are strictly disjoint from `{timer, guard,
-//! counter}`. Timers may be written by top-level `FlatBlock` ops and callees may be any flat L0.
+//! Matches hierarchical `RegionIr` nodes (arbitrary depth `>= 1` and width) where every `CallNode`
+//! has transitive `child.ports` strictly disjoint from `{timer, guard, counter}`. Timers may be
+//! written by top-level `FlatBlock` ops and callees may be any flat or nested `RegionIr`.
 
-use blind_bigint::Nat;
+use blind_bigint::{BitBudget, Nat};
 use blind_ir::{region_from_flat_ops, CompactOp, RegionIr, RegionItem};
 use smallvec::SmallVec;
 
+use crate::hierarchy::hier_prove::region_support_closure;
 use crate::hierarchy::lift::has_no_duplicates;
 use crate::hierarchy::{eval_call_fast, eval_region_with_pool};
 use crate::literal::{check_state_budget, step_ops_nat};
@@ -16,9 +17,9 @@ use crate::types::{EvalError, EvalResult, StopResult};
 
 const MAX_OUTER_PASSES: u64 = 64;
 
-/// Static O(ops) predicate: `true` iff `region` has >= 1 `CallNode` and every `CallNode` has a
-/// flat (`!child.has_calls`) callee whose read/written/consumed parent variables are strictly
-/// disjoint from `{timer, guard, counter}`. Zero heap allocations when `width <= 64`.
+/// Static O(ops) predicate: `true` iff `region` has >= 1 `CallNode` and every `CallNode` has
+/// transitive `child.ports` strictly disjoint from `{timer, guard, counter}` (arbitrary depth
+/// and width). Zero heap allocations when `width <= 64`.
 #[must_use]
 pub fn is_countdown_timer_closed_l0(region: &RegionIr) -> bool {
     let w = region.width;
@@ -38,17 +39,15 @@ pub fn is_countdown_timer_closed_l0(region: &RegionIr) -> bool {
             continue;
         };
         has_call = true;
-        if child.has_calls
-            || child.flat_ops().is_none()
-            || l2p.len() != child.width
+        if l2p.len() != child.width
             || *t as usize >= w
-            || g.is_some_and(|v| v as usize >= w)
+            || g.is_some_and(|v| v == *t || v as usize >= w)
             || c.is_some_and(|v| v as usize >= w)
         {
             return false;
         }
         let p = &child.ports;
-        if w <= 64 {
+        if w <= 64 && child.width <= 64 {
             let hdr = (1u64 << *t) | g.map_or(0, |v| 1u64 << v) | c.map_or(0, |v| 1u64 << v);
             let mut seen = 0u64;
             for &pv in l2p {
@@ -88,44 +87,26 @@ enum TailDead {
     FlatLive,
 }
 
-#[inline]
-fn mask_u64(sl: &[u32]) -> u64 {
-    sl.iter().fold(0u64, |m, &v| m | (1u64 << v))
-}
-
-fn classify_flat_tail_deadness(region: &RegionIr, state: &[Nat]) -> TailDead {
-    if region.width > 64 {
+fn classify_tail_deadness(region: &RegionIr, state: &[Nat]) -> TailDead {
+    let can_pos = region_support_closure(region, state);
+    let call_live = region.items.iter().any(|it| {
+        matches!(
+            it,
+            RegionItem::CallNode { timer, guard, .. }
+                if can_pos[*timer as usize] && guard.is_none_or(|g| can_pos[g as usize])
+        )
+    });
+    if call_live {
         return TailDead::CallsLive;
     }
-    let mut r = state
-        .iter()
-        .enumerate()
-        .fold(0u64, |m, (i, v)| m | (u64::from(!v.is_zero()) << i));
-    let mut any_flat = false;
-    loop {
-        let prev = r;
-        for item in &region.items {
-            if let RegionItem::FlatBlock(ops) = item {
-                for op in ops {
-                    let req = mask_u64(op.src_slice()) | mask_u64(op.guard_slice());
-                    if r & req == req {
-                        any_flat = true;
-                        r |= mask_u64(op.target_slice());
-                    }
-                }
-            }
-        }
-        if r == prev {
-            break;
-        }
-    }
-    let live = region.items.iter().any(|it| {
-        matches!(it, RegionItem::CallNode { timer, guard, .. }
-            if (r >> *timer) & 1 != 0 && guard.is_none_or(|g| (r >> g) & 1 != 0))
+    let flat_live = region.items.iter().any(|it| match it {
+        RegionItem::FlatBlock(ops) => ops.iter().any(|op| {
+            op.src_slice().iter().all(|&v| can_pos[v as usize])
+                && op.guard_slice().iter().all(|&v| can_pos[v as usize])
+        }),
+        RegionItem::CallNode { .. } => false,
     });
-    if live {
-        TailDead::CallsLive
-    } else if any_flat {
+    if flat_live {
         TailDead::FlatLive
     } else {
         TailDead::FixedPoint
@@ -140,6 +121,50 @@ fn mk_res(values: Vec<Nat>, steps: Nat, first_zero: StopResult, terminated: bool
         first_zero,
         terminated,
     }
+}
+
+fn step_countdown_pass(
+    pool: &mut Pool,
+    region: &RegionIr,
+    state: &mut [Nat],
+    sub_in: &mut SmallVec<[Nat; 16]>,
+    budget: &BitBudget,
+) -> Result<(), EvalError> {
+    for item in &region.items {
+        match item {
+            RegionItem::FlatBlock(ops) => {
+                step_ops_nat(ops, state);
+                check_state_budget(state, budget)?;
+            }
+            RegionItem::CallNode {
+                timer,
+                guard,
+                counter,
+                child,
+                local_to_parent: l2p,
+            } => {
+                let k = state[*timer as usize].clone();
+                if k.is_zero() || guard.is_some_and(|gv| state[gv as usize].is_zero()) {
+                    continue;
+                }
+                if !child.items.is_empty() && child.width > 0 {
+                    sub_in.clear();
+                    sub_in.extend(l2p.iter().map(|&pv| state[pv as usize].clone()));
+                    let cr = eval_call_fast(pool, child, sub_in, &k, None)?;
+                    debug_assert_eq!(cr.steps, k);
+                    for (v, &pv) in cr.values.into_iter().zip(l2p.iter()) {
+                        state[pv as usize] = v;
+                    }
+                }
+                state[*timer as usize].sub_assign_ref(&k);
+                if let Some(cv) = *counter {
+                    state[cv as usize].add_assign_owned(&k);
+                }
+                check_state_budget(state, budget)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn eval_dead_calls_flat_tail(
@@ -169,12 +194,13 @@ fn eval_dead_calls_flat_tail(
     Ok(mk_res(tail.values, total, fz, tail.terminated))
 }
 
-/// Exact evaluator for `CountdownTimerClosedL0` regions.
+/// Exact evaluator for depth-independent `CountdownTimerClosed` regions.
 ///
-/// Executes each outer pass literally over `FlatBlock`s and evaluates each `CallNode` body in a
-/// single accelerated call (`eval_call_fast`) for `k = state[timer]` iterations, transferring `k`
-/// from `timer` to `counter` (if any). Short-circuits remaining `T - done` passes upon exact
-/// fixed point or dead reachability, collapsing to flat L0 once all calls are permanently dead.
+/// Executes each outer pass over `FlatBlock`s and evaluates each `CallNode` body in a single
+/// accelerated call (`eval_call_fast`) for `k = state[timer]` iterations, transferring `k` from
+/// `timer` to `counter` (if any). Short-circuits remaining `T - done` passes upon exact fixed
+/// point, Brent cycle acceleration over non-write-only core variables (with `BitBudget` pre-check),
+/// or recursive dead-call reachability collapsing to flat L0.
 pub fn try_eval_countdown_timer_closed_l0(
     pool: &mut Pool,
     region: &RegionIr,
@@ -202,45 +228,22 @@ pub fn try_eval_countdown_timer_closed_l0(
         let fz = stop_variable.map_or(StopResult::Never, |_| StopResult::UpTo(Nat::ZERO));
         return Ok(Some(mk_res(initial.to_vec(), Nat::ZERO, fz, false)));
     }
-    let (mut state, mut prev) = (initial.to_vec(), Vec::with_capacity(region.width));
+    let w = region.width;
+    let mut is_wo = vec![false; w];
+    region
+        .ports
+        .write_only()
+        .for_each(|v| is_wo[v as usize] = true);
+
+    let (mut state, mut prev) = (initial.to_vec(), Vec::with_capacity(w));
     let mut sub_in: SmallVec<[Nat; 16]> = SmallVec::new();
+    let (mut power, mut lam, mut tortoise) = (1u64, 0u64, initial.to_vec());
     let cap = steps
         .to_u64()
         .map_or(MAX_OUTER_PASSES, |t| t.min(MAX_OUTER_PASSES));
     for done in 1..=cap {
         prev.clone_from(&state);
-        for item in &region.items {
-            match item {
-                RegionItem::FlatBlock(ops) => {
-                    step_ops_nat(ops, &mut state);
-                    check_state_budget(&state, &budget)?;
-                }
-                RegionItem::CallNode {
-                    timer,
-                    guard,
-                    counter,
-                    child,
-                    local_to_parent: l2p,
-                } => {
-                    let k = state[*timer as usize].clone();
-                    if k.is_zero() || guard.is_some_and(|gv| state[gv as usize].is_zero()) {
-                        continue;
-                    }
-                    sub_in.clear();
-                    sub_in.extend(l2p.iter().map(|&pv| state[pv as usize].clone()));
-                    let cr = eval_call_fast(pool, child, &sub_in, &k, None)?;
-                    debug_assert_eq!(cr.steps, k);
-                    for (v, &pv) in cr.values.into_iter().zip(l2p.iter()) {
-                        state[pv as usize] = v;
-                    }
-                    state[*timer as usize].sub_assign_ref(&k);
-                    if let Some(cv) = *counter {
-                        state[cv as usize].add_assign_owned(&k);
-                    }
-                    check_state_budget(&state, &budget)?;
-                }
-            }
-        }
+        step_countdown_pass(pool, region, &mut state, &mut sub_in, &budget)?;
         if stop_variable.is_some_and(|sv| state[sv].is_zero()) {
             let d = Nat::from_u64(done);
             return Ok(Some(mk_res(state, d.clone(), StopResult::Found(d), true)));
@@ -253,7 +256,37 @@ pub fn try_eval_countdown_timer_closed_l0(
             let fz = stop_variable.map_or(StopResult::Never, |_| StopResult::UpTo(d.clone()));
             return Ok(Some(mk_res(state, d, fz, false)));
         }
-        match classify_flat_tail_deadness(region, &state) {
+        lam += 1;
+        if (0..w).all(|i| is_wo[i] || state[i] == tortoise[i]) {
+            let rem = steps.sub_u64_checked(done).unwrap();
+            let (q, r) = rem.div_rem_u64(lam);
+            if !q.is_zero() {
+                let q_bits = q.bit_len();
+                for (wi, &wo) in is_wo.iter().enumerate() {
+                    if !wo {
+                        continue;
+                    }
+                    let delta = state[wi].sub_checked(&tortoise[wi]).unwrap();
+                    if !delta.is_zero() {
+                        let est = q_bits.saturating_add(delta.bit_len()).saturating_sub(1);
+                        budget.check_value_bits(est)?;
+                        let add = q.mul_ref(&delta);
+                        state[wi].add_assign_val(add);
+                    }
+                }
+                check_state_budget(&state, &budget)?;
+            }
+            for _ in 0..r {
+                step_countdown_pass(pool, region, &mut state, &mut sub_in, &budget)?;
+            }
+            return Ok(Some(mk_res(state, steps.clone(), StopResult::Never, false)));
+        }
+        if lam == power {
+            tortoise.clone_from(&state);
+            power <<= 1;
+            lam = 0;
+        }
+        match classify_tail_deadness(region, &state) {
             TailDead::CallsLive => {}
             TailDead::FixedPoint => {
                 return Ok(Some(mk_res(state, steps.clone(), StopResult::Never, false)));

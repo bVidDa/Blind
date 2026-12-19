@@ -8,7 +8,9 @@ use crate::hierarchy::compositional_prove::{compute_body_must_zero, extract_flat
 use crate::lean4_export::common::{emit_struct_decl, target_mults};
 
 use super::lean4_multi::emit_lean4_multi_call;
+use super::lean4_peel::{emit_lean4_call_peel, emit_lean4_level_reduce};
 use super::lean4_stutter::emit_lean4_stuttering;
+pub(super) use super::peel::{peel_call_pass1, reduce_level_bottom_up};
 use super::{
     choose_relay_plan, classify_idempotent_body, propagate_must_zero, split_single_call, IdempKind,
     L1ReduceRegime, L1Reduction, RelayPlan,
@@ -917,4 +919,14 @@ pub fn emit_lean4_l1_reduce(region: &RegionIr, red: &L1Reduction) -> Option<Stri
         }
         L1ReduceRegime::StutteringFlatten => emit_lean4_stuttering(region, red),
     }
+}
+
+/// Dispatch Lean 4.37.0 emission for Pass-1 delta peeling or bottom-up level reduction.
+#[must_use]
+pub fn emit_lean4_peel_or_level(region: &RegionIr) -> Option<String> {
+    peel_call_pass1(region)
+        .and_then(|p| emit_lean4_call_peel(region, &p))
+        .or_else(|| {
+            reduce_level_bottom_up(region).and_then(|r| emit_lean4_level_reduce(region, &r))
+        })
 }
