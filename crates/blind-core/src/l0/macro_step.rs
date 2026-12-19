@@ -13,7 +13,7 @@
 //!    - Stage 3: Semantic `QuotientCache` deduplication & automatic cross-PID duality detection.
 //!    - Stage 4: Deep-path `Macro-Step` acceleration screen on `GeneralL0` survivors.
 
-use blind_bigint::{Nat, SignedInt};
+use blind_bigint::{BitBudget, Nat, SignedInt};
 use blind_codec::{decode, Limits};
 use blind_ir::{lower_tree, CompactOp};
 use serde::Serialize;
@@ -24,33 +24,45 @@ use crate::l0::relay_fusion::{
     classify_ops_monotonicity, classify_stack_ops_monotonicity, decode_l0_u64_stack,
     MonotonicityClass,
 };
-use crate::literal::step_ops_nat;
+use crate::literal::{check_state_budget, step_ops_nat};
 use crate::pool::quotient_cache::{compute_quotient_hash, QuotientCache};
+use crate::types::{EvalError, StopResult};
 
 /// Maximum periodic block length probed by [`detect_macro_step`].
 pub const MAX_MACRO_PERIOD: usize = 8;
 
-/// Verified exact `O(1)` linear counter-drain macro-step jump certificate.
+/// Verified exact `O(1)` linear counter-drain macro-step jump certificate (`1 <= period <= 8`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MacroStepAccel {
-    /// Block period `p` (`1 <= p <= 8`).
     pub period: usize,
-    /// Exact signed per-block state increment vector (`len == width`).
     pub delta: Vec<SignedInt>,
-    /// Primary limiting draining counter `c` with `delta[c] < 0`.
     pub drain_var: usize,
-    /// Drain magnitude `d = -delta[c] > 0` per `p`-pass block.
     pub drain_rate: Nat,
-    /// Exact threshold `state'[c] = state[c] - max_blocks * drain_rate` where the loop exits.
     pub exit_threshold: Nat,
-    /// Maximum number of full `p`-pass blocks `q = floor((state[c] - exit_threshold) / d)`
-    /// proved safe to compress into one `O(1)` jump (`>= 2`).
     pub max_blocks: Nat,
-    /// Total literal passes compressed by taking `max_blocks` (`max_blocks * period`).
     pub total_steps: Nat,
-    /// Symbolic affine `(c_m, d_m)` values at each internal pass boundary `m in 0..period`
-    /// for exact `stop_var` zero-crossing protection.
     pass_end_affine: Vec<Vec<(SignedInt, SignedInt)>>,
+}
+
+fn affine_checked(
+    base: &Nat,
+    slope: &SignedInt,
+    k: &Nat,
+    budget: &BitBudget,
+) -> Result<Nat, EvalError> {
+    let inv = || EvalError::InvalidInput("macro_step: invalid affine step".into());
+    let val = if slope.is_zero() || k.is_zero() {
+        base.clone()
+    } else if slope.is_positive() {
+        let mag = slope.to_nat().ok_or_else(inv)?;
+        base.add_ref(&mag.checked_mul_budget(k, budget)?)
+    } else {
+        let mag = slope.neg_ref().to_nat().ok_or_else(inv)?;
+        let sub = mag.checked_mul_budget(k, budget)?;
+        base.sub_checked(&sub).ok_or_else(inv)?
+    };
+    budget.check_value_bits(val.bit_len())?;
+    Ok(val)
 }
 
 impl MacroStepAccel {
@@ -69,10 +81,7 @@ impl MacroStepAccel {
             if d_m.is_negative() {
                 let drop = d_m.neg_ref().to_nat().unwrap_or(Nat::ONE);
                 let rem = c_m.sub_ref(&SignedInt::ONE).to_nat().unwrap_or(Nat::ZERO);
-                let safe = rem.div_rem(&drop).0.add_u64(1);
-                if safe < cap {
-                    cap = safe;
-                }
+                cap = cap.min(rem.div_rem(&drop).0.add_u64(1));
             }
         }
         cap
@@ -81,23 +90,42 @@ impl MacroStepAccel {
     /// Apply `blocks` (`<= self.max_blocks`) compressed `p`-pass blocks in `O(width)` exact `Nat` ops.
     #[must_use]
     pub fn apply_blocks(&self, state: &[Nat], blocks: &Nat) -> Option<Vec<Nat>> {
+        self.apply_blocks_budget(state, blocks, &BitBudget::unbounded())
+            .ok()
+    }
+
+    /// Apply `blocks` (`<= self.max_blocks`) compressed `p`-pass blocks under `BitBudget`,
+    /// checking `pass_end_affine` at `k = 0` and `k = blocks - 1` plus the final state.
+    pub fn apply_blocks_budget(
+        &self,
+        state: &[Nat],
+        blocks: &Nat,
+        budget: &BitBudget,
+    ) -> Result<Vec<Nat>, EvalError> {
+        let inv = || EvalError::InvalidInput("macro_step apply_blocks_budget: invalid args".into());
         if state.len() != self.delta.len() || blocks > &self.max_blocks {
-            return None;
+            return Err(inv());
+        }
+        if blocks.is_zero() {
+            check_state_budget(state, budget)?;
+            return Ok(state.to_vec());
+        }
+        let last_k = blocks.sub_u64_checked(1).unwrap();
+        for pass_state in &self.pass_end_affine {
+            for (c_m, d_m) in pass_state {
+                let c = c_m.to_nat().ok_or_else(inv)?;
+                budget.check_value_bits(c.bit_len())?;
+                if !last_k.is_zero() && !d_m.is_zero() {
+                    let _ = affine_checked(&c, d_m, &last_k, budget)?;
+                }
+            }
         }
         let mut next = Vec::with_capacity(state.len());
         for (sv, dv) in state.iter().zip(&self.delta) {
-            if dv.is_zero() {
-                next.push(sv.clone());
-            } else if dv.is_positive() {
-                let mag = dv.to_nat()?;
-                next.push(sv.add_ref(&mag.mul_ref(blocks)));
-            } else {
-                let mag = dv.neg_ref().to_nat()?;
-                let sub = mag.mul_ref(blocks);
-                next.push(sv.sub_checked(&sub)?);
-            }
+            next.push(affine_checked(sv, dv, blocks, budget)?);
         }
-        Some(next)
+        check_state_budget(&next, budget)?;
+        Ok(next)
     }
 }
 
@@ -115,13 +143,8 @@ pub struct MacroStepEvalResult {
 
 #[inline]
 fn tighten_nat_bound(bound: &mut Option<Nat>, candidate: Nat) {
-    match bound {
-        None => *bound = Some(candidate),
-        Some(cur) => {
-            if candidate < *cur {
-                *cur = candidate;
-            }
-        }
+    if bound.as_ref().is_none_or(|cur| candidate < *cur) {
+        *bound = Some(candidate);
     }
 }
 
@@ -144,16 +167,12 @@ fn verify_block_symbolically(
     for _pass in 0..period {
         for op in ops {
             // 1. Check guards at `k = 0`.
-            let mut inactive_guard: Option<usize> = None;
-            for &g in op.guard_slice() {
-                let gu = g as usize;
-                if u_c[gu].is_zero() {
-                    inactive_guard = Some(gu);
-                    break;
-                }
-            }
-            if let Some(gu) = inactive_guard {
-                if !u_d[gu].is_zero() {
+            if let Some(&g) = op
+                .guard_slice()
+                .iter()
+                .find(|&&g| u_c[g as usize].is_zero())
+            {
+                if !u_d[g as usize].is_zero() {
                     return None;
                 }
                 continue;
@@ -166,21 +185,15 @@ fn verify_block_symbolically(
                     tighten_nat_bound(&mut max_q, rem.div_rem(&drop).0.add_u64(1));
                 }
             }
-
             // 2. Execute 1-source or 2-source delta symbolically on affine registers `(u_c, u_d)`.
-            if op.nsrc == 1 || op.sources[0] == op.sources[1] {
+            let (fc, fd) = if op.nsrc == 1 || op.sources[0] == op.sources[1] {
                 let s = op.sources[0] as usize;
-                let fc = core::mem::replace(&mut u_c[s], SignedInt::ZERO);
-                let fd = core::mem::replace(&mut u_d[s], SignedInt::ZERO);
-                for &t in op.target_slice() {
-                    let tu = t as usize;
-                    u_c[tu] = u_c[tu].add_ref(&fc);
-                    u_d[tu] = u_d[tu].add_ref(&fd);
-                }
+                (
+                    core::mem::replace(&mut u_c[s], SignedInt::ZERO),
+                    core::mem::replace(&mut u_d[s], SignedInt::ZERO),
+                )
             } else {
-                let a = op.sources[0] as usize;
-                let b = op.sources[1] as usize;
-                // Choose branch valid at `k = 0` (breaking ties at `u_c[a] == u_c[b]` by `u_d`).
+                let (a, b) = (op.sources[0] as usize, op.sources[1] as usize);
                 let flow_a = match u_c[a].cmp(&u_c[b]) {
                     core::cmp::Ordering::Less => true,
                     core::cmp::Ordering::Greater => false,
@@ -197,29 +210,23 @@ fn verify_block_symbolically(
                     let sc = slack_c.to_nat()?;
                     tighten_nat_bound(&mut max_q, sc.div_rem(&drop).0.add_u64(1));
                 }
-                let fc = core::mem::replace(&mut u_c[lo], SignedInt::ZERO);
-                let fd = core::mem::replace(&mut u_d[lo], SignedInt::ZERO);
-                u_c[hi] = slack_c;
-                u_d[hi] = slack_d;
-                for &t in op.target_slice() {
-                    let tu = t as usize;
-                    u_c[tu] = u_c[tu].add_ref(&fc);
-                    u_d[tu] = u_d[tu].add_ref(&fd);
-                }
+                let flow = (
+                    core::mem::replace(&mut u_c[lo], SignedInt::ZERO),
+                    core::mem::replace(&mut u_d[lo], SignedInt::ZERO),
+                );
+                (u_c[hi], u_d[hi]) = (slack_c, slack_d);
+                flow
+            };
+            for &t in op.target_slice() {
+                let tu = t as usize;
+                u_c[tu] = u_c[tu].add_ref(&fc);
+                u_d[tu] = u_d[tu].add_ref(&fd);
             }
-
-            if let Some(ref mq) = max_q {
-                if *mq < Nat::from_u64(2) {
-                    return None;
-                }
+            if max_q.as_ref().is_some_and(|mq| *mq < Nat::from_u64(2)) {
+                return None;
             }
         }
-        pass_end_affine.push(
-            u_c.iter()
-                .cloned()
-                .zip(u_d.iter().cloned())
-                .collect::<Vec<_>>(),
-        );
+        pass_end_affine.push(u_c.iter().cloned().zip(u_d.iter().cloned()).collect());
     }
 
     // 3. Exact end-of-block linear invariance check:
@@ -271,6 +278,40 @@ fn verify_block_symbolically(
     })
 }
 
+fn detect_macro_step_inner(
+    ops: &[CompactOp],
+    width: usize,
+    initial: &[Nat],
+    max_p: usize,
+    budget: Option<&BitBudget>,
+) -> Result<Option<MacroStepAccel>, EvalError> {
+    if let Some(b) = budget {
+        check_state_budget(initial, b)?;
+    }
+    if width == 0 || ops.is_empty() || initial.len() != width || max_p == 0 {
+        return Ok(None);
+    }
+    let max_p = max_p.min(MAX_MACRO_PERIOD);
+    let mut cur = initial.to_vec();
+    for p in 1..=max_p {
+        step_ops_nat(ops, &mut cur);
+        if let Some(b) = budget {
+            check_state_budget(&cur, b)?;
+        }
+        let delta: Vec<SignedInt> = (0..width)
+            .map(|v| SignedInt::from_nat(&cur[v]).sub_ref(&SignedInt::from_nat(&initial[v])))
+            .collect();
+        if delta.iter().any(SignedInt::is_negative) {
+            if let Some(accel) = verify_block_symbolically(ops, width, initial, &cur, p, delta) {
+                return Ok(Some(accel));
+            }
+        } else if cur == initial {
+            break;
+        }
+    }
+    Ok(None)
+}
+
 /// Detect an exact periodic linear counter-drain loop (`1 <= p <= 8`) starting at `state`
 /// that can compress `q >= 2` full `p`-pass blocks into ONE exact `O(1)` `Nat` jump.
 #[must_use]
@@ -280,37 +321,111 @@ pub fn detect_macro_step(
     state: &[Nat],
     max_probe_steps: usize,
 ) -> Option<MacroStepAccel> {
-    if width == 0 || ops.is_empty() || state.len() != width || max_probe_steps == 0 {
-        return None;
-    }
-    let max_p = max_probe_steps.min(MAX_MACRO_PERIOD);
-    let mut states: Vec<Vec<Nat>> = Vec::with_capacity(max_p + 1);
-    states.push(state.to_vec());
-    let mut cur = state.to_vec();
-    for _ in 1..=max_p {
-        step_ops_nat(ops, &mut cur);
-        states.push(cur.clone());
-    }
+    detect_macro_step_inner(ops, width, state, max_probe_steps, None)
+        .ok()
+        .flatten()
+}
 
-    for p in 1..=max_p {
-        let mut delta = Vec::with_capacity(width);
-        let mut has_drain = false;
-        for v in 0..width {
-            let d = SignedInt::from_nat(&states[p][v]).sub_ref(&SignedInt::from_nat(&states[0][v]));
-            if d.is_negative() {
-                has_drain = true;
+/// Budget-safe variant of [`detect_macro_step`] enforcing [`check_state_budget`] on `initial`
+/// and every lazily probed state `1..=max_p`.
+pub fn detect_macro_step_budget(
+    ops: &[CompactOp],
+    width: usize,
+    initial: &[Nat],
+    max_p: usize,
+    budget: &BitBudget,
+) -> Result<Option<MacroStepAccel>, EvalError> {
+    detect_macro_step_inner(ops, width, initial, max_p, Some(budget))
+}
+
+fn try_macro_jump(
+    ops: &[CompactOp],
+    width: usize,
+    state: &[Nat],
+    rem_steps: &Nat,
+    stop_var: Option<usize>,
+    budget: &BitBudget,
+) -> Result<Option<(Vec<Nat>, Nat)>, EvalError> {
+    let probe_p = rem_steps
+        .div_rem_u64(2)
+        .0
+        .to_u64()
+        .map_or(MAX_MACRO_PERIOD, |h| (h as usize).min(MAX_MACRO_PERIOD));
+    if probe_p == 0 {
+        return Ok(None);
+    }
+    let Ok(Some(accel)) = detect_macro_step_budget(ops, width, state, probe_p, budget) else {
+        return Ok(None);
+    };
+    let mut q = accel
+        .max_blocks
+        .clone()
+        .min(rem_steps.div_rem_u64(accel.period as u64).0);
+    if let Some(sv) = stop_var {
+        q = q.min(accel.max_blocks_keeping_nonzero(sv));
+    }
+    if q < Nat::from_u64(2) {
+        return Ok(None);
+    }
+    let next = accel.apply_blocks_budget(state, &q, budget)?;
+    Ok(Some((next, q.mul_ref(&Nat::from_u64(accel.period as u64)))))
+}
+
+/// Bounded, budget-safe first-zero solver powered by exact `MacroStepAccel` jumps.
+#[allow(clippy::too_many_arguments)]
+pub fn try_first_zero_macro_step(
+    ops: &[CompactOp],
+    width: usize,
+    initial: &[Nat],
+    max_steps: &Nat,
+    stop_var: usize,
+    budget: &BitBudget,
+    max_literal_steps: usize,
+    max_macro_jumps: usize,
+) -> Result<Option<StopResult>, EvalError> {
+    if width == 0 || initial.len() != width || stop_var >= width {
+        return Ok(None);
+    }
+    check_state_budget(initial, budget)?;
+    if initial[stop_var].is_zero() {
+        return Ok(Some(StopResult::Found(Nat::ZERO)));
+    }
+    if max_steps.is_zero() {
+        return Ok(Some(StopResult::UpTo(Nat::ZERO)));
+    }
+    let (mut state, mut steps) = (initial.to_vec(), Nat::ZERO);
+    let (mut literal_steps, mut macro_jumps) = (0usize, 0usize);
+    while steps < *max_steps {
+        let rem = max_steps.sub_checked(&steps).unwrap_or(Nat::ZERO);
+        if macro_jumps < max_macro_jumps {
+            if let Some((next, jumped)) =
+                try_macro_jump(ops, width, &state, &rem, Some(stop_var), budget)?
+            {
+                state = next;
+                steps = steps.add_ref(&jumped);
+                macro_jumps += 1;
+                if state[stop_var].is_zero() {
+                    return Ok(Some(StopResult::Found(steps)));
+                }
+                continue;
             }
-            delta.push(d);
         }
-        if !has_drain {
-            continue;
+        if literal_steps >= max_literal_steps {
+            return Ok(None);
         }
-        if let Some(accel) = verify_block_symbolically(ops, width, &states[0], &states[p], p, delta)
-        {
-            return Some(accel);
+        let prev = state.clone();
+        step_ops_nat(ops, &mut state);
+        check_state_budget(&state, budget)?;
+        steps = steps.add_u64(1);
+        literal_steps += 1;
+        if state[stop_var].is_zero() {
+            return Ok(Some(StopResult::Found(steps)));
+        }
+        if state == prev {
+            return Ok(Some(StopResult::Never));
         }
     }
-    None
+    Ok(Some(StopResult::UpTo(steps)))
 }
 
 /// Exact macro-step accelerated evaluator over flat `L0` ops with 100% bit-for-bit parity
@@ -323,96 +438,50 @@ pub fn macro_step_eval(
     max_steps: &Nat,
     stop_var: Option<usize>,
 ) -> MacroStepEvalResult {
-    let mut state = initial.to_vec();
-    let mut steps = Nat::ZERO;
-    let mut macro_jumps = 0u64;
-    let mut macro_steps_skipped = Nat::ZERO;
-    let mut literal_steps = 0u64;
-
-    if width == 0 || state.len() != width {
-        return MacroStepEvalResult {
-            state,
-            steps,
-            macro_jumps,
-            macro_steps_skipped,
-            literal_steps,
-            hit_stop_var: false,
-            fixed_point: true,
-        };
-    }
-
-    while steps < *max_steps {
-        if let Some(sv) = stop_var {
-            if sv < width && state[sv].is_zero() {
-                return MacroStepEvalResult {
-                    state,
-                    steps,
-                    macro_jumps,
-                    macro_steps_skipped,
-                    literal_steps,
-                    hit_stop_var: true,
-                    fixed_point: false,
-                };
-            }
-        }
-
-        let rem_steps = max_steps.sub_checked(&steps).unwrap_or(Nat::ZERO);
-        if rem_steps >= Nat::from_u64(2) {
-            if let Some(accel) = detect_macro_step(ops, width, &state, MAX_MACRO_PERIOD) {
-                let budget_blocks = rem_steps.div_rem_u64(accel.period as u64).0;
-                let mut q = accel.max_blocks.clone().min(budget_blocks);
-                if let Some(sv) = stop_var {
-                    let safe_q = accel.max_blocks_keeping_nonzero(sv);
-                    if safe_q < q {
-                        q = safe_q;
-                    }
-                }
-                if q >= Nat::from_u64(2) {
-                    if let Some(next_state) = accel.apply_blocks(&state, &q) {
-                        let jumped = q.mul_ref(&Nat::from_u64(accel.period as u64));
-                        state = next_state;
-                        steps = steps.add_ref(&jumped);
-                        macro_steps_skipped = macro_steps_skipped.add_ref(&jumped);
-                        macro_jumps += 1;
-                        continue;
-                    }
-                }
-            }
-        }
-
-        let prev = state.clone();
-        step_ops_nat(ops, &mut state);
-        steps = steps.add_u64(1);
-        literal_steps += 1;
-
-        if state == prev {
-            // Reached an exact fixed point (e.g., halted Minsky machine).
-            let hit = stop_var.is_some_and(|sv| sv < width && state[sv].is_zero());
-            if !hit {
-                steps = max_steps.clone();
-            }
-            return MacroStepEvalResult {
-                state,
-                steps,
-                macro_jumps,
-                macro_steps_skipped,
-                literal_steps,
-                hit_stop_var: hit,
-                fixed_point: true,
-            };
-        }
-    }
-
-    let hit_stop_var = stop_var.is_some_and(|sv| sv < width && state[sv].is_zero());
-    MacroStepEvalResult {
-        state,
-        steps,
-        macro_jumps,
-        macro_steps_skipped,
-        literal_steps,
-        hit_stop_var,
+    let mut out = MacroStepEvalResult {
+        state: initial.to_vec(),
+        steps: Nat::ZERO,
+        macro_jumps: 0,
+        macro_steps_skipped: Nat::ZERO,
+        literal_steps: 0,
+        hit_stop_var: false,
         fixed_point: false,
+    };
+    if width == 0 || out.state.len() != width {
+        out.fixed_point = true;
+        return out;
     }
+    let unbounded = BitBudget::unbounded();
+    while out.steps < *max_steps {
+        if stop_var.is_some_and(|sv| sv < width && out.state[sv].is_zero()) {
+            out.hit_stop_var = true;
+            return out;
+        }
+        let rem = max_steps.sub_checked(&out.steps).unwrap_or(Nat::ZERO);
+        if let Ok(Some((next, jumped))) =
+            try_macro_jump(ops, width, &out.state, &rem, stop_var, &unbounded)
+        {
+            out.state = next;
+            out.steps = out.steps.add_ref(&jumped);
+            out.macro_steps_skipped = out.macro_steps_skipped.add_ref(&jumped);
+            out.macro_jumps += 1;
+            continue;
+        }
+        let prev = out.state.clone();
+        step_ops_nat(ops, &mut out.state);
+        out.steps = out.steps.add_u64(1);
+        out.literal_steps += 1;
+        if out.state == prev {
+            out.hit_stop_var = stop_var.is_some_and(|sv| sv < width && out.state[sv].is_zero());
+            if !out.hit_stop_var {
+                out.steps = max_steps.clone();
+            }
+            out.fixed_point = true;
+            return out;
+        }
+    }
+    out.hit_stop_var = stop_var.is_some_and(|sv| sv < width && out.state[sv].is_zero());
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -420,29 +489,19 @@ pub fn macro_step_eval(
 // ---------------------------------------------------------------------------
 
 /// 4-stage L0 screening report (`MonotoneSubTuring` fast-path vs `ZeroTestCapable` deep-path).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct FunnelReport {
     pub start: u64,
     pub count: u64,
-    /// Stage 1: PIDs statically proven `MonotoneSubTuring` (fast-path WSTS).
     pub stage1_monotone_fast: u64,
-    /// Stage 1: PIDs classified `ZeroTestCapable` (forwarded to Stage 2).
     pub stage1_zero_test: u64,
-    /// Stage 2: `ZeroTestCapable` PIDs closed immediately by algebraic/topology classification.
     pub stage2_topology_closed: u64,
-    /// Stage 2: Frontier survivors forwarded to Stage 3 (`QuotientCache`).
     pub stage2_frontier_survivors: u64,
-    /// Stage 3: Distinct semantic quotients among Stage-2 frontier survivors.
     pub stage3_unique_quotients: usize,
-    /// Stage 3: Semantic `QuotientCache` hits among Stage-2 frontier survivors.
     pub stage3_cache_hits: u64,
-    /// Stage 3: Cross-PID semantic dualities detected by `QuotientCache`.
     pub stage3_dualities_detected: u64,
-    /// Stage 4: Unique `GeneralL0` deep-path candidates probed with `MacroStep`.
     pub stage4_deep_probed: u64,
-    /// Stage 4: Deep-path candidates accelerated by at least one exact `MacroStep` jump.
     pub stage4_macro_accelerated: u64,
-    /// Stage 4: Total literal steps skipped via exact `MacroStep` jumps during deep screening.
     pub stage4_macro_steps_saved: u64,
     pub frontier_pids: Vec<u64>,
     pub general_l0_pids: Vec<u64>,
@@ -472,18 +531,7 @@ pub fn run_funnel_screen(start: u64, count: u64) -> FunnelReport {
     let mut rep = FunnelReport {
         start,
         count,
-        stage1_monotone_fast: 0,
-        stage1_zero_test: 0,
-        stage2_topology_closed: 0,
-        stage2_frontier_survivors: 0,
-        stage3_unique_quotients: 0,
-        stage3_cache_hits: 0,
-        stage3_dualities_detected: 0,
-        stage4_deep_probed: 0,
-        stage4_macro_accelerated: 0,
-        stage4_macro_steps_saved: 0,
-        frontier_pids: Vec::new(),
-        general_l0_pids: Vec::new(),
+        ..Default::default()
     };
     if count == 0 || start == 0 {
         rep.count = 0;
@@ -506,27 +554,21 @@ pub fn run_funnel_screen(start: u64, count: u64) -> FunnelReport {
             rep.stage1_zero_test += 1;
 
             // Stage 2: Fast stack topology classification before full IR lowering.
-            let mut has_deltas = false;
-            let mut has_guards = false;
-            for op in slice {
-                has_deltas |= op.nsrc == 2;
-                has_guards |= op.nguard > 0;
-            }
-            let fast_cls = classify_decoded_l0_stack(slice, width, has_deltas, has_guards);
-            if let Some(cls) = fast_cls {
-                if !is_frontier_class(cls) {
-                    rep.stage2_topology_closed += 1;
-                    continue;
-                }
+            let (has_d, has_g) = slice.iter().fold((false, false), |(d, g), op| {
+                (d | (op.nsrc == 2), g | (op.nguard > 0))
+            });
+            if classify_decoded_l0_stack(slice, width, has_d, has_g)
+                .is_some_and(|cls| !is_frontier_class(cls))
+            {
+                rep.stage2_topology_closed += 1;
+                continue;
             }
         } else {
             // Wide or >32-op fallback.
-            let Ok(nodes) = decode(&Nat::from_u64(pid), &lim, None) else {
-                rep.stage1_zero_test += 1;
-                rep.stage2_topology_closed += 1;
-                continue;
-            };
-            let Ok(ir) = lower_tree(&nodes) else {
+            let Some(ir) = decode(&Nat::from_u64(pid), &lim, None)
+                .ok()
+                .and_then(|n| lower_tree(&n).ok())
+            else {
                 rep.stage1_zero_test += 1;
                 rep.stage2_topology_closed += 1;
                 continue;
@@ -544,11 +586,10 @@ pub fn run_funnel_screen(start: u64, count: u64) -> FunnelReport {
         }
 
         // Exact IR lowering for Stage-2 survivors / complex cases.
-        let Ok(nodes) = decode(&Nat::from_u64(pid), &lim, None) else {
-            rep.stage2_topology_closed += 1;
-            continue;
-        };
-        let Ok(ir) = lower_tree(&nodes) else {
+        let Some(ir) = decode(&Nat::from_u64(pid), &lim, None)
+            .ok()
+            .and_then(|n| lower_tree(&n).ok())
+        else {
             rep.stage2_topology_closed += 1;
             continue;
         };
@@ -567,23 +608,18 @@ pub fn run_funnel_screen(start: u64, count: u64) -> FunnelReport {
         if cls == EngineClass::GeneralL0 {
             rep.general_l0_pids.push(pid);
             if !lookup.is_hit() {
-                // Stage 4: Deep-path Macro-Step screening on unique GeneralL0 quotients.
                 if let Some(ops) = ir.flat_ops() {
                     rep.stage4_deep_probed += 1;
-                    let w = ir.width;
-                    let p0 = vec![Nat::from_u64(2); w];
-                    let mut p1 = vec![Nat::from_u64(2); w];
-                    if w > 0 {
-                        p1[0] = Nat::from_u64(5);
-                    }
+                    let (w, p0) = (ir.width, vec![Nat::from_u64(2); ir.width]);
                     let r0 = macro_step_eval(ops, w, &p0, &probe_steps, Some(0));
-                    let r1 = if r0.macro_jumps > 0 {
-                        None
-                    } else {
-                        Some(macro_step_eval(ops, w, &p1, &probe_steps, Some(0)))
-                    };
-                    let jumps = r0.macro_jumps + r1.as_ref().map_or(0, |r| r.macro_jumps);
-                    if jumps > 0 {
+                    let r1 = (r0.macro_jumps == 0).then(|| {
+                        let mut p1 = p0;
+                        if w > 0 {
+                            p1[0] = Nat::from_u64(5);
+                        }
+                        macro_step_eval(ops, w, &p1, &probe_steps, Some(0))
+                    });
+                    if r0.macro_jumps + r1.as_ref().map_or(0, |r| r.macro_jumps) > 0 {
                         rep.stage4_macro_accelerated += 1;
                         let skipped = r0
                             .macro_steps_skipped
@@ -602,4 +638,108 @@ pub fn run_funnel_screen(start: u64, count: u64) -> FunnelReport {
     rep.stage3_cache_hits = qstats.hits;
     rep.stage3_dualities_detected = qstats.dualities_detected;
     rep
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use blind_bigint::LimitError;
+
+    fn mk(sources: [u32; 2], targets: [u32; 2], nsrc: u8, ntarget: u8) -> CompactOp {
+        CompactOp {
+            sources,
+            guards: [0, 0],
+            targets,
+            nsrc,
+            nguard: 0,
+            ntarget,
+        }
+    }
+
+    fn bits_budget(bits: u64) -> BitBudget {
+        BitBudget {
+            max_value_bits: Some(bits),
+            ..BitBudget::default()
+        }
+    }
+
+    fn is_bits<T>(r: &Result<T, EvalError>) -> bool {
+        matches!(
+            r,
+            Err(EvalError::Budget(LimitError::ValueBitsExceeded { .. }))
+        )
+    }
+
+    #[test]
+    fn macro_step_budget_and_cap_safety() {
+        let drain_ops = [mk([0, 1], [3, 1], 2, 2), mk([3, 0], [2, 2], 1, 2)];
+        let s0 = [100u64, 1, 0, 0].map(Nat::from_u64);
+        let (def, b1, b7) = (BitBudget::default(), bits_budget(1), bits_budget(7));
+        assert!(is_bits(&detect_macro_step_budget(
+            &drain_ops, 4, &s0, 4, &b1
+        )));
+        let accel = detect_macro_step_budget(&drain_ops, 4, &s0, 4, &def)
+            .unwrap()
+            .unwrap();
+        assert!(is_bits(&accel.apply_blocks_budget(
+            &s0,
+            &accel.max_blocks,
+            &b7
+        )));
+        let t200 = Nat::from_u64(200);
+        assert!(is_bits(&try_first_zero_macro_step(
+            &drain_ops, 4, &s0, &t200, 0, &b7, 32, 8
+        )));
+
+        let swap = [
+            mk([0, 0], [2, 0], 1, 1),
+            mk([1, 0], [0, 0], 1, 1),
+            mk([2, 0], [1, 0], 1, 1),
+        ];
+        let (st, big_t) = ([3u64, 5, 0].map(Nat::from_u64), Nat::from_u128(1u128 << 96));
+        assert_eq!(
+            try_first_zero_macro_step(&swap, 3, &st, &big_t, 0, &def, 32, 8).unwrap(),
+            None
+        );
+        let t5 = Nat::from_u64(5);
+        assert_eq!(
+            try_first_zero_macro_step(&swap, 3, &st, &t5, 0, &def, 32, 8).unwrap(),
+            Some(StopResult::UpTo(t5))
+        );
+        let fix = [mk([0, 0], [1, 0], 1, 1), mk([1, 0], [0, 0], 1, 1)];
+        assert_eq!(
+            try_first_zero_macro_step(&fix, 2, &st[..2], &big_t, 0, &def, 16, 4).unwrap(),
+            Some(StopResult::Never)
+        );
+    }
+
+    #[test]
+    fn macro_step_exact_busy_beaver_halts() {
+        let (bgt, big_t, primes) = (
+            BitBudget::default(),
+            Nat::from_u128(1u128 << 96),
+            [2u64, 3, 5, 7, 11, 13, 17, 19],
+        );
+        for (pid, expected) in [
+            (282_099_293u64, 3_894u64),
+            (259_927_990u64, 755_716_588u64),
+            (713_655_646u64, 8_601_634_332u64),
+        ] {
+            let ir =
+                lower_tree(&decode(&Nat::from_u64(pid), &Limits::l0(), None).unwrap()).unwrap();
+            let ops = ir.flat_ops().unwrap();
+            let probe: Vec<Nat> = primes[..ir.width]
+                .iter()
+                .copied()
+                .map(Nat::from_u64)
+                .collect();
+            let res = try_first_zero_macro_step(ops, ir.width, &probe, &big_t, 0, &bgt, 512, 256)
+                .unwrap();
+            assert_eq!(
+                res,
+                Some(StopResult::Found(Nat::from_u64(expected))),
+                "PID {pid}"
+            );
+        }
+    }
 }

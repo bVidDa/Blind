@@ -122,8 +122,8 @@ pub use hier_past_basin::{
     HierBackwardBasinKind,
 };
 pub use macro_step::{
-    detect_macro_step, macro_step_eval, run_funnel_screen, FunnelReport, MacroStepAccel,
-    MacroStepEvalResult, MAX_MACRO_PERIOD,
+    detect_macro_step, detect_macro_step_budget, macro_step_eval, run_funnel_screen,
+    try_first_zero_macro_step, FunnelReport, MacroStepAccel, MacroStepEvalResult, MAX_MACRO_PERIOD,
 };
 pub use modular_epoch::{
     try_eval_modular_epoch, try_prove_never_modular_epoch, verify_modular_epoch_cert, EpochMode,

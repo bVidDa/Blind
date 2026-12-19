@@ -611,23 +611,6 @@ pub(crate) fn scatter_vec(width: usize, indices: &[usize], vals: Vec<Nat>) -> Ve
     out
 }
 
-pub(crate) fn peel_zero_axes(
-    m: usize,
-    is_zero: impl Fn(usize, usize) -> bool,
-) -> (Vec<bool>, usize) {
-    let (mut dead, mut depth) = (vec![false; m], 0usize);
-    loop {
-        let layer: Vec<usize> = (0..m)
-            .filter(|&a| !dead[a] && (0..m).all(|b| dead[b] || is_zero(a, b)))
-            .collect();
-        if layer.is_empty() {
-            return (dead, depth);
-        }
-        layer.into_iter().for_each(|a| dead[a] = true);
-        depth += 1;
-    }
-}
-
 fn try_peel_core_power(
     mat: &NatMatrix,
     x: &[Nat],
@@ -640,40 +623,6 @@ fn try_peel_core_power(
     plan.apply_with(mat, x, steps, budget, |core, cx, csteps| {
         core.apply_power(cx, csteps, budget)
     })
-}
-
-pub(crate) fn faddeev_leverrier_char_poly(m: &[SignedInt], n: usize) -> Vec<SignedInt> {
-    let (mut c, mut b) = (vec![SignedInt::ZERO; n + 1], vec![SignedInt::ZERO; n * n]);
-    c[n] = SignedInt::ONE;
-    (0..n).for_each(|i| b[i * n + i] = SignedInt::ONE);
-    for k in 1..=n {
-        let mut mb = vec![SignedInt::ZERO; n * n];
-        for r in 0..n {
-            for t in 0..n {
-                let mrt = &m[r * n + t];
-                if mrt.is_zero() {
-                    continue;
-                }
-                for col in 0..n {
-                    let btc = &b[t * n + col];
-                    if !btc.is_zero() {
-                        mb[r * n + col] = mb[r * n + col].add_ref(&mrt.mul_ref(btc));
-                    }
-                }
-            }
-        }
-        let ck = (0..n)
-            .fold(SignedInt::ZERO, |acc, i| acc.add_ref(&mb[i * n + i]))
-            .neg_ref()
-            .div_exact(k as u64)
-            .expect("exact trace");
-        c[n - k] = ck.clone();
-        if k < n {
-            (0..n).for_each(|i| mb[i * n + i] = mb[i * n + i].add_ref(&ck));
-            b = mb;
-        }
-    }
-    c
 }
 
 fn poly_mul_mod(

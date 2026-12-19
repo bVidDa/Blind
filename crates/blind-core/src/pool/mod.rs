@@ -3,6 +3,7 @@ mod disk_api;
 pub(crate) mod evict;
 pub(crate) mod hier_aux;
 pub mod l0_cache;
+mod l0_delta_eval;
 mod persist;
 mod pid_index;
 pub mod programs;

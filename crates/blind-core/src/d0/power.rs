@@ -9,10 +9,7 @@ pub use power_eval::{
 };
 
 use crate::d0::budget_bound::check_matrix_power_budget;
-use crate::d0::matrix::{
-    combine_cayley_vec, faddeev_leverrier_char_poly, peel_zero_axes, poly_pow_mod_t, scatter_vec,
-    step_mul_vec, NatMatrix,
-};
+use crate::d0::matrix::{combine_cayley_vec, poly_pow_mod_t, scatter_vec, step_mul_vec, NatMatrix};
 pub use crate::d0::unipotent::{try_apply_unipotent_power, SparseEdges, UnipotentPlan};
 use crate::types::EvalError;
 
@@ -445,6 +442,57 @@ impl CayleyHamiltonPlan {
             + self.poly_ladder.iter().flatten().map(sb).sum::<usize>()
             + mb
     }
+}
+
+pub(crate) fn peel_zero_axes(
+    m: usize,
+    is_zero: impl Fn(usize, usize) -> bool,
+) -> (Vec<bool>, usize) {
+    let (mut dead, mut depth) = (vec![false; m], 0usize);
+    loop {
+        let layer: Vec<usize> = (0..m)
+            .filter(|&a| !dead[a] && (0..m).all(|b| dead[b] || is_zero(a, b)))
+            .collect();
+        if layer.is_empty() {
+            return (dead, depth);
+        }
+        layer.into_iter().for_each(|a| dead[a] = true);
+        depth += 1;
+    }
+}
+
+pub(crate) fn faddeev_leverrier_char_poly(m: &[SignedInt], n: usize) -> Vec<SignedInt> {
+    let (mut c, mut b) = (vec![SignedInt::ZERO; n + 1], vec![SignedInt::ZERO; n * n]);
+    c[n] = SignedInt::ONE;
+    (0..n).for_each(|i| b[i * n + i] = SignedInt::ONE);
+    for k in 1..=n {
+        let mut mb = vec![SignedInt::ZERO; n * n];
+        for r in 0..n {
+            for t in 0..n {
+                let mrt = &m[r * n + t];
+                if mrt.is_zero() {
+                    continue;
+                }
+                for col in 0..n {
+                    let btc = &b[t * n + col];
+                    if !btc.is_zero() {
+                        mb[r * n + col] = mb[r * n + col].add_ref(&mrt.mul_ref(btc));
+                    }
+                }
+            }
+        }
+        let ck = (0..n)
+            .fold(SignedInt::ZERO, |acc, i| acc.add_ref(&mb[i * n + i]))
+            .neg_ref()
+            .div_exact(k as u64)
+            .expect("exact trace");
+        c[n - k] = ck.clone();
+        if k < n {
+            (0..n).for_each(|i| mb[i * n + i] = mb[i * n + i].add_ref(&ck));
+            b = mb;
+        }
+    }
+    c
 }
 
 pub fn apply_cayley_hamilton(
