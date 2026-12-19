@@ -12,6 +12,8 @@ use core::fmt::Write;
 use crate::l0::cone_router::ConeRouterCert;
 use crate::l0::euclidean_never::{EuclideanNeverCert, EuclideanTerminalKind};
 use crate::l0::geometric_accel::{GeometricNeverCert, SaturatedTerminalCert};
+use crate::l0::homogeneous_scaling::HomogeneousScalingCert;
+use crate::l0::modular_cone_router::ModularConeRouterCert;
 use crate::l0::periodic_orbit::PeriodicOrbitCert;
 use crate::l0::positive_regime::PositiveRegimeCert;
 use crate::l0::tropical_octagon::{step_pass_octagon, OctagonDbm, OctagonNeverCert};
@@ -28,6 +30,7 @@ mod hier_its_summaries;
 mod hier_multiloc;
 mod hier_multiloc_lemmas;
 mod hier_slice;
+mod modular_cone_router;
 pub mod parametric;
 mod past;
 mod periodic;
@@ -37,10 +40,10 @@ pub use parametric::{
 };
 
 use common::{
-    and_omega, and_tac, dedup_guards, emit_check_prefix_pos_def, emit_check_prefix_pos_sound,
-    emit_init_state, emit_op_split_leaves, emit_prefix_pos_full, emit_runsteps_ind,
-    emit_runsteps_lemmas, emit_state_struct, emit_step_op_def, emit_step_pass_and_run_steps,
-    fmt_int_linexpr, op_branch_eq_prop, OpBranch,
+    and_omega, and_tac, dedup_guards, emit_chunked_prefix_and_pos, emit_init_state,
+    emit_op_split_leaves, emit_prefix_pos_full, emit_runsteps_ind, emit_runsteps_lemmas,
+    emit_state_struct, emit_step_op_def, emit_step_pass_and_run_steps, fmt_int_linexpr,
+    op_branch_eq_prop, OpBranch,
 };
 
 /// Export a self-contained, zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4 core proof module.
@@ -107,6 +110,8 @@ pub fn export_lean4_theorem(
             s.push_str(&body);
         }
         ProofAxiom::ConeRouterLock(cr) => ctx.emit_cone_router(&mut s, cr),
+        ProofAxiom::ModularConeRouter(mcr) => ctx.emit_modular_cone_router(&mut s, mcr),
+        ProofAxiom::HomogeneousScaling(hs) => ctx.emit_homogeneous_scaling(&mut s, hs),
         ProofAxiom::BackwardBasinSaturation(bb) => ctx.emit_backward_basin(&mut s, bb),
         ProofAxiom::SinkProjected { kept_vars, inner } => {
             let body = crate::l0::sink_slice::emit_lean4_sink_projected_body(
@@ -115,6 +120,22 @@ pub fn export_lean4_theorem(
                 initial,
                 cert.stop_var,
                 kept_vars,
+                inner,
+            );
+            s.push_str(&body);
+        }
+        ProofAxiom::ConstGuardProjected {
+            pos_guards,
+            zero_guards,
+            inner,
+        } => {
+            let body = crate::l0::const_guard::emit_lean4_const_guard_body(
+                ops,
+                width,
+                initial,
+                cert.stop_var,
+                pos_guards,
+                zero_guards,
                 inner,
             );
             s.push_str(&body);
@@ -200,11 +221,6 @@ impl LeanCtx<'_> {
         }
     }
 
-    fn emit_prefix_pos_defs(&self, s: &mut String) {
-        emit_check_prefix_pos_def(s, self.sv);
-        emit_check_prefix_pos_sound(s, self.sv);
-    }
-
     pub(super) fn emit_prefix_pos(&self, s: &mut String, p_expr: &str) {
         emit_prefix_pos_full(s, self.sv, p_expr);
     }
@@ -287,8 +303,29 @@ impl LeanCtx<'_> {
         let can_pos = self.compute_can_pos(&st_ref);
         let zeros: Vec<usize> = (0..self.width).filter(|&v| !can_pos[v]).collect();
         let (pred, pfx, init_thm) = if prefix_steps > 0 {
-            let _ = writeln!(s, "def lockStep : Nat := {prefix_steps}\n");
-            self.emit_prefix_pos(s, "lockStep");
+            let flds: Vec<String> = (0..self.width)
+                .map(|v| format!("x{v} := {}", st_ref[v].to_decimal_string()))
+                .collect();
+            let _ = writeln!(
+                s,
+                "def lockStep : Nat := {prefix_steps}\ndef lockState : State := {{ {} }}\n",
+                flds.join(", ")
+            );
+            let _ = emit_chunked_prefix_and_pos(
+                s,
+                self.ops,
+                self.width,
+                self.sv,
+                self.initial,
+                prefix_steps,
+                "initState",
+                "lockStep",
+                "lockState",
+                "lck",
+                "lock_eq",
+                "prefix_pos",
+                true,
+            );
             ("lockInv", "lockInv", "lock_init")
         } else {
             ("supportInv", "supportInv", "init_inv")
@@ -301,7 +338,10 @@ impl LeanCtx<'_> {
             cl.join(" ∧ ")
         );
         if prefix_steps > 0 {
-            let _ = writeln!(s, "theorem {init_thm} : {pred} (runSteps lockStep initState) := by\n  unfold {pred}\n  decide\n");
+            let _ = writeln!(
+                s,
+                "theorem {init_thm} : {pred} (runSteps lockStep initState) := by\n  rw [lock_eq]\n  unfold {pred} lockState\n  decide\n"
+            );
         } else {
             let _ = writeln!(s, "theorem {init_thm} : {pred} initState := by\n  simp only [{pred}, initState]\n  {}\n", and_omega(cl.len()));
         }

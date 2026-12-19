@@ -426,3 +426,126 @@ pub(super) fn build_geometric_spec(
         }
     }
 }
+
+pub(super) fn build_modular_cone_router_spec(
+    ops: &[CompactOp],
+    width: usize,
+    initial: &[Nat],
+    sv: usize,
+    mcr: &ModularConeRouterCert,
+) -> SmtInvariantSpec {
+    let comp = analyze_component(ops, width, sv, &mcr.core_vars);
+    let mut top = ro_clauses(initial, &comp.ro_guards);
+    if !mcr.core_vars.contains(&sv) {
+        top.push(format!("(> x{sv} 0)"));
+    }
+    let m = mcr.modulus;
+    let cone_disjs: Vec<String> = mcr
+        .cones
+        .iter()
+        .map(|node| {
+            let mut cl = cone_clauses(&mcr.core_vars, node.zero_mask, node.pos_mask, &node.ineqs);
+            let res_disj: Vec<String> = node
+                .residues
+                .iter()
+                .map(|r| {
+                    let eqs: Vec<String> = mcr
+                        .core_vars
+                        .iter()
+                        .zip(r)
+                        .map(|(&v, &rv)| format!("(= (mod x{v} {m}) {rv})"))
+                        .collect();
+                    fmt_and(&eqs)
+                })
+                .collect();
+            cl.push(fmt_or(&res_disj));
+            fmt_and(&cl)
+        })
+        .collect();
+    top.push(fmt_or(&cone_disjs));
+    SmtInvariantSpec {
+        axiom_label: format!(
+            "ModularConeRouter(transient={}, mod={}, cones={})",
+            mcr.transient_steps,
+            mcr.modulus,
+            mcr.cones.len()
+        ),
+        prefix_steps: mcr.transient_steps as usize,
+        stride: 1,
+        inv_body: fmt_and(&top),
+        extra_defs: Vec::new(),
+    }
+}
+
+pub(super) fn emit_homogeneous_scaling_smt2(
+    ops: &[CompactOp],
+    width: usize,
+    initial: &[Nat],
+    sv: usize,
+    pid: Option<&str>,
+    hs: &HomogeneousScalingCert,
+) -> String {
+    let (x_vars, nx_vars) = (fmt_vars("x", width), fmt_vars("nx", width));
+    let anchor = step_seq(ops, initial, hs.prefix_steps).pop().unwrap();
+    let cyc = step_seq(ops, &anchor, hs.period);
+    let phases: Vec<String> = cyc
+        .iter()
+        .take(hs.period)
+        .map(|st| {
+            let pv = sv;
+            let p_val = &st[pv];
+            let p_str = p_val.to_decimal_string();
+            let mut cl = vec![format!("(>= x{pv} {p_str})")];
+            if *p_val > Nat::ONE {
+                cl.push(format!("(= (mod x{pv} {p_str}) 0)"));
+            }
+            for (v, val) in st.iter().enumerate().take(width) {
+                if v == pv {
+                    continue;
+                }
+                if val.is_zero() {
+                    cl.push(format!("(= x{v} 0)"));
+                } else {
+                    let g = gcd_nat(p_val.clone(), val.clone());
+                    let ap = p_val.div_rem(&g).0;
+                    let av = val.div_rem(&g).0;
+                    let lhs = if ap == Nat::ONE {
+                        format!("x{v}")
+                    } else {
+                        format!("(* {} x{v})", ap.to_decimal_string())
+                    };
+                    let rhs = if av == Nat::ONE {
+                        format!("x{pv}")
+                    } else {
+                        format!("(* {} x{pv})", av.to_decimal_string())
+                    };
+                    cl.push(format!("(= {lhs} {rhs})"));
+                }
+            }
+            fmt_and(&cl)
+        })
+        .collect();
+    let steps: Vec<(String, String)> = (0..hs.period)
+        .map(|j| {
+            (
+                format!("(Phase_{j} {x_vars})"),
+                format!("(Phase_{} {nx_vars})", (j + 1) % hs.period),
+            )
+        })
+        .collect();
+    let label = format!(
+        "HomogeneousScaling(prefix={}, period={}, scale={})",
+        hs.prefix_steps, hs.period, hs.scale
+    );
+    emit_phased_smt2_module(
+        ops,
+        width,
+        initial,
+        sv,
+        pid,
+        &label,
+        hs.prefix_steps,
+        &phases,
+        &steps,
+    )
+}

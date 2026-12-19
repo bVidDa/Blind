@@ -260,7 +260,7 @@ fn axiom10_periodic_orbit_torus_and_cryptids_zero_axiom_lean4() {
         },
         PeriodicOrbitCert {
             stop_var: 0,
-            prefix_steps: 257,
+            prefix_steps: 2049,
             period: 9,
         },
         PeriodicOrbitCert {

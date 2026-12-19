@@ -20,7 +20,7 @@ use crate::hierarchy::multiloc_prove::{try_prove_hier_multiloc, verify_hier_mult
 use crate::l0::hier_past_basin::{
     try_prove_never_hier_backward_basin, verify_hier_backward_basin_cert,
 };
-use crate::l0::periodic_orbit::{PeriodicOrbitCert, MAX_PERIODIC_PERIOD, MAX_PERIODIC_PREFIX};
+use crate::l0::periodic_orbit::{PeriodicOrbitCert, MAX_PERIODIC_PERIOD};
 use crate::literal::{eval_region_literal, exec_op_nat};
 use crate::proof_cert::{
     prove_never_certificate, verify_proof_certificate, ProofAxiom, ProofCertificate, ProofError,
@@ -33,6 +33,7 @@ const VERIFY_BIT_HEADROOM: u64 = 16_384;
 const DETECT_WORK_FUEL: u64 = 65_536;
 const VERIFY_WORK_FUEL: u64 = 262_144;
 const MAX_HIER_GUARD_LOCK_PREFIX: usize = 16;
+const MAX_HIER_PERIODIC_PREFIX: usize = 256;
 
 /// Deterministic structural instruction count of a `RegionIr` (equals `ops.len()` for flat regions).
 #[must_use]
@@ -459,7 +460,7 @@ pub fn verify_proof_region_certificate(
             if po.stop_var != sv
                 || po.period == 0
                 || po.period > MAX_PERIODIC_PERIOD
-                || po.prefix_steps > MAX_PERIODIC_PREFIX
+                || po.prefix_steps > MAX_HIER_PERIODIC_PREFIX
             {
                 return Err(ProofError::InvalidPeriodicOrbitCertificate);
             }

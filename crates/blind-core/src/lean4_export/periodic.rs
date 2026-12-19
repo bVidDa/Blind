@@ -1,28 +1,108 @@
 use super::common::{
-    and_omega, and_tac, dedup_guards, emit_runsteps_ind, op_branch_eq_prop, OpBranch,
+    and_omega, and_tac, dedup_guards, emit_chunked_prefix_and_pos, emit_runsteps_ind,
+    op_branch_eq_prop, OpBranch,
 };
 use super::*;
+
+fn emit_scale_op_cases(
+    s: &mut String,
+    guards: &[usize],
+    delta: Option<(usize, usize)>,
+    has_mult_ge2: bool,
+    idx: usize,
+    ind_n: usize,
+) {
+    let ind = " ".repeat(ind_n);
+    let mut lemmas = vec!["Nat.mul_zero", "Nat.mul_add"];
+    if delta.is_some() {
+        lemmas.push("Nat.mul_sub_left_distrib");
+    }
+    if has_mult_ge2 {
+        lemmas.push("Nat.mul_left_comm");
+        lemmas.push("Nat.mul_assoc");
+    }
+    let mul_simp = format!("simp only [{}]", lemmas.join(", "));
+    if idx == guards.len() {
+        if let Some((a, b)) = delta {
+            let _ = writeln!(
+                s,
+                "{ind}by_cases hd : st.x{a} <= st.x{b}\n\
+                 {ind}· have hd' : k * st.x{a} <= k * st.x{b} := (scale_le_iff k _ _ hk).2 hd\n\
+                 {ind}  simp only [hd, hd', ite_true]\n\
+                 {ind}  {mul_simp}\n\
+                 {ind}· have hd' : ¬ (k * st.x{a} <= k * st.x{b}) := mt (scale_le_iff k _ _ hk).1 hd\n\
+                 {ind}  simp only [hd, hd', ite_false]\n\
+                 {ind}  {mul_simp}"
+            );
+        } else {
+            let _ = writeln!(s, "{ind}{mul_simp}");
+        }
+        return;
+    }
+    let g = guards[idx];
+    let _ = writeln!(
+        s,
+        "{ind}by_cases hg{idx} : st.x{g} > 0\n\
+         {ind}· have hg{idx}' : k * st.x{g} > 0 := (scale_pos_iff k _ hk).2 hg{idx}\n\
+         {ind}  simp only [hg{idx}, hg{idx}', ite_true]"
+    );
+    emit_scale_op_cases(s, guards, delta, has_mult_ge2, idx + 1, ind_n + 2);
+    let _ = writeln!(
+        s,
+        "{ind}· have hg{idx}' : ¬ (k * st.x{g} > 0) := mt (scale_pos_iff k _ hk).1 hg{idx}\n\
+         {ind}  simp only [hg{idx}, hg{idx}', ite_false]"
+    );
+}
 
 impl LeanCtx<'_> {
     pub(super) fn emit_periodic_orbit(&self, s: &mut String, po: &PeriodicOrbitCert) {
         let (pfx, per, sv) = (po.prefix_steps, po.period, self.sv);
-        let anchor_ref = if pfx == 0 {
+        let (anchor_ref, anchor_st, defs_emitted) = if pfx == 0 {
             let _ = writeln!(s, "def orbitPeriod : Nat := {per}\n");
-            self.emit_prefix_pos_defs(s);
-            "initState"
+            ("initState", self.initial.to_vec(), false)
         } else {
             let anchor = self.step_seq(self.initial, pfx).pop().unwrap();
             let flds: Vec<String> = (0..self.width)
                 .map(|v| format!("x{v} := {}", anchor[v].to_decimal_string()))
                 .collect();
-            let _ = writeln!(s, "def prefixSteps : Nat := {pfx}\ndef orbitPeriod : Nat := {per}\ndef anchorState : State := {{ {} }}\n", flds.join(", "));
-            self.emit_prefix_pos(s, "prefixSteps");
-            let _ = writeln!(s, "theorem anchor_eq : runSteps prefixSteps initState = anchorState := by\n  decide\n");
-            "anchorState"
+            let _ = writeln!(
+                s,
+                "def prefixSteps : Nat := {pfx}\ndef orbitPeriod : Nat := {per}\ndef anchorState : State := {{ {} }}\n",
+                flds.join(", ")
+            );
+            let _ = emit_chunked_prefix_and_pos(
+                s,
+                self.ops,
+                self.width,
+                sv,
+                self.initial,
+                pfx,
+                "initState",
+                "prefixSteps",
+                "anchorState",
+                "pfx",
+                "anchor_eq",
+                "prefix_pos",
+                true,
+            );
+            ("anchorState", anchor, true)
         };
-        let _ = writeln!(s, "theorem anchor_cycle : runSteps orbitPeriod {anchor_ref} = {anchor_ref} := by\n  decide\n");
+        let _ = emit_chunked_prefix_and_pos(
+            s,
+            self.ops,
+            self.width,
+            sv,
+            &anchor_st,
+            per,
+            anchor_ref,
+            "orbitPeriod",
+            anchor_ref,
+            "cyc",
+            "anchor_cycle",
+            "cycle_pos",
+            !defs_emitted,
+        );
         let _ = writeln!(s, "theorem anchor_iter (q : Nat) : runSteps (orbitPeriod * q) {anchor_ref} = {anchor_ref} := by\n  induction q with\n  | zero =>\n    rw [Nat.mul_zero]; rfl\n  | succ m ih =>\n    rw [Nat.mul_succ, Nat.add_comm, runSteps_add, anchor_cycle]\n    exact ih\n");
-        let _ = writeln!(s, "theorem cycle_pos (r : Nat) (hr : r < orbitPeriod) : (runSteps r {anchor_ref}).x{sv} > 0 :=\n  checkPrefixPos_sound orbitPeriod {anchor_ref} (by decide) r hr\n");
         let _ = writeln!(s, "theorem tail_pos (d : Nat) : (runSteps d {anchor_ref}).x{sv} > 0 := by\n  have hpos : 0 < orbitPeriod := by unfold orbitPeriod; omega\n  have hdiv : d = orbitPeriod * (d / orbitPeriod) + d % orbitPeriod := (Nat.div_add_mod d orbitPeriod).symm\n  rw [hdiv, runSteps_add, anchor_iter]\n  exact cycle_pos (d % orbitPeriod) (Nat.mod_lt d hpos)\n");
         if pfx == 0 {
             let _ = writeln!(
@@ -31,6 +111,166 @@ impl LeanCtx<'_> {
             );
         } else {
             let _ = writeln!(s, "theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0 := by\n  by_cases h : t < prefixSteps\n  · exact prefix_pos t h\n  · have ht : t = prefixSteps + (t - prefixSteps) := by omega\n    rw [ht, runSteps_add, anchor_eq]\n    exact tail_pos (t - prefixSteps)");
+        }
+    }
+
+    pub(super) fn emit_homogeneous_scaling(&self, s: &mut String, hs: &HomogeneousScalingCert) {
+        let (pfx, per, sc, sv) = (hs.prefix_steps, hs.period, hs.scale, self.sv);
+        let sc_fields: Vec<String> = (0..self.width)
+            .map(|v| format!("x{v} := k * st.x{v}"))
+            .collect();
+        let _ = writeln!(
+            s,
+            "def scaleState (k : Nat) (st : State) : State :=\n  {{ {} }}\n\n\
+             theorem scale_pos_iff (k a : Nat) (hk : 0 < k) : k * a > 0 ↔ a > 0 := by\n  \
+               constructor\n  \
+               · intro h\n    cases a with\n    | zero => simp at h\n    | succ _ => exact Nat.succ_pos _\n  \
+               · intro h\n    exact Nat.mul_pos hk h\n\n\
+             theorem scale_le_iff (k a b : Nat) (hk : 0 < k) : k * a <= k * b ↔ a <= b := by\n  \
+               constructor\n  \
+               · intro h\n    exact Nat.le_of_mul_le_mul_left h hk\n  \
+               · intro h\n    exact Nat.mul_le_mul_left k h\n\n\
+             theorem scaleState_one (st : State) : scaleState 1 st = st := by\n  \
+               cases st; simp only [scaleState, Nat.one_mul]\n\n\
+             theorem scaleState_scaleState (a b : Nat) (st : State) :\n    \
+               scaleState a (scaleState b st) = scaleState (a * b) st := by\n  \
+               simp only [scaleState, Nat.mul_assoc]\n",
+            sc_fields.join(", ")
+        );
+
+        for (i, op) in self.ops.iter().enumerate() {
+            let guards = dedup_guards(op);
+            let delta = (op.nsrc == 2 && op.sources[0] != op.sources[1])
+                .then_some((op.sources[0] as usize, op.sources[1] as usize));
+            let hk_name = if guards.is_empty() && delta.is_none() {
+                "_hk"
+            } else {
+                "hk"
+            };
+            let _ = writeln!(
+                s,
+                "theorem stepOp{i}_scale (k : Nat) ({hk_name} : 0 < k) (st : State) :\n    \
+                   stepOp{i} (scaleState k st) = scaleState k (stepOp{i} st) := by\n  \
+                   unfold stepOp{i}\n  simp only [scaleState]"
+            );
+            let has_mult_ge2 = super::common::target_mults(op, self.width)
+                .into_iter()
+                .any(|m| m >= 2);
+            emit_scale_op_cases(s, &guards, delta, has_mult_ge2, 0, 2);
+            let _ = writeln!(s);
+        }
+
+        if self.ops.is_empty() {
+            let _ = writeln!(
+                s,
+                "theorem stepPass_scale (k : Nat) (_hk : 0 < k) (st : State) :\n    \
+                   stepPass (scaleState k st) = scaleState k (stepPass st) := rfl\n"
+            );
+        } else {
+            let rws: Vec<String> = (0..self.ops.len())
+                .map(|i| format!("stepOp{i}_scale k hk"))
+                .collect();
+            let _ = writeln!(
+                s,
+                "theorem stepPass_scale (k : Nat) (hk : 0 < k) (st : State) :\n    \
+                   stepPass (scaleState k st) = scaleState k (stepPass st) := by\n  \
+                   unfold stepPass\n  simp only [{}]\n",
+                rws.join(", ")
+            );
+        }
+
+        let _ = writeln!(
+            s,
+            "theorem runSteps_scale (n k : Nat) (hk : 0 < k) (st : State) :\n    \
+               runSteps n (scaleState k st) = scaleState k (runSteps n st) := by\n  \
+               induction n generalizing st with\n  | zero => rfl\n  | succ m ih =>\n    \
+                 simp only [runSteps]\n    rw [stepPass_scale k hk st, ih (stepPass st)]\n"
+        );
+
+        let (anchor_ref, defs_emitted) = if pfx == 0 {
+            let _ = writeln!(
+                s,
+                "def scalePeriod : Nat := {per}\ndef scaleFactor : Nat := {sc}\n"
+            );
+            ("initState", false)
+        } else {
+            let anchor = self.step_seq(self.initial, pfx).pop().unwrap();
+            let flds: Vec<String> = (0..self.width)
+                .map(|v| format!("x{v} := {}", anchor[v].to_decimal_string()))
+                .collect();
+            let _ = writeln!(
+                s,
+                "def prefixSteps : Nat := {pfx}\ndef scalePeriod : Nat := {per}\ndef scaleFactor : Nat := {sc}\ndef anchorState : State := {{ {} }}\n",
+                flds.join(", ")
+            );
+            let _ = emit_chunked_prefix_and_pos(
+                s,
+                self.ops,
+                self.width,
+                sv,
+                self.initial,
+                pfx,
+                "initState",
+                "prefixSteps",
+                "anchorState",
+                "pfx",
+                "anchor_eq",
+                "prefix_pos",
+                true,
+            );
+            ("anchorState", true)
+        };
+        if !defs_emitted {
+            let _ = emit_chunked_prefix_and_pos(
+                s,
+                self.ops,
+                self.width,
+                sv,
+                self.initial,
+                0,
+                "initState",
+                "0",
+                "initState",
+                "z",
+                "z_eq",
+                "z_pos",
+                true,
+            );
+        }
+        let _ = writeln!(
+            s,
+            "theorem cyc_chk : checkRunAndPos scalePeriod {anchor_ref} (scaleState scaleFactor {anchor_ref}) = true := by\n  decide\n\n\
+             theorem anchor_scale : runSteps scalePeriod {anchor_ref} = scaleState scaleFactor {anchor_ref} :=\n  \
+               checkRunAndPos_eq scalePeriod {anchor_ref} (scaleState scaleFactor {anchor_ref}) cyc_chk\n\n\
+             theorem anchor_iter (q : Nat) : runSteps (scalePeriod * q) {anchor_ref} = scaleState (scaleFactor ^ q) {anchor_ref} := by\n  \
+               induction q with\n  | zero =>\n    rw [Nat.mul_zero, Nat.pow_zero, scaleState_one]; rfl\n  \
+               | succ m ih =>\n    \
+                 have hsf : 0 < scaleFactor := by unfold scaleFactor; omega\n    \
+                 rw [Nat.mul_succ, Nat.add_comm, runSteps_add, anchor_scale, runSteps_scale _ _ hsf, ih, scaleState_scaleState, Nat.pow_succ, Nat.mul_comm]\n\n\
+             theorem cycle_pos (r : Nat) (hr : r < scalePeriod) : (runSteps r {anchor_ref}).x{sv} > 0 :=\n  \
+               checkRunAndPos_pos scalePeriod {anchor_ref} (scaleState scaleFactor {anchor_ref}) cyc_chk r hr\n\n\
+             theorem tail_pos (d : Nat) : (runSteps d {anchor_ref}).x{sv} > 0 := by\n  \
+               have hpos : 0 < scalePeriod := by unfold scalePeriod; omega\n  \
+               have hdiv : d = scalePeriod * (d / scalePeriod) + d % scalePeriod := (Nat.div_add_mod d scalePeriod).symm\n  \
+               rw [hdiv, runSteps_add, anchor_iter]\n  \
+               have hpow : 0 < scaleFactor ^ (d / scalePeriod) := Nat.pow_pos (by unfold scaleFactor; omega)\n  \
+               rw [runSteps_scale (d % scalePeriod) (scaleFactor ^ (d / scalePeriod)) hpow {anchor_ref}]\n  \
+               simp only [scaleState]\n  \
+               exact Nat.mul_pos hpow (cycle_pos (d % scalePeriod) (Nat.mod_lt d hpos))\n"
+        );
+        if pfx == 0 {
+            let _ = writeln!(
+                s,
+                "theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0 :=\n  tail_pos t"
+            );
+        } else {
+            let _ = writeln!(
+                s,
+                "theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0 := by\n  \
+                   by_cases h : t < prefixSteps\n  · exact prefix_pos t h\n  \
+                   · have ht : t = prefixSteps + (t - prefixSteps) := by omega\n    \
+                     rw [ht, runSteps_add, anchor_eq]\n    exact tail_pos (t - prefixSteps)"
+            );
         }
     }
 

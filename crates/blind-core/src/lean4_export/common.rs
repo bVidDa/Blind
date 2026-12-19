@@ -359,6 +359,197 @@ pub(crate) fn emit_prefix_pos_full(s: &mut String, sv: usize, p_expr: &str) {
     );
 }
 
+/// Chunk size (steps per `by decide` block) for [`emit_chunked_prefix_and_pos`].
+pub(crate) const LEAN4_PREFIX_CHUNK: usize = 64;
+
+fn fmt_state_literal(width: usize, st: &[Nat]) -> String {
+    let flds: Vec<String> = (0..width)
+        .map(|v| format!("x{v} := {}", st[v].to_decimal_string()))
+        .collect();
+    format!("{{ {} }}", flds.join(", "))
+}
+
+/// Emit `def checkRunAndPos`, `theorem checkRunAndPos_eq`, and `theorem checkRunAndPos_pos`.
+/// Evaluating `st == st` at each step forces every field of `st` to normal form strictly,
+/// avoiding deep lazy thunks (`maxRecDepth`) and certifying both state equality and positivity
+/// in a single `by decide` pass.
+fn emit_check_run_and_pos_defs(s: &mut String, sv: usize) {
+    let _ = writeln!(
+        s,
+        "def checkRunAndPos : Nat -> State -> State -> Bool\n  \
+           | 0, st, tgt => decide (st = tgt)\n  \
+           | n + 1, st, tgt =>\n    \
+             if st.x{sv} > 0 then\n      \
+               if (st == st) then checkRunAndPos n (stepPass st) tgt else false\n    \
+             else false\n\n\
+         theorem checkRunAndPos_eq (k : Nat) (st tgt : State) (h : checkRunAndPos k st tgt = true) :\n    \
+             runSteps k st = tgt := by\n  \
+           induction k generalizing st with\n  \
+           | zero =>\n    \
+             simp only [checkRunAndPos, decide_eq_true_eq] at h\n    exact h\n  \
+           | succ m ih =>\n    \
+             simp only [checkRunAndPos] at h\n    \
+             split at h\n    \
+             · split at h\n      \
+               · exact ih (stepPass st) h\n      \
+               · cases h\n    \
+             · cases h\n\n\
+         theorem checkRunAndPos_pos (k : Nat) (st tgt : State) (h : checkRunAndPos k st tgt = true)\n    \
+             (t : Nat) (ht : t < k) : (runSteps t st).x{sv} > 0 := by\n  \
+           induction k generalizing st t with\n  | zero => omega\n  | succ m ih =>\n    \
+             simp only [checkRunAndPos] at h\n    \
+             split at h\n    \
+             · split at h\n      \
+               · cases t with\n        | zero => assumption\n        \
+                 | succ t' => exact ih (stepPass st) h t' (by omega)\n      \
+               · cases h\n    \
+             · cases h\n"
+    );
+}
+
+/// Emit 64-step chunked prefix state equality (`eq_thm : runSteps total_expr start_expr = end_expr`)
+/// and prefix positivity (`pos_thm (t : Nat) (ht : t < total_expr) : (runSteps t start_expr).x{sv} > 0`)
+/// using `runSteps_add` so prefixes up to 2048 verify in Lean 4.37.0 well under `maxHeartbeats`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_chunked_prefix_and_pos(
+    s: &mut String,
+    ops: &[CompactOp],
+    width: usize,
+    sv: usize,
+    start_state: &[Nat],
+    steps: usize,
+    start_expr: &str,
+    total_expr: &str,
+    end_expr: &str,
+    chunk_pfx: &str,
+    eq_thm: &str,
+    pos_thm: &str,
+    emit_defs: bool,
+) -> Vec<Nat> {
+    if emit_defs {
+        emit_check_run_and_pos_defs(s, sv);
+    }
+    let mut cur = start_state.to_vec();
+    if steps <= LEAN4_PREFIX_CHUNK {
+        for _ in 0..steps {
+            crate::literal::step_ops_nat(ops, &mut cur);
+        }
+        let _ = writeln!(
+            s,
+            "theorem {chunk_pfx}_chk : checkRunAndPos {total_expr} {start_expr} {end_expr} = true := by\n  decide\n\n\
+             theorem {eq_thm} : runSteps {total_expr} {start_expr} = {end_expr} :=\n  \
+               checkRunAndPos_eq {total_expr} {start_expr} {end_expr} {chunk_pfx}_chk\n\n\
+             theorem {pos_thm} (t : Nat) (ht : t < {total_expr}) : (runSteps t {start_expr}).x{sv} > 0 :=\n  \
+               checkRunAndPos_pos {total_expr} {start_expr} {end_expr} {chunk_pfx}_chk t ht\n"
+        );
+        return cur;
+    }
+
+    let mut chunks: Vec<usize> = Vec::new();
+    let mut rem = steps;
+    while rem > LEAN4_PREFIX_CHUNK {
+        chunks.push(LEAN4_PREFIX_CHUNK);
+        rem -= LEAN4_PREFIX_CHUNK;
+    }
+    if rem > 0 {
+        chunks.push(rem);
+    }
+    let m = chunks.len();
+    for (i, &c) in chunks.iter().enumerate() {
+        for _ in 0..c {
+            crate::literal::step_ops_nat(ops, &mut cur);
+        }
+        if i + 1 < m {
+            let _ = writeln!(
+                s,
+                "def {chunk_pfx}_st_{} : State := {}",
+                i + 1,
+                fmt_state_literal(width, &cur)
+            );
+        }
+    }
+    let _ = writeln!(s);
+
+    for (i, &c) in chunks.iter().enumerate() {
+        let src = if i == 0 {
+            start_expr.to_string()
+        } else {
+            format!("{chunk_pfx}_st_{i}")
+        };
+        let dst = if i + 1 == m {
+            end_expr.to_string()
+        } else {
+            format!("{chunk_pfx}_st_{}", i + 1)
+        };
+        let _ = writeln!(
+            s,
+            "theorem {chunk_pfx}_chk_{i} : checkRunAndPos {c} {src} {dst} = true := by decide\n\
+             theorem {chunk_pfx}_step_{i} : runSteps {c} {src} = {dst} :=\n  \
+               checkRunAndPos_eq {c} {src} {dst} {chunk_pfx}_chk_{i}\n\
+             theorem {chunk_pfx}_pos_{i} (t : Nat) (ht : t < {c}) : (runSteps t {src}).x{sv} > 0 :=\n  \
+               checkRunAndPos_pos {c} {src} {dst} {chunk_pfx}_chk_{i} t ht"
+        );
+    }
+    let _ = writeln!(s);
+
+    let sum_expr = chunks
+        .iter()
+        .rev()
+        .skip(1)
+        .fold(chunks[m - 1].to_string(), |acc, &c| {
+            format!("{c} + ({acc})")
+        });
+    let rws: Vec<String> = (0..(m - 1))
+        .map(|i| format!("runSteps_add, {chunk_pfx}_step_{i}"))
+        .collect();
+    let _ = writeln!(
+        s,
+        "theorem {eq_thm} : runSteps {total_expr} {start_expr} = {end_expr} := by\n  \
+           have hsum : {total_expr} = {sum_expr} := rfl\n  \
+           rw [hsum]\n  \
+           rw [{}]\n  \
+           exact {chunk_pfx}_step_{}\n",
+        rws.join(", "),
+        m - 1
+    );
+
+    let _ = writeln!(
+        s,
+        "theorem {pos_thm} (t : Nat) (ht : t < {total_expr}) : (runSteps t {start_expr}).x{sv} > 0 := by\n  \
+           change t < {steps} at ht"
+    );
+    let mut rem_left = steps;
+    for (i, &c) in chunks.iter().enumerate() {
+        let var = if i == 0 {
+            "t".to_string()
+        } else {
+            format!("t{i}")
+        };
+        let hyp = if i == 0 {
+            "ht".to_string()
+        } else {
+            format!("hrem{i}")
+        };
+        if i + 1 == m {
+            let _ = writeln!(s, "  exact {chunk_pfx}_pos_{i} {var} {hyp}\n");
+        } else {
+            rem_left -= c;
+            let nxt_i = i + 1;
+            let _ = writeln!(
+                s,
+                "  by_cases hc{i} : {var} < {c}\n  \
+                 · exact {chunk_pfx}_pos_{i} {var} hc{i}\n  \
+                 have hs{i} : {var} = {c} + ({var} - {c}) := by omega\n  \
+                 rw [hs{i}, runSteps_add, {chunk_pfx}_step_{i}]\n  \
+                 have hrem{nxt_i} : {var} - {c} < {rem_left} := by omega\n  \
+                 generalize {var} - {c} = t{nxt_i} at hrem{nxt_i} ⊢\n  \
+                 clear {hyp} hc{i} hs{i} {var}"
+            );
+        }
+    }
+    cur
+}
+
 /// Emit split-tree over all guard and delta branches of `op`, closing every leaf with `leaf`.
 pub(crate) fn emit_op_split_leaves(
     s: &mut String,

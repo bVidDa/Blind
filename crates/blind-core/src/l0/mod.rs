@@ -7,6 +7,7 @@ mod cone_algebra;
 mod cone_eval;
 pub mod cone_router;
 pub mod cone_unroll;
+pub mod const_guard;
 pub mod cvass_never;
 pub mod dynamic;
 pub mod ehrhart;
@@ -16,7 +17,9 @@ pub mod fast_census;
 pub mod geometric_accel;
 pub mod grading;
 pub mod hier_past_basin;
+pub mod homogeneous_scaling;
 pub mod macro_step;
+pub mod modular_cone_router;
 pub mod modular_epoch;
 pub mod modular_epoch_export;
 pub mod pair;
@@ -90,9 +93,13 @@ pub use cone_router::{
 pub use cone_unroll::{
     compile_cone_branch_plan, is_cone_closed_l0, try_eval_cone_unroll, ConeBranchPlan,
 };
+pub use const_guard::{
+    emit_lean4_const_guard_body, emit_smt2_const_guard_module, try_prove_never_const_guard,
+    validate_and_simplify_const_guards, verify_const_guard_cert, ConstGuardSimplified,
+};
 pub use cvass_never::{
     find_pass_modular_never_cert, try_prove_never_cvass_mod, verify_farkas_cert,
-    verify_pass_modular_cert, NeverCertificate,
+    verify_pass_modular_cert, NeverCertificate, MAX_GUARD_LOCK_PREFIX,
 };
 pub use dynamic::{eval_l0_dynamic, fit_newton_if_exact, NewtonPoly};
 pub use ehrhart::{
@@ -121,9 +128,19 @@ pub use hier_past_basin::{
     try_prove_never_hier_stuttering_basin, verify_hier_backward_basin_cert, HierBackwardBasinCert,
     HierBackwardBasinKind,
 };
+pub use homogeneous_scaling::{
+    try_prove_never_homogeneous_scaling, verify_homogeneous_scaling_cert, HomogeneousScalingCert,
+    MAX_SCALING_PERIOD, MAX_SCALING_PREFIX,
+};
 pub use macro_step::{
     detect_macro_step, detect_macro_step_budget, macro_step_eval, run_funnel_screen,
     try_first_zero_macro_step, FunnelReport, MacroStepAccel, MacroStepEvalResult, MAX_MACRO_PERIOD,
+};
+pub use modular_cone_router::{
+    try_prove_never_modular_cone_router, verify_modular_cone_router_cert, ModularConeRouterCert,
+    ModularRouterConeNode, ModularRouterTransition, MAX_MOD_RESIDUES_PER_CONE,
+    MAX_MOD_ROUTER_BRANCHES, MAX_MOD_ROUTER_CONES, MAX_MOD_ROUTER_INEQS, MAX_MOD_ROUTER_MOD,
+    MAX_MOD_VERIFY_TRANSIENT,
 };
 pub use modular_epoch::{
     try_eval_modular_epoch, try_prove_never_modular_epoch, verify_modular_epoch_cert, EpochMode,
