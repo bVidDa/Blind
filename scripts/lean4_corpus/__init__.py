@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from .external_domains import build_external_domain_cases
 from .flat_and_hier import (
     build_flat_and_hier_cases,
     build_hier_past_and_basin_cases,
@@ -17,7 +16,6 @@ from .its_and_multiloc import (
 )
 
 __all__ = [
-    "build_external_domain_cases",
     "build_flat_and_hier_cases",
     "build_hier_past_and_basin_cases",
     "build_its_and_multiloc_cases",

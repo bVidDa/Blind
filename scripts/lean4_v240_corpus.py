@@ -1,10 +1,10 @@
-"""Unified live Lean 4.37.0 kernel verification corpus for Blind v2.4.0 (>= 155/155 theorems).
+"""Unified live Lean 4.37.0 kernel verification corpus for Blind v2.4.0 (>= 132/132 theorems).
 
 Verifies EVERY certificate against a real `lean` / `lean.exe` binary (auto-detected on PATH or
 under `~/.elan/bin`) and audits EVERY `.lean` file for ZERO `axiom`, `sorry`, `admit`,
 `import Mathlib`, `native_decide`, `unsafe`, or `implemented_by`:
 
-1. Reuses all 110 base Blind certificates via `verify_lean4_kernel.build_certificate_corpus`
+1. Reuses all 87 base Blind certificates via `verify_lean4_kernel.build_certificate_corpus`
    (consolidated under `scripts/lean4_corpus/`).
 2. Wave 69 `L1 -> L0` Equivalence (`13+` live proofs via `bt.reduce_l1_to_l0(..., lean4=True)`
    covering `DeadCallElim`, `IdempotentPreGuard`, and `StutteringFlatten`, incl. `PID 260675` & `81595`).
@@ -138,7 +138,7 @@ def run_v240_corpus(
 
     base_groups = build_certificate_groups(quick=quick)
     # Order generation submission so ultra-fast heavy modules (`w74`, `w70`, `w71`, `flat_and_hier`)
-    # feed `lean_pool` immediately while `its_and_multiloc` and `external_domains` generate in parallel.
+    # feed `lean_pool` immediately while `its_and_multiloc` generates in parallel.
     # Group indices (0..6) preserve exact canonical output order (`base`, `w69`, `w70`, `w71`, `w74`).
     groups: list[tuple[int, Callable[[], list[LeanCertCase]]]] = [
         (6, _build_w74),
@@ -147,7 +147,6 @@ def run_v240_corpus(
         (5, lambda: build_w71_phase_atlas_cases(quick=quick)),
         (3, lambda: build_w69_l1_reduce_cases(quick=quick)),
         base_groups[1],
-        base_groups[2],
     ]
 
     wall_t0 = time.perf_counter()
@@ -158,7 +157,7 @@ def run_v240_corpus(
         )
     wall_s = time.perf_counter() - wall_t0
 
-    base_cases = [*by_group[0], *by_group[1], *by_group[2]]
+    base_cases = [*by_group[0], *by_group[1]]
     breakdown = {
         "v220_base_modules": len(base_cases),
         "v220_w68_subset": sum(1 for c in base_cases if c.name.startswith("w68_")),
@@ -228,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
         out_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         print(f"Wrote JSON report to {out_path}")
 
-    min_theorems = 20 if args.quick else 155
+    min_theorems = 14 if args.quick else 132
     ok = (
         report["modules_passed"] == report["modules_total"]
         and report["theorems_passed"] == report["theorems_total"]

@@ -1,7 +1,7 @@
 //! Zero-extra-dependency JSON-RPC 2.0 stdio MCP v2 server (`blind mcp`).
 //!
 //! Maintains a persistent warm `Pool` + optional WAL v5 `DiskStore` across tool calls and serves
-//! bounded, paginated JSON responses for all 44 Blind MCP tools plus 5 read-only MCP resources.
+//! bounded, paginated JSON responses for all 38 Blind MCP tools plus 5 read-only MCP resources.
 
 use blind_bigint::Nat;
 use blind_codec::{decode, Limits};
@@ -35,11 +35,7 @@ use crate::mcp_research::{
     handle_verify_its, research_tools_schema,
 };
 use crate::mcp_resources::{handle_resources_list, handle_resources_read};
-use crate::mcp_verify::{
-    handle_certify_gf2_circuit, handle_decide_bb_tm, handle_decide_skolem, handle_ehrhart_hrep,
-    handle_synthesize_gf2_xor_raw, handle_synthesize_mcm_shl, handle_verify_multiloc_its,
-    handle_verify_qdq_int8, verify_tools_schema,
-};
+use crate::mcp_verify::{handle_decide_skolem, handle_verify_multiloc_its, verify_tools_schema};
 use crate::search_cmd::{io_result_to_json, orbit_result_to_json, parse_io_pairs, parse_nat_list};
 use crate::store_cmd::lookup_succinct_query;
 use crate::{format_nodes, hex16, parse_matrix_tokens, synth_nat_core, synth_signed_core};
@@ -355,29 +351,8 @@ fn handle_tool_call(state: &mut McpState, req_id: Value, params: &Value) -> Valu
         "blind_hunt_frontier" => handle_hunt_frontier(&args),
         "blind_export_formal" => handle_export_formal(state, &args),
         "blind_verify_its" => handle_verify_its(&args),
-        "blind_verify_qdq_int8" => handle_verify_qdq_int8(&args),
         "blind_decide_skolem" => handle_decide_skolem(&args),
-        "blind_synthesize_mcm_shl" => handle_synthesize_mcm_shl(&args),
-        "blind_synthesize_gf2_xor" => {
-            return match handle_synthesize_gf2_xor_raw(&args) {
-                Ok(text) => rpc_ok(
-                    req_id,
-                    json!({
-                        "content": [{ "type": "text", "text": text }],
-                        "isError": false
-                    }),
-                ),
-                Err(msg) => rpc_ok(
-                    req_id,
-                    json!({
-                        "content": [{ "type": "text", "text": json!({ "error": msg }).to_string() }],
-                        "isError": true
-                    }),
-                ),
-            };
-        }
         "blind_build_universal_l0" => handle_build_universal_l0(&args),
-        "blind_ehrhart_hrep" => handle_ehrhart_hrep(&args),
         "blind_census_depth1" => handle_census_depth1(&args),
         "blind_fuse_relays" => handle_fuse_relays(&args),
         "blind_prime_decompose" => handle_prime_decompose(&args),
@@ -386,8 +361,6 @@ fn handle_tool_call(state: &mut McpState, req_id: Value, params: &Value) -> Valu
         "blind_hoist_hierarchy" => handle_hoist_hierarchy(&args),
         "blind_render_table_window" => handle_render_table_window(&args),
         "blind_prime_atlas_search" => handle_prime_atlas_search(&args),
-        "blind_certify_gf2_circuit" => handle_certify_gf2_circuit(&args),
-        "blind_decide_bb_tm" => handle_decide_bb_tm(&args),
         "blind_past_forest" => handle_past_forest(&args),
         "blind_prune_cone" => handle_prune_cone(&args),
         "blind_past_ancestor_tree" => handle_past_ancestor_tree(&args),

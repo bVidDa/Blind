@@ -14,11 +14,7 @@ pub mod table;
 pub mod universal;
 
 #[cfg(feature = "extended")]
-pub mod circuit;
-#[cfg(feature = "extended")]
 pub mod cone;
-#[cfg(feature = "extended")]
-pub mod ehrhart;
 #[cfg(feature = "extended")]
 pub mod verify;
 
@@ -209,26 +205,13 @@ mod tests {
     #[cfg(feature = "extended")]
     #[test]
     fn extended_dispatch_smoke() {
-        let bb = crate::verify::decide_bb_tm_report(
-            &json!({"tm_str": "1RB1LB_1LA1RH", "max_steps": 1000, "emit_lean4": false}),
-            Some(5_000_000),
-        )
-        .unwrap();
-        assert_eq!(bb["status"], "halted");
-
-        let ehr = crate::ehrhart::ehrhart_hrep_report(
-            &json!({"birkhoff_n": 2}),
-            crate::ehrhart::EhrhartProfile::mcp(),
-        )
-        .unwrap();
-        assert_eq!(ehr["reciprocity_ok"], true);
-
-        let gf2 = crate::circuit::certify_gf2_circuit_report(&json!({
-            "preset": "aes_mixcolumns_92",
-            "emit_lean4": false,
+        let sk = crate::verify::decide_skolem_lrs_report(&json!({
+            "coeffs": [1, 1],
+            "init": [1, 1],
         }))
         .unwrap();
-        assert_eq!(gf2["verified"], true);
+        assert_eq!(sk["verdict"], "NeverZero");
+        assert_eq!(sk["verified"], true);
 
         let cone = crate::cone::cone_path_is_feasible_report(&json!({
             "dim": 2,

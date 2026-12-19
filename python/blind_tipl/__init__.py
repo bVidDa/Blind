@@ -27,8 +27,6 @@ __all__ = [
     "SuccinctStore",
     "backward_basin_prove",
     "batch_apply",
-    "bb_bridge",
-    "bb_decider",
     "behavioral_hash",
     "blind_discover",
     "build_phase_atlas",
@@ -40,15 +38,12 @@ __all__ = [
     "build_universal_rc2cm",
     "census",
     "census_depth1_frontier",
-    "certify_gf2_circuit",
     "champion_catalog",
     "compile_tipl_source",
     "cone_densities",
     "cone_router_prove",
-    "decide_bb_tm",
     "decide_skolem_lrs",
     "decode",
-    "ehrhart_hrep",
     "encode",
     "eval_universal_bct_l0",
     "eval_universal_cts_l0",
@@ -94,12 +89,8 @@ __all__ = [
     "save_quotient_disk",
     "search_sequence",
     "simd_census_l0",
-    "synthesize_cmm_shl",
-    "synthesize_gf2_v3",
-    "synthesize_gf2_xor",
     "synthesize_leaf_matrix",
     "synthesize_matrix",
-    "synthesize_mcm_shl",
     "synthesize_sequence",
     "synthesize_sequences",
     "synthesize_signed_matrix",
@@ -107,7 +98,6 @@ __all__ = [
     "translate",
     "verify_its",
     "verify_multiloc_its",
-    "verify_qdq_int8",
 ]
 
 
@@ -142,15 +132,12 @@ if _core_mod is not None:
     build_universal_rc2cm = _core_mod.build_universal_rc2cm
     census = _core_mod.census
     census_depth1_frontier = _core_mod.census_depth1_frontier
-    certify_gf2_circuit = _core_mod.certify_gf2_circuit
     champion_catalog = _core_mod.champion_catalog
     compile_tipl_source = _core_mod.compile_tipl_source
     cone_densities = _core_mod.cone_densities
     cone_router_prove = _core_mod.cone_router_prove
-    decide_bb_tm = _core_mod.decide_bb_tm
     decide_skolem_lrs = _core_mod.decide_skolem_lrs
     decode = _core_mod.decode
-    ehrhart_hrep = _core_mod.ehrhart_hrep
     encode = _core_mod.encode
     eval_universal_bct_l0 = _core_mod.eval_universal_bct_l0
     eval_universal_cts_l0 = _core_mod.eval_universal_cts_l0
@@ -195,19 +182,14 @@ if _core_mod is not None:
     save_prime_atlas_disk = _core_mod.save_prime_atlas_disk
     save_quotient_disk = _core_mod.save_quotient_disk
     simd_census_l0 = _core_mod.simd_census_l0
-    synthesize_cmm_shl = _core_mod.synthesize_cmm_shl
-    synthesize_gf2_v3 = _core_mod.synthesize_gf2_v3
-    synthesize_gf2_xor = _core_mod.synthesize_gf2_xor
     synthesize_leaf_matrix = _core_mod.synthesize_leaf_matrix
     synthesize_matrix = _core_mod.synthesize_matrix
-    synthesize_mcm_shl = _core_mod.synthesize_mcm_shl
     synthesize_sequence = _core_mod.synthesize_sequence
     synthesize_signed_matrix = _core_mod.synthesize_signed_matrix
     trace_genealogy = _core_mod.trace_genealogy
     translate = _core_mod.translate
     verify_its = _core_mod.verify_its
     verify_multiloc_its = _core_mod.verify_multiloc_its
-    verify_qdq_int8 = _core_mod.verify_qdq_int8
 else:
     from ._bridge import (
         AnalyzedProgram,
@@ -236,13 +218,6 @@ else:
         save_phase_atlas_disk,
         save_prime_atlas_disk,
         save_quotient_disk,
-    )
-    from ._circuit import (
-        certify_gf2_circuit,
-        synthesize_cmm_shl,
-        synthesize_gf2_v3,
-        synthesize_gf2_xor,
-        synthesize_mcm_shl,
     )
     from ._cone import (
         PathCone,
@@ -304,17 +279,13 @@ else:
     )
     from ._verify import (
         cone_densities,
-        decide_bb_tm,
         decide_skolem_lrs,
-        ehrhart_hrep,
         lower_petri_net,
         prove_never,
         verify_its,
         verify_multiloc_its,
-        verify_qdq_int8,
     )
 
-from . import bb_bridge, bb_decider  # noqa: E402
 from .discover import blind_discover  # noqa: E402
 from .search import SequenceAtlas, search_sequence  # noqa: E402
 

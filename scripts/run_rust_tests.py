@@ -18,18 +18,13 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 # Priority rank (lower = scheduled earlier) based on measured runtime of workspace test binaries.
 LPT_PRIORITY: dict[tuple[str, str], int] = {
     ("blind-core", "suite"): 0,
-    ("blind-circuit", "blind-circuit"): 1,
-    ("blind-circuit", "blind_circuit"): 1,
-    ("blind-circuit", "suite"): 2,
-    ("blind-core", "blind-core"): 3,
-    ("blind-core", "blind_core"): 3,
-    ("blind-bb", "bb_lean4"): 4,
-    ("blind-store", "suite"): 5,
-    ("blind-table", "suite"): 6,
-    ("blind-cli", "suite"): 7,
-    ("blind-ir", "suite"): 8,
-    ("blind-its", "suite"): 9,
-    ("blind-ehrhart", "suite"): 10,
+    ("blind-core", "blind-core"): 1,
+    ("blind-core", "blind_core"): 1,
+    ("blind-store", "suite"): 2,
+    ("blind-table", "suite"): 3,
+    ("blind-cli", "suite"): 4,
+    ("blind-ir", "suite"): 5,
+    ("blind-its", "suite"): 6,
 }
 
 SUMMARY_RE = re.compile(

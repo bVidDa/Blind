@@ -790,6 +790,40 @@ fn emit_lean_ranking(
     );
 }
 
+fn emit_rcases_tree(s: &mut String, m: usize, steps: usize, depth: usize, chosen: &mut Vec<usize>) {
+    if depth == steps {
+        let indent = "  ".repeat(depth);
+        let mut names = vec!["Inv".to_owned()];
+        for &r in chosen.iter() {
+            let gn = format!("Guard_{r}");
+            if !names.contains(&gn) {
+                names.push(gn);
+            }
+        }
+        for &r in chosen.iter().take(steps.saturating_sub(1)) {
+            let sn = format!("step_{r}");
+            if !names.contains(&sn) {
+                names.push(sn);
+            }
+        }
+        let _ = writeln!(s, "{indent}· (try dsimp only [{}] at *)", names.join(", "));
+        let _ = writeln!(s, "{indent}  omega");
+        return;
+    }
+    let pat = lean_step_rcases_pattern(m, &format!("hg{depth}"));
+    if depth == 0 {
+        let _ = writeln!(s, "  rcases h1 with {pat}");
+    } else {
+        let indent = "  ".repeat(depth);
+        let _ = writeln!(s, "{indent}· rcases h{} with {pat}", depth + 1);
+    }
+    for r in 0..m {
+        chosen.push(r);
+        emit_rcases_tree(s, m, steps, depth + 1, chosen);
+        chosen.pop();
+    }
+}
+
 fn emit_lean_finite_step(
     s: &mut String,
     its: &NondetIts,
@@ -798,120 +832,42 @@ fn emit_lean_finite_step(
 ) {
     emit_lean_inv_defs_and_lemmas(s, its, &[], inv_ineqs, &[]);
     let m = its.rules.len();
-    match max_steps {
-        0 => {
-            let _ = writeln!(
-                s,
-                "theorem no_step (s s' : State) (hi : Inv s) (hs : Step s s') : False := by"
-            );
-            let _ = writeln!(s, "  unfold Step at hs");
-            if m == 0 {
-                let _ = writeln!(s, "  exact False.elim hs\n");
-            } else {
-                let _ = writeln!(s, "  rcases hs with {}", lean_step_rcases_pattern(m, "hg"));
-                for r0 in 0..m {
-                    let _ = writeln!(s, "  · (try dsimp only [Inv, Guard_{r0}] at *)");
-                    let _ = writeln!(s, "    omega");
-                }
-                let _ = writeln!(s);
-            }
-            let _ = writeln!(
-                s,
-                "theorem no_infinite_run (trace : Nat → State)\n\
-                 \x20   (h0 : Init (trace 0))\n\
-                 \x20   (hstep : ∀ t : Nat, Step (trace t) (trace (t + 1))) : False :=\n\
-                 \x20 no_step _ _ (inv_init _ h0) (hstep 0)"
-            );
-        }
-        1 => {
-            let _ = writeln!(
-                s,
-                "theorem no_two_steps (s0 s1 s2 : State)\n\
-                 \x20   (hi : Inv s0) (h1 : Step s0 s1) (h2 : Step s1 s2) : False := by"
-            );
-            let _ = writeln!(s, "  unfold Step at h1 h2");
-            if m == 0 {
-                let _ = writeln!(s, "  exact False.elim h1\n");
-            } else {
-                let _ = writeln!(s, "  rcases h1 with {}", lean_step_rcases_pattern(m, "hg0"));
-                for r0 in 0..m {
-                    let _ = writeln!(
-                        s,
-                        "  · rcases h2 with {}",
-                        lean_step_rcases_pattern(m, "hg1")
-                    );
-                    for r1 in 0..m {
-                        let mut names = vec!["Inv".to_owned(), format!("Guard_{r0}")];
-                        if r1 != r0 {
-                            names.push(format!("Guard_{r1}"));
-                        }
-                        names.push(format!("step_{r0}"));
-                        let _ = writeln!(s, "    · (try dsimp only [{}] at *)", names.join(", "));
-                        let _ = writeln!(s, "      omega");
-                    }
-                }
-                let _ = writeln!(s);
-            }
-            let _ = writeln!(
-                s,
-                "theorem no_infinite_run (trace : Nat → State)\n\
-                 \x20   (h0 : Init (trace 0))\n\
-                 \x20   (hstep : ∀ t : Nat, Step (trace t) (trace (t + 1))) : False :=\n\
-                 \x20 no_two_steps _ _ _ (inv_init _ h0) (hstep 0) (hstep 1)"
-            );
-        }
-        _ => {
-            let _ = writeln!(
-                s,
-                "theorem no_three_steps (s0 s1 s2 s3 : State)\n\
-                 \x20   (hi : Inv s0) (h1 : Step s0 s1) (h2 : Step s1 s2) (h3 : Step s2 s3) : False := by"
-            );
-            let _ = writeln!(s, "  unfold Step at h1 h2 h3");
-            if m == 0 {
-                let _ = writeln!(s, "  exact False.elim h1\n");
-            } else {
-                let _ = writeln!(s, "  rcases h1 with {}", lean_step_rcases_pattern(m, "hg0"));
-                for r0 in 0..m {
-                    let _ = writeln!(
-                        s,
-                        "  · rcases h2 with {}",
-                        lean_step_rcases_pattern(m, "hg1")
-                    );
-                    for r1 in 0..m {
-                        let _ = writeln!(
-                            s,
-                            "    · rcases h3 with {}",
-                            lean_step_rcases_pattern(m, "hg2")
-                        );
-                        for r2 in 0..m {
-                            let mut names = vec!["Inv".to_owned(), format!("Guard_{r0}")];
-                            for g in [r1, r2] {
-                                let gn = format!("Guard_{g}");
-                                if !names.contains(&gn) {
-                                    names.push(gn);
-                                }
-                            }
-                            for st in [r0, r1] {
-                                let sn = format!("step_{st}");
-                                if !names.contains(&sn) {
-                                    names.push(sn);
-                                }
-                            }
-                            let _ =
-                                writeln!(s, "      · (try dsimp only [{}] at *)", names.join(", "));
-                            let _ = writeln!(s, "        omega");
-                        }
-                    }
-                }
-                let _ = writeln!(s);
-            }
-            let _ = writeln!(
-                s,
-                "theorem no_infinite_run (trace : Nat → State)\n\
-                 \x20   (h0 : Init (trace 0))\n\
-                 \x20   (hstep : ∀ t : Nat, Step (trace t) (trace (t + 1))) : False :=\n\
-                 \x20 no_three_steps _ _ _ _ (inv_init _ h0) (hstep 0) (hstep 1) (hstep 2)"
-            );
-        }
+    let steps = max_steps + 1;
+    let states = (0..=steps)
+        .map(|i| format!("s{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let step_hyps = (1..=steps)
+        .map(|i| format!("(h{i} : Step s{} s{i})", i - 1))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let h_names = (1..=steps)
+        .map(|i| format!("h{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let _ = writeln!(
+        s,
+        "theorem no_{steps}_steps ({states} : State)\n\
+         \x20   (hi : Inv s0) {step_hyps} : False := by"
+    );
+    let _ = writeln!(s, "  unfold Step at {h_names}");
+    if m == 0 {
+        let _ = writeln!(s, "  exact False.elim h1\n");
+    } else {
+        let mut chosen = Vec::with_capacity(steps);
+        emit_rcases_tree(s, m, steps, 0, &mut chosen);
+        let _ = writeln!(s);
     }
+    let underscores = vec!["_"; steps + 1].join(" ");
+    let hstep_args = (0..steps)
+        .map(|i| format!("(hstep {i})"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let _ = writeln!(
+        s,
+        "theorem no_infinite_run (trace : Nat → State)\n\
+         \x20   (h0 : Init (trace 0))\n\
+         \x20   (hstep : ∀ t : Nat, Step (trace t) (trace (t + 1))) : False :=\n\
+         \x20 no_{steps}_steps {underscores} (inv_init _ h0) {hstep_args}"
+    );
 }

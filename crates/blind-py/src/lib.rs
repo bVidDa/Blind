@@ -14,7 +14,6 @@ use smallvec::SmallVec;
 use std::sync::OnceLock;
 
 mod atlas_disk;
-mod circuit;
 mod cone;
 mod inspect_py;
 mod its;
@@ -639,16 +638,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(inspect_py::simd_census_l0, m)?)?;
     m.add_function(wrap_pyfunction!(inspect_py::lower_petri_net, m)?)?;
     m.add_function(wrap_pyfunction!(its::verify_its, m)?)?;
-    m.add_function(wrap_pyfunction!(verify::verify_qdq_int8, m)?)?;
     m.add_function(wrap_pyfunction!(verify::decide_skolem_lrs, m)?)?;
-    m.add_function(wrap_pyfunction!(verify::ehrhart_hrep, m)?)?;
     m.add_function(wrap_pyfunction!(verify::verify_multiloc_its, m)?)?;
-    m.add_function(wrap_pyfunction!(verify::decide_bb_tm, m)?)?;
-    m.add_function(wrap_pyfunction!(circuit::synthesize_mcm_shl, m)?)?;
-    m.add_function(wrap_pyfunction!(circuit::synthesize_cmm_shl, m)?)?;
-    m.add_function(wrap_pyfunction!(circuit::synthesize_gf2_xor, m)?)?;
-    m.add_function(wrap_pyfunction!(circuit::certify_gf2_circuit, m)?)?;
-    m.add_function(wrap_pyfunction!(circuit::synthesize_gf2_v3, m)?)?;
     m.add_function(wrap_pyfunction!(programs::build_universal_l0, m)?)?;
     m.add_function(wrap_pyfunction!(programs::build_universal_bct_l0, m)?)?;
     m.add_function(wrap_pyfunction!(programs::eval_universal_bct_l0, m)?)?;

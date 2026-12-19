@@ -20,15 +20,12 @@ extension-module = ["pyo3/extension-module"]
 [dependencies]
 pyo3 = { version = "0.23", features = ["abi3-py310", "num-bigint"] }
 num-bigint = "0.4"
-blind-bb = { path = "../blind-bb" }
 blind-bigint = { path = "../blind-bigint" }
-blind-circuit = { path = "../blind-circuit" }
 blind-codec = { path = "../blind-codec" }
 blind-cone = { path = "../blind-cone" }
 blind-ir = { path = "../blind-ir" }
 blind-core = { path = "../blind-core" }
 blind-dispatch = { path = "../blind-dispatch", features = ["extended"] }
-blind-ehrhart = { path = "../blind-ehrhart" }
 blind-store = { path = "../blind-store" }
 blind-table = { path = "../blind-table" }
 serde.workspace = true

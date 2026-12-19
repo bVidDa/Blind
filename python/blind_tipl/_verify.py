@@ -1,21 +1,14 @@
-"""ctypes fallback wrappers for verification, ITS, QDQ, Skolem, Ehrhart, and BB surfaces."""
+"""ctypes fallback wrappers for verification, ITS, Petri, and Skolem surfaces."""
 
 from __future__ import annotations
 
 import ctypes
 import json
 from collections.abc import Iterable
-from typing import Any
 
 from ._bridge import Limits, _check_int
-from ._json_ffi import _DEFAULT_LIMITS, _U64_MAX, _check_i64
+from ._json_ffi import _DEFAULT_LIMITS, _check_i64
 from ._native import get_native
-
-
-def _check_signed_str(val: object, ctx: str) -> str:
-    if isinstance(val, bool) or not isinstance(val, int):
-        raise TypeError(f"{ctx} must be an integer")
-    return str(int(val))
 
 
 def _encode_spec_bytes(spec: dict | str) -> bytes:
@@ -169,25 +162,6 @@ def verify_multiloc_its(spec: dict | str, smt2: bool = False, lean4: bool = Fals
     return nat.take_json(ptr)["report"]
 
 
-def verify_qdq_int8(
-    spec: dict | str,
-    *,
-    max_splits: int = 256,
-    smt2: bool = False,
-    lean4: bool = False,
-) -> dict:
-    raw_bytes = _encode_spec_bytes(spec)
-    ms = _check_int(max_splits, "max_splits", 1)
-    flags = (1 if smt2 else 0) | (2 if lean4 else 0)
-    nat = get_native()
-    fn = nat.lib.blind_verify_qdq_int8_json
-    if fn.argtypes is None:
-        fn.argtypes = [ctypes.c_char_p, ctypes.c_uint64, ctypes.c_uint32]
-        fn.restype = ctypes.c_void_p
-    ptr = fn(raw_bytes, ms, flags)
-    return nat.take_json(ptr)["report"]
-
-
 def decide_skolem_lrs(
     coeffs: Iterable[int],
     init: Iterable[int],
@@ -210,73 +184,4 @@ def decide_skolem_lrs(
         hor,
         flags,
     )
-    return nat.take_json(ptr)["report"]
-
-
-def ehrhart_hrep(
-    *,
-    a: Iterable[Iterable[int]] | None = None,
-    b: Iterable[int] | None = None,
-    eq_a: Iterable[Iterable[int]] | None = None,
-    eq_b: Iterable[int] | None = None,
-    normaliz_in: str | None = None,
-    birkhoff_n: int | None = None,
-    magic_n: int | None = None,
-    eval_r: int | None = None,
-) -> dict:
-    payload: dict[str, object] = {}
-    if a is not None:
-        payload["a"] = [
-            [_check_signed_str(el, f"a[{r}][{c}]") for c, el in enumerate(row)]
-            for r, row in enumerate(a)
-        ]
-    if b is not None:
-        payload["b"] = [_check_signed_str(el, f"b[{i}]") for i, el in enumerate(b)]
-    if eq_a is not None:
-        payload["eq_a"] = [
-            [_check_signed_str(el, f"eq_a[{r}][{c}]") for c, el in enumerate(row)]
-            for r, row in enumerate(eq_a)
-        ]
-    if eq_b is not None:
-        payload["eq_b"] = [_check_signed_str(el, f"eq_b[{i}]") for i, el in enumerate(eq_b)]
-    if normaliz_in is not None:
-        if not isinstance(normaliz_in, str):
-            raise TypeError("normaliz_in must be a string")
-        payload["normaliz_in"] = normaliz_in
-    if birkhoff_n is not None:
-        payload["birkhoff_n"] = _check_int(birkhoff_n, "birkhoff_n", 1)
-    if magic_n is not None:
-        payload["magic_n"] = _check_int(magic_n, "magic_n", 1)
-    if eval_r is not None:
-        payload["eval_r"] = str(_check_int(eval_r, "eval_r", 0))
-
-    nat = get_native()
-    fn = nat.lib.blind_ehrhart_hrep_json
-    if fn.argtypes is None:
-        fn.argtypes = [ctypes.c_char_p]
-        fn.restype = ctypes.c_void_p
-    ptr = fn(json.dumps(payload).encode("utf-8"))
-    return nat.take_json(ptr)["report"]
-
-
-def decide_bb_tm(
-    tm_str: str,
-    max_steps: int = 10000,
-    emit_lean4: bool = True,
-) -> dict[str, Any]:
-    """Decide a standard bbchallenge Turing machine with sound cycle/CTL & Lean 4 proofs."""
-    if not isinstance(tm_str, str):
-        raise TypeError("tm_str must be a str")
-    if "\x00" in tm_str:
-        raise ValueError("tm_str cannot contain an embedded NUL")
-    steps = _check_int(max_steps, "max_steps", 0)
-    if steps > _U64_MAX:
-        raise ValueError("max_steps exceeds u64")
-    flags = 1 if emit_lean4 else 0
-    nat = get_native()
-    fn = nat.lib.blind_decide_bb_tm_json
-    if fn.argtypes is None:
-        fn.argtypes = [ctypes.c_char_p, ctypes.c_uint64, ctypes.c_uint32]
-        fn.restype = ctypes.c_void_p
-    ptr = fn(tm_str.encode("utf-8"), steps, flags)
     return nat.take_json(ptr)["report"]

@@ -1,6 +1,7 @@
 pub mod census;
 mod census_fast_tree;
 pub mod d0;
+pub mod fractran;
 pub mod hierarchy;
 pub mod inspect;
 pub use blind_its as its;

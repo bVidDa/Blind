@@ -621,3 +621,52 @@ fn micro_verifier_rejects_tampered_certificates() {
     };
     assert!(verify_its_cert(&g4, &q4, &non_oct).is_err());
 }
+
+#[test]
+fn finite_step_termination_max_steps_3_live_lean4() {
+    // init: x >= 0; rules: x <= 2 => x' = x + 1 | x <= 2 => x' = x + 2.
+    // Up to 3 steps can execute (0 -> 1 -> 2 -> 3), never 4 (`no_4_steps`).
+    let inv_ineqs = vec![ItsLinIneq::new(vec![-1], 0)]; // x >= 0
+    let its = NondetIts {
+        vars: vec!["x".into()],
+        init: ItsConjunction {
+            ineqs: inv_ineqs.clone(),
+            mods: Vec::new(),
+        },
+        rules: vec![
+            ItsRule {
+                name: "inc1".into(),
+                guard: ItsConjunction {
+                    ineqs: vec![ItsLinIneq::new(vec![1], 2)],
+                    mods: Vec::new(),
+                },
+                update: vec![ItsLinExpr::new(vec![1], 1)],
+            },
+            ItsRule {
+                name: "inc2".into(),
+                guard: ItsConjunction {
+                    ineqs: vec![ItsLinIneq::new(vec![1], 2)],
+                    mods: Vec::new(),
+                },
+                update: vec![ItsLinExpr::new(vec![1], 2)],
+            },
+        ],
+    };
+    let cert = ItsCert::FiniteStepTermination {
+        max_steps: 3,
+        inv_ineqs,
+        witness_notes: Vec::new(),
+    };
+    let lean4 = export_its_lean4(&its, &ItsSafetyQuery::Termination, &cert);
+    assert!(
+        lean4.contains("theorem no_4_steps"),
+        "expected dynamic `no_4_steps` theorem:\n{lean4}"
+    );
+    assert!(
+        lean4.contains(
+            "no_4_steps _ _ _ _ _ (inv_init _ h0) (hstep 0) (hstep 1) (hstep 2) (hstep 3)"
+        ),
+        "expected 4-step invocation in `no_infinite_run`:\n{lean4}"
+    );
+    check_live_lean4("finite_step_max3", &lean4);
+}

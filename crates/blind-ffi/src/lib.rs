@@ -10,8 +10,6 @@ use std::path::PathBuf;
 
 pub mod atlas_disk_ffi;
 pub use atlas_disk_ffi::*;
-pub mod circuit_ffi;
-pub use circuit_ffi::*;
 pub mod cone_ffi;
 pub use cone_ffi::*;
 pub mod fast;

@@ -12,8 +12,6 @@ pub mod matrix;
 pub mod mortality;
 mod periodic;
 pub mod power;
-pub mod qdq_int8;
-pub mod qdq_lean4;
 pub mod scc;
 pub mod semigroup_growth;
 pub mod support;

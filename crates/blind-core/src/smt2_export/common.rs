@@ -1,6 +1,6 @@
 //! Shared SMT-LIB2 codegen primitives used across `smt2_export/*`,
 //! `l0/phase_atlas_export_smt2.rs`, `l0/modular_epoch_export.rs`, `l0/sink_slice.rs`,
-//! `l0/pass_polyhedron_export.rs`, and `d0/qdq_int8/smt2.rs`.
+//! and `l0/pass_polyhedron_export.rs`.
 
 use blind_bigint::SignedInt;
 use blind_ir::CompactOp;

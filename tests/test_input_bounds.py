@@ -49,23 +49,6 @@ for exponent in (63, 64, 128):
         with self.assertRaisesRegex(ValueError, "exceeds u128"):
             ba.inverse_search_primes([([1], [1])], p0=last, count=2)
 
-    def test_xor_depth_bounds(self) -> None:
-        for width, depth in ((2, 0), (3, 1), (65, 6), (128, 6)):
-            with self.subTest(width=width), self.assertRaisesRegex(ValueError, "max_depth"):
-                ba.synthesize_gf2_v3([[1] * width], max_depth=depth)
-        self.assertEqual(ba.synthesize_gf2_v3([[1, 1]], max_depth=1)["depth"], 1)
-
-    def test_certifier_does_not_wrap_the_129th_bit(self) -> None:
-        row = [0] * 127 + [1]
-        self.assertTrue(ba.certify_gf2_circuit([row], 128, [], [127], emit_lean4=False)["verified"])
-        report = ba.certify_gf2_circuit([row + [1]], 129, [], [127])
-        self.assertFalse(report["verified"])
-        self.assertIsNone(report["lean4_source"])
-
-    def test_invalid_tm_must_not_certify_a_valid_prefix(self) -> None:
-        with self.assertRaises(ValueError):
-            ba.decide_bb_tm("1RA1LA\x001RZ1RZ", max_steps=5)
-
 
 if __name__ == "__main__":
     unittest.main()

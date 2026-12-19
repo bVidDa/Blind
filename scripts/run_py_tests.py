@@ -24,7 +24,6 @@ _LPT_WEIGHTS: dict[str, int] = {
     "test_gf2_cmm_and_k3": 80,
     "test_its_verification": 60,
     "test_seq_and_bb_bridge": 45,
-    "test_circuit_bindings": 40,
     "test_qdq_and_skolem": 35,
     "test_petri_and_slicing": 25,
     "test_hier_and_hankel": 20,

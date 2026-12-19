@@ -76,7 +76,7 @@ if ($Mode -eq "Quick") {
     }
 
     Invoke-Step "Rust non-core crates $ProfileLabel (parallel)" {
-        cargo test @ProfileArgs -p blind-bigint -p blind-codec -p blind-cone -p blind-ir -p blind-its -p blind-bb -p blind-circuit -p blind-ehrhart -p blind-table -p blind-store -p blind-dispatch -p blind-ffi -p blind-cli -p blind-wasm
+        cargo test @ProfileArgs -p blind-bigint -p blind-codec -p blind-cone -p blind-ir -p blind-its -p blind-table -p blind-store -p blind-dispatch -p blind-ffi -p blind-cli -p blind-wasm
     }
 
     Invoke-Step "Rust blind-core functional/Lean/Z3 $ProfileLabel (parallel)" {
@@ -108,7 +108,7 @@ if ($Mode -eq "Quick") {
             if ($LASTEXITCODE -ne 0) { return }
             cargo clippy --workspace --all-targets -- -D warnings
             if ($LASTEXITCODE -ne 0) { return }
-            cargo check -p blind-cone -p blind-table -p blind-core -p blind-its -p blind-circuit -p blind-bb -p blind-ehrhart -p blind-dispatch -p blind-wasm --target wasm32-unknown-unknown
+            cargo check -p blind-cone -p blind-table -p blind-core -p blind-its -p blind-dispatch -p blind-wasm --target wasm32-unknown-unknown
             if ($LASTEXITCODE -ne 0) { return }
             cargo check -p blind-dispatch --features extended --target wasm32-unknown-unknown
             if ($LASTEXITCODE -ne 0) { return }
@@ -116,7 +116,7 @@ if ($Mode -eq "Quick") {
             if ($LASTEXITCODE -ne 0) { return }
             ruff check python tests scripts benchmarks
         }
-        Invoke-Step "Lean 4.37.0 full kernel corpus (>= 155/155)" {
+        Invoke-Step "Lean 4.37.0 full kernel corpus (>= 132/132)" {
             $env:PYTHONPATH = "$RepoRoot\python;$RepoRoot"
             python -B scripts/lean4_v240_corpus.py
         }

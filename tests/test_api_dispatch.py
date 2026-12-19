@@ -13,16 +13,6 @@ from blind_tipl.discover import blind_discover
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WASM_DEMO_DIR = REPO_ROOT / "web" / "blind-wasm-demo"
-NORM_3D = (
-    "amb_space 4\n"
-    "inequalities 4\n"
-    " 1 0 0 0\n"
-    " 0 1 0 0\n"
-    " 0 0 1 0\n"
-    "-1 -1 -1 1\n"
-    "grading\n"
-    " 0 0 0 1\n"
-)
 
 
 class ApiDispatchAndHygieneTests(unittest.TestCase):
@@ -101,15 +91,9 @@ class ApiDispatchAndHygieneTests(unittest.TestCase):
         pv_neg = ba.prove_never(8, (2, 10, 0), stop_variable=0, limits=l0, lean4=True)
         self.assertIsNone(pv_neg)
 
-    def test_discover_sequence_normaliz_pid_and_its(self) -> None:
+    def test_discover_sequence_pid_and_its(self) -> None:
         d = blind_discover([1, 1, 2, 3, 5, 8, 13, 21, 34, 55])
         self.assertEqual((d["format"], d["verdict"]), ("sequence", "NeverZero"))
-
-        dn = blind_discover(NORM_3D)
-        self.assertEqual(
-            (dn["format"], dn["verdict"], dn["details"]["volume"]),
-            ("normaliz", "computed", "1/6"),
-        )
 
         dp = blind_discover({"pid": 8, "initial": [10, 4, 0], "stop_var": 0})
         self.assertEqual((dp["format"], dp["verdict"]), ("pid", "never_zero"))

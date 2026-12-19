@@ -77,6 +77,10 @@ mod v320_w1_proofs;
 mod v320_w2_l0_exec;
 mod v320_w3_census;
 mod v320_w4_bigint_pool;
+mod v320rc2_w1_fast_census;
+mod v320rc2_w2_lean4;
+mod v320rc2_w3_hier_delta;
+mod v320rc2_w4_fractran_its;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

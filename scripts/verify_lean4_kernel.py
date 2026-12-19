@@ -1,12 +1,12 @@
-"""Live real-kernel Lean 4 verifier across ALL Blind proof families (110 certificates).
+"""Live real-kernel Lean 4 verifier across ALL Blind proof families (87 certificates).
 
 Discovers `lean` on PATH, generates Lean 4
 certificates spanning every flat, hierarchical, compositional ITS, MultiLocIts, FlattenedL1,
 HierarchicalMultiLocIts, parametric, Comparator-split, Petri, NondetIts, BlindUniversal,
-BlindCircuit, BlindQdq, BlindBB, PrimeFrontier 28b-30b, ConeRouterLock (Axiom 17),
-BackwardBasinSaturation (Axiom 18), HierPast InfiniteRay/FiniteExact, and BB bridge family,
+PrimeFrontier 28b-30b, ConeRouterLock (Axiom 17), BackwardBasinSaturation (Axiom 18), and
+HierPast InfiniteRay/FiniteExact family,
 audits ZERO `axiom`/`sorry`/`admit`/Mathlib/`native_decide`, runs the real Lean 4 kernel in
-a temporary directory, prints a summary table, and exits 0 iff 100% PASS (`>= 110/110`).
+a temporary directory, prints a summary table, and exits 0 iff 100% PASS (`>= 87/87`).
 """
 
 from __future__ import annotations
@@ -35,7 +35,6 @@ for _p in (str(PYTHON_DIR), str(SCRIPTS_DIR)):
 import blind_tipl as ba  # noqa: E402
 from blind_tipl import Limits, prove_never  # noqa: E402
 from lean4_corpus import (  # noqa: E402
-    build_external_domain_cases,
     build_flat_and_hier_cases,
     build_its_and_multiloc_cases,
 )
@@ -58,7 +57,6 @@ _LPT_HEAVY_HINTS: tuple[tuple[str, int], ...] = (
     ("petri_enzymatic", 400_000),
     ("w64b_cone_router", 380_000),
     ("modular_epoch", 360_000),
-    ("w52_qdq_bab", 340_000),
     ("petri_dimer", 300_000),
 )
 
@@ -193,12 +191,11 @@ def build_certificate_groups(
     return [
         (0, lambda: build_flat_and_hier_cases(LeanCertCase, _prove_flat_case, _encode_and_prove, quick=quick)),
         (1, lambda: build_its_and_multiloc_cases(LeanCertCase, _prove_flat_case, _encode_and_prove, quick=quick)),
-        (2, lambda: build_external_domain_cases(LeanCertCase, quick=quick)),
     ]
 
 
 def build_certificate_corpus(*, quick: bool = False) -> list[LeanCertCase]:
-    """Generate 110 Lean 4 formal certificates (or 18 fast representative certs when `quick=True`)."""
+    """Generate 87 Lean 4 formal certificates (or 12 fast representative certs when `quick=True`)."""
     groups = build_certificate_groups(quick=quick)
     by_group: dict[int, list[LeanCertCase]] = {}
     with ThreadPoolExecutor(max_workers=len(groups)) as gen_pool:
@@ -380,7 +377,7 @@ def run_verification(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify Blind Lean 4 certificates in real Lean 4 kernel.")
-    parser.add_argument("--quick", action="store_true", help="Run representative fast subset (18 certs).")
+    parser.add_argument("--quick", action="store_true", help="Run representative fast subset (12 certs).")
     parser.add_argument(
         "--jobs",
         type=int,
@@ -402,7 +399,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     passed = sum(1 for r in results if r.passed)
-    min_required = 1 if args.quick else 110
+    min_required = 1 if (args.limit is not None and args.limit < 12) else (12 if args.quick else 87)
     if passed == len(results) and passed >= min_required:
         return 0
     return 1

@@ -1,15 +1,12 @@
-"""Universal auto-detecting entry point (`blind_discover`) for Blind v1.9.0."""
+"""Universal auto-detecting entry point (`blind_discover`) for Blind."""
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 import blind_tipl as ba
-from . import bb_bridge
 
-_BB_TM_RE = re.compile(r"^[0-9A-Za-z\-]{6,}(?:_[0-9A-Za-z\-]{6,})*$")
 _DEFAULT_PRIMES = (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37)
 
 
@@ -33,46 +30,26 @@ def _detect_format(source: Any) -> str:
         return "pid"
     if isinstance(source, str):
         stripped = source.strip()
-        if "amb_space" in stripped:
-            return "normaliz"
-        if "_" in stripped and _BB_TM_RE.match(stripped):
-            return "bbchallenge"
         if stripped.isdigit() and int(stripped) >= 1:
             return "pid"
-        raise ValueError("could not auto-detect string format (expected Normaliz .in, bbchallenge TM, or PID)")
+        raise ValueError("could not auto-detect string format (expected positive decimal PID)")
     if isinstance(source, Mapping):
         if _is_multiloc_mapping(source):
             return "multiloc_its"
         if "places" in source and "transitions" in source:
             return "petri"
-        if "layers" in source or ("network" in source and ("unsafe_property" in source or "clauses" in source)):
-            return "qdq"
         if "vars" in source and "rules" in source and "query" in source:
             return "its"
         if "pid" in source:
             return "pid"
-        if "tm" in source:
-            return "bbchallenge"
         raise ValueError(
-            "could not auto-detect dict format (expected multiloc_its, its, qdq, petri, pid, or tm)"
+            "could not auto-detect dict format (expected multiloc_its, its, petri, or pid)"
         )
     if isinstance(source, Sequence):
         if source and all(isinstance(x, int) and not isinstance(x, bool) for x in source):
             return "sequence"
         raise ValueError("sequence source must be a non-empty sequence of integers")
     raise TypeError(f"unsupported source type for blind_discover: {type(source).__name__}")
-
-
-def _discover_normaliz(source: str) -> dict[str, Any]:
-    rep = ba.ehrhart_hrep(normaliz_in=source)
-    return {
-        "format": "normaliz",
-        "engine": "blind_ehrhart",
-        "verdict": "computed" if rep["reciprocity_ok"] else "unverified",
-        "smt2": None,
-        "lean4": None,
-        "details": rep,
-    }
 
 
 def _discover_sequence(seq: Sequence[int], *, smt2: bool) -> dict[str, Any]:
@@ -103,41 +80,6 @@ def _discover_sequence(seq: Sequence[int], *, smt2: bool) -> dict[str, Any]:
     }
 
 
-def _discover_bb(source: str | Mapping[str, Any], *, smt2: bool, lean4: bool) -> dict[str, Any]:
-    if isinstance(source, Mapping) and ("rules" in source or "its_spec" in source):
-        res = bb_bridge.prove_tm_holdout_nonhalt(source, smt2=smt2, lean4=lean4)
-        return {
-            "format": "bbchallenge",
-            "engine": "bb_bridge+verify_its",
-            "verdict": "nonhalting" if res["proven_nonhalt"] else str(res["status"]),
-            "smt2": res.get("smt2"),
-            "lean4": res.get("lean4"),
-            "details": res,
-        }
-    tm_str = str(source["tm"]) if isinstance(source, Mapping) else str(source)
-    tm = bb_bridge.parse_bb_tm(tm_str)
-    det = bb_bridge.detect_tm_cycle(tm, max_steps=2_000)
-    if isinstance(det, bb_bridge.Halted):
-        return {
-            "format": "bbchallenge",
-            "engine": "bb_bridge",
-            "verdict": "halted",
-            "smt2": None,
-            "lean4": None,
-            "details": det.to_dict(),
-        }
-    inferred = bb_bridge.infer_inductive_tape_rules(tm, max_steps=2_000, smt2=smt2, lean4=lean4)
-    verdict = "nonhalting" if inferred["proven_nonhalt"] else det.status
-    return {
-        "format": "bbchallenge",
-        "engine": "bb_bridge+infer_inductive_tape_rules",
-        "verdict": verdict,
-        "smt2": inferred.get("smt2"),
-        "lean4": inferred.get("lean4"),
-        "details": {"detector": det.to_dict(), "inductive": inferred},
-    }
-
-
 def _discover_multiloc_its(source: Mapping[str, Any], *, smt2: bool, lean4: bool) -> dict[str, Any]:
     rep = ba.verify_multiloc_its(dict(source), smt2=smt2, lean4=lean4)
     return {
@@ -158,18 +100,6 @@ def _discover_its(source: Mapping[str, Any], *, smt2: bool, lean4: bool) -> dict
         "format": "its",
         "engine": "blind_its",
         "verdict": str(rep["status"]),
-        "smt2": rep.get("smt2"),
-        "lean4": rep.get("lean4"),
-        "details": rep,
-    }
-
-
-def _discover_qdq(source: Mapping[str, Any], *, smt2: bool, lean4: bool) -> dict[str, Any]:
-    rep = ba.verify_qdq_int8(dict(source), smt2=smt2, lean4=lean4)
-    return {
-        "format": "qdq",
-        "engine": "qdq_int8",
-        "verdict": str(rep["verdict"]),
         "smt2": rep.get("smt2"),
         "lean4": rep.get("lean4"),
         "details": rep,
@@ -284,27 +214,19 @@ def blind_discover(
     """Auto-detect input format and dispatch to the appropriate Blind verification/synthesis engine.
 
     Supported formats (`fmt="auto"` or explicit):
-    - `"normaliz"`: Normaliz `.in` polytope -> `ehrhart_hrep`
     - `"sequence"`: integer sequence -> `synthesize_sequence` + `decide_skolem_lrs`
-    - `"bbchallenge"`: Busy Beaver TM string/dict -> `bb_bridge` (+ inductive tape-rule ITS proof)
     - `"its"`: `NondetIts` spec dict -> `verify_its`
-    - `"qdq"`: signed `INT8 QDQ` network spec dict -> `verify_qdq_int8`
+    - `"multiloc_its"`: `MultiLocIts` spec dict -> `verify_multiloc_its`
     - `"petri"`: Petri net `{places, transitions}` dict -> `lower_petri_net` + `prove_never`
     - `"pid"`: TIPL PID integer (or `{pid, ...}` dict) -> `Pool.inspect` + `prove_never`
     """
     resolved = _detect_format(source) if fmt == "auto" else fmt
-    if resolved == "normaliz":
-        return _discover_normaliz(str(source))
     if resolved == "sequence":
         return _discover_sequence(source, smt2=smt2)
-    if resolved == "bbchallenge":
-        return _discover_bb(source, smt2=smt2, lean4=lean4)
     if resolved == "multiloc_its":
         return _discover_multiloc_its(source, smt2=smt2, lean4=lean4)
     if resolved == "its":
         return _discover_its(source, smt2=smt2, lean4=lean4)
-    if resolved == "qdq":
-        return _discover_qdq(source, smt2=smt2, lean4=lean4)
     if resolved == "petri":
         return _discover_petri(source, smt2=smt2, lean4=lean4)
     if resolved == "pid":

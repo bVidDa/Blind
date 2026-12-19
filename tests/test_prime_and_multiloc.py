@@ -378,16 +378,6 @@ print(json.dumps(out, sort_keys=True))
         self.assertEqual(mi["status"], "safe")
         self.assertIn("namespace BlindIts", mi["lean4"])
 
-        skinny = [[1, 0, 1, 1], [1, 0, 0, 0], [0, 1, 1, 0], [1, 0, 1, 0]]
-        ci = ba.synthesize_gf2_v3(skinny, emit_lean4=True)
-        self.assertTrue(ci["verified"])
-        self.assertEqual((ci["rows"], ci["cols"]), (4, 4))
-        self.assertIn("namespace BlindCircuit", ci["lean4"])
-
-        eh = ba.ehrhart_hrep(birkhoff_n=3, eval_r=10)
-        self.assertTrue(eh["reciprocity_ok"])
-        self.assertEqual(eh["eval_value"], "2211")
-
     def test_live_mcp_26_tools_and_v190_calls(self) -> None:
         exe = _blind_exe()
         if not exe.exists():
@@ -457,7 +447,7 @@ print(json.dumps(out, sort_keys=True))
             ba.__version__.replace("-rc", "rc"),
         )
         names = [t["name"] for t in resps[2]["result"]["tools"]]
-        self.assertEqual(len(names), 44)
+        self.assertEqual(len(names), 38)
         for tname in (
             "blind_prime_decompose",
             "blind_hunt_prime_frontier",

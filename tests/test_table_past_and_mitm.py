@@ -346,7 +346,7 @@ class TestWave64V210(unittest.TestCase):
             ba.__version__.replace("-rc", "rc"),
         )
         names = [t["name"] for t in resps[2]["result"]["tools"]]
-        self.assertEqual(len(names), 44)
+        self.assertEqual(len(names), 38)
         self.assertIn("blind_past_forest", names)
         self.assertIn("blind_prune_cone", names)
 

@@ -1,4 +1,4 @@
-"""Wave 47 bindings tests: EdgeDd v3 (rel<=256), INT8 QDQ verifier, signed Skolem LRS, & MCP."""
+"""Wave 47 bindings tests: EdgeDd v3 (rel<=256), signed Skolem LRS, & MCP."""
 
 from __future__ import annotations
 
@@ -9,8 +9,6 @@ import unittest
 from pathlib import Path
 
 from tests._cli_util import find_cli_binary
-
-import z3
 
 import blind_tipl as ba
 from blind_tipl import _bridge, _verify
@@ -50,19 +48,6 @@ def _call_mcp_tool(proc: subprocess.Popen[str], req_id: int, name: str, argument
     return json.loads(res["content"][0]["text"])
 
 
-def _skip_dup_ctypes_parity() -> bool:
-    return (
-        os.environ.get("BLIND_FORCE_CTYPES") == "1"
-        and os.environ.get("BLIND_RUN_BOTH_BACKENDS") == "1"
-    )
-
-
-def _z3_check(smt2: str) -> str:
-    solver = z3.Solver()
-    solver.from_string(smt2)
-    return str(solver.check())
-
-
 def _build_relu_layer_ops(k: int) -> tuple[tuple, int, list[int]]:
     ops = tuple(((2 * i,), (2 * i + 1,), (2 * k,)) for i in range(k))
     return ops, 2 * k + 1, [2 * i + 1 for i in range(k)]
@@ -85,87 +70,6 @@ def _py_tipl_d0_run(ops: tuple, state: list[int], steps: int) -> list[int]:
                     for t in tgts:
                         st[t] += amt
     return st
-
-
-def _build_8in_16relu_qdq_spec(clauses: list[dict]) -> dict:
-    return {
-        "input_bounds": [
-            [-4, 10],
-            [-6, 8],
-            [-2, 12],
-            [-8, 6],
-            [0, 10],
-            [-5, 9],
-            [-3, 7],
-            [-4, 8],
-        ],
-        "layers": [
-            {
-                "weights": [
-                    [3, -2, 1, -1, 2, 0, -1, 1],
-                    [-2, 4, -1, 2, -1, 1, 0, -2],
-                    [1, 1, 3, -3, 1, -2, 2, 0],
-                    [-1, -2, 2, 4, -2, 1, -1, 3],
-                    [2, 0, -2, 1, 3, -1, 2, -1],
-                    [-3, 2, 1, -1, 0, 4, -2, 1],
-                    [1, -1, -2, 2, 1, -2, 3, 2],
-                    [0, 2, -1, -2, 3, 1, -1, 2],
-                ],
-                "bias": [10, 8, 12, 6, 14, 4, 9, 11],
-                "shift": 2,
-                "round_half_up": False,
-                "apply_relu": True,
-                "clamp_min": -128,
-                "clamp_max": 127,
-            },
-            {
-                "weights": [
-                    [2, -1, 2, -1, 1, 0, 1, -1],
-                    [-1, 3, -1, 2, -1, 2, 0, 1],
-                    [1, -2, 3, -1, 2, -1, 1, 0],
-                    [0, 1, -1, 3, -2, 1, -1, 2],
-                    [2, 1, -2, 0, 3, -1, 2, -1],
-                    [-1, 2, 1, -2, 1, 3, -1, 1],
-                    [1, 0, 1, -1, 2, -1, 3, 2],
-                    [-2, 1, 0, 2, -1, 2, 1, 3],
-                ],
-                "bias": [6, 5, 7, 4, 8, 5, 6, 7],
-                "shift": 2,
-                "round_half_up": False,
-                "apply_relu": True,
-                "clamp_min": -128,
-                "clamp_max": 127,
-            },
-            {
-                "weights": [
-                    [2, 1, 2, -1, 2, 1, 2, 1],
-                    [-1, 2, -1, 2, -1, 1, -1, 1],
-                ],
-                "bias": [30, 0],
-                "shift": 1,
-                "round_half_up": False,
-                "apply_relu": False,
-                "clamp_min": -128,
-                "clamp_max": 127,
-            },
-        ],
-        "unsafe_property": {"clauses": clauses},
-    }
-
-
-def _eval_qdq_py(spec: dict, inp: list[int]) -> list[int]:
-    cur = list(inp)
-    for layer in spec["layers"]:
-        nxt: list[int] = []
-        shift = layer["shift"]
-        offset = (1 << (shift - 1)) if (layer["round_half_up"] and shift > 0) else 0
-        for row, bias in zip(layer["weights"], layer["bias"]):
-            acc = bias + sum(w * x for w, x in zip(row, cur))
-            q = (acc + offset) >> shift if shift > 0 else acc
-            r = max(0, q) if layer["apply_relu"] else q
-            nxt.append(max(layer["clamp_min"], min(layer["clamp_max"], r)))
-        cur = nxt
-    return cur
 
 
 class TestWave47Bindings(unittest.TestCase):
@@ -250,81 +154,6 @@ class TestWave47Bindings(unittest.TestCase):
                 want_orig = _py_tipl_d0_run(ops, st_orig, 2)
                 self.assertEqual(got_orig, want_orig, f"I/O mismatch for k={k} mode={mode}")
 
-    def test_verify_qdq_int8_safe_unsafe_z3_and_parity(self) -> None:
-        check_parity = os.environ.get("BLIND_FORCE_CTYPES") != "1"
-
-        # Case A: Safe 8-input 16-ReLU multi-layer signed network (`Y_0 <= -1` impossible)
-        safe_spec = _build_8in_16relu_qdq_spec([{"coeffs": [1, 0], "rhs": -1}])
-        res_safe = ba.verify_qdq_int8(safe_spec, max_splits=4096, smt2=True)
-        self.assertEqual(res_safe["verdict"], "Safe")
-        self.assertGreaterEqual(res_safe["visited_regions"], 1)
-        self.assertIsNone(res_safe["counterexample"])
-        self.assertIsInstance(res_safe["smt2"], str)
-        self.assertIn("(set-logic QF_LIA)", res_safe["smt2"])
-        if not _skip_dup_ctypes_parity():
-            self.assertEqual(_z3_check(res_safe["smt2"]), "unsat")
-
-        # smt2=False omits SMT-LIB2 string
-        res_safe_no_smt = ba.verify_qdq_int8(safe_spec, max_splits=4096, smt2=False)
-        self.assertEqual(res_safe_no_smt["verdict"], "Safe")
-        self.assertIsNone(res_safe_no_smt["smt2"])
-
-        if check_parity:
-            self.assertEqual(res_safe, _verify.verify_qdq_int8(safe_spec, max_splits=4096, smt2=True))
-            self.assertEqual(
-                res_safe_no_smt, _verify.verify_qdq_int8(safe_spec, max_splits=4096, smt2=False)
-            )
-
-        # Case B: Unsafe 8-input 16-ReLU network (`Y_0 - Y_1 <= 20` reachable -> exact INT8 cex)
-        unsafe_spec = _build_8in_16relu_qdq_spec([{"coeffs": [1, -1], "rhs": 20}])
-        res_unsafe = ba.verify_qdq_int8(unsafe_spec, max_splits=4096, smt2=True)
-        self.assertEqual(res_unsafe["verdict"], "Counterexample")
-        cex = res_unsafe["counterexample"]
-        self.assertIsNotNone(cex)
-        self.assertEqual(len(cex["input"]), 8)
-        self.assertEqual(len(cex["output"]), 2)
-        for x, (lo, hi) in zip(cex["input"], unsafe_spec["input_bounds"]):
-            self.assertGreaterEqual(x, lo)
-            self.assertLessEqual(x, hi)
-        self.assertEqual(_eval_qdq_py(unsafe_spec, cex["input"]), cex["output"])
-        self.assertLessEqual(cex["output"][0] - cex["output"][1], 20)
-        if not _skip_dup_ctypes_parity():
-            self.assertEqual(_z3_check(res_unsafe["smt2"]), "sat")
-
-        if check_parity:
-            self.assertEqual(
-                res_unsafe, _verify.verify_qdq_int8(unsafe_spec, max_splits=4096, smt2=True)
-            )
-            # JSON string input parity
-            self.assertEqual(res_unsafe, ba.verify_qdq_int8(json.dumps(unsafe_spec), max_splits=4096, smt2=True))
-
-        # Case C: Budget exhaustion returns Unknown (never falsely Safe)
-        cancel_spec = {
-            "input_bounds": [[-10, 10], [-10, 10]],
-            "layers": [
-                {
-                    "weights": [[1, -1], [-1, 1], [1, -1], [0, 0]],
-                    "bias": [0, 0, 20, 20],
-                    "shift": 0,
-                    "round_half_up": False,
-                    "apply_relu": True,
-                },
-                {
-                    "weights": [[1, -1, -1, 1]],
-                    "bias": [0],
-                    "shift": 0,
-                    "round_half_up": False,
-                    "apply_relu": False,
-                },
-            ],
-            "clauses": [{"coeffs": [1], "rhs": -1}],
-        }
-        res_unk = ba.verify_qdq_int8(cancel_spec, max_splits=1, smt2=False)
-        self.assertEqual(res_unk["verdict"], "Unknown")
-        self.assertEqual(res_unk["visited_regions"], 1)
-        if check_parity:
-            self.assertEqual(res_unk, _verify.verify_qdq_int8(cancel_spec, max_splits=1, smt2=False))
-
     def test_decide_skolem_lrs_purser_gaps_real_dom_modular_late_zero_and_parity(self) -> None:
         check_parity = os.environ.get("BLIND_FORCE_CTYPES") != "1"
 
@@ -379,7 +208,7 @@ class TestWave47Bindings(unittest.TestCase):
         if check_parity:
             self.assertEqual(no_smt, _verify.decide_skolem_lrs([1, -3, 1], [1, 1, 1], smt2=False))
 
-    def test_mcp_verify_qdq_int8_and_decide_skolem(self) -> None:
+    def test_mcp_decide_skolem(self) -> None:
         exe = _blind_exe()
         if not exe.exists():
             self.skipTest(f"release binary missing at {exe}; run cargo build --release --workspace")
@@ -408,32 +237,8 @@ class TestWave47Bindings(unittest.TestCase):
 
             listed = _send_rpc(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
             names = {t["name"] for t in listed["result"]["tools"]}
-            self.assertIn("blind_verify_qdq_int8", names)
             self.assertIn("blind_decide_skolem", names)
             self.assertIn("blind_verify_its", names)
-
-            # MCP blind_verify_qdq_int8: Safe + live Z3 unsat
-            safe_spec = _build_8in_16relu_qdq_spec([{"coeffs": [1, 0], "rhs": -1}])
-            mcp_safe = _call_mcp_tool(
-                proc,
-                3,
-                "blind_verify_qdq_int8",
-                {"spec": safe_spec, "max_splits": 4096, "smt2": True},
-            )
-            self.assertEqual(mcp_safe["verdict"], "Safe")
-            self.assertEqual(mcp_safe, ba.verify_qdq_int8(safe_spec, max_splits=4096, smt2=True))
-
-            # MCP blind_verify_qdq_int8: Unsafe counterexample
-            unsafe_spec = _build_8in_16relu_qdq_spec([{"coeffs": [1, -1], "rhs": 20}])
-            mcp_unsafe = _call_mcp_tool(
-                proc,
-                4,
-                "blind_verify_qdq_int8",
-                {"spec": unsafe_spec, "max_splits": 4096, "smt2": False},
-            )
-            self.assertEqual(mcp_unsafe["verdict"], "Counterexample")
-            self.assertIsNotNone(mcp_unsafe["counterexample"])
-            self.assertIsNone(mcp_unsafe["smt2"])
 
             # MCP blind_decide_skolem: Purser gap 3 + ModularNonZero + late-zero
             mcp_p3 = _call_mcp_tool(
