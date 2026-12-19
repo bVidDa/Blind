@@ -495,12 +495,12 @@ def build_w54b_hml_cases(
     *,
     quick: bool = False,
 ) -> list[Any]:
-    """Generate Wave 54B & v3.2.0-rc2 HierarchicalMultiLocIts cases."""
+    """Generate Wave 54B & v3.2.0 HierarchicalMultiLocIts cases."""
     if quick:
         return []
     cases: list[Any] = []
 
-    # Wave 54B HierarchicalMultiLocIts remaining cases (3) + v3.2.0-rc2 L2/L3 (2)
+    # Wave 54B HierarchicalMultiLocIts remaining cases (3) + v3.2.0 L2/L3 (2)
     cases.append(
         prove_flat_fn(
             "w54b_hml_pid342709206928087_sv2", "HierMultiLocIts::GrowingBody",

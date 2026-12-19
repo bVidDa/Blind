@@ -6,7 +6,7 @@ Blind replaces synthetic 64-bit PID censuses as an optimization target with **5 
 
 1. **`d0_core`**: Uniform D0 matrices, wide functional permutations, Cayley-Hamilton cores (Fibonacci), branching `GuardFlowPlan` cycles at $T = 10^9$, and a 12-variable 3-block SCC D0 system (`d0_scc_12var_T1e9`).
 2. **`l0_deltas`**: Nonrenewable/finite-supply transitions to D0 (`pid1771_T1e12_stop`), Type A (`DeltaClosed`: `1879`, `2402`, `2420`), quadratic dynamic induction (`quadratic_induction_T1e6`), dormant-delta D0 wakeup handoff (`dormant_delta_d0_wake_T5183`), and 1M-step multi-stage CRT pulse relay (`dormant_delta_crt_1M_steps`).
-3. **`hierarchy_xd`**: Multi-level `.xd` workloads (`examples/arithmetic.xd`, `examples/binomial_inverse.xd`, `examples/stern_brocot.xd`, `examples/counter_machine.xd`) including `$divmod`, `$triangular`, `$binomial_inv2`, and full script parse+eval.
+3. **`hierarchy_tipl`**: Multi-level TIPL workloads (`arithmetic`, `binomial_inverse`, `stern_brocot`, `counter_machine`) including `$divmod`, `$triangular`, `$binomial_inv2`, and full parse+eval.
 4. **`mnemotechnics`**: Cold cook vs warm RAM reuse, SQLite WAL reload (`50_pids_sqlite_wal_reload_eval`), incremental dirty-only delta persistence (`50_plus_10_incremental_delta_save`), and attached WAL session flushing (`attached_wal_incremental_flush_10`) with `tracked_bytes` and payload disk reporting.
 5. **`throughput_corpus`**: High-volume `analyze` + `apply` throughput (`200_mixed_pids_analyze_eval_T5`) measured in PIDs/s and retained RAM.
 
@@ -28,6 +28,21 @@ python benchmarks/run.py --mode quick --compare benchmarks/results/baseline.json
 .\target\release\blind.exe census --l0 --start 1 --count 1000000 --quotient
 .\target\release\blind.exe census --start 1 --count 1000000 --quotient
 ```
+
+## `v3.2.0` Measured Baselines
+
+Windows x64 (16 logical CPUs), Lean `4.37.0`, 13-crate workspace:
+
+| Workload | Measured Result | Notes |
+| :--- | ---: | :--- |
+| Canonical census (`1..=2,000,000`, `limits=None`) | **`15.88M PIDs/s`** (`0.1259 s`) | `0` `GeneralHierarchical`, `306,856` `BoundedMacroL0`, `100%` parity |
+| Warm Rust suite (`cargo test --profile fast-test --workspace`) | **`15.86 s`** (`707` passed, `0` failed) | `2.6×` faster than prior 16-crate baseline |
+| Dual-backend Python suite (`--backend both --jobs 8`) | **`9.43 s`** (`532/532` PASS) | `pyo3` `266/266` == `ctypes` `266/266` |
+| `scripts/audit_all_lean.ps1` (`lean/BlindTheory/`, `11/11` mods) | **`4.78 s`** cold / **`0.46 s`** warm | `68/68` `#print axioms` clean, `0` warnings (`26 ms` cached) |
+| `scripts/lean4_v240_corpus.py` (`132/132` mods, `154/154` thms) | **`8.77 s`** wall (16 workers) | `1,905` public theorems `#print axioms` clean, `0` warnings |
+| `FRACTRAN -> MultiLocIts` Conway `PRIMEGAME` (14 fracs) | **`846 µs`** (`NeverHalts`) | Verified live in Lean `4.37.0` (`0` warnings, standard axioms) |
+| `FRACTRAN -> MultiLocIts` Conway `ADDER` / `MULT` ($\forall a, b \ge 0$) | **`562 µs`** / **`36.9 ms`** (`Terminates`) | 2-level lex `PerLocRanking` + live Lean `4.37.0` |
+| 100k SQLite WAL v5 `DiskStore` audit | **`8.45 s`** (`PASS`) | Schema v5 unchanged |
 
 ## RC2 internal benchmarks (rc1.2 to rc1.3)
 

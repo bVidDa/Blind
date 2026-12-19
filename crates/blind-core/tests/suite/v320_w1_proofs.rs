@@ -1,4 +1,4 @@
-//! Wave 1 (`v3.2.0-rc1`) verification tests:
+//! Wave 1 (`v3.2.0`) verification tests:
 //! 1. Axiom 20 `ModularConeRouter` (PIDs 412536175 sym2/asym32, 916420975, 1397506543, 1422700783)
 //! 2. Axiom 21 `HomogeneousScaling` (PIDs 939881167, 965075407 + flat-only hier rejection)
 //! 3. Prefix-cap raises (`PeriodicOrbit` & `RecurrentGuardLock` to 2048) + 64-step chunked Lean 4

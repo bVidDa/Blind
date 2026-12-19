@@ -1,4 +1,4 @@
-//! Wave 4 (`v3.2.0-rc1`) verification suite:
+//! Wave 4 (`v3.2.0`) verification suite:
 //! - 3-prime 31-bit CRT-NTT (`Nat::mul_ref`, `Nat::sqr_ref`), zero-alloc `MatrixHash` parity
 //! - Persistent `BrentState`, `feedback::step` `smp` reuse & `sv` stop check, safe `DISPATCH_NO_*`
 //! - Ephemeral derived matrix powers (`persist = false`)

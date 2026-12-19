@@ -1,4 +1,4 @@
-//! Wave 3 (v3.2.0-rc2) hierarchical delta integration tests.
+//! Hierarchical delta integration tests (`v3.2.0`).
 
 use blind_bigint::{BitBudget, Nat};
 use blind_codec::{Node, Row};

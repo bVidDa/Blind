@@ -17,7 +17,7 @@
 │  github.com/bVidDa/Blind           │  │  github.com/bVidDa/Limb         │
 │  Bijective counter machines (PID)  │  │  Bijective pure-β λ-calc (LID)  │
 │  PhaseAtlas · La Gran Tabla · ITS  │  │  BLC 4..=43 · Ω_λ · BB_λ · Golf │
-│  GF(2)/MCM · MCP · WASM · Lean 4   │  │  limb-rpc-1 · 5 deps · Lean 4   │
+│  FRACTRAN/ITS · MCP · WASM · Lean 4│  │  limb-rpc-1 · 5 deps · Lean 4   │
 └────────────────────────────────────┘  └────────────────┬────────────────┘
                                                          │ opt-in crate
                                                          │ (crates/limb-blind)
@@ -30,11 +30,12 @@
 
 | Domain | Verified Result | Reproduce (1 Command) | Formal Proof |
 | :--- | :--- | :--- | :--- |
-| **`PhaseAtlas`, `L1H1-D0` & Universality Bounds** | `771 / 771` (`100%`) irreducible `k = 2` L0 primes closed (`k >= 3` lower bound); Canonical `L2` `PhaseAtlas(0)` `288/368` via `HierSinkSlice`; native `L1H1-D0` `PhaseAtlas` & `|B| = 1` dichotomy; `340`-bit guarded `UniversalBctL0` & `785`-bit guardless `UniversalCtsL0` | `cargo test --profile release-fast -p blind-core --test suite l0_phase_atlas` | `export_two_op_decidable_lean4()`, `BlindL1H1D0Decidable`, `UniversalBctL0`, `UniversalCtsL0` |
-| **L0 Census & Cryptid Closure** | `0` open in 20M 24-bit L0 windows; `0` survivors in `1..=100M`, `0` open primes in `1..=200M`, and `28/32` first-billion L0 closure (Axioms 1–21 incl. `ModularConeRouter`, `HomogeneousScaling`, `ConstGuardProjected`) | `cargo test --profile release-fast -p blind-core --test suite v320_w1_proofs` | Live Lean 4.37.0 (`0` `sorry`, standard axioms) |
+| **`PhaseAtlas`, `L1H1-D0` & Universality Bounds** | `771 / 771` (`100%`) irreducible `k = 2` L0 primes closed (`k >= 3` lower bound); Canonical `L2` `PhaseAtlas(0)` `288/368` via `HierSinkSlice`; native `L1H1-D0` `PhaseAtlas` & `|B| = 1` dichotomy; `222`-bit Canonical / `209`-bit Tight `U-RC2CM` `L1`, `340`-bit `UniversalBctL0` & `785`-bit guardless `UniversalCtsL0` | `cargo test --profile release-fast -p blind-core --test suite l0_phase_atlas` | `lean/BlindTheory/Theorems/` (`TwoOpDecidable`, `L1H1D0Decidable`, `UniversalBct340`, `UniversalCts785`, `UniversalRc2cm*`) |
+| **L0 & Canonical Census / Cryptid Closure** | `0` survivors in `1..=100M`, `0` open primes in `1..=200M`, `28/32` first-billion L0 closure (Axioms 1–21); Canonical stack census at `15.88M PIDs/s` (`0` `GeneralHierarchical` in `1..=2M`) | `cargo test --profile release-fast -p blind-core --test suite v320_w1_proofs` | Live Lean 4.37.0 (`0` `sorry`, standard axioms) |
 | **La Gran Tabla & Backward Past ($P^{-1}$)** | Exact 2D `Fate` / `Past` / `Age` rendering in Gödel & Morton coordinates; exact `10^18+` primordial ancestor leaping (`trace_genealogy`) | `cargo test --release -p blind-table` | `HierPast::InfiniteRay`, `BackwardBasinSaturation` |
-| **Linear Circuits (`GF(2)` / `MCM` / `CMM`)** | `Whirlpool` & `Khazad` `64x64` `414` XOR, `AES InvMixColumns` `94` XOR, `AES MixColumns` `90` XOR; optimal `SCM 699829` (`6` ops) & `HEVC`/`VVC` | `cargo test --release -p blind-circuit` | O(k) term-mode `BlindCircuit` / `BlindMcm` / `BlindCmm` Lean 4.37.0 |
-| **Lean 4.37.0 Kernel Corpus** | `146 / 146` standalone proof modules, `168 / 168` theorems checked live by `lean` (`v4.37.0`) | `python -B scripts/lean4_v240_corpus.py` | Zero `sorry`, zero custom `axiom`, zero Mathlib |
+| **`FRACTRAN` & Generalized `blind-its`** | 2-level lex `PerLocRanking`, coupled polyhedron × modular, pure-`LIA` `ItsDivWitness`, `L2+` `HierItsSummary`; native `FRACTRAN -> MultiLocIts` proves Conway `PRIMEGAME` (`846 µs`), `ADDER` (`562 µs`), and `MULT` ($\forall a, b \ge 0$, `36.9 ms`) | `cargo test --profile release-fast -p blind-core --test suite v320rc2_w4` | Zero-axiom `BlindIts` & `BlindFractran` Lean 4.37.0 proofs |
+| **Verified TIPL Champions** | `U-RC2CM` (`222`b Canon / `209`b Tight), `UniversalBctL0` (`340`b), `Rule 110` (`263`b/`314`b), `Collatz` (`31`b/`43`b), `Antihydra` (`63`b L1 / `74`b L0), Graham's number (`64`b L4 $> g_1$, `206`b L0 $> g_{64}$), Laver $q(5)$ (`269`b L2 / `273`b L0) | `cargo test --profile release-fast -p blind-core champion_catalog` | Roundtrip + `Pool == Literal` + Lean 4 for universal champions |
+| **Lean 4.37.0 Library & Dynamic Corpus** | `11 / 11` precompiled `.lean` modules in `lean/BlindTheory/` (`68 / 68` `#print axioms`, `0` warnings) + `132 / 132` dynamic modules (`154 / 154` theorems, `1,905` `#print axioms`, `8.77 s`) | `.\scripts\audit_all_lean.ps1; python -B scripts/lean4_v240_corpus.py` | Zero `sorry`, zero custom `axiom`, zero Mathlib, `0` warnings |
 
 ## Quickstart
 
@@ -51,10 +52,11 @@ Copy-Item target\release-fast\_core.dll python\blind_tipl\_core.pyd -Force
 Copy-Item target\release-fast\blind_ffi.dll python\blind_tipl\blind_ffi.dll -Force
 python -B scripts/run_py_tests.py --backend both
 
-# 3. Run the CLI, North Star smoke benchmarks, and Lean 4.37.0 corpus
+# 3. Run the CLI, North Star smoke benchmarks, and Lean 4.37.0 audits
 .\target\release-fast\blind.exe decode 5633207
 .\target\release-fast\blind.exe eval 7 --input "3 4" --steps 2 --stop 0
 python -B benchmarks/run.py --mode smoke
+.\scripts\audit_all_lean.ps1
 python -B scripts/lean4_v240_corpus.py
 ```
 
@@ -65,7 +67,7 @@ A static, zero-server browser demo built from `crates/blind-wasm` (`wasm32-unkno
 ## For AI Agents
 
 - **Engineering rules & invariants:** read [`AGENTS.md`](AGENTS.md) before modifying any file.
-- **MCP & JSON wire contract:** [`docs/BRIDGE_CONTRACT.md`](docs/BRIDGE_CONTRACT.md) documents `blind mcp` (`44` stdio JSON-RPC 2.0 tools + `5` resources), CLI JSON schemas, and `blind-wasm` dispatch.
+- **MCP & JSON wire contract:** [`docs/BRIDGE_CONTRACT.md`](docs/BRIDGE_CONTRACT.md) documents `blind mcp` (`38` stdio JSON-RPC 2.0 tools + `5` resources), CLI JSON schemas, and `blind-wasm` dispatch.
 - **Documented dead ends:** [`docs/DEAD_ENDS.md`](docs/DEAD_ENDS.md) records approaches already falsified so they are not repeated.
 - **Full verification script:** `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fast_check.ps1 -Mode Full`.
 
@@ -75,7 +77,7 @@ A static, zero-server browser demo built from `crates/blind-wasm` (`wasm32-unkno
 | :--- | :--- |
 | [`docs/FORMAT.md`](docs/FORMAT.md) | Immutable `pid-tree-v1` bijection (`N+ <-> AST`) and golden vectors |
 | [`docs/SEMANTICS.md`](docs/SEMANTICS.md) | Exact operational semantics over $\mathbb{N}^W$ and `StopResult` |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 16-crate acyclic workspace, `wasm32` matrix, and ADRs `0001`–`0021` |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 13-crate acyclic workspace, `lean/BlindTheory/`, `wasm32` matrix, and ADRs `0001`–`0021` |
 | [`docs/BRIDGE_CONTRACT.md`](docs/BRIDGE_CONTRACT.md) | `blind mcp`, CLI JSON, `blind-wasm`, and PyO3/`ctypes` boundary contract |
 | [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | Locally measured performance and memory baselines |
 | [`docs/DEAD_ENDS.md`](docs/DEAD_ENDS.md) | Falsified research paths and exact reopening conditions |

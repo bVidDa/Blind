@@ -8,17 +8,17 @@ This document specifies the external machine-readable interfaces exposed by **Bl
 
 | Repository | Exclusive Domain | Owned Surfaces | Explicitly Out of Scope |
 | :--- | :--- | :--- | :--- |
-| **`Blind-TIPL`** (`github.com/bVidDa/Blind`) | Bijective TIPL counter machines (`pid-tree-v1`, `PID`) | `decode`/`encode`/`translate`, `evaluate`/`first_zero`, `PhaseAtlas`, La Gran Tabla, `past_age`/`trace_genealogy`, `blind-its`, `blind-bb`, `GF(2)`/`MCM`/`CMM`, `blind-ehrhart`, Lean 4.37.0 & SMT-LIB2 export | `.xd` scripts/functions (`program`/`function`/`import`), `LID`/`BLC`, `EID`/`FID`/`PEID`/`PFID` |
+| **`Blind-TIPL`** (`github.com/bVidDa/Blind`) | Bijective TIPL counter machines (`pid-tree-v1`, `PID`) | `decode`/`encode`/`translate`, `evaluate`/`first_zero`, `PhaseAtlas`, La Gran Tabla, `past_age`/`trace_genealogy`, `blind-its`, `FRACTRAN -> MultiLocIts`, `lean/BlindTheory/` & SMT-LIB2 export | `.xd` scripts/functions (`program`/`function`/`import`), `LID`/`BLC`, `EID`/`FID`/`PEID`/`PFID` |
 | **`Limb-TILC`** (`github.com/bVidDa/Limb`) | Bijective pure-$\beta$ $\lambda$-calculus (`nuevo-lambda`, `LID`/`BLC`) | `limb-rpc-1`, `prove_tree`, `golf`, `ait` ($\Omega_\lambda$, $BB_\lambda$, Solomonoff), `counter_ir` | `.xd`, `FID`, La Gran Tabla, HTML UIs |
-| **`Pimp-PLIM`** (`github.com/bVidDa/Plim`) | Unified `.xd` language & dual compiler | `pimp-rpc-1`, `.xd` compilation & dual evaluation over `Blind` + `Limb`, `EID`/`FID`/`PEID`/`PFID` | La Gran Tabla, `GF(2)`/`MCM`/`CMM`, `ait`/$\Omega_\lambda$ |
+| **`Pimp-PLIM`** (`github.com/bVidDa/Plim`) | Unified `.xd` language & dual compiler | `pimp-rpc-1`, `.xd` compilation & dual evaluation over `Blind` + `Limb`, `EID`/`FID`/`PEID`/`PFID` | La Gran Tabla, `ait`/$\Omega_\lambda$ |
 
 ---
 
 ## 2. Exact Numeric & Wire Serialization Rules
 
-1. **Zero floating-point state arithmetic:** Core mathematical crates (`blind-bigint`, `blind-codec`, `blind-cone`, `blind-ir`, `blind-its`, `blind-bb`, `blind-circuit`, `blind-ehrhart`, `blind-core`, `blind-table`, `blind-dispatch`, `blind-wasm`) perform zero floating-point arithmetic on program states, bounds, cones, densities, or certificates.
+1. **Zero floating-point state arithmetic:** Core mathematical crates (`blind-bigint`, `blind-codec`, `blind-cone`, `blind-ir`, `blind-its`, `blind-core`, `blind-table`, `blind-dispatch`, `blind-wasm`) perform zero floating-point arithmetic on program states, bounds, cones, densities, or certificates.
 2. **IEEE-754 safety above $2^{53} - 1$:** Arbitrary-precision PIDs, state coordinates, step counts, ages, and exact rational numerators/denominators are serialized as **base-10 JSON strings** (e.g., `"1000000000000000000"`, `{"num": "1", "den": "2"}`). Inputs accept both JSON integers (within safe bounds) and base-10 strings.
-3. **Certificate-backed verdicts only:** Neither `prove_never`, `PhaseAtlas`, `blind-its`, nor `blind-bb` ever promotes a bounded simulation or heuristic check to a proven `Never` / `safe` / `non_halting` verdict. Every proof certificate passes an independent micro-verifier and can be exported to standalone Lean 4.37.0 (`0` `sorry`, `0` custom axioms, zero Mathlib).
+3. **Certificate-backed verdicts only:** Neither `prove_never`, `PhaseAtlas`, nor `blind-its` ever promotes a bounded simulation or heuristic check to a proven `Never` / `safe` / `non_halting` verdict. Every proof certificate passes an independent micro-verifier and can be exported to standalone Lean 4.37.0 (`0` `sorry`, `0` custom axioms, `0` warnings, zero Mathlib).
 
 ---
 
@@ -30,7 +30,7 @@ Launch with `blind mcp [--db <sqlite-wal-path>] [--max-ram-mb <MiB>]`. The serve
 - **`serverInfo`:** `{"name": "blind", "version": "<CARGO_PKG_VERSION>"}`.
 - **Error handling:** protocol errors return standard JSON-RPC error objects (`-32700` parse, `-32601` unknown method, `-32602` invalid params); tool-level validation errors return `{"isError": true, "content": [{"type": "text", "text": "..."}]}`.
 
-### Complete Tool Catalog (`44` Tools across `6` Modules)
+### Complete Tool Catalog (`38` Tools across `6` Modules)
 
 | Module | Tools |
 | :--- | :--- |
@@ -39,7 +39,7 @@ Launch with `blind mcp [--db <sqlite-wal-path>] [--max-ram-mb <MiB>]`. The serve
 | **`mcp_past.rs` (6)** | `blind_past_forest`, `blind_prune_cone`, `blind_past_ancestor_tree`, `blind_past_age`, `blind_phase_atlas`, `blind_hier_basin_prove` |
 | **`mcp_programs.rs` (10)** | `blind_build_universal_l0`, `blind_universal_cts`, `blind_compile_tipl`, `blind_census_depth1`, `blind_fuse_relays`, `blind_prime_decompose`, `blind_hunt_prime_frontier`, `blind_hoist_hierarchy`, `blind_reduce_l1`, `blind_query_programs` |
 | **`mcp_research.rs` (5)** | `blind_compile_xd` *(low-level single-program TIPL arrow/pipe notation only; full `.xd` scripts live in `Pimp-PLIM`)*, `blind_conjecture_check`, `blind_hunt_frontier`, `blind_export_formal`, `blind_verify_its` |
-| **`mcp_verify.rs` (8)** | `blind_verify_qdq_int8`, `blind_decide_skolem`, `blind_synthesize_mcm_shl`, `blind_synthesize_gf2_xor`, `blind_certify_gf2_circuit`, `blind_ehrhart_hrep`, `blind_verify_multiloc_its`, `blind_decide_bb_tm` |
+| **`mcp_verify.rs` (2)** | `blind_decide_skolem`, `blind_verify_multiloc_its` |
 
 ### Read-Only MCP Resources (`5` URIs in `mcp_resources.rs`)
 

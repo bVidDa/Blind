@@ -1,4 +1,4 @@
-//! Wave 1 (v3.2.0-rc2) fast census parity & Canonical `BoundedMacroL0` stack fast-path tests.
+//! Fast census parity & Canonical `BoundedMacroL0` stack fast-path tests (`v3.2.0`).
 
 use blind_bigint::Nat;
 use blind_codec::{decode, encode, Limits, Node, Row};

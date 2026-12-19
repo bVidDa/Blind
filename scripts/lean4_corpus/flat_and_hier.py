@@ -348,12 +348,12 @@ def build_flat_extended_cases(
     *,
     quick: bool = False,
 ) -> list[Any]:
-    """Generate v3.2.0-rc2 core axiom, Petri, parametric, and split-hier cases."""
+    """Generate v3.2.0 core axiom, Petri, parametric, and split-hier cases."""
     if quick:
         return []
     cases: list[Any] = []
 
-    # Wave 2 (v3.2.0-rc2) new core axiom certificates with strict expected_axiom assertions (6)
+    # v3.2.0 new core axiom certificates with strict expected_axiom assertions (6)
     cases.append(
         prove_flat_fn(
             "v320rc2_geo_sat_pid1741759_2p128",

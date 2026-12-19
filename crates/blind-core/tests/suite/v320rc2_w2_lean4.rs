@@ -1,4 +1,4 @@
-//! Wave 2 (v3.2.0-rc2) Lean 4 integration tests:
+//! Lean 4 integration tests (`v3.2.0`):
 //! 1. `ConstGuardProjected(SinkProjected(...))` — verifies `namespace CgSub` + `namespace Sub`
 //!    have zero namespace collision and zero deprecated `if_pos`/`if_neg` warnings.
 //! 2. `GeometricSaturation` (`satSteps=128`) — verifies chunked prefix `satState`, `sat_eq`,

@@ -1,12 +1,12 @@
 # Architecture (`ARCHITECTURE.md`)
 
-**Blind-TIPL (`v3.2.0`)** is organized as an acyclic 16-crate Rust workspace separating **Bijective Encoding (`pid-tree-v1`)**, **Canonical IR & Backward Inversion ($P^{-1}$)**, **Exact Execution & Formal Proof Synthesis**, **Tiered Mnemotechnics (RAM + SQLite WAL v5)**, **Shared JSON Dispatch**, and **Independent Satellite Research Crates**.
+**Blind-TIPL (`v3.2.0`)** is organized as an acyclic 13-crate Rust workspace separating **Bijective Encoding (`pid-tree-v1`)**, **Canonical IR & Backward Inversion ($P^{-1}$)**, **Exact Execution & Formal Proof Synthesis**, **Tiered Mnemotechnics (RAM + SQLite WAL v5)**, **Shared JSON Dispatch**, **Formal ITS Verification (`blind-its`)**, and the precompiled **Lean `4.37.0` library (`lean/BlindTheory/`)**.
 
 `Blind-TIPL` is a pure leaf repository with zero dependencies on `Limb-TILC` or `Pimp-PLIM`. The `.xd` scripting language lives in [`Pimp-PLIM`](https://github.com/bVidDa/Plim), and the sole browser UI surface is the decoupled static demo in [`web/blind-wasm-demo/`](../web/blind-wasm-demo/).
 
 ---
 
-## 1. 16-Crate Acyclic Workspace Layout
+## 1. 13-Crate Acyclic Workspace Layout
 
 ```text
   Entry & Binding Layer
@@ -24,22 +24,22 @@
                             │                 │ (optional feature │
                             │                 │    `extended`)    │
                             ▼                 ▼                   │
-  Core TIPL Stack           │        Satellite Research Crates    │
+  Core TIPL Stack           │        Formal ITS Verifier          │
   ┌─────────────────────┐   │        ┌────────────────────────┐   │
-  │ blind-store (v5 WAL,│◄──┤        │ blind-its  (NondetIts/ │◄──┤
-  │ BLNDSUCC,PrimeAtlas)│   │        │             MultiLoc)  │   │
-  └─────────┬───────────┘   │        ├────────────────────────┤   │
-            │               │        │ blind-bb   (bbchallenge│◄──┤
-  ┌─────────┴───────────┐   │        │             + BlindBB) │   │
-  │ blind-table (Grand  │◄──┤        ├────────────────────────┤   │
-  │ Table, Macro, Geneal│   │        │ blind-circuit (GF(2)v3 │◄──┤
-  └─────────┬───────────┘   │        │  struct/SAT, MCM, CMM) │   │
-            │               │        ├────────────────────────┤   │
-  ┌─────────┴───────────┐   │        │ blind-ehrhart (H-rep   │◄──┘
-  │ blind-core (D0, L0, │◄──┘        │  Barvinok / Normaliz)  │
-  │ PhaseAtlas, Hier,   │            └───────────┬────────────┘
-  │ Universal L0, Pool) │                        │ (blind-its/ehrhart
-  └───────┬──────┬──────┘                        │  use blind-bigint)
+  │ blind-store (v5 WAL,│◄──┤        │ blind-its  (NondetIts/ │◄──┘
+  │ BLNDSUCC,PrimeAtlas)│   │        │  MultiLocIts, lex rank,│
+  └─────────┬───────────┘   │        │  ItsDivWitness, accel) │
+            │               │        └───────────┬────────────┘
+  ┌─────────┴───────────┐   │                    │ (uses blind-bigint)
+  │ blind-table (Grand  │◄──┤                    │
+  │ Table, Macro, Geneal│   │                    │
+  └─────────┬───────────┘   │                    │
+            │               │                    │
+  ┌─────────┴───────────┐   │                    │
+  │ blind-core (D0, L0, │◄──┘                    │
+  │ PhaseAtlas, Hier,   │                        │
+  │ FRACTRAN, Pool)     │                        │
+  └───────┬──────┬──────┘                        │
           │      └───────────────┐               │
           ▼                      ▼               │
   ┌──────────────┐       ┌──────────────┐        │
@@ -53,7 +53,7 @@
   └──────────────┘       └──────────────┘
 ```
 
-All Core TIPL mathematical crates and all 4 Satellite crates are strictly zero-float and compile cleanly for `wasm32-unknown-unknown`.
+All Core TIPL mathematical crates and `blind-its` are strictly zero-float and compile cleanly for `wasm32-unknown-unknown`.
 
 ---
 
@@ -64,36 +64,35 @@ All Core TIPL mathematical crates and all 4 Satellite crates are strictly zero-f
 3. **`blind-cone`**: Zero-float homogeneous hyperplane sign resolution and stack-first `PathCone` (`I128History`, flat SoA `DdConeI128`, exact Phase-I Bland Simplex fallback).
 4. **`blind-ir`**: Compact `RegionIr` (`104 B`) & `PortSignature` (`40 B` inline bitmasks for `width <= 64`), 128-bit `IrHash`, Union-Find decomposition, coexistence peeling, cone dead-op pruning, 3-level Prime PID Sieve, cross-level `hier_hoist`, and exact backward pre-image engine `past/` ($P^{-1}$, GoE counting, mutual-exclusion `Past Age` leaping to $10^{18}+$).
 5. **`blind-core`**:
-   - **`d0/`**: `NatMatrix`, `UnipotentPlan`, `CayleyHamiltonPlan`, `SparsePeriod`, Tarjan SCC + `CsrMatrix`, compact `GuardFlowPlan` (`160 B`), CRT `RelayStack`, `EdgeDd` v3 + ROBDD `LeafMatrix`, exact matrix/DAG synthesis, semigroup growth trichotomy, behavioral bisimulation, and `INT8 QDQ` verifier + Lean 4 export.
-   - **`l0/`**: Collaborative phase orchestrator, compact `L0Plan` (`104 B`), bounds/returns/pair-phases/grading, `ConeUnroll`, `ConeRouter` evaluator, rational spectrum & signed Skolem LRS, tropical octagons, CVASS/Euclidean/periodic/modular-epoch/pass-polyhedron/macro-step provers, `PisanoDoubling` (Axiom 19), `ModularConeRouter` (Axiom 20), `HomogeneousScaling` (Axiom 21), `ConstGuardProjected`, `PhaseAtlas` (`771/771` `k = 2` pointwise closure + Lean 4 `k >= 3` bound + `k = 3` closure + `LiteralReplay` boundary certification), 5-stage 64-bit `simd_census`, `blind_query`, and universal machines (`340`-bit `UniversalBctL0`, `785`-bit guardless `UniversalCtsL0`, `222`-bit `U-RC2CM`, 13-entry verified `champion_catalog`).
-   - **`hierarchy/`**: Alpha-normalized `QuotientKey` / `ChildSummary`, `l2_compose` polynomial induction, `l2_alg_loops` (`IteratedDiv`, `IteratedMul`, `ValP`), persistent `BrentState` in `inductive`/`feedback`, `L1H1-D0` & `CountdownTimerClosedL0`, `l1_reduce` (`90.4%` depth-1 reduction + Lean 4 proofs), native `L1`/`L1H1-D0` `PhaseAtlas`, and hierarchical backward basin proofs.
-   - **`proof_cert/` & `lean4_export/` & `smt2_export/`**: Unified micro-verifier (Axioms 1–21 + `SinkProjected` + `ConstGuardProjected` + hierarchical + `PhaseAtlas` + universal machines) emitting standalone Lean `4.37.0` (incl. 64-step chunked prefixes, `0` `sorry`, `0` custom axioms, zero Mathlib) and pure-`LIA` SMT-LIB2.
-   - **`pool/`**, **`tipl_parse.rs`**, **`inspect.rs`**, **`census.rs`**, **`census_fast_tree.rs`**, **`literal.rs`**: RAM-governed `Pool` (`EvictHeap`, compacted `Alias` `16 B`, inline `IrEntry::dispatch_mask` `40 B`, bit-63 `ENTRY_FLAG_EPHEMERAL` `24 B`, `O(1)` `dirty_hier`, bounded `QuotientCache`), zero-alloc `u64` stack tree census, native readable TIPL parser (`compile_tipl_source`), and simulation-free `Pool::inspect`.
+   - **`d0/`**: `NatMatrix`, `UnipotentPlan`, `CayleyHamiltonPlan`, `SparsePeriod`, Tarjan SCC + `CsrMatrix`, compact `GuardFlowPlan` (`160 B`), CRT `RelayStack`, `EdgeDd` v3 + ROBDD `LeafMatrix`, exact matrix/DAG synthesis, semigroup growth trichotomy, and behavioral bisimulation.
+   - **`l0/`**: Collaborative phase orchestrator, compact `L0Plan` (`104 B`), bounds/returns/pair-phases/grading, `ConeUnroll`, `ConeRouter` evaluator, rational spectrum & signed Skolem LRS, tropical octagons, CVASS/Euclidean/periodic/modular-epoch/pass-polyhedron/macro-step provers, `PisanoDoubling` (Axiom 19), `ModularConeRouter` (Axiom 20), `HomogeneousScaling` (Axiom 21), `ConstGuardProjected`, `PhaseAtlas` (`771/771` `k = 2` pointwise closure + Lean 4 `k >= 3` bound + `k = 3` closure + `LiteralReplay` boundary certification), 5-stage 64-bit `simd_census`, `blind_query`, and universal machines (`340`-bit `UniversalBctL0`, `785`-bit guardless `UniversalCtsL0`, `222`-bit `U-RC2CM`, verified `champion_catalog`).
+   - **`hierarchy/`**: Alpha-normalized `QuotientKey` / `ChildSummary`, `l2_compose` polynomial induction, `l2_alg_loops` (`IteratedDiv`, `IteratedMul`, `ValP`), persistent `BrentState` in `inductive`/`feedback`, `L1H1-D0`, depth-independent `CountdownTimerClosed` + recursive `TreeIdempotent`, Pass-1 delta peeling inside `CALL` + exact 1-pass bottom-up `L(d) -> L(d-1)` lowering (`l1_reduce/{peel,lean4_peel}.rs`), multi-stage `D <= 8` `dag_split` + Autonomous Source-SCC + monotonic call guards, recursive `L2+` `HierItsSummary` & summary-assisted `HierMultiLocIts`, native `L1`/`L1H1-D0` `PhaseAtlas`, and hierarchical backward basin proofs.
+   - **`fractran.rs` & `fractran/export_lean.rs`**: Thin native `FRACTRAN -> MultiLocIts` frontend (unreduced fraction semantics, priority decision chain, 1-hot state-prime phase splitting, `BlindFractran` Lean 4.37.0 simulation bridge).
+   - **`proof_cert/` & `lean4_export/` & `smt2_export/`**: Unified micro-verifier (Axioms 1–21 + `SinkProjected` + `ConstGuardProjected` + hierarchical + `PhaseAtlas` + universal machines backed by `lean/BlindTheory/` via `include_str!`) emitting standalone Lean `4.37.0` (incl. 64-step chunked prefixes, `0` `sorry`, `0` custom axioms, `0` warnings, zero Mathlib) and pure-`LIA` SMT-LIB2.
+   - **`pool/`**, **`tipl_parse.rs`**, **`inspect.rs`**, **`census.rs`**, **`census_fast_tree/`**, **`literal.rs`**: RAM-governed `Pool` (`EvictHeap`, compacted `Alias` `16 B`, inline `IrEntry::dispatch_mask` `40 B`, bit-63 `ENTRY_FLAG_EPHEMERAL` `24 B`, `O(1)` `dirty_hier`, bounded `QuotientCache`), zero-alloc `u64` stack tree census (`BoundedMacroL0` Canonical fast-path at `15.88M PIDs/s`), native readable TIPL parser (`compile_tipl_source`), and simulation-free `Pool::inspect`.
 6. **`blind-table`**: 2D Grand Table renderer (`Fate`, `Past`, `Age` in Gödel & Morton coordinates), `render_macro_pyramid`, and `trace_genealogy`.
 7. **`blind-store`**: Versioned SQLite WAL `DiskStore` (`SCHEMA_VERSION = 5`, backward-compatible V1/V2 `PhaseAtlas` codec, `BLNDSUCC` mmap, `DiskWindow`) plus `--no-default-features` `wasm32`-clean `PrimeAtlas`, MITM inverse synthesis, `hier_inverse`, and `SequenceAtlas`.
 8. **`blind-dispatch`**: Single `wasm32`-clean JSON dispatch and schema facade shared by `blind-wasm`, `blind-ffi`, and `blind-cli` (`--features extended` adds satellite routes).
 9. **`blind-wasm`**: Zero-dependency `cdylib` (`[profile.wasm-release]`) exporting the 5-symbol WASM ABI powering [`web/blind-wasm-demo/`](../web/blind-wasm-demo/).
 10. **`blind-ffi`**: Panic-safe C ABI `cdylib` backing `BLIND_FORCE_CTYPES=1` with 100% PyO3 parity.
 11. **`blind-py`**: PyO3 `abi3-py310` native extension (`blind_tipl._core`) with GIL-free evaluation and direct `num-bigint` conversion.
-12. **`blind-cli`**: Single `blind` binary with 13 subcommands (`decode`, `translate`, `eval`, `repl`, `census`, `synth-matrix`, `leaf-matrix`, `inspect`, `search-seq`, `mcp`, `prove`, `sweep-succinct`, `store`) and stdio JSON-RPC 2.0 MCP server (`44` tools + `5` resources; see [`docs/BRIDGE_CONTRACT.md`](BRIDGE_CONTRACT.md)).
+12. **`blind-cli`**: Single `blind` binary with 13 subcommands (`decode`, `translate`, `eval`, `repl`, `census`, `synth-matrix`, `leaf-matrix`, `inspect`, `search-seq`, `mcp`, `prove`, `sweep-succinct`, `store`) and stdio JSON-RPC 2.0 MCP server (`38` tools + `5` resources; see [`docs/BRIDGE_CONTRACT.md`](BRIDGE_CONTRACT.md)).
 
 ---
 
-## 3. Satellite Research Crates (4)
+## 3. Formal ITS Verifier (`blind-its`) & Precompiled Lean 4.37.0 Library (`lean/BlindTheory/`)
 
-| Crate | Purpose | Independence & Proofs |
+| Component | Purpose | Independence & Proofs |
 | :--- | :--- | :--- |
-| **`blind-its`** | `NondetIts` & `MultiLocIts` relational/modular CFG safety and termination verifier | `wasm32`-clean; emits pure-`LIA` SMT2 + zero-axiom `BlindIts` Lean 4.37.0 proofs |
-| **`blind-bb`** | Standalone `bbchallenge` Turing machine decider (`PeriodicCycler`, `TranslatedCycler`, `CTL`) | `wasm32`-clean; emits zero-axiom `BlindBB` Lean 4.37.0 proofs |
-| **`blind-circuit`** | `GF(2)` XOR v3 (`cols <= 128`, `GF(2^8)` structural seeds, block decomposition, exact `u8` window SAT, `s-XOR`/`XOR3`), exact `MCM`/`SHL` MITM, multi-input `CMM`, and external certifier | `wasm32`-clean; emits O(k) term-mode `BlindCircuit`, `BlindMcm`, and `BlindCmm` Lean 4.37.0 proofs |
-| **`blind-ehrhart`** | Exact zero-float Barvinok H-rep Ehrhart polynomials/quasi-polynomials & Normaliz `.in` parser | `wasm32`-clean; deterministic parallel cone decomposition on native |
+| **`blind-its`** | `NondetIts` & `MultiLocIts` relational/modular CFG safety and termination verifier (2-level lex `PerLocRanking` + `per_loc_inv`, coupled `PerLocPolyhedron × PerLocModular`, exact pure-`LIA` `ItsDivWitness`, SCC-local projection & `accelerate_self_loops`) | `wasm32`-clean; emits pure-`LIA` SMT2 + zero-axiom `BlindIts` Lean 4.37.0 proofs (used directly by `hierarchy/` and `fractran.rs`) |
+| **`lean/BlindTheory/`** | 11 precompiled `.lean` modules (`Semantics`, `Invariants`, `Its`, 7 standalone theorem modules embedded via `include_str!`, and `lean/Audit.lean`) | Zero warnings, zero `set_option linter.*`, zero Mathlib; verified in `scripts/audit_all_lean.ps1` with single-session `#print axioms` |
 
 ---
 
 ## 4. `wasm32-unknown-unknown` Coverage Matrix
 
-CI (`.github/workflows/ci.yml`) and `scripts/fast_check.ps1 -Mode Full` continuously verify `wasm32-unknown-unknown` compilation across all 12 pure/dual crates:
-- **Direct check:** `blind-cone`, `blind-table`, `blind-core`, `blind-its`, `blind-circuit`, `blind-bb`, `blind-ehrhart`, `blind-dispatch` (default & `--features extended`), `blind-wasm`, and `blind-store --no-default-features`.
+CI (`.github/workflows/ci.yml`) and `scripts/fast_check.ps1 -Mode Full` continuously verify `wasm32-unknown-unknown` compilation across all 9 pure/dual crates:
+- **Direct check:** `blind-cone`, `blind-table`, `blind-core`, `blind-its`, `blind-dispatch` (default & `--features extended`), `blind-wasm`, and `blind-store --no-default-features`.
 - **Transitive pure foundations:** `blind-bigint`, `blind-codec`, `blind-ir`.
 - **Native-only host crates (4):** `blind-store` (`sqlite` default feature), `blind-ffi`, `blind-py`, and `blind-cli`.
 

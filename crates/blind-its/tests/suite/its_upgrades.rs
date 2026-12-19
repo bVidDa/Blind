@@ -1,4 +1,4 @@
-//! Wave 4 (v3.2.0-rc2) tests for all 4 generic `blind-its` upgrades:
+//! Generic `blind-its` upgrade tests (`v3.2.0`):
 //! - Upgrade A: `PerLocRanking` (`per_loc_inv` + 2-level lex ranking + unbounded Tier-1 negative test)
 //! - Upgrade B: Coupled `PerLocPolyhedron x PerLocModular`
 //! - Upgrade C: Exact pure-`LIA` `ItsDivWitness` in `NondetIts` & `MultiLocIts`

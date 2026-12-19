@@ -424,7 +424,7 @@ pub fn emit_lean4_call_peel(region: &RegionIr, peel: &CallPeelReduction) -> Opti
     let mut out = String::with_capacity(8192);
     let _ = writeln!(
         out,
-        "-- Blind-TIPL v3.2.0-rc2 Pass-1 Delta Peeling Lean 4.37.0 Certificate\n"
+        "-- Blind-TIPL v3.2.0 Pass-1 Delta Peeling Lean 4.37.0 Certificate\n"
     );
     emit_struct(&mut out, "State", "v", w);
     emit_struct(&mut out, "PeeledState", "p", pw);
@@ -983,7 +983,7 @@ pub fn emit_lean4_level_reduce(region: &RegionIr, red: &LevelReduction) -> Optio
     let mut out = String::with_capacity(2048);
     let _ = writeln!(
         out,
-        "-- Blind-TIPL v3.2.0-rc2 Recursive Level Reduction (L{} -> L{}, {:?})\n",
+        "-- Blind-TIPL v3.2.0 Recursive Level Reduction (L{} -> L{}, {:?})\n",
         red.orig_depth, red.reduced_depth, red.kind
     );
     emit_lean4_iter_body_sim_lemmas(&mut out, Some("call_guard"));

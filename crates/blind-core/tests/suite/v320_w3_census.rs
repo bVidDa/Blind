@@ -1,4 +1,4 @@
-//! Wave 3 verification tests (`w3-census`, Blind-TIPL v3.2.0-rc1):
+//! Wave 3 verification tests (`w3-census`, Blind-TIPL v3.2.0):
 //! 1. 100.0000% differential parity of zero-alloc `u64` stack tree decoder + `q`-tail factoring
 //!    against `decode + lower_tree` across `Limits::{d0, l1h1_d0, default, l0}`, `pid == 0`,
 //!    `1..=5_000`, `32b`/`64b` tails including `u64::MAX`.

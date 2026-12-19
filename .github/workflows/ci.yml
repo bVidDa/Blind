@@ -65,7 +65,7 @@ jobs:
       - name: Source LOC (< 1000) and zero-float core audit
         shell: pwsh
         run: |
-          $files = Get-ChildItem -Recurse -File -Include '*.rs','*.py','*.ps1' |
+          $files = Get-ChildItem -Recurse -File -Include '*.rs','*.py','*.ps1','*.lean' |
             Where-Object { $_.FullName -notmatch '[\\/](\.git|target|__pycache__|\.venv)[\\/]' }
           $over = @()
           foreach ($f in $files) {
@@ -76,7 +76,7 @@ jobs:
             $over | ForEach-Object { Write-Error $_ }
             exit 1
           }
-          $coreCrates = @('blind-bigint','blind-codec','blind-cone','blind-ir','blind-its','blind-bb','blind-circuit','blind-ehrhart','blind-core','blind-table','blind-dispatch','blind-wasm')
+          $coreCrates = @('blind-bigint','blind-codec','blind-cone','blind-ir','blind-its','blind-core','blind-table','blind-dispatch','blind-wasm')
           $telemetryFiles = @('census.rs', 'prime_frontier.rs', 'simd_census.rs')
           $floatHits = @()
           foreach ($c in $coreCrates) {
@@ -111,7 +111,7 @@ jobs:
 
       - name: Check pure-Rust wasm32 compatibility
         run: |
-          cargo check -p blind-cone -p blind-table -p blind-core -p blind-its -p blind-circuit -p blind-bb -p blind-ehrhart -p blind-dispatch -p blind-wasm --target wasm32-unknown-unknown
+          cargo check -p blind-cone -p blind-table -p blind-core -p blind-its -p blind-dispatch -p blind-wasm --target wasm32-unknown-unknown
           cargo check -p blind-dispatch --features extended --target wasm32-unknown-unknown
           cargo check -p blind-store --no-default-features --target wasm32-unknown-unknown
 
@@ -132,6 +132,10 @@ jobs:
         env:
           PYTHONPATH: python
         run: python -B benchmarks/run.py --mode smoke
+
+      - name: Lean 4.37.0 BlindTheory static library audit
+        shell: pwsh
+        run: ./scripts/audit_all_lean.ps1
 
       - name: Lean 4.37.0 full kernel corpus gate
         env:
