@@ -577,6 +577,19 @@ fn print_census_markdown(report: &CensusReport) {
             );
         }
     }
+    if !report.l1h1_d0_breakdown.is_empty() {
+        println!("\n| L1H1-D0 Regime | Count | Share (L1H1-D0) | Share (Total) | Samples |\n|---|---:|---:|---:|---|");
+        for e in &report.l1h1_d0_breakdown {
+            println!(
+                "| {} | {} | {:.2}% | {:.2}% | {} |",
+                e.regime,
+                e.count,
+                e.percentage,
+                e.total_percentage,
+                e.samples.join(", ")
+            );
+        }
+    }
     if let Some(ref q) = report.quotient {
         let d0_ratio = quotient_ratio(q.d0_total, q.d0_unique_matrices);
         println!(
@@ -648,14 +661,15 @@ fn print_census_json(report: &CensusReport) {
         let samples_json: Vec<String> = e.samples.iter().map(|s| format!("\"{s}\"")).collect();
         println!("    {{\"class\": \"{}\", \"count\": {}, \"percentage\": {:.4}, \"samples\": [{}]}}{comma}", e.label, e.count, e.percentage, samples_json.join(", "));
     }
-    let (has_hier, has_l0, has_quot) = (
+    let (has_hier, has_l0, has_l1h1, has_quot) = (
         !report.hierarchy_breakdown.is_empty(),
         !report.l0_frontier.is_empty(),
+        !report.l1h1_d0_breakdown.is_empty(),
         report.quotient.is_some(),
     );
     println!(
         "  ]{}",
-        if has_hier || has_l0 || has_quot {
+        if has_hier || has_l0 || has_l1h1 || has_quot {
             ","
         } else {
             ""
@@ -672,7 +686,14 @@ fn print_census_json(report: &CensusReport) {
             let samples_json: Vec<String> = e.samples.iter().map(|s| format!("\"{s}\"")).collect();
             println!("    \"{}\": {{\"count\": {}, \"percentage\": {:.4}, \"total_percentage\": {:.4}, \"samples\": [{}]}}{comma}", e.label, e.count, e.percentage, e.total_percentage, samples_json.join(", "));
         }
-        println!("  }}{}", if has_l0 || has_quot { "," } else { "" });
+        println!(
+            "  }}{}",
+            if has_l0 || has_l1h1 || has_quot {
+                ","
+            } else {
+                ""
+            }
+        );
     }
     if has_l0 {
         println!("  \"l0_frontier\": {{");
@@ -684,6 +705,19 @@ fn print_census_json(report: &CensusReport) {
             };
             let samples_json: Vec<String> = e.samples.iter().map(|s| format!("\"{s}\"")).collect();
             println!("    \"{}\": {{\"count\": {}, \"percentage\": {:.4}, \"total_percentage\": {:.4}, \"samples\": [{}]}}{comma}", e.label, e.count, e.percentage, e.total_percentage, samples_json.join(", "));
+        }
+        println!("  }}{}", if has_l1h1 || has_quot { "," } else { "" });
+    }
+    if has_l1h1 {
+        println!("  \"l1h1_d0_breakdown\": {{");
+        for (idx, e) in report.l1h1_d0_breakdown.iter().enumerate() {
+            let comma = if idx + 1 < report.l1h1_d0_breakdown.len() {
+                ","
+            } else {
+                ""
+            };
+            let samples_json: Vec<String> = e.samples.iter().map(|s| format!("\"{s}\"")).collect();
+            println!("    \"{}\": {{\"count\": {}, \"percentage\": {:.4}, \"total_percentage\": {:.4}, \"samples\": [{}]}}{comma}", e.regime, e.count, e.percentage, e.total_percentage, samples_json.join(", "));
         }
         println!("  }}{}", if has_quot { "," } else { "" });
     }

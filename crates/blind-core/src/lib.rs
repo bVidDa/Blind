@@ -1,4 +1,5 @@
 pub mod census;
+mod census_fast_tree;
 pub mod d0;
 pub mod hierarchy;
 pub mod inspect;

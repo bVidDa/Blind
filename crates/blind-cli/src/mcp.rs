@@ -731,22 +731,90 @@ fn handle_census(args: &Value) -> Result<Value, String> {
         "limit": limit,
         "classes": classes,
     });
+    let fmt_bd = |name_key: &str, rows: Vec<(&str, u64, f64, f64, &[String])>| -> Value {
+        Value::Array(
+            rows.into_iter()
+                .map(|(n, c, p, tp, s)| {
+                    json!({ name_key: n, "count": c, "percentage": p, "total_percentage": tp, "samples": s })
+                })
+                .collect(),
+        )
+    };
     if !report.hierarchy_breakdown.is_empty() {
-        resp["hierarchy_breakdown"] = Value::Array(
+        resp["hierarchy_breakdown"] = fmt_bd(
+            "class",
             report
                 .hierarchy_breakdown
                 .iter()
                 .map(|h| {
-                    json!({
-                        "class": h.label,
-                        "count": h.count,
-                        "percentage": h.percentage,
-                        "total_percentage": h.total_percentage,
-                        "samples": h.samples,
-                    })
+                    (
+                        h.label.as_str(),
+                        h.count,
+                        h.percentage,
+                        h.total_percentage,
+                        h.samples.as_slice(),
+                    )
                 })
                 .collect(),
         );
+    }
+    if !report.l0_frontier.is_empty() {
+        resp["l0_frontier"] = fmt_bd(
+            "class",
+            report
+                .l0_frontier
+                .iter()
+                .map(|f| {
+                    (
+                        f.label.as_str(),
+                        f.count,
+                        f.percentage,
+                        f.total_percentage,
+                        f.samples.as_slice(),
+                    )
+                })
+                .collect(),
+        );
+    }
+    if !report.l1h1_d0_breakdown.is_empty() {
+        resp["l1h1_d0_breakdown"] = fmt_bd(
+            "regime",
+            report
+                .l1h1_d0_breakdown
+                .iter()
+                .map(|r| {
+                    (
+                        r.regime.as_str(),
+                        r.count,
+                        r.percentage,
+                        r.total_percentage,
+                        r.samples.as_slice(),
+                    )
+                })
+                .collect(),
+        );
+    }
+    if let Some(ref q) = report.quotient {
+        let ratio = |tot: u64, uniq: u64| {
+            if uniq > 0 {
+                (tot as f64) / (uniq as f64)
+            } else {
+                0.0
+            }
+        };
+        let fmt_top = |xs: &[blind_core::census::QuotientClass]| -> Value {
+            Value::Array(xs.iter().map(|c| json!({ "hash_hex": c.hash_hex, "count": c.count, "min_pid": c.min_pid })).collect())
+        };
+        resp["quotient"] = json!({
+            "d0_total": q.d0_total,
+            "d0_unique_matrices": q.d0_unique_matrices,
+            "d0_compression_ratio": ratio(q.d0_total, q.d0_unique_matrices),
+            "d0_top_classes": fmt_top(&q.d0_top_classes),
+            "guard_flow_total": q.guard_flow_total,
+            "guard_flow_unique_classes": q.guard_flow_unique_classes,
+            "guard_flow_compression_ratio": ratio(q.guard_flow_total, q.guard_flow_unique_classes),
+            "guard_flow_top_classes": fmt_top(&q.guard_flow_top_classes),
+        });
     }
     Ok(resp)
 }

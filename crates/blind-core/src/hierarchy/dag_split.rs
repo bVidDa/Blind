@@ -878,3 +878,60 @@ pub fn try_eval_dag_split(
         terminated,
     }))
 }
+
+/// Strictly static, zero-simulation `O(ops)` predicate checking whether `region` admits
+/// feed-forward DAG SCC peeling via [`try_eval_dag_split`].
+#[must_use]
+pub fn is_dag_split_region(ir: &RegionIr) -> bool {
+    if !ir.has_calls
+        || ir.width == 0
+        || ir.width > MAX_DAG_WIDTH
+        || crate::hierarchy::l2_alg_loops::has_l2_alg_plan(ir)
+    {
+        return false;
+    }
+    let slid = slide_ops_mazurkiewicz(ir);
+    let reg = slid.as_deref().unwrap_or(ir);
+    let ones: SmallVec<[Nat; 32]> = (0..reg.width).map(|_| Nat::ONE).collect();
+    let Some((infos, all_r, _)) = unpack_units(reg, &ones) else {
+        return false;
+    };
+    let n = infos.len();
+    let sccs = tarjan_topo_sccs(n, &build_dep_graph(&infos, all_r));
+    if sccs.len() < 2 {
+        return false;
+    }
+    let mut is_peeled = vec![false; n];
+    for comp in &sccs {
+        if comp.len() == 1 && infos[comp[0]].peelable {
+            is_peeled[comp[0]] = true;
+        }
+    }
+    let mut depth = vec![0u8; n];
+    for comp in &sccs {
+        if comp.len() == 1 && is_peeled[comp[0]] {
+            let u = comp[0];
+            if let AtomicUnit::Call { timer, .. } = infos[u].unit {
+                let tbit = 1u128 << timer;
+                depth[u] = (0..n)
+                    .filter(|&p| p != u && is_peeled[p] && (infos[p].body_wo & tbit) != 0)
+                    .map(|p| depth[p] + 1)
+                    .max()
+                    .unwrap_or(0);
+            }
+        }
+    }
+    if depth.iter().any(|&d| d >= 2) {
+        for u in 0..n {
+            if is_peeled[u] {
+                if depth[u] == 0 {
+                    is_peeled[u] = false;
+                } else {
+                    depth[u] -= 1;
+                    is_peeled[u] = depth[u] < 2;
+                }
+            }
+        }
+    }
+    is_peeled.iter().any(|&b| b)
+}

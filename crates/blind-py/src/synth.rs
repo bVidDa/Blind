@@ -587,19 +587,36 @@ pub(crate) fn census(
         classes.append(cd)?;
     }
     out.set_item("classes", classes)?;
-    if !report.hierarchy_breakdown.is_empty() {
-        let hier = PyList::empty(py);
-        for h in &report.hierarchy_breakdown {
-            let hd = PyDict::new(py);
-            hd.set_item("class", &h.label)?;
-            hd.set_item("count", h.count)?;
-            hd.set_item("percentage", h.percentage)?;
-            hd.set_item("total_percentage", h.total_percentage)?;
-            hd.set_item("samples", &h.samples)?;
-            hier.append(hd)?;
-        }
-        out.set_item("hierarchy_breakdown", hier)?;
+    macro_rules! push_bd {
+        ($key:literal, $nk:literal, $slice:expr, $nf:ident) => {
+            if !$slice.is_empty() {
+                let list = PyList::empty(py);
+                for e in &$slice {
+                    let d = PyDict::new(py);
+                    d.set_item($nk, &e.$nf)?;
+                    d.set_item("count", e.count)?;
+                    d.set_item("percentage", e.percentage)?;
+                    d.set_item("total_percentage", e.total_percentage)?;
+                    d.set_item("samples", &e.samples)?;
+                    list.append(d)?;
+                }
+                out.set_item($key, list)?;
+            }
+        };
     }
+    push_bd!(
+        "hierarchy_breakdown",
+        "class",
+        report.hierarchy_breakdown,
+        label
+    );
+    push_bd!("l0_frontier", "class", report.l0_frontier, label);
+    push_bd!(
+        "l1h1_d0_breakdown",
+        "regime",
+        report.l1h1_d0_breakdown,
+        regime
+    );
     if let Some(q) = &report.quotient {
         let qd = PyDict::new(py);
         let ratio = |tot: u64, uniq: u64| {

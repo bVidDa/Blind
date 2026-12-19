@@ -1,20 +1,23 @@
 use crate::d0::leaf_matrix::compile_leaf_matrix;
 use crate::d0::matrix::NatMatrix;
 use crate::hierarchy::countdown_timer::is_countdown_timer_closed_l0;
+use crate::hierarchy::dag_split::is_dag_split_region;
+use crate::hierarchy::l2_alg_loops::has_l2_alg_plan;
 use crate::hierarchy::lift::HierarchyClass;
 use crate::hierarchy::macro_lower::is_macro_lowerable;
 use crate::hierarchy::partial_auto::{
     is_finite_prefix_controller_region, is_idempotent_call_region, is_partial_auto_extractable,
 };
 use crate::hierarchy::path_expr::is_path_expr_peelable;
+use crate::hierarchy::siblings::is_coupled_siblings_region;
 use crate::l0::cone_unroll::{canonicalize_l0_ops, is_cone_closed_l0_prechecked};
 use crate::l0::grading::{compile_grading_plan, KerFaceKind};
 use crate::l0::parametric_util::is_parametric_closed_l0;
 use crate::l0::periodic_block::{analyze_core_outer_quotient, is_outer_d0_quotient_covered};
 use blind_ir::{
-    classify_l0_topology, find_synchronized_pair, has_finite_prefix_to_covered,
-    prune_coexistence_prefix, prune_dead_at_cut, prune_post_pass1, CompactOp, L0Topology, RegionIr,
-    RegionItem, ResourceLoopKind,
+    analyze_hoist_plan, classify_l0_topology, find_synchronized_pair, has_finite_prefix_to_covered,
+    prune_coexistence_prefix, prune_dead_at_cut, prune_post_pass1, verify_hoist_soundness,
+    CompactOp, L0Topology, RegionIr, RegionItem, ResourceLoopKind,
 };
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -71,7 +74,15 @@ pub(super) fn is_bounded_macro_l0(ir: &RegionIr) -> bool {
     calls > 0
 }
 
-pub(super) const HIER_SUB_SLOTS: usize = 9;
+fn is_hoisted_hierarchy_region(ir: &RegionIr) -> bool {
+    if !ir.has_calls || ir.width == 0 || ir.width > 128 {
+        return false;
+    }
+    let plan = analyze_hoist_plan(ir);
+    plan.transformed && verify_hoist_soundness(ir, &plan)
+}
+
+pub(super) const HIER_SUB_SLOTS: usize = 13;
 pub(super) const HIER_SUB_VARIANTS: [(HierarchyClass, &str); HIER_SUB_SLOTS] = [
     (HierarchyClass::PureD0Tree, "PureD0Tree"),
     (HierarchyClass::AutonomousCalls, "AutonomousCalls"),
@@ -90,6 +101,10 @@ pub(super) const HIER_SUB_VARIANTS: [(HierarchyClass, &str); HIER_SUB_SLOTS] = [
         HierarchyClass::GeneralHierarchical,
         "CountdownTimerClosedL0",
     ),
+    (HierarchyClass::GeneralHierarchical, "L2AlgLoop"),
+    (HierarchyClass::GeneralHierarchical, "CoupledSiblings"),
+    (HierarchyClass::GeneralHierarchical, "DagSplitHierarchy"),
+    (HierarchyClass::GeneralHierarchical, "HoistedHierarchy"),
     (HierarchyClass::GeneralHierarchical, "GeneralHierarchical"),
 ];
 
@@ -107,7 +122,11 @@ pub(super) fn hierarchy_sub_slot(ir: &RegionIr, cls: HierarchyClass) -> usize {
         HierarchyClass::GeneralHierarchical if is_idempotent_call_region(ir) => 5,
         HierarchyClass::GeneralHierarchical if is_finite_prefix_controller_region(ir) => 6,
         HierarchyClass::GeneralHierarchical if is_countdown_timer_closed_l0(ir) => 7,
-        HierarchyClass::GeneralHierarchical => 8,
+        HierarchyClass::GeneralHierarchical if has_l2_alg_plan(ir) => 8,
+        HierarchyClass::GeneralHierarchical if is_coupled_siblings_region(ir) => 9,
+        HierarchyClass::GeneralHierarchical if is_dag_split_region(ir) => 10,
+        HierarchyClass::GeneralHierarchical if is_hoisted_hierarchy_region(ir) => 11,
+        HierarchyClass::GeneralHierarchical => 12,
     }
 }
 
@@ -218,6 +237,7 @@ fn classify_general_l0_from_pruned_with_slot(
 impl EngineClass {
     /// Exact classification of an already-pruned `GeneralL0` flat instruction slice,
     /// reusing the canonicalized full-result TLS cache.
+    #[allow(dead_code)]
     #[must_use]
     pub(crate) fn classify_general_l0_from_pruned(
         pruned: &[CompactOp],
@@ -225,6 +245,15 @@ impl EngineClass {
         had_dead: bool,
     ) -> Self {
         classify_general_l0_from_pruned_with_slot(pruned, width, had_dead).0
+    }
+
+    #[must_use]
+    pub(crate) fn classify_general_l0_from_pruned_with_slot(
+        pruned: &[CompactOp],
+        width: usize,
+        had_dead: bool,
+    ) -> (Self, Option<usize>) {
+        classify_general_l0_from_pruned_with_slot(pruned, width, had_dead)
     }
 }
 

@@ -12,10 +12,7 @@
 //!   falling back to exact `classify_decoded_l0_stack` / `classify_region_engine` with **100.0000%
 //!   exact parity** on every PID (and portable scalar parity on `wasm32` / ARM).
 
-use blind_bigint::Nat;
 use blind_codec::alphabet::ORDINARY_SHAPES;
-use blind_codec::{decode, Limits};
-use blind_ir::{classify_prime_sieve_l0, lower_tree, PrimeSieveClass};
 use serde::Serialize;
 use std::time::Instant;
 
@@ -24,13 +21,11 @@ use crate::l0::fast_census::{
     decode_roles_stack, try_classify_l0_u64_fast, StackOp, MAX_STACK_OPS,
 };
 use crate::l0::relay_fusion::{classify_pid_l0_monotonicity, classify_stack_ops_monotonicity};
+pub(crate) use crate::l0::simd_census_stack::classify_flat_l0_raw_with_slot;
 use crate::l0::simd_census_stack::{
-    classify_decoded_l0_stack_exact, classify_slow_exact, sweep_scalar_slice_incl,
+    classify_decoded_l0_stack_exact, classify_slow_exact, hunt_frontier_worker,
+    sweep_scalar_slice_incl,
 };
-use crate::pool::Pool;
-use crate::proof_cert::prove_never_certificate;
-use crate::types::StopResult;
-use smallvec::SmallVec;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const ALPHA_LEN: u64 = 18;
@@ -618,18 +613,18 @@ pub struct SimdHuntReport {
 }
 
 #[derive(Default)]
-struct HuntWorkerAccum {
-    general_l0_pids: Vec<u64>,
-    parametric_closed_count: u64,
-    best_steps: u64,
-    best_pid: Option<u64>,
-    best_probe_idx: usize,
-    best_probe: Option<Vec<u64>>,
-    unproven_cryptids: Vec<UnprovenCryptid>,
+pub(super) struct HuntWorkerAccum {
+    pub(super) general_l0_pids: Vec<u64>,
+    pub(super) parametric_closed_count: u64,
+    pub(super) best_steps: u64,
+    pub(super) best_pid: Option<u64>,
+    pub(super) best_probe_idx: usize,
+    pub(super) best_probe: Option<Vec<u64>>,
+    pub(super) unproven_cryptids: Vec<UnprovenCryptid>,
 }
 
 impl HuntWorkerAccum {
-    fn update_beaver(&mut self, steps: u64, pid: u64, probe_idx: usize, probe: &[u64]) {
+    pub(super) fn update_beaver(&mut self, steps: u64, pid: u64, probe_idx: usize, probe: &[u64]) {
         let better = self.best_pid.is_none_or(|bp| {
             steps > self.best_steps
                 || (steps == self.best_steps && (pid, probe_idx) < (bp, self.best_probe_idx))
@@ -655,7 +650,7 @@ impl HuntWorkerAccum {
     }
 }
 
-fn build_probes_for_width(probe_inputs: &[Vec<u64>], width: usize) -> Vec<Vec<u64>> {
+pub(super) fn build_probes_for_width(probe_inputs: &[Vec<u64>], width: usize) -> Vec<Vec<u64>> {
     if probe_inputs.is_empty() {
         let sym2 = vec![2u64; width];
         let mut asym32 = vec![2u64; width];
@@ -681,187 +676,6 @@ fn build_probes_for_width(probe_inputs: &[Vec<u64>], width: usize) -> Vec<Vec<u6
             v
         })
         .collect()
-}
-
-enum FastStop {
-    Found(u64),
-    UpTo,
-    Never,
-}
-
-/// Zero-allocation stack `u128` literal pre-stepper for the first 64 steps (`width <= 16`).
-/// Returns `Some(FastStop)` only when exact (`Found(t)`, exact cycle -> `Never`, no consumer of v0 -> `Never`,
-/// or `max_steps <= 64` reached); returns `None` to fall back to `Pool::first_zero_until`.
-fn fast_first_zero_u128(
-    ops: &[blind_ir::CompactOp],
-    width: usize,
-    probe: &[u64],
-    max_steps: u64,
-) -> Option<FastStop> {
-    if width == 0 || width > 16 {
-        return None;
-    }
-    if probe[0] == 0 {
-        return Some(FastStop::Found(0));
-    }
-    if max_steps == 0 {
-        return Some(FastStop::UpTo);
-    }
-    if !ops.iter().any(|op| op.src_slice().contains(&0)) {
-        return Some(FastStop::Never);
-    }
-    let mut st = [0u128; 16];
-    for (i, &v) in probe.iter().enumerate().take(width) {
-        st[i] = u128::from(v);
-    }
-    let mut hist = [[0u128; 16]; 32];
-    hist[0] = st;
-    let mut hist_len = 1usize;
-    let limit = max_steps.min(64);
-    for step in 1..=limit {
-        for op in ops {
-            if !op.guard_slice().iter().all(|&g| st[g as usize] > 0) {
-                continue;
-            }
-            let flow = if op.nsrc == 1 {
-                let s = op.sources[0] as usize;
-                let v = st[s];
-                st[s] = 0;
-                v
-            } else {
-                let (a, b) = (op.sources[0] as usize, op.sources[1] as usize);
-                let v = st[a].min(st[b]);
-                st[a] -= v;
-                st[b] -= v;
-                v
-            };
-            if flow > 0 {
-                for &t in op.target_slice() {
-                    st[t as usize] = st[t as usize].checked_add(flow)?;
-                }
-            }
-        }
-        if st[0] == 0 {
-            return Some(FastStop::Found(step));
-        }
-        if hist[..hist_len].iter().any(|h| h[..width] == st[..width]) {
-            return Some(FastStop::Never);
-        }
-        if hist_len < hist.len() {
-            hist[hist_len] = st;
-            hist_len += 1;
-        }
-    }
-    (limit == max_steps).then_some(FastStop::UpTo)
-}
-
-fn hunt_frontier_worker(
-    frontier_items: &[(u64, EngineClass)],
-    next_idx: &AtomicUsize,
-    probe_inputs: &[Vec<u64>],
-    max_steps: u64,
-    primes_only: bool,
-) -> HuntWorkerAccum {
-    let mut acc = HuntWorkerAccum::default();
-    let (mut pool, lim, max_steps_nat) = (Pool::default(), Limits::l0(), Nat::from_u64(max_steps));
-    let mut init_buf: SmallVec<[Nat; 16]> = SmallVec::new();
-    loop {
-        let idx = next_idx.fetch_add(1, Ordering::Relaxed);
-        if idx >= frontier_items.len() {
-            break;
-        }
-        let (pid, cls) = frontier_items[idx];
-        let pid_nat = Nat::from_u64(pid);
-        let (Ok(nodes), is_general) = (decode(&pid_nat, &lim, None), cls == EngineClass::GeneralL0)
-        else {
-            continue;
-        };
-        let Ok(ir) = lower_tree(&nodes) else {
-            continue;
-        };
-        let ops_opt = (ir.width > 0).then(|| ir.flat_ops()).flatten();
-        if ir.width == 0
-            || (primes_only
-                && ops_opt.is_some_and(|ops| {
-                    classify_prime_sieve_l0(ops, ir.width).0 != PrimeSieveClass::IrreduciblePrime
-                }))
-        {
-            continue;
-        }
-        if is_general {
-            acc.general_l0_pids.push(pid);
-        } else if cls == EngineClass::ParametricClosedL0 {
-            acc.parametric_closed_count += 1;
-        }
-        let probes = build_probes_for_width(probe_inputs, ir.width);
-        let mut recorded_cryptid = false;
-        for (probe_idx, probe_u64) in probes.iter().enumerate() {
-            let fast =
-                ops_opt.and_then(|ops| fast_first_zero_u128(ops, ir.width, probe_u64, max_steps));
-            let mut proved_early = None;
-            let outcome = match fast {
-                Some(FastStop::Found(t)) => Ok(StopResult::Found(Nat::from_u64(t))),
-                Some(FastStop::UpTo) => Ok(StopResult::UpTo(max_steps_nat.clone())),
-                Some(FastStop::Never) => Ok(StopResult::Never),
-                None => {
-                    init_buf.clear();
-                    init_buf.extend(probe_u64.iter().copied().map(Nat::from_u64));
-                    let early = is_general
-                        && ops_opt.is_some_and(|ops| {
-                            let ok = prove_never_certificate(
-                                ops,
-                                ir.width,
-                                &init_buf,
-                                0,
-                                Some(&pid_nat),
-                            )
-                            .is_some();
-                            proved_early = Some(ok);
-                            ok
-                        });
-                    if early {
-                        Ok(StopResult::Never)
-                    } else {
-                        pool.first_zero_until(&ir, &init_buf, &max_steps_nat, 0)
-                    }
-                }
-            };
-            match outcome {
-                Ok(StopResult::Found(t)) => {
-                    if let Some(steps_u64) = t.to_u64() {
-                        acc.update_beaver(steps_u64, pid, probe_idx, probe_u64);
-                    }
-                }
-                Ok(StopResult::UpTo(_)) | Ok(StopResult::Never)
-                    if is_general && !recorded_cryptid && proved_early != Some(true) =>
-                {
-                    let unproven = proved_early == Some(false)
-                        || ops_opt.is_some_and(|ops| {
-                            init_buf.clear();
-                            init_buf.extend(probe_u64.iter().copied().map(Nat::from_u64));
-                            prove_never_certificate(ops, ir.width, &init_buf, 0, Some(&pid_nat))
-                                .is_none()
-                        });
-                    if unproven {
-                        let kind = if matches!(outcome, Ok(StopResult::UpTo(_))) {
-                            "up_to"
-                        } else {
-                            "never"
-                        };
-                        acc.unproven_cryptids.push(UnprovenCryptid {
-                            pid,
-                            width: ir.width,
-                            kind: kind.to_owned(),
-                            probe: probe_u64.clone(),
-                        });
-                        recorded_cryptid = true;
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    acc
 }
 
 /// OPT-11: Run a multithreaded SIMD L0 census + parallel Rust frontier hunter over `[start, start + count)`.
