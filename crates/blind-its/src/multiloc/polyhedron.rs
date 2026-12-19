@@ -3,12 +3,12 @@
 
 use std::collections::{HashSet, VecDeque};
 
-use crate::solver::{entails_eq, gcd_i128, gcd_slice};
+use crate::solver::{entails_eq, entails_mod, gcd_i128, gcd_slice, is_unsat, rule_ext_premises};
 use crate::solver_search::find_feasible_points;
-use crate::{ItsConjunction, ItsLinExpr, ItsLinIneq};
+use crate::{ItsConjunction, ItsLinExpr, ItsLinIneq, ItsModGuard};
 
 use super::octagon::{compute_per_loc_template_bounds, octagonal_forms};
-use super::verify::verify_multiloc_cert;
+use super::verify::{expr_mod_guard, verify_multiloc_cert};
 use super::{MultiLocCert, MultiLocIts, MultiLocSafetyQuery, MultiLocSpec};
 
 const MAX_TEMPLATE_FORMS: usize = 160;
@@ -250,13 +250,17 @@ fn discover_per_loc_karr_equalities(its: &MultiLocIts) -> Vec<Vec<ItsLinIneq>> {
                             ok = false;
                             break;
                         };
-                        if !entails_eq(
+                        let Some((ext_dim, ext_eqs, ext_ineqs, ext_mods)) = rule_ext_premises(
                             n,
                             &eqs[rule.from_loc],
                             &rule.guard.ineqs,
                             &rule.all_mods(),
-                            &next_eq,
-                        ) {
+                            &rule.div_witnesses,
+                        ) else {
+                            ok = false;
+                            break;
+                        };
+                        if !entails_eq(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &next_eq) {
                             ok = false;
                             break;
                         }
@@ -297,6 +301,224 @@ fn push_normalized_dir(forms: &mut Vec<Vec<i64>>, coeffs: &[i64]) {
     }
 }
 
+/// Discover per-location singleton modular congruences `(c^T x) mod m == r` from guards,
+/// updates, and small moduli, strengthened by per-location polyhedral bounds and Karr equalities.
+pub(crate) fn discover_per_loc_singleton_mods(
+    its: &MultiLocIts,
+    per_loc_ineqs: &[Vec<ItsLinIneq>],
+    karr_eqs: &[Vec<ItsLinIneq>],
+    extra_mods: &[ItsModGuard],
+) -> Vec<Vec<ItsModGuard>> {
+    let n = its.num_vars;
+    let l = its.num_locs;
+    let mut cands: Vec<(i64, Vec<i64>)> = Vec::new();
+    let mut push_cand = |m: i64, coeffs: Vec<i64>| {
+        if cands.len() < 48
+            && (2..=32).contains(&m)
+            && coeffs.len() == n
+            && coeffs.iter().any(|&c| c.rem_euclid(m) != 0)
+            && !cands.iter().any(|(cm, cc)| *cm == m && *cc == coeffs)
+        {
+            cands.push((m, coeffs));
+        }
+    };
+
+    for mg in extra_mods {
+        push_cand(mg.modulus, mg.coeffs.clone());
+    }
+    for mg in &its.init_constraints.mods {
+        push_cand(mg.modulus, mg.coeffs.clone());
+    }
+    for rule in &its.rules {
+        for mg in rule.all_mods() {
+            push_cand(mg.modulus, mg.coeffs);
+        }
+    }
+    // Extract pure-shift moduli per variable across rules.
+    for v in 0..n {
+        let mut g = 0i128;
+        let mut pure = true;
+        for rule in &its.rules {
+            if !rule.div_witnesses.is_empty() {
+                pure = false;
+                break;
+            }
+            let u = &rule.update[v];
+            if !u
+                .coeffs
+                .iter()
+                .enumerate()
+                .all(|(j, &c)| if j == v { c == 1 } else { c == 0 })
+            {
+                pure = false;
+                break;
+            }
+            g = gcd_i128(g, i128::from(u.constant));
+        }
+        if pure && (2..=32).contains(&g) {
+            let mut c = vec![0i64; n];
+            c[v] = 1;
+            push_cand(g as i64, c);
+        }
+    }
+    if n <= 8 {
+        for m in [2i64, 3, 4] {
+            for v in 0..n {
+                let mut c = vec![0i64; n];
+                c[v] = 1;
+                push_cand(m, c);
+            }
+        }
+    }
+
+    let mut per_loc_mods: Vec<Vec<ItsModGuard>> = vec![Vec::new(); l];
+    for (modulus, coeffs) in cands {
+        let expr = ItsLinExpr::new(coeffs.clone(), 0);
+        let mut res: Vec<Vec<i64>> = vec![Vec::new(); l];
+        for r in 0..modulus {
+            let Some(mg) = expr_mod_guard(&expr, modulus, r) else {
+                continue;
+            };
+            let mut init_mods = its.init_constraints.mods.clone();
+            init_mods.push(mg);
+            if !is_unsat(
+                n,
+                &karr_eqs[its.init_loc],
+                &its.init_constraints.ineqs,
+                &init_mods,
+            ) {
+                res[its.init_loc].push(r);
+            }
+        }
+        loop {
+            let mut changed = false;
+            for rule in &its.rules {
+                let u = rule.from_loc;
+                let v = rule.to_loc;
+                if res[u].is_empty() {
+                    continue;
+                }
+                let Some(next_expr) = expr.compose_update(&rule.update) else {
+                    res[v] = (0..modulus).collect();
+                    continue;
+                };
+                let mut prem_ineqs = per_loc_ineqs[u].clone();
+                prem_ineqs.extend(rule.guard.ineqs.iter().cloned());
+                let base_mods = rule.all_mods();
+                let u_res = res[u].clone();
+                for r_in in u_res {
+                    let Some(in_mg) = expr_mod_guard(&expr, modulus, r_in) else {
+                        continue;
+                    };
+                    let mut prem_mods = base_mods.clone();
+                    prem_mods.push(in_mg);
+                    let Some((ext_dim, ext_eqs, ext_ineqs, ext_mods)) = rule_ext_premises(
+                        n,
+                        &karr_eqs[u],
+                        &prem_ineqs,
+                        &prem_mods,
+                        &rule.div_witnesses,
+                    ) else {
+                        continue;
+                    };
+                    if is_unsat(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods) {
+                        continue;
+                    }
+                    let mut test_mods = ext_mods;
+                    for r_out in 0..modulus {
+                        if res[v].contains(&r_out) {
+                            continue;
+                        }
+                        let Some(out_mg) = expr_mod_guard(&next_expr, modulus, r_out) else {
+                            continue;
+                        };
+                        test_mods.push(out_mg);
+                        let unsat = is_unsat(ext_dim, &ext_eqs, &ext_ineqs, &test_mods);
+                        test_mods.pop();
+                        if !unsat {
+                            res[v].push(r_out);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for loc in 0..l {
+            if res[loc].len() == 1 {
+                let mg = ItsModGuard::new(coeffs.clone(), modulus, res[loc][0]);
+                if !per_loc_mods[loc].contains(&mg) {
+                    per_loc_mods[loc].push(mg);
+                }
+            }
+        }
+    }
+
+    // Soundness filter: keep only simultaneously inductive singleton congruences.
+    loop {
+        let mut dropped = false;
+        for loc in 0..l {
+            let mut i = 0;
+            while i < per_loc_mods[loc].len() {
+                let target = per_loc_mods[loc][i].clone();
+                let mut ok = if loc == its.init_loc {
+                    entails_mod(
+                        n,
+                        &[],
+                        &its.init_constraints.ineqs,
+                        &its.init_constraints.mods,
+                        &target,
+                    )
+                } else {
+                    true
+                };
+                if ok {
+                    for rule in &its.rules {
+                        if rule.to_loc != loc {
+                            continue;
+                        }
+                        let Some(next_mg) = target.compose_update(&rule.update) else {
+                            ok = false;
+                            break;
+                        };
+                        let mut prem_ineqs = per_loc_ineqs[rule.from_loc].clone();
+                        prem_ineqs.extend(rule.guard.ineqs.iter().cloned());
+                        let mut prem_mods = per_loc_mods[rule.from_loc].clone();
+                        prem_mods.extend(rule.all_mods());
+                        let Some((ext_dim, ext_eqs, ext_ineqs, ext_mods)) = rule_ext_premises(
+                            n,
+                            &karr_eqs[rule.from_loc],
+                            &prem_ineqs,
+                            &prem_mods,
+                            &rule.div_witnesses,
+                        ) else {
+                            ok = false;
+                            break;
+                        };
+                        if !entails_mod(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &next_mg) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if !ok {
+                    per_loc_mods[loc].remove(i);
+                    dropped = true;
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        if !dropped {
+            break;
+        }
+    }
+
+    per_loc_mods
+}
+
 pub(crate) fn discover_per_loc_polyhedron(
     spec: &MultiLocSpec,
     query: &MultiLocSafetyQuery,
@@ -306,6 +528,7 @@ pub(crate) fn discover_per_loc_polyhedron(
     let l = its.num_locs;
 
     let karr_eqs = discover_per_loc_karr_equalities(its);
+    let query_mods = query.all_mods();
 
     let mut forms: Vec<Vec<i64>> = Vec::new();
     let push_pair = |forms: &mut Vec<Vec<i64>>, iq: &ItsLinIneq| {
@@ -325,8 +548,10 @@ pub(crate) fn discover_per_loc_polyhedron(
             if let Some(d) = dir {
                 let expr = ItsLinExpr::new(d, 0);
                 for rule in &its.rules {
-                    if let Some(pb) = expr.compose_update(&rule.update) {
-                        push_normalized_dir(&mut forms, &pb.coeffs);
+                    if rule.div_witnesses.is_empty() {
+                        if let Some(pb) = expr.compose_update(&rule.update) {
+                            push_normalized_dir(&mut forms, &pb.coeffs);
+                        }
                     }
                 }
             }
@@ -369,15 +594,32 @@ pub(crate) fn discover_per_loc_polyhedron(
         }
     }
 
-    let bounds = compute_per_loc_template_bounds(its, &forms, &extra, &karr_eqs);
+    // 2-round coupled PerLocPolyhedron x PerLocModular fixed point:
+    // Round 1: initial singleton mods -> strengthen polyhedral bounds.
+    let empty_ineqs = vec![Vec::new(); l];
+    let mods_r1 = discover_per_loc_singleton_mods(its, &empty_ineqs, &karr_eqs, &query_mods);
+    let mut bounds = compute_per_loc_template_bounds(its, &forms, &extra, &karr_eqs, &mods_r1);
+
+    // Round 2: polyhedral bounds -> strengthen singleton mods -> re-tighten polyhedral bounds if mods grew.
+    let mut mods = discover_per_loc_singleton_mods(its, &bounds, &karr_eqs, &query_mods);
+    if mods != mods_r1 {
+        bounds = compute_per_loc_template_bounds(its, &forms, &extra, &karr_eqs, &mods);
+        // Re-validate mods against final bounds.
+        mods = discover_per_loc_singleton_mods(its, &bounds, &karr_eqs, &query_mods);
+    }
+
     let mut per_loc_inv: Vec<ItsConjunction> = (0..l)
         .map(|loc| {
             let mut ineqs = Vec::new();
-            if bounds[loc].len() == 1
+            let is_bottom = bounds[loc].len() == 1
                 && bounds[loc][0].coeffs.iter().all(|&c| c == 0)
-                && bounds[loc][0].rhs < 0
-            {
+                && bounds[loc][0].rhs < 0;
+            if is_bottom {
                 ineqs.push(bounds[loc][0].clone());
+                ItsConjunction {
+                    ineqs,
+                    mods: Vec::new(),
+                }
             } else {
                 for eq in &karr_eqs[loc] {
                     ineqs.push(eq.clone());
@@ -390,10 +632,10 @@ pub(crate) fn discover_per_loc_polyhedron(
                         ineqs.push(iq.clone());
                     }
                 }
-            }
-            ItsConjunction {
-                ineqs,
-                mods: Vec::new(),
+                ItsConjunction {
+                    ineqs,
+                    mods: mods[loc].clone(),
+                }
             }
         })
         .collect();
@@ -415,6 +657,17 @@ pub(crate) fn discover_per_loc_polyhedron(
             if !verify_multiloc_cert(spec, &test) {
                 per_loc_inv[loc].ineqs.insert(i, removed);
                 i += 1;
+            }
+        }
+        let mut j = 0;
+        while j < per_loc_inv[loc].mods.len() {
+            let removed = per_loc_inv[loc].mods.remove(j);
+            let test = MultiLocCert::PerLocFarkasPolyhedron {
+                per_loc_inv: per_loc_inv.clone(),
+            };
+            if !verify_multiloc_cert(spec, &test) {
+                per_loc_inv[loc].mods.insert(j, removed);
+                j += 1;
             }
         }
     }

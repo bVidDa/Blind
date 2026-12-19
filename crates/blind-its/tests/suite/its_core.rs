@@ -50,6 +50,7 @@ fn gap1_nondet_branch(point_init: bool) -> (NondetIts, ItsSafetyQuery) {
                     ItsLinExpr::new(vec![1, 0], -1),
                     ItsLinExpr::new(vec![0, 1], 1),
                 ],
+                div_witnesses: Vec::new(),
             },
             ItsRule {
                 name: "r2_dec_y".into(),
@@ -61,6 +62,7 @@ fn gap1_nondet_branch(point_init: bool) -> (NondetIts, ItsSafetyQuery) {
                     ItsLinExpr::new(vec![1, 0], 1),
                     ItsLinExpr::new(vec![0, 1], -2),
                 ],
+                div_witnesses: Vec::new(),
             },
         ],
     };
@@ -84,6 +86,7 @@ fn gap2_negative_diff_map() -> (NondetIts, ItsSafetyQuery) {
                 ItsLinExpr::new(vec![1, -1], 0), // x' = x - y
                 ItsLinExpr::new(vec![0, 1], 0),  // y' = y
             ],
+            div_witnesses: Vec::new(),
         }],
     };
     (its, ItsSafetyQuery::Termination)
@@ -103,6 +106,7 @@ fn gap3_mod_parity() -> (NondetIts, ItsSafetyQuery) {
                 ItsLinExpr::new(vec![3, 0], 1), // x' = 3x + 1
                 ItsLinExpr::new(vec![0, 1], 1), // y' = y + 1
             ],
+            div_witnesses: Vec::new(),
         }],
     };
     (its, ItsSafetyQuery::Termination)
@@ -125,6 +129,7 @@ fn gap4_multi_branch_hyperplane() -> (NondetIts, ItsSafetyQuery) {
                     ItsLinExpr::new(vec![1, 0], 1),
                     ItsLinExpr::new(vec![0, 1], 2),
                 ],
+                div_witnesses: Vec::new(),
             },
             ItsRule {
                 name: "step2".into(),
@@ -133,6 +138,7 @@ fn gap4_multi_branch_hyperplane() -> (NondetIts, ItsSafetyQuery) {
                     ItsLinExpr::new(vec![1, 0], 2),
                     ItsLinExpr::new(vec![0, 1], 4),
                 ],
+                div_witnesses: Vec::new(),
             },
         ],
     };
@@ -168,6 +174,7 @@ fn gap5_divmod_query() -> (NondetIts, ItsSafetyQuery) {
                 ItsLinExpr::new(vec![1, 0], 3),
                 ItsLinExpr::new(vec![0, 1], 6),
             ],
+            div_witnesses: Vec::new(),
         }],
     };
     let query = ItsSafetyQuery::Safety {
@@ -416,6 +423,7 @@ fn octagon_universal_multi_rule_safety_and_exports() {
                     ItsLinExpr::new(vec![1, 0], 1),
                     ItsLinExpr::new(vec![0, 1], 1),
                 ],
+                div_witnesses: Vec::new(),
             },
             ItsRule {
                 name: "dec_both".into(),
@@ -427,6 +435,7 @@ fn octagon_universal_multi_rule_safety_and_exports() {
                     ItsLinExpr::new(vec![1, 0], -1),
                     ItsLinExpr::new(vec![0, 1], -1),
                 ],
+                div_witnesses: Vec::new(),
             },
         ],
     };
@@ -470,6 +479,7 @@ fn adversarial_negative_controls_never_fabricate_proofs() {
                     ItsLinExpr::new(vec![1, 0], 1),
                     ItsLinExpr::new(vec![0, 1], 2),
                 ],
+                div_witnesses: Vec::new(),
             },
             ItsRule {
                 name: "bad_drift".into(),
@@ -478,6 +488,7 @@ fn adversarial_negative_controls_never_fabricate_proofs() {
                     ItsLinExpr::new(vec![1, 0], 1),
                     ItsLinExpr::new(vec![0, 1], 3),
                 ],
+                div_witnesses: Vec::new(),
             },
         ],
     };
@@ -514,6 +525,7 @@ fn adversarial_negative_controls_never_fabricate_proofs() {
                 mods: Vec::new(),
             },
             update: vec![ItsLinExpr::new(vec![1], 1)],
+            div_witnesses: Vec::new(),
         }],
     };
     let v2 = verify_its(&nonterm_inc, &ItsSafetyQuery::Termination);
@@ -536,6 +548,7 @@ fn adversarial_negative_controls_never_fabricate_proofs() {
                 mods: Vec::new(),
             },
             update: vec![ItsLinExpr::new(vec![1], 0)],
+            div_witnesses: Vec::new(),
         }],
     };
     let v3 = verify_its(&nonterm_loop, &ItsSafetyQuery::Termination);
@@ -566,6 +579,7 @@ fn adversarial_negative_controls_never_fabricate_proofs() {
                     ItsLinExpr::new(vec![1, 0], -1),
                     ItsLinExpr::new(vec![0, 1], 1),
                 ],
+                div_witnesses: Vec::new(),
             },
             ItsRule {
                 name: "r".into(),
@@ -577,6 +591,7 @@ fn adversarial_negative_controls_never_fabricate_proofs() {
                     ItsLinExpr::new(vec![1, 0], 1),
                     ItsLinExpr::new(vec![0, 1], -1),
                 ],
+                div_witnesses: Vec::new(),
             },
         ],
     };
@@ -641,6 +656,7 @@ fn finite_step_termination_max_steps_3_live_lean4() {
                     mods: Vec::new(),
                 },
                 update: vec![ItsLinExpr::new(vec![1], 1)],
+                div_witnesses: Vec::new(),
             },
             ItsRule {
                 name: "inc2".into(),
@@ -649,6 +665,7 @@ fn finite_step_termination_max_steps_3_live_lean4() {
                     mods: Vec::new(),
                 },
                 update: vec![ItsLinExpr::new(vec![1], 2)],
+                div_witnesses: Vec::new(),
             },
         ],
     };

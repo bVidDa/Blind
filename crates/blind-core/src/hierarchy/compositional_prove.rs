@@ -12,8 +12,8 @@ use blind_bigint::Nat;
 use blind_codec::{decode, Limits};
 use blind_ir::{lower_tree, CompactOp, RegionIr, RegionItem};
 use blind_its::{
-    verify_its_cert, verify_its_report, ItsCert, ItsConjunction, ItsLinExpr, ItsLinIneq,
-    ItsModGuard, ItsRule, ItsSafetyQuery, ItsSpec, ItsVerdict, NondetIts,
+    verify_its_cert, verify_its_report, ItsCert, ItsConjunction, ItsDivWitness, ItsLinExpr,
+    ItsLinIneq, ItsModGuard, ItsRule, ItsSafetyQuery, ItsSpec, ItsVerdict, NondetIts,
 };
 use serde::Serialize;
 
@@ -82,11 +82,14 @@ pub enum CallSummaryKind {
     OneHotRingDivMod(OneHotRingDivModSummary),
 }
 
-/// Summary binding a top-level `RegionItem::CallNode` (at `item_index`) to its verified summary.
+/// Summary binding a `RegionItem::CallNode` (at `item_index`) to its verified summary,
+/// optionally carrying recursive `child_summaries` for nested `L2+` call bodies.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CallSummaryEntry {
     pub item_index: usize,
     pub summary: CallSummaryKind,
+    #[serde(default)]
+    pub child_summaries: Vec<CallSummaryEntry>,
 }
 
 /// Complete, independently micro-verifiable compositional hierarchical ITS certificate.
@@ -193,16 +196,6 @@ fn sub_slot_exact(
     }
 }
 
-fn sub_slot_affine(e: &ItsLinExpr, w: usize, q_expr: &ItsLinExpr) -> Option<ItsLinExpr> {
-    let cq = e.coeffs[w];
-    let base = ItsLinExpr::new(e.coeffs[..w].to_vec(), e.constant);
-    if cq == 0 {
-        Some(base)
-    } else {
-        lin_add(&base, &lin_scale(q_expr, cq)?)
-    }
-}
-
 fn resize_expr(e: &ItsLinExpr, dim: usize) -> ItsLinExpr {
     let mut c = e.coeffs.clone();
     c.resize(dim, 0);
@@ -237,11 +230,15 @@ fn resize_conj(c: &ItsConjunction, dim: usize) -> ItsConjunction {
 mod verify;
 pub(crate) use verify::{
     body_is_noop_under_zeros, compute_body_must_zero, extract_flat_call_ops, ops_write_var,
-    verify_affine_drain_body, verify_call_summary_static, verify_divmod_body,
+    verify_affine_drain_body, verify_call_entry_static, verify_divmod_body,
+    verify_onehot_ring_body,
 };
-use verify::{propagate_must_zero_flat, sym_exec_flat_ops, verify_onehot_ring_body, BodyBranch};
+use verify::{
+    propagate_must_zero_flat, sym_exec_flat_ops, sym_exec_region_with_summaries, BodyBranch,
+};
 
 mod lower;
+use lower::infer_call_entry_candidates;
 pub(crate) use lower::lower_region_pass_to_its;
 
 fn infer_call_candidates(
@@ -706,15 +703,15 @@ pub fn try_prove_compositional_hier(
             match item {
                 RegionItem::FlatBlock(ops) => propagate_must_zero_flat(ops, &mut z),
                 RegionItem::CallNode { .. } => {
-                    let cands = infer_call_candidates(region, idx, &anchor_i64, &z);
+                    let cands = infer_call_entry_candidates(region, idx, &anchor_i64, &z, 4);
                     if cands.is_empty() {
                         ok = false;
                         break;
                     }
-                    if !matches!(cands[0], CallSummaryKind::DeadCall { .. }) {
+                    if !matches!(cands[0].summary, CallSummaryKind::DeadCall { .. }) {
                         z.fill(false);
                     }
-                    per_call.push((idx, cands));
+                    per_call.push(cands);
                 }
             }
         }
@@ -722,15 +719,12 @@ pub fn try_prove_compositional_hier(
             continue;
         }
         let mut combos: Vec<Vec<CallSummaryEntry>> = vec![Vec::new()];
-        for (idx, cands) in per_call {
+        for cands in per_call {
             let mut next = Vec::new();
             'outer: for base in &combos {
                 for cand in &cands {
                     let mut c = base.clone();
-                    c.push(CallSummaryEntry {
-                        item_index: idx,
-                        summary: cand.clone(),
-                    });
+                    c.push(cand.clone());
                     next.push(c);
                     if next.len() >= 16 {
                         break 'outer;
@@ -816,9 +810,7 @@ pub fn verify_hier_its_cert(
         return Err(ProofError::InvalidHierarchicalItsCertificate);
     }
     for (entry, &exp_idx) in cert.call_summaries.iter().zip(&expected) {
-        if entry.item_index != exp_idx
-            || !verify_call_summary_static(region, exp_idx, &entry.summary)
-        {
+        if entry.item_index != exp_idx || !verify_call_entry_static(region, entry) {
             return Err(ProofError::InvalidHierarchicalItsCertificate);
         }
     }

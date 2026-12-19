@@ -6,12 +6,18 @@
 use blind_bigint::Nat;
 use blind_ir::{CompactOp, RegionIr, RegionItem};
 use blind_its::{
-    ItsConjunction, ItsLinExpr, ItsLinIneq, MultiLocIts, MultiLocMode, MultiLocRule,
-    MultiLocSafetyQuery, MultiLocSpec,
+    ItsConjunction, ItsDivWitness, ItsLinExpr, ItsLinIneq, ItsModGuard, MultiLocIts, MultiLocMode,
+    MultiLocRule, MultiLocSafetyQuery, MultiLocSpec,
 };
 use serde::Serialize;
 
+use crate::hierarchy::compositional_prove::{
+    verify_affine_drain_body, verify_divmod_body, verify_onehot_ring_body, CallSummaryKind,
+    DeadCallReason,
+};
 use crate::hierarchy::hier_slice::validate_region_disjoint;
+
+use super::MultiLocCallSummary;
 
 pub(super) const MAX_MULTILOC_L1_WIDTH: usize = 12;
 pub(super) const MAX_MULTILOC_DEPTH: usize = 4;
@@ -26,6 +32,8 @@ pub struct LoweredHierMultiLoc {
     /// `call_locs[k] = (in_call_loc, post_loc)` for the `k`-th `CallNode` in tree pre-order.
     pub call_locs: Vec<(usize, usize)>,
     pub stop_var: usize,
+    /// Dedicated error location allocated when `call_summaries` is non-empty.
+    pub err_loc: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -90,6 +98,17 @@ pub(super) fn lin_add(a: &ItsLinExpr, b: &ItsLinExpr) -> Option<ItsLinExpr> {
         coeffs?,
         a.constant.checked_add(b.constant)?,
     ))
+}
+
+fn lin_scale(a: &ItsLinExpr, k: i64) -> Option<ItsLinExpr> {
+    let coeffs: Option<Vec<i64>> = a.coeffs.iter().map(|&c| c.checked_mul(k)).collect();
+    Some(ItsLinExpr::new(coeffs?, a.constant.checked_mul(k)?))
+}
+
+fn extend_expr_dim(e: &ItsLinExpr, dim: usize) -> ItsLinExpr {
+    let mut c = e.coeffs.clone();
+    c.resize(dim, 0);
+    ItsLinExpr::new(c, e.constant)
 }
 
 fn lin_is_zero(e: &ItsLinExpr) -> bool {
@@ -284,14 +303,16 @@ fn build_call_tree(
     Some((pre_ops, calls))
 }
 
-struct LowerCtx {
+struct LowerCtx<'a> {
     width: usize,
     base_nonneg: ItsConjunction,
     next_loc: usize,
+    err_loc: Option<usize>,
+    summaries: &'a [MultiLocCallSummary],
     rules: Vec<MultiLocRule>,
 }
 
-impl LowerCtx {
+impl LowerCtx<'_> {
     #[allow(clippy::too_many_arguments)]
     fn emit_chunked_ops(
         &mut self,
@@ -353,9 +374,344 @@ impl LowerCtx {
                     guard: br.guard,
                     mod_guards: Vec::new(),
                     update: br.state,
+                    div_witnesses: Vec::new(),
                 });
             }
             cur_from = cur_to;
+        }
+        Some(())
+    }
+
+    fn emit_err_eq_violation(
+        &mut self,
+        tag: &str,
+        from_loc: usize,
+        err_loc: usize,
+        expr: &ItsLinExpr,
+        target: i64,
+    ) -> Option<()> {
+        // Violation 1: expr >= target + 1
+        let mut g_hi = self.base_nonneg.clone();
+        push_unique_ineq(&mut g_hi, ineq_ge(expr, target.checked_add(1)?)?);
+        self.rules.push(MultiLocRule {
+            name: format!("{tag}_hi"),
+            from_loc,
+            to_loc: err_loc,
+            guard: g_hi,
+            mod_guards: Vec::new(),
+            update: id_state(self.width),
+            div_witnesses: Vec::new(),
+        });
+        // Violation 2: expr <= target - 1 (only needed if target > 0 or expr can be < target)
+        let mut g_lo = self.base_nonneg.clone();
+        push_unique_ineq(&mut g_lo, ineq_le(expr, target.checked_sub(1)?)?);
+        self.rules.push(MultiLocRule {
+            name: format!("{tag}_lo"),
+            from_loc,
+            to_loc: err_loc,
+            guard: g_lo,
+            mod_guards: Vec::new(),
+            update: id_state(self.width),
+            div_witnesses: Vec::new(),
+        });
+        Some(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_divmod_summary_edges(
+        &mut self,
+        tag: &str,
+        node: &CallTreeNode,
+        d: i64,
+        q_var: usize,
+        total: &ItsLinExpr,
+        extra_deltas: &[(usize, i64)],
+        set_rem: impl Fn(&mut [ItsLinExpr], i64),
+    ) -> Option<()> {
+        let (w, tu, gu, cu) = (self.width, node.timer, node.guard, node.counter);
+        if let Some(g) = gu {
+            let mut g_skip = self.base_nonneg.clone();
+            push_unique_ineq(&mut g_skip, ineq_le(&ItsLinExpr::var(w, g), 0)?);
+            self.rules.push(MultiLocRule {
+                name: format!("{tag}_skip"),
+                from_loc: node.in_loc,
+                to_loc: node.post_loc,
+                guard: g_skip,
+                mod_guards: Vec::new(),
+                update: id_state(w),
+                div_witnesses: Vec::new(),
+            });
+        }
+        for rem in 0..d {
+            let mut g_rem = self.base_nonneg.clone();
+            if let Some(g) = gu {
+                push_unique_ineq(&mut g_rem, ineq_ge(&ItsLinExpr::var(w, g), 1)?);
+            }
+            let mut upd: Vec<ItsLinExpr> = (0..w)
+                .map(|v| extend_expr_dim(&ItsLinExpr::var(w, v), w + 1))
+                .collect();
+            let t_ext = extend_expr_dim(&ItsLinExpr::var(w, tu), w + 1);
+            upd[q_var] = ItsLinExpr::var(w + 1, w);
+            set_rem(&mut upd, rem);
+            upd[tu] = lin_const(w + 1, 0);
+            if let Some(c) = cu {
+                upd[c] = lin_add(&upd[c], &t_ext)?;
+            }
+            for &(ev, ed) in extra_deltas {
+                upd[ev] = lin_add(&upd[ev], &lin_scale(&t_ext, ed)?)?;
+            }
+            self.rules.push(MultiLocRule {
+                name: format!("{tag}_r{rem}"),
+                from_loc: node.in_loc,
+                to_loc: node.post_loc,
+                guard: g_rem,
+                mod_guards: vec![ItsModGuard::new(
+                    total.coeffs.clone(),
+                    d,
+                    (rem - total.constant).rem_euclid(d),
+                )],
+                update: upd,
+                div_witnesses: vec![ItsDivWitness {
+                    divisor: d,
+                    expr: total.clone(),
+                    remainder: rem,
+                }],
+            });
+        }
+        Some(())
+    }
+
+    fn emit_summarized_call(
+        &mut self,
+        k: usize,
+        node: &CallTreeNode,
+        summary: &CallSummaryKind,
+        err_loc: usize,
+    ) -> Option<()> {
+        let w = self.width;
+        if !node.inner_calls.is_empty() {
+            return None;
+        }
+        let (tu, gu, cu) = (node.timer, node.guard, node.counter);
+        match summary {
+            CallSummaryKind::DeadCall { reason } => {
+                let zv = match reason {
+                    DeadCallReason::TimerZero => tu,
+                    DeadCallReason::GuardZero { guard_var } => {
+                        if gu != Some(*guard_var) {
+                            return None;
+                        }
+                        *guard_var
+                    }
+                };
+                let mut g_err = self.base_nonneg.clone();
+                push_unique_ineq(&mut g_err, ineq_ge(&ItsLinExpr::var(w, zv), 1)?);
+                self.rules.push(MultiLocRule {
+                    name: format!("call_{k}_dead_err"),
+                    from_loc: node.in_loc,
+                    to_loc: err_loc,
+                    guard: g_err,
+                    mod_guards: Vec::new(),
+                    update: id_state(w),
+                    div_witnesses: Vec::new(),
+                });
+                let mut g_ok = self.base_nonneg.clone();
+                push_unique_ineq(&mut g_ok, ineq_le(&ItsLinExpr::var(w, zv), 0)?);
+                self.rules.push(MultiLocRule {
+                    name: format!("call_{k}_dead_sum"),
+                    from_loc: node.in_loc,
+                    to_loc: node.post_loc,
+                    guard: g_ok,
+                    mod_guards: Vec::new(),
+                    update: id_state(w),
+                    div_witnesses: Vec::new(),
+                });
+            }
+            CallSummaryKind::AffineDrainCall(aff) => {
+                if !verify_affine_drain_body(&node.pre_ops, w, tu, gu, cu, aff) {
+                    return None;
+                }
+                for (fi, &(fv, fc)) in aff.fixed_vars.iter().enumerate() {
+                    self.emit_err_eq_violation(
+                        &format!("call_{k}_fix{fi}_err"),
+                        node.in_loc,
+                        err_loc,
+                        &ItsLinExpr::var(w, fv),
+                        fc,
+                    )?;
+                }
+                let g_drains =
+                    gu.is_some_and(|g| aff.deltas.iter().any(|&(v, d)| v == g && d == -1));
+                let build_aff_upd =
+                    |done: &ItsLinExpr, t_after: ItsLinExpr| -> Option<Vec<ItsLinExpr>> {
+                        let mut st = id_state(w);
+                        for &(dv, delta) in &aff.deltas {
+                            st[dv] = lin_add(&st[dv], &lin_scale(done, delta)?)?;
+                        }
+                        st[tu] = t_after;
+                        if let Some(c) = cu {
+                            st[c] = lin_add(&st[c], done)?;
+                        }
+                        Some(st)
+                    };
+                let t_var = ItsLinExpr::var(w, tu);
+                if g_drains {
+                    let g_var = ItsLinExpr::var(w, gu?);
+                    let diff = g_var.sub(&t_var)?;
+                    let mut g1 = self.base_nonneg.clone();
+                    push_unique_ineq(&mut g1, ineq_ge(&diff, 0)?);
+                    self.rules.push(MultiLocRule {
+                        name: format!("call_{k}_aff_t"),
+                        from_loc: node.in_loc,
+                        to_loc: node.post_loc,
+                        guard: g1,
+                        mod_guards: Vec::new(),
+                        update: build_aff_upd(&t_var, lin_const(w, 0))?,
+                        div_witnesses: Vec::new(),
+                    });
+                    let mut g2 = self.base_nonneg.clone();
+                    push_unique_ineq(&mut g2, ineq_le(&diff, -1)?);
+                    self.rules.push(MultiLocRule {
+                        name: format!("call_{k}_aff_g"),
+                        from_loc: node.in_loc,
+                        to_loc: node.post_loc,
+                        guard: g2,
+                        mod_guards: Vec::new(),
+                        update: build_aff_upd(&g_var, t_var.sub(&g_var)?)?,
+                        div_witnesses: Vec::new(),
+                    });
+                } else if let Some(g) = gu {
+                    let mut g_skip = self.base_nonneg.clone();
+                    push_unique_ineq(&mut g_skip, ineq_le(&ItsLinExpr::var(w, g), 0)?);
+                    self.rules.push(MultiLocRule {
+                        name: format!("call_{k}_aff_skip"),
+                        from_loc: node.in_loc,
+                        to_loc: node.post_loc,
+                        guard: g_skip,
+                        mod_guards: Vec::new(),
+                        update: id_state(w),
+                        div_witnesses: Vec::new(),
+                    });
+                    let mut g_go = self.base_nonneg.clone();
+                    push_unique_ineq(&mut g_go, ineq_ge(&ItsLinExpr::var(w, g), 1)?);
+                    self.rules.push(MultiLocRule {
+                        name: format!("call_{k}_aff_go"),
+                        from_loc: node.in_loc,
+                        to_loc: node.post_loc,
+                        guard: g_go,
+                        mod_guards: Vec::new(),
+                        update: build_aff_upd(&t_var, lin_const(w, 0))?,
+                        div_witnesses: Vec::new(),
+                    });
+                } else {
+                    self.rules.push(MultiLocRule {
+                        name: format!("call_{k}_aff_sum"),
+                        from_loc: node.in_loc,
+                        to_loc: node.post_loc,
+                        guard: self.base_nonneg.clone(),
+                        mod_guards: Vec::new(),
+                        update: build_aff_upd(&t_var, lin_const(w, 0))?,
+                        div_witnesses: Vec::new(),
+                    });
+                }
+            }
+            CallSummaryKind::DivModCall(dm) => {
+                if !verify_divmod_body(&node.pre_ops, w, tu, gu, cu, dm) {
+                    return None;
+                }
+                let d = dm.divisor as i64;
+                for (fi, &(fv, fc)) in dm.fixed_vars.iter().enumerate() {
+                    self.emit_err_eq_violation(
+                        &format!("call_{k}_fix{fi}_err"),
+                        node.in_loc,
+                        err_loc,
+                        &ItsLinExpr::var(w, fv),
+                        fc,
+                    )?;
+                }
+                let sum_rs = lin_add(
+                    &ItsLinExpr::var(w, dm.remainder_var),
+                    &ItsLinExpr::var(w, dm.complement_var),
+                )?;
+                self.emit_err_eq_violation(
+                    &format!("call_{k}_dm_err"),
+                    node.in_loc,
+                    err_loc,
+                    &sum_rs,
+                    d - 1,
+                )?;
+                let total = lin_add(
+                    &lin_add(
+                        &lin_scale(&ItsLinExpr::var(w, dm.quotient_var), d)?,
+                        &ItsLinExpr::var(w, dm.remainder_var),
+                    )?,
+                    &ItsLinExpr::var(w, tu),
+                )?;
+                self.emit_divmod_summary_edges(
+                    &format!("call_{k}_dm"),
+                    node,
+                    d,
+                    dm.quotient_var,
+                    &total,
+                    &dm.extra_deltas,
+                    |upd, rem| {
+                        upd[dm.remainder_var] = lin_const(w + 1, rem);
+                        upd[dm.complement_var] = lin_const(w + 1, d - 1 - rem);
+                    },
+                )?;
+            }
+            CallSummaryKind::OneHotRingDivMod(ring) => {
+                if !verify_onehot_ring_body(&node.pre_ops, w, tu, gu, cu, ring) {
+                    return None;
+                }
+                let d = ring.ring_vars.len() as i64;
+                for (fi, &(fv, fc)) in ring.fixed_vars.iter().enumerate() {
+                    self.emit_err_eq_violation(
+                        &format!("call_{k}_fix{fi}_err"),
+                        node.in_loc,
+                        err_loc,
+                        &ItsLinExpr::var(w, fv),
+                        fc,
+                    )?;
+                }
+                let mut sum_ring = lin_const(w, 0);
+                for &rv in &ring.ring_vars {
+                    sum_ring = lin_add(&sum_ring, &ItsLinExpr::var(w, rv))?;
+                }
+                self.emit_err_eq_violation(
+                    &format!("call_{k}_ring_err"),
+                    node.in_loc,
+                    err_loc,
+                    &sum_ring,
+                    1,
+                )?;
+                let mut phase_expr = lin_const(w, 0);
+                for (i, &rv) in ring.ring_vars.iter().enumerate().skip(1) {
+                    phase_expr =
+                        lin_add(&phase_expr, &lin_scale(&ItsLinExpr::var(w, rv), i as i64)?)?;
+                }
+                let total = lin_add(
+                    &lin_add(
+                        &lin_scale(&ItsLinExpr::var(w, ring.quotient_var), d)?,
+                        &phase_expr,
+                    )?,
+                    &ItsLinExpr::var(w, tu),
+                )?;
+                self.emit_divmod_summary_edges(
+                    &format!("call_{k}_ring"),
+                    node,
+                    d,
+                    ring.quotient_var,
+                    &total,
+                    &ring.extra_deltas,
+                    |upd, rem| {
+                        for (i, &rv) in ring.ring_vars.iter().enumerate() {
+                            upd[rv] = lin_const(w + 1, i64::from(i as i64 == rem));
+                        }
+                    },
+                )?;
+            }
+            CallSummaryKind::SingleStepCall { .. } => return None,
         }
         Some(())
     }
@@ -367,6 +723,20 @@ impl LowerCtx {
         parent_adj: Option<(usize, Option<usize>)>,
     ) -> Option<()> {
         let k = (node.in_loc - 1) / 2;
+        if let Some(s_entry) = self.summaries.iter().find(|s| s.call_index == k) {
+            let err_loc = self.err_loc?;
+            self.emit_summarized_call(k, node, &s_entry.summary, err_loc)?;
+            self.emit_chunked_ops(
+                &format!("post_{k}"),
+                &node.post_ops,
+                node.post_loc,
+                next_loc,
+                self.base_nonneg.clone(),
+                parent_adj,
+            )?;
+            return Some(());
+        }
+
         let mut loop_guard = self.base_nonneg.clone();
         push_unique_ineq(
             &mut loop_guard,
@@ -422,6 +792,7 @@ impl LowerCtx {
             guard: exit_timer_guard,
             mod_guards: Vec::new(),
             update: id_state(self.width),
+            div_witnesses: Vec::new(),
         });
 
         // Exit edge 2 (optional): call_guard == 0.
@@ -438,6 +809,7 @@ impl LowerCtx {
                 guard: exit_guard,
                 mod_guards: Vec::new(),
                 update: id_state(self.width),
+                div_witnesses: Vec::new(),
             });
         }
 
@@ -463,6 +835,21 @@ pub fn lower_l1_to_multiloc_its(
     init: &[Nat],
     stop_var: usize,
 ) -> Option<LoweredHierMultiLoc> {
+    lower_l1_to_multiloc_its_with_summaries(region, init, stop_var, &[])
+}
+
+/// Summary-assisted lowering of a hierarchical [`RegionIr`] into a [`MultiLocSpec`]:
+/// when `summaries` is non-empty, allocates a dedicated `err_loc` (`bad_loc = err_loc,
+/// bad_guard = True`), routes halting (`x[stop_var] == 0`) and call-summary precondition
+/// violations to `err_loc`, and replaces each summarized `CallNode` with exact direct edges
+/// `in_loc -> post_loc` (using Upgrade C [`ItsDivWitness`] for `DivModCall`/`OneHotRingDivMod`).
+#[must_use]
+pub fn lower_l1_to_multiloc_its_with_summaries(
+    region: &RegionIr,
+    init: &[Nat],
+    stop_var: usize,
+    summaries: &[MultiLocCallSummary],
+) -> Option<LoweredHierMultiLoc> {
     let width = region.width;
     if !region.has_calls
         || !(1..=MAX_MULTILOC_DEPTH).contains(&region.depth)
@@ -486,6 +873,14 @@ pub fn lower_l1_to_multiloc_its(
     if calls.is_empty() {
         return None;
     }
+    // Validate unique valid call_index entries in `summaries`.
+    for (i, s) in summaries.iter().enumerate() {
+        if s.call_index >= call_locs.len()
+            || summaries[..i].iter().any(|o| o.call_index == s.call_index)
+        {
+            return None;
+        }
+    }
 
     let mut init_ineqs = Vec::with_capacity(2 * width);
     for (v, &val) in init_i64.iter().enumerate() {
@@ -497,12 +892,37 @@ pub fn lower_l1_to_multiloc_its(
         init_ineqs.push(ItsLinIneq::new(neg, val.checked_neg()?));
     }
 
+    let mut next_loc = 1 + 2 * call_locs.len();
+    let err_loc = if summaries.is_empty() {
+        None
+    } else {
+        let e = next_loc;
+        next_loc += 1;
+        Some(e)
+    };
+
     let mut ctx = LowerCtx {
         width,
         base_nonneg: nonneg_conj(width),
-        next_loc: 1 + 2 * call_locs.len(),
+        next_loc,
+        err_loc,
+        summaries,
         rules: Vec::new(),
     };
+
+    if let Some(eloc) = err_loc {
+        let mut halt_g = ctx.base_nonneg.clone();
+        push_unique_ineq(&mut halt_g, ineq_le(&ItsLinExpr::var(width, stop_var), 0)?);
+        ctx.rules.push(MultiLocRule {
+            name: "halt_err".to_owned(),
+            from_loc: 0,
+            to_loc: eloc,
+            guard: halt_g,
+            mod_guards: Vec::new(),
+            update: id_state(width),
+            div_witnesses: Vec::new(),
+        });
+    }
 
     ctx.emit_chunked_ops(
         "enter",
@@ -523,17 +943,25 @@ pub fn lower_l1_to_multiloc_its(
         ctx.emit_call_node(node, next_loc, None)?;
     }
 
-    let mut sv_pos = vec![0i64; width];
-    sv_pos[stop_var] = 1;
-    let mut sv_neg = vec![0i64; width];
-    sv_neg[stop_var] = -1;
-    let query = MultiLocSafetyQuery {
-        bad_loc: 0,
-        bad_guard: ItsConjunction {
-            ineqs: vec![ItsLinIneq::new(sv_pos, 0), ItsLinIneq::new(sv_neg, 0)],
-            mods: Vec::new(),
-        },
-        bad_mod_guards: Vec::new(),
+    let query = if let Some(eloc) = err_loc {
+        MultiLocSafetyQuery {
+            bad_loc: eloc,
+            bad_guard: ItsConjunction::truth(),
+            bad_mod_guards: Vec::new(),
+        }
+    } else {
+        let mut sv_pos = vec![0i64; width];
+        sv_pos[stop_var] = 1;
+        let mut sv_neg = vec![0i64; width];
+        sv_neg[stop_var] = -1;
+        MultiLocSafetyQuery {
+            bad_loc: 0,
+            bad_guard: ItsConjunction {
+                ineqs: vec![ItsLinIneq::new(sv_pos, 0), ItsLinIneq::new(sv_neg, 0)],
+                mods: Vec::new(),
+            },
+            bad_mod_guards: Vec::new(),
+        }
     };
 
     let spec = MultiLocSpec {
@@ -555,5 +983,6 @@ pub fn lower_l1_to_multiloc_its(
         spec,
         call_locs,
         stop_var,
+        err_loc,
     })
 }

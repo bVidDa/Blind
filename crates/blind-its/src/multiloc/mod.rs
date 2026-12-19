@@ -4,24 +4,30 @@
 //! independent certificate micro-verification, multi-location invariant/ranking synthesis,
 //! pure-`LIA` SMT-LIB2 export, and standalone Lean 4.37.0 proof export.
 
+pub mod accel;
 pub mod export;
 mod export_lean;
 mod export_lean_term;
 mod octagon;
 mod polyhedron;
 mod ranking;
+mod ranking_lex;
 pub mod solver;
 pub mod verify;
 
 use serde::{Deserialize, Serialize};
 
-use super::{validate_conjunction, ItsConjunction, ItsLinExpr, ItsLinIneq, ItsModGuard};
+use super::{
+    eval_ext_state, validate_conjunction, validate_div_witnesses, ItsConjunction, ItsDivWitness,
+    ItsLinExpr, ItsLinIneq, ItsModGuard,
+};
 
+pub use accel::accelerate_self_loops;
 pub use export::{export_multiloc_lean4, export_multiloc_smt2};
 pub use solver::verify_multiloc_its;
 pub use verify::verify_multiloc_cert;
 
-/// One guarded affine transition edge `from_loc --(guard ∧ mod_guards / x' = update(x))--> to_loc`.
+/// One guarded affine transition edge `from_loc --(guard ∧ mod_guards ∧ div_witnesses / x' = update(x, q))--> to_loc`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MultiLocRule {
     #[serde(default)]
@@ -33,6 +39,8 @@ pub struct MultiLocRule {
     #[serde(default)]
     pub mod_guards: Vec<ItsModGuard>,
     pub update: Vec<ItsLinExpr>,
+    #[serde(default)]
+    pub div_witnesses: Vec<ItsDivWitness>,
 }
 
 impl MultiLocRule {
@@ -54,12 +62,13 @@ impl MultiLocRule {
         }
     }
 
-    /// Apply this rule's affine update to a concrete integer state.
+    /// Apply this rule's affine (or exact-division-witnessed) update to a concrete integer state.
     #[must_use]
     pub fn apply(&self, state: &[i128]) -> Option<Vec<i128>> {
+        let ext = eval_ext_state(state, &self.div_witnesses)?;
         let mut next = Vec::with_capacity(self.update.len());
         for expr in &self.update {
-            next.push(expr.eval(state)?);
+            next.push(expr.eval(&ext)?);
         }
         Some(next)
     }
@@ -122,6 +131,8 @@ impl MultiLocIts {
                 mods: rule.mod_guards.clone(),
             };
             validate_conjunction(&mg_conj, self.num_vars, &format!("{label}.mod_guards"))?;
+            validate_div_witnesses(&rule.div_witnesses, self.num_vars, &label)?;
+            let ext_dim = self.num_vars + rule.div_witnesses.len();
             if rule.update.len() != self.num_vars {
                 return Err(format!(
                     "{label}.update length {} != num_vars {}",
@@ -130,11 +141,10 @@ impl MultiLocIts {
                 ));
             }
             for (v, expr) in rule.update.iter().enumerate() {
-                if expr.coeffs.len() != self.num_vars {
+                if expr.coeffs.len() != ext_dim {
                     return Err(format!(
-                        "{label}.update[{v}].coeffs length {} != num_vars {}",
+                        "{label}.update[{v}].coeffs length {} != ext_dim {ext_dim}",
                         expr.coeffs.len(),
-                        self.num_vars
                     ));
                 }
             }
@@ -252,10 +262,17 @@ pub enum MultiLocCert {
         per_loc_expr: Vec<ItsLinExpr>,
         per_loc_residues: Vec<Vec<i64>>,
     },
-    /// Per-location linear ranking termination certificate `R_loc(x) >= lower_bound`.
+    /// Per-location 1-level or 2-level lexicographic linear ranking termination certificate,
+    /// optionally supported by a per-location inductive invariant `per_loc_inv`.
     PerLocRanking {
         per_loc_rank: Vec<ItsLinExpr>,
         lower_bound: i64,
+        #[serde(default)]
+        per_loc_inv: Vec<ItsConjunction>,
+        #[serde(default)]
+        per_loc_rank2: Vec<ItsLinExpr>,
+        #[serde(default)]
+        lower_bound2: i64,
     },
     /// Acyclic / bounded-step termination certificate (no feasible path of length `max_steps + 1`).
     FinitePathTermination { max_steps: usize },
@@ -286,15 +303,14 @@ pub struct MultiLocReport {
 // Internal Exact CFG Graph Utilities (Tarjan SCC, DAG Potential, DAG Depth)
 // ============================================================================
 
-/// Compute Tarjan SCC ranks `scc_rank[loc]` in topological order such that:
-/// - `scc_rank[u] == scc_rank[v]` iff `u` and `v` are in the same SCC.
-/// - For every cross-SCC edge `u -> v`, `scc_rank[v] < scc_rank[u]`.
-pub(crate) fn compute_scc_ranks(its: &MultiLocIts) -> Vec<usize> {
-    let n = its.num_locs;
+/// Compute Tarjan SCC ranks `scc_rank[loc]` on an explicit directed edge list in topological
+/// order such that `scc_rank[u] == scc_rank[v]` iff `u` and `v` are in the same SCC, and
+/// `scc_rank[v] < scc_rank[u]` for every cross-SCC edge `u -> v`.
+pub(crate) fn compute_scc_ranks_on_edges(n: usize, edges: &[(usize, usize)]) -> Vec<usize> {
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for r in &its.rules {
-        if r.from_loc < n && r.to_loc < n && !adj[r.from_loc].contains(&r.to_loc) {
-            adj[r.from_loc].push(r.to_loc);
+    for &(u, v) in edges {
+        if u < n && v < n && !adj[u].contains(&v) {
+            adj[u].push(v);
         }
     }
 
@@ -362,6 +378,12 @@ pub(crate) fn compute_scc_ranks(its: &MultiLocIts) -> Vec<usize> {
         }
     }
     st.scc_rank
+}
+
+/// Compute Tarjan SCC ranks `scc_rank[loc]` for a [`MultiLocIts`].
+pub(crate) fn compute_scc_ranks(its: &MultiLocIts) -> Vec<usize> {
+    let edges: Vec<(usize, usize)> = its.rules.iter().map(|r| (r.from_loc, r.to_loc)).collect();
+    compute_scc_ranks_on_edges(its.num_locs, &edges)
 }
 
 /// Compute a strict decreasing potential `phi[loc] ∈ 0..num_locs` on a directed edge list

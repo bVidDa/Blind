@@ -6,7 +6,8 @@
 use core::fmt::Write;
 
 use super::{
-    ItsCert, ItsConjunction, ItsLinExpr, ItsLinIneq, ItsModGuard, ItsSafetyQuery, NondetIts,
+    ItsCert, ItsConjunction, ItsDivWitness, ItsLinExpr, ItsLinIneq, ItsModGuard, ItsRule,
+    ItsSafetyQuery, NondetIts,
 };
 
 // ============================================================================
@@ -37,9 +38,9 @@ fn smt_or(items: &[String]) -> String {
     smt_op("or", "false", items)
 }
 
-fn smt_params(n: usize) -> String {
+fn smt_params_pfx(pfx: &str, n: usize) -> String {
     (0..n)
-        .map(|i| format!("(x{i} Int)"))
+        .map(|i| format!("({pfx}{i} Int)"))
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -51,20 +52,46 @@ fn smt_vars(pfx: &str, n: usize) -> String {
         .join(" ")
 }
 
-fn smt_lin_terms(coeffs: &[i64], constant: i64) -> String {
+fn emit_smt_decls(s: &mut String, pfxs: &[&str], n: usize) {
+    for &pfx in pfxs {
+        for i in 0..n {
+            let _ = writeln!(s, "(declare-const {pfx}{i} Int)");
+        }
+    }
+}
+
+fn smt_lin_terms_pfx(pfx: &str, n: usize, coeffs: &[i64], constant: i64) -> String {
     let mut parts: Vec<String> = Vec::new();
     for (i, &c) in coeffs.iter().enumerate() {
+        let var = if i < n {
+            format!("{pfx}{i}")
+        } else {
+            format!("q{}", i - n)
+        };
         match c {
             0 => {}
-            1 => parts.push(format!("x{i}")),
-            -1 => parts.push(format!("(- x{i})")),
-            k => parts.push(format!("(* {} x{i})", smt_int(i128::from(k)))),
+            1 => parts.push(var),
+            -1 => parts.push(format!("(- {var})")),
+            k => parts.push(format!("(* {} {var})", smt_int(i128::from(k)))),
         }
     }
     if constant != 0 {
         parts.push(smt_int(i128::from(constant)));
     }
     smt_op("+", "0", &parts)
+}
+
+fn smt_lin_terms(coeffs: &[i64], constant: i64) -> String {
+    smt_lin_terms_pfx("x", coeffs.len(), coeffs, constant)
+}
+
+fn smt_div_eq(pfx: &str, j: usize, dw: &ItsDivWitness) -> String {
+    format!(
+        "(= (* {} q{j}) (- {} {}))",
+        smt_int(i128::from(dw.divisor)),
+        smt_lin_terms_pfx(pfx, dw.expr.coeffs.len(), &dw.expr.coeffs, dw.expr.constant),
+        smt_int(i128::from(dw.remainder))
+    )
 }
 
 fn smt_ineq(iq: &ItsLinIneq) -> String {
@@ -92,29 +119,18 @@ fn smt_mod(mg: &ItsModGuard) -> String {
     )
 }
 
-fn smt_conj(conj: &ItsConjunction) -> String {
-    let mut parts = Vec::with_capacity(conj.ineqs.len() + conj.mods.len());
-    for iq in &conj.ineqs {
-        parts.push(smt_ineq(iq));
-    }
-    for mg in &conj.mods {
-        parts.push(smt_mod(mg));
-    }
+fn smt_inv_body(eqs: &[ItsLinIneq], ineqs: &[ItsLinIneq], mods: &[ItsModGuard]) -> String {
+    let parts: Vec<String> = eqs
+        .iter()
+        .map(smt_eq)
+        .chain(ineqs.iter().map(smt_ineq))
+        .chain(mods.iter().map(smt_mod))
+        .collect();
     smt_and(&parts)
 }
 
-fn smt_inv_body(eqs: &[ItsLinIneq], ineqs: &[ItsLinIneq], mods: &[ItsModGuard]) -> String {
-    let mut parts = Vec::with_capacity(eqs.len() + ineqs.len() + mods.len());
-    for eq in eqs {
-        parts.push(smt_eq(eq));
-    }
-    for iq in ineqs {
-        parts.push(smt_ineq(iq));
-    }
-    for mg in mods {
-        parts.push(smt_mod(mg));
-    }
-    smt_and(&parts)
+fn smt_conj(conj: &ItsConjunction) -> String {
+    smt_inv_body(&[], &conj.ineqs, &conj.mods)
 }
 
 fn smt_step_args(rule_idx: usize, n: usize, args: &str) -> String {
@@ -130,8 +146,9 @@ fn smt_step_args(rule_idx: usize, n: usize, args: &str) -> String {
 #[must_use]
 pub fn export_its_smt2(its: &NondetIts, query: &ItsSafetyQuery, cert: &ItsCert) -> String {
     let n = its.dim();
-    let params = smt_params(n);
+    let params = smt_params_pfx("x", n);
     let x_vars = smt_vars("x", n);
+    let y_vars = smt_vars("y", n);
     let var_map = its
         .vars
         .iter()
@@ -159,37 +176,65 @@ pub fn export_its_smt2(its: &NondetIts, query: &ItsSafetyQuery, cert: &ItsCert) 
             "(define-fun Guard_{rj} ({params}) Bool\n  {}\n)",
             smt_conj(&rule.guard)
         );
-        for (i, expr) in rule.update.iter().enumerate() {
+        let k = rule.div_witnesses.len();
+        if k == 0 {
+            for (i, expr) in rule.update.iter().enumerate() {
+                let _ = writeln!(
+                    s,
+                    "(define-fun Step_{rj}_{i} ({params}) Int {})",
+                    smt_lin_terms(&expr.coeffs, expr.constant)
+                );
+            }
+        } else {
+            let qp = smt_params_pfx("q", k);
+            let qv = smt_vars("q", k);
+            let yp = smt_params_pfx("y", n);
+            for (i, expr) in rule.update.iter().enumerate() {
+                let _ = writeln!(
+                    s,
+                    "(define-fun Step_{rj}_{i} ({params} {qp}) Int {})",
+                    smt_lin_terms_pfx("x", n, &expr.coeffs, expr.constant)
+                );
+            }
+            let mut body = vec![format!("(Guard_{rj} {x_vars})")];
+            for (j, dw) in rule.div_witnesses.iter().enumerate() {
+                body.push(smt_div_eq("x", j, dw));
+            }
+            for i in 0..n {
+                body.push(format!("(= y{i} (Step_{rj}_{i} {x_vars} {qv}))"));
+            }
             let _ = writeln!(
                 s,
-                "(define-fun Step_{rj}_{i} ({params}) Int {})",
-                smt_lin_terms(&expr.coeffs, expr.constant)
+                "(define-fun Trans_{rj} ({params} {yp}) Bool\n  (exists ({qp}) {})\n)",
+                smt_and(&body)
             );
         }
     }
     let _ = writeln!(s);
 
     let emit_inv_base_and_step = |s: &mut String| {
-        // VC1: Init => Inv
         let _ = writeln!(s, "; VC1 (Base): Init => Inv\n(push 1)");
-        for i in 0..n {
-            let _ = writeln!(s, "(declare-const x{i} Int)");
-        }
+        emit_smt_decls(s, &["x"], n);
         let _ = writeln!(
             s,
             "(assert (and (Init {x_vars}) (not (Inv {x_vars}))))\n(check-sat) ; expected: unsat\n(pop 1)\n"
         );
-        // VC2_j: Inv /\ Guard_j => Inv'
-        for rj in 0..its.rules.len() {
-            let next_args = smt_step_args(rj, n, &x_vars);
+        for (rj, rule) in its.rules.iter().enumerate() {
             let _ = writeln!(s, "; VC2_{rj} (Inductive Step, rule {rj})\n(push 1)");
-            for i in 0..n {
-                let _ = writeln!(s, "(declare-const x{i} Int)");
+            if rule.div_witnesses.is_empty() {
+                emit_smt_decls(s, &["x"], n);
+                let next_args = smt_step_args(rj, n, &x_vars);
+                let _ = writeln!(
+                    s,
+                    "(assert (and (Inv {x_vars}) (Guard_{rj} {x_vars}) (not (Inv {next_args}))))\n(check-sat) ; expected: unsat\n(pop 1)\n"
+                );
+            } else {
+                emit_smt_decls(s, &["x", "y"], n);
+                let _ = writeln!(
+                    s,
+                    "(assert (and (Inv {x_vars}) (Trans_{rj} {x_vars} {y_vars}) (not (Inv {y_vars}))))\n(check-sat) ; expected: unsat\n(pop 1)\n"
+                );
             }
-            let _ = writeln!(
-                s,
-                "(assert (and (Inv {x_vars}) (Guard_{rj} {x_vars}) (not (Inv {next_args}))))\n(check-sat) ; expected: unsat\n(pop 1)\n"
-            );
         }
     };
 
@@ -238,21 +283,26 @@ pub fn export_its_smt2(its: &NondetIts, query: &ItsSafetyQuery, cert: &ItsCert) 
             );
             emit_inv_base_and_step(&mut s);
 
-            // VC3_j: Inv /\ Guard_j => Rank' < Rank /\ Rank >= lower_bound
             let lb_s = smt_int(i128::from(*lower_bound));
-            for rj in 0..its.rules.len() {
-                let next_args = smt_step_args(rj, n, &x_vars);
+            for (rj, rule) in its.rules.iter().enumerate() {
                 let _ = writeln!(
                     s,
                     "; VC3_{rj} (Ranking Decrease & Lower Bound, rule {rj})\n(push 1)"
                 );
-                for i in 0..n {
-                    let _ = writeln!(s, "(declare-const x{i} Int)");
+                if rule.div_witnesses.is_empty() {
+                    emit_smt_decls(&mut s, &["x"], n);
+                    let next_args = smt_step_args(rj, n, &x_vars);
+                    let _ = writeln!(
+                        s,
+                        "(assert (and (Inv {x_vars}) (Guard_{rj} {x_vars}) (not (and (< (Rank {next_args}) (Rank {x_vars})) (>= (Rank {x_vars}) {lb_s})))))\n(check-sat) ; expected: unsat\n(pop 1)\n"
+                    );
+                } else {
+                    emit_smt_decls(&mut s, &["x", "y"], n);
+                    let _ = writeln!(
+                        s,
+                        "(assert (and (Inv {x_vars}) (Trans_{rj} {x_vars} {y_vars}) (not (and (< (Rank {y_vars}) (Rank {x_vars})) (>= (Rank {x_vars}) {lb_s})))))\n(check-sat) ; expected: unsat\n(pop 1)\n"
+                    );
                 }
-                let _ = writeln!(
-                    s,
-                    "(assert (and (Inv {x_vars}) (Guard_{rj} {x_vars}) (not (and (< (Rank {next_args}) (Rank {x_vars})) (>= (Rank {x_vars}) {lb_s})))))\n(check-sat) ; expected: unsat\n(pop 1)\n"
-                );
             }
         }
         ItsCert::FiniteStepTermination {
@@ -268,74 +318,72 @@ pub fn export_its_smt2(its: &NondetIts, query: &ItsSafetyQuery, cert: &ItsCert) 
             emit_inv_base_and_step(&mut s);
 
             let m = its.rules.len();
-            match *max_steps {
-                0 => {
-                    for r0 in 0..m {
-                        let _ = writeln!(s, "; VC3_{r0} (0-Step Disabled Guard)\n(push 1)");
-                        for i in 0..n {
-                            let _ = writeln!(s, "(declare-const x{i} Int)");
-                        }
-                        let _ = writeln!(
-                            s,
-                            "(assert (and (Inv {x_vars}) (Guard_{r0} {x_vars})))\n(check-sat) ; expected: unsat\n(pop 1)\n"
-                        );
+            let emit_step_rel = |rj: usize, src: &str, dst_pfx: &str, cl: &mut Vec<String>| {
+                if its.rules[rj].div_witnesses.is_empty() {
+                    cl.push(format!("(Guard_{rj} {src})"));
+                    for i in 0..n {
+                        cl.push(format!("(= {dst_pfx}{i} (Step_{rj}_{i} {src}))"));
                     }
+                } else {
+                    cl.push(format!("(Trans_{rj} {src} {})", smt_vars(dst_pfx, n)));
                 }
-                1 => {
-                    for r0 in 0..m {
-                        let s1 = smt_step_args(r0, n, &x_vars);
-                        for r1 in 0..m {
-                            let _ = writeln!(
-                                s,
-                                "; VC3_{r0}_{r1} (1-Step Guard Disabling: rule {r0} then rule {r1})\n(push 1)"
-                            );
-                            for i in 0..n {
-                                let _ = writeln!(s, "(declare-const x{i} Int)");
-                            }
-                            let _ = writeln!(
-                                s,
-                                "(assert (and (Inv {x_vars}) (Guard_{r0} {x_vars}) (Guard_{r1} {s1})))\n(check-sat) ; expected: unsat\n(pop 1)\n"
-                            );
-                        }
+            };
+            let emit_guard_rel = |rj: usize, pfx: &str, cl: &mut Vec<String>| {
+                let src = smt_vars(pfx, n);
+                if its.rules[rj].div_witnesses.is_empty() {
+                    cl.push(format!("(Guard_{rj} {src})"));
+                } else {
+                    let qp = smt_params_pfx("q", its.rules[rj].div_witnesses.len());
+                    let mut body = vec![format!("(Guard_{rj} {src})")];
+                    for (j, dw) in its.rules[rj].div_witnesses.iter().enumerate() {
+                        body.push(smt_div_eq(pfx, j, dw));
                     }
+                    cl.push(format!("(exists ({qp}) {})", smt_and(&body)));
                 }
-                2 => {
-                    for r0 in 0..m {
-                        let s1_vars = smt_vars("y", n);
-                        for r1 in 0..m {
-                            let s2_vars = smt_vars("z", n);
-                            for r2 in 0..m {
-                                let _ = writeln!(
-                                    s,
-                                    "; VC3_{r0}_{r1}_{r2} (2-Step Guard Disabling)\n(push 1)"
-                                );
-                                for pfx in ["x", "y", "z"] {
-                                    for i in 0..n {
-                                        let _ = writeln!(s, "(declare-const {pfx}{i} Int)");
-                                    }
-                                }
-                                let mut cl = vec![
-                                    format!("(Inv {x_vars})"),
-                                    format!("(Guard_{r0} {x_vars})"),
-                                ];
-                                for i in 0..n {
-                                    cl.push(format!("(= y{i} (Step_{r0}_{i} {x_vars}))"));
-                                }
-                                cl.push(format!("(Guard_{r1} {s1_vars})"));
-                                for i in 0..n {
-                                    cl.push(format!("(= z{i} (Step_{r1}_{i} {s1_vars}))"));
-                                }
-                                cl.push(format!("(Guard_{r2} {s2_vars})"));
-                                let _ = writeln!(
-                                    s,
-                                    "(assert {})\n(check-sat) ; expected: unsat\n(pop 1)\n",
-                                    smt_and(&cl)
-                                );
-                            }
+            };
+            if *max_steps <= 2 && m > 0 {
+                let k_len = *max_steps + 1;
+                let pfxs = ["x", "y", "z"];
+                let mut chain = vec![0usize; k_len];
+                loop {
+                    let tag = chain
+                        .iter()
+                        .map(usize::to_string)
+                        .collect::<Vec<_>>()
+                        .join("_");
+                    let _ = writeln!(
+                        s,
+                        "; VC3_{tag} ({max_steps}-Step Guard Disabling)\n(push 1)"
+                    );
+                    emit_smt_decls(&mut s, &pfxs[..k_len], n);
+                    let mut cl = vec![format!("(Inv {x_vars})")];
+                    for step in 0..*max_steps {
+                        let src = smt_vars(pfxs[step], n);
+                        emit_step_rel(chain[step], &src, pfxs[step + 1], &mut cl);
+                    }
+                    emit_guard_rel(chain[*max_steps], pfxs[*max_steps], &mut cl);
+                    let _ = writeln!(
+                        s,
+                        "(assert {})\n(check-sat) ; expected: unsat\n(pop 1)\n",
+                        smt_and(&cl)
+                    );
+                    let mut pos = k_len;
+                    while pos > 0 {
+                        pos -= 1;
+                        chain[pos] += 1;
+                        if chain[pos] < m {
+                            break;
+                        }
+                        chain[pos] = 0;
+                        if pos == 0 {
+                            pos = usize::MAX;
+                            break;
                         }
                     }
+                    if pos == usize::MAX || m == 0 {
+                        break;
+                    }
                 }
-                _ => {}
             }
         }
     }
@@ -354,7 +402,7 @@ fn emit_smt_safety<F>(
     F: Fn(&mut String),
 {
     let n = its.dim();
-    let params = smt_params(n);
+    let params = smt_params_pfx("x", n);
     let x_vars = smt_vars("x", n);
     let unsafe_body = match query {
         ItsSafetyQuery::Safety { unsafe_disjuncts } => {
@@ -394,14 +442,19 @@ fn lean_int(v: i128) -> String {
     }
 }
 
-fn lean_lin_expr(st: &str, coeffs: &[i64], constant: i64) -> String {
+fn lean_lin_expr_ext(st: &str, n: usize, coeffs: &[i64], constant: i64) -> String {
     let mut parts: Vec<String> = Vec::new();
     for (i, &c) in coeffs.iter().enumerate() {
+        let var = if i < n {
+            format!("{st}.x{i}")
+        } else {
+            format!("q{}", i - n)
+        };
         match c {
             0 => {}
-            1 => parts.push(format!("{st}.x{i}")),
-            -1 => parts.push(format!("(-{st}.x{i})")),
-            k => parts.push(format!("{} * {st}.x{i}", lean_int(i128::from(k)))),
+            1 => parts.push(var),
+            -1 => parts.push(format!("(-{var})")),
+            k => parts.push(format!("{} * {var}", lean_int(i128::from(k)))),
         }
     }
     if constant != 0 {
@@ -412,6 +465,10 @@ fn lean_lin_expr(st: &str, coeffs: &[i64], constant: i64) -> String {
     } else {
         parts.join(" + ")
     }
+}
+
+fn lean_lin_expr(st: &str, coeffs: &[i64], constant: i64) -> String {
+    lean_lin_expr_ext(st, coeffs.len(), coeffs, constant)
 }
 
 fn lean_ineq(st: &str, iq: &ItsLinIneq) -> String {
@@ -439,39 +496,24 @@ fn lean_mod(st: &str, mg: &ItsModGuard) -> String {
     )
 }
 
-fn lean_and(parts: &[String]) -> String {
+fn lean_join(parts: &[String], empty: &str, sep: &str) -> String {
     if parts.is_empty() {
-        "True".to_owned()
+        empty.to_owned()
     } else {
         parts
             .iter()
             .map(|p| format!("({p})"))
             .collect::<Vec<_>>()
-            .join(" ∧ ")
+            .join(sep)
     }
+}
+
+fn lean_and(parts: &[String]) -> String {
+    lean_join(parts, "True", " ∧ ")
 }
 
 fn lean_or(parts: &[String]) -> String {
-    if parts.is_empty() {
-        "False".to_owned()
-    } else {
-        parts
-            .iter()
-            .map(|p| format!("({p})"))
-            .collect::<Vec<_>>()
-            .join(" ∨ ")
-    }
-}
-
-fn lean_conj(st: &str, conj: &ItsConjunction) -> String {
-    let mut parts = Vec::with_capacity(conj.ineqs.len() + conj.mods.len());
-    for iq in &conj.ineqs {
-        parts.push(lean_ineq(st, iq));
-    }
-    for mg in &conj.mods {
-        parts.push(lean_mod(st, mg));
-    }
-    lean_and(&parts)
+    lean_join(parts, "False", " ∨ ")
 }
 
 fn lean_inv_clauses(
@@ -480,17 +522,15 @@ fn lean_inv_clauses(
     ineqs: &[ItsLinIneq],
     mods: &[ItsModGuard],
 ) -> Vec<String> {
-    let mut parts = Vec::with_capacity(eqs.len() + ineqs.len() + mods.len());
-    for eq in eqs {
-        parts.push(lean_eq(st, eq));
-    }
-    for iq in ineqs {
-        parts.push(lean_ineq(st, iq));
-    }
-    for mg in mods {
-        parts.push(lean_mod(st, mg));
-    }
-    parts
+    eqs.iter()
+        .map(|e| lean_eq(st, e))
+        .chain(ineqs.iter().map(|i| lean_ineq(st, i)))
+        .chain(mods.iter().map(|m| lean_mod(st, m)))
+        .collect()
+}
+
+fn lean_conj(st: &str, conj: &ItsConjunction) -> String {
+    lean_and(&lean_inv_clauses(st, &[], &conj.ineqs, &conj.mods))
 }
 
 /// Emit Lean 4 tactic closing a goal that is a conjunction of `k` linear/modular `Prop`s.
@@ -502,10 +542,26 @@ fn lean_close_conj(k: usize) -> String {
     }
 }
 
-/// Build an `rcases` pattern for a right-associated disjunction of `m` branches:
-/// `⟨hg, rfl⟩ | ⟨hg, rfl⟩ | ...`.
-fn lean_step_rcases_pattern(m: usize, hg: &str) -> String {
-    vec![format!("⟨{hg}, rfl⟩"); m].join(" | ")
+/// Build an `rcases` pattern for a right-associated disjunction of rule branches.
+fn lean_step_rcases_pattern(rules: &[ItsRule], hg: &str, qpfx: &str) -> String {
+    rules
+        .iter()
+        .map(|rule| {
+            let k = rule.div_witnesses.len();
+            if k == 0 {
+                format!("⟨{hg}, rfl⟩")
+            } else {
+                let mut elems: Vec<String> = (0..k).map(|j| format!("{qpfx}{j}")).collect();
+                elems.push(hg.to_owned());
+                for j in 0..k {
+                    elems.push(format!("{qpfx}w{j}"));
+                }
+                elems.push("rfl".to_owned());
+                format!("⟨{}⟩", elems.join(", "))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
 }
 
 /// Export a self-contained, zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.37.0 proof module
@@ -547,21 +603,62 @@ pub fn export_its_lean4(its: &NondetIts, query: &ItsSafetyQuery, cert: &ItsCert)
             "def Guard_{rj} (s : State) : Prop :=\n  {}\n",
             lean_conj("s", &rule.guard)
         );
+        let k = rule.div_witnesses.len();
         let fields = rule
             .update
             .iter()
             .enumerate()
-            .map(|(i, e)| format!("x{i} := {}", lean_lin_expr("s", &e.coeffs, e.constant)))
+            .map(|(i, e)| {
+                format!(
+                    "x{i} := {}",
+                    lean_lin_expr_ext("s", n, &e.coeffs, e.constant)
+                )
+            })
             .collect::<Vec<_>>()
             .join(", ");
-        let _ = writeln!(
-            s,
-            "def step_{rj} (s : State) : State :=\n  {{ {fields} }}\n"
-        );
+        if k == 0 {
+            let _ = writeln!(
+                s,
+                "def step_{rj} (s : State) : State :=\n  {{ {fields} }}\n"
+            );
+        } else {
+            let qargs = (0..k)
+                .map(|j| format!("q{j}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let _ = writeln!(
+                s,
+                "def step_{rj} (s : State) ({qargs} : Int) : State :=\n  {{ {fields} }}\n"
+            );
+        }
     }
 
-    let step_disj: Vec<String> = (0..its.rules.len())
-        .map(|rj| format!("Guard_{rj} s ∧ s' = step_{rj} s"))
+    let step_disj: Vec<String> = its
+        .rules
+        .iter()
+        .enumerate()
+        .map(|(rj, rule)| {
+            let k = rule.div_witnesses.len();
+            if k == 0 {
+                format!("Guard_{rj} s ∧ s' = step_{rj} s")
+            } else {
+                let qvars = (0..k)
+                    .map(|j| format!("q{j}"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let mut cl = vec![format!("Guard_{rj} s")];
+                for (j, dw) in rule.div_witnesses.iter().enumerate() {
+                    cl.push(format!(
+                        "{} * q{j} = ({}) - {}",
+                        lean_int(i128::from(dw.divisor)),
+                        lean_lin_expr("s", &dw.expr.coeffs, dw.expr.constant),
+                        lean_int(i128::from(dw.remainder))
+                    ));
+                }
+                cl.push(format!("s' = step_{rj} s {qvars}"));
+                format!("∃ {qvars} : Int, {}", cl.join(" ∧ "))
+            }
+        })
         .collect();
     let _ = writeln!(
         s,
@@ -651,7 +748,7 @@ fn emit_lean_inv_defs_and_lemmas(
         let _ = writeln!(
             s,
             "  rcases hs with {}",
-            lean_step_rcases_pattern(its.rules.len(), "hg")
+            lean_step_rcases_pattern(&its.rules, "hg", "q")
         );
         for rj in 0..its.rules.len() {
             let _ = writeln!(s, "  · (try dsimp only [Inv, Guard_{rj}, step_{rj}] at *)");
@@ -754,7 +851,7 @@ fn emit_lean_ranking(
         let _ = writeln!(
             s,
             "  rcases hs with {}",
-            lean_step_rcases_pattern(its.rules.len(), "hg")
+            lean_step_rcases_pattern(&its.rules, "hg", "q")
         );
         for rj in 0..its.rules.len() {
             let _ = writeln!(
@@ -790,7 +887,14 @@ fn emit_lean_ranking(
     );
 }
 
-fn emit_rcases_tree(s: &mut String, m: usize, steps: usize, depth: usize, chosen: &mut Vec<usize>) {
+fn emit_rcases_tree(
+    s: &mut String,
+    rules: &[ItsRule],
+    steps: usize,
+    depth: usize,
+    chosen: &mut Vec<usize>,
+) {
+    let m = rules.len();
     if depth == steps {
         let indent = "  ".repeat(depth);
         let mut names = vec!["Inv".to_owned()];
@@ -810,7 +914,7 @@ fn emit_rcases_tree(s: &mut String, m: usize, steps: usize, depth: usize, chosen
         let _ = writeln!(s, "{indent}  omega");
         return;
     }
-    let pat = lean_step_rcases_pattern(m, &format!("hg{depth}"));
+    let pat = lean_step_rcases_pattern(rules, &format!("hg{depth}"), &format!("q{depth}_"));
     if depth == 0 {
         let _ = writeln!(s, "  rcases h1 with {pat}");
     } else {
@@ -819,7 +923,7 @@ fn emit_rcases_tree(s: &mut String, m: usize, steps: usize, depth: usize, chosen
     }
     for r in 0..m {
         chosen.push(r);
-        emit_rcases_tree(s, m, steps, depth + 1, chosen);
+        emit_rcases_tree(s, rules, steps, depth + 1, chosen);
         chosen.pop();
     }
 }
@@ -855,7 +959,7 @@ fn emit_lean_finite_step(
         let _ = writeln!(s, "  exact False.elim h1\n");
     } else {
         let mut chosen = Vec::with_capacity(steps);
-        emit_rcases_tree(s, m, steps, 0, &mut chosen);
+        emit_rcases_tree(s, &its.rules, steps, 0, &mut chosen);
         let _ = writeln!(s);
     }
     let underscores = vec!["_"; steps + 1].join(" ");

@@ -5,12 +5,14 @@
 
 use core::fmt::Write;
 
-use crate::{ItsConjunction, ItsLinIneq, ItsModGuard};
+use crate::{ItsConjunction, ItsDivWitness, ItsLinIneq, ItsModGuard};
 
 use super::verify::{
     analyze_finite_path, analyze_per_loc_ranking, verify_multiloc_cert, FinitePathAnalysis,
 };
-use super::{MultiLocCert, MultiLocIts, MultiLocMode, MultiLocSafetyQuery, MultiLocSpec};
+use super::{
+    MultiLocCert, MultiLocIts, MultiLocMode, MultiLocRule, MultiLocSafetyQuery, MultiLocSpec,
+};
 
 pub use super::export_lean::export_multiloc_lean4;
 
@@ -42,11 +44,15 @@ fn smt_or(items: &[String]) -> String {
     smt_op("or", "false", items)
 }
 
-fn smt_params(n: usize) -> String {
+fn smt_params_pfx(pfx: &str, n: usize) -> String {
     (0..n)
-        .map(|i| format!("(x{i} Int)"))
+        .map(|i| format!("({pfx}{i} Int)"))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn smt_params(n: usize) -> String {
+    smt_params_pfx("x", n)
 }
 
 fn smt_vars(pfx: &str, n: usize) -> String {
@@ -56,20 +62,62 @@ fn smt_vars(pfx: &str, n: usize) -> String {
         .join(" ")
 }
 
-fn smt_lin_terms(coeffs: &[i64], constant: i64) -> String {
+fn smt_lin_terms_pfx(pfx: &str, n: usize, coeffs: &[i64], constant: i64) -> String {
     let mut parts: Vec<String> = Vec::new();
     for (i, &c) in coeffs.iter().enumerate() {
+        let var = if i < n {
+            format!("{pfx}{i}")
+        } else {
+            format!("q{}", i - n)
+        };
         match c {
             0 => {}
-            1 => parts.push(format!("x{i}")),
-            -1 => parts.push(format!("(- x{i})")),
-            k => parts.push(format!("(* {} x{i})", smt_int(i128::from(k)))),
+            1 => parts.push(var),
+            -1 => parts.push(format!("(- {var})")),
+            k => parts.push(format!("(* {} {var})", smt_int(i128::from(k)))),
         }
     }
     if constant != 0 {
         parts.push(smt_int(i128::from(constant)));
     }
     smt_op("+", "0", &parts)
+}
+
+fn smt_lin_terms(coeffs: &[i64], constant: i64) -> String {
+    smt_lin_terms_pfx("x", coeffs.len(), coeffs, constant)
+}
+
+fn smt_div_eq(pfx: &str, j: usize, dw: &ItsDivWitness) -> String {
+    format!(
+        "(= (* {} q{j}) (- {} {}))",
+        smt_int(i128::from(dw.divisor)),
+        smt_lin_terms_pfx(pfx, dw.expr.coeffs.len(), &dw.expr.coeffs, dw.expr.constant),
+        smt_int(i128::from(dw.remainder))
+    )
+}
+
+fn emit_smt_rule_step_prems(
+    s: &mut String,
+    rj: usize,
+    rule: &MultiLocRule,
+    n: usize,
+    x_vars: &str,
+    y_vars: &str,
+) -> (String, String) {
+    for i in 0..n {
+        let _ = writeln!(s, "(declare-const x{i} Int)");
+    }
+    if rule.div_witnesses.is_empty() {
+        (
+            format!("(Guard_{rj} {x_vars})"),
+            smt_step_args(rj, n, x_vars),
+        )
+    } else {
+        for i in 0..n {
+            let _ = writeln!(s, "(declare-const y{i} Int)");
+        }
+        (format!("(Trans_{rj} {x_vars} {y_vars})"), y_vars.to_owned())
+    }
 }
 
 fn smt_ineq(iq: &ItsLinIneq) -> String {
@@ -136,17 +184,44 @@ pub fn export_multiloc_smt2(spec: &MultiLocSpec, cert: &MultiLocCert) -> Option<
         "(define-fun Init ({params}) Bool\n  {}\n)",
         smt_conj(&its.init_constraints)
     );
+    let y_vars = smt_vars("y", n);
     for (rj, rule) in its.rules.iter().enumerate() {
         let _ = writeln!(
             s,
             "(define-fun Guard_{rj} ({params}) Bool\n  {}\n)",
             smt_conj(&rule.full_guard())
         );
-        for (i, expr) in rule.update.iter().enumerate() {
+        let k = rule.div_witnesses.len();
+        if k == 0 {
+            for (i, expr) in rule.update.iter().enumerate() {
+                let _ = writeln!(
+                    s,
+                    "(define-fun Step_{rj}_{i} ({params}) Int {})",
+                    smt_lin_terms(&expr.coeffs, expr.constant)
+                );
+            }
+        } else {
+            let qp = smt_params_pfx("q", k);
+            let qv = smt_vars("q", k);
+            let yp = smt_params_pfx("y", n);
+            for (i, expr) in rule.update.iter().enumerate() {
+                let _ = writeln!(
+                    s,
+                    "(define-fun Step_{rj}_{i} ({params} {qp}) Int {})",
+                    smt_lin_terms_pfx("x", n, &expr.coeffs, expr.constant)
+                );
+            }
+            let mut body = vec![format!("(Guard_{rj} {x_vars})")];
+            for (j, dw) in rule.div_witnesses.iter().enumerate() {
+                body.push(smt_div_eq("x", j, dw));
+            }
+            for i in 0..n {
+                body.push(format!("(= y{i} (Step_{rj}_{i} {x_vars} {qv}))"));
+            }
             let _ = writeln!(
                 s,
-                "(define-fun Step_{rj}_{i} ({params}) Int {})",
-                smt_lin_terms(&expr.coeffs, expr.constant)
+                "(define-fun Trans_{rj} ({params} {yp}) Bool\n  (exists ({qp}) {})\n)",
+                smt_and(&body)
             );
         }
     }
@@ -196,8 +271,50 @@ pub fn export_multiloc_smt2(spec: &MultiLocSpec, cert: &MultiLocCert) -> Option<
         MultiLocCert::PerLocRanking {
             per_loc_rank,
             lower_bound,
+            per_loc_inv,
+            per_loc_rank2,
+            lower_bound2,
         } => {
-            let analysis = analyze_per_loc_ranking(spec, per_loc_rank, *lower_bound)?;
+            let analysis = analyze_per_loc_ranking(
+                spec,
+                per_loc_rank,
+                *lower_bound,
+                per_loc_inv,
+                per_loc_rank2,
+                *lower_bound2,
+            )?;
+            let has_inv = !per_loc_inv.is_empty();
+            if has_inv {
+                for (loc, inv) in per_loc_inv.iter().enumerate() {
+                    let _ = writeln!(
+                        s,
+                        "(define-fun Inv_{loc} ({params}) Bool\n  {}\n)",
+                        smt_conj(inv)
+                    );
+                }
+                let _ = writeln!(s, "; VC_inv_init\n(push 1)");
+                for i in 0..n {
+                    let _ = writeln!(s, "(declare-const x{i} Int)");
+                }
+                let _ = writeln!(
+                    s,
+                    "(assert (and (Init {x_vars}) (not (Inv_{} {x_vars}))))\n(check-sat) ; expected: unsat\n(pop 1)\n",
+                    its.init_loc
+                );
+                for (rj, rule) in its.rules.iter().enumerate() {
+                    if !analysis.reachable[rule.from_loc] {
+                        continue;
+                    }
+                    let _ = writeln!(s, "; VC_inv_rule_{rj}\n(push 1)");
+                    let (step_rel, next_args) =
+                        emit_smt_rule_step_prems(&mut s, rj, rule, n, &x_vars, &y_vars);
+                    let _ = writeln!(
+                        s,
+                        "(assert (and (Inv_{} {x_vars}) {step_rel} (not (Inv_{} {next_args}))))\n(check-sat) ; expected: unsat\n(pop 1)\n",
+                        rule.from_loc, rule.to_loc
+                    );
+                }
+            }
             for (loc, r) in per_loc_rank.iter().enumerate() {
                 let _ = writeln!(
                     s,
@@ -205,51 +322,92 @@ pub fn export_multiloc_smt2(spec: &MultiLocSpec, cert: &MultiLocCert) -> Option<
                     smt_lin_terms(&r.coeffs, r.constant)
                 );
             }
+            if analysis.is_lex2 {
+                for (loc, r2) in per_loc_rank2.iter().enumerate() {
+                    let _ = writeln!(
+                        s,
+                        "(define-fun Rank2_{loc} ({params}) Int {})",
+                        smt_lin_terms(&r2.coeffs, r2.constant)
+                    );
+                }
+            }
             let _ = writeln!(s);
-            let lb_s = smt_int(i128::from(*lower_bound));
+            let lb1_s = smt_int(i128::from(*lower_bound));
+            let lb2_s = smt_int(i128::from(*lower_bound2));
             let mut emitted = 0usize;
             for (rj, rule) in its.rules.iter().enumerate() {
                 if !analysis.rule_is_intra_scc[rj] {
                     continue;
                 }
-                let next_args = smt_step_args(rj, n, &x_vars);
-                let cmp = if analysis.rule_is_strict[rj] {
-                    "<"
+                let inv_prem = if has_inv {
+                    format!("(Inv_{} {x_vars}) ", rule.from_loc)
                 } else {
-                    "<="
+                    String::new()
                 };
-                let _ = writeln!(
-                    s,
-                    "; VC_rank_dec_{rj} (rule {rj}: {} -> {}, {})\n(push 1)",
-                    rule.from_loc,
-                    rule.to_loc,
-                    if analysis.rule_is_strict[rj] {
-                        "strict"
+                if !analysis.is_lex2 {
+                    let cmp = if analysis.rule_is_strict[rj] {
+                        "<"
                     } else {
-                        "weak, acyclic phi"
-                    }
-                );
-                for i in 0..n {
-                    let _ = writeln!(s, "(declare-const x{i} Int)");
-                }
-                let _ = writeln!(
-                    s,
-                    "(assert (and (Guard_{rj} {x_vars}) (not ({cmp} (Rank_{} {next_args}) (Rank_{} {x_vars})))))\n(check-sat) ; expected: unsat\n(pop 1)\n",
-                    rule.to_loc, rule.from_loc
-                );
-                emitted += 1;
-
-                if analysis.rule_is_bounded[rj] {
-                    let _ = writeln!(s, "; VC_rank_lb_{rj} (rule {rj} lower bound)\n(push 1)");
-                    for i in 0..n {
-                        let _ = writeln!(s, "(declare-const x{i} Int)");
-                    }
+                        "<="
+                    };
+                    let _ = writeln!(s, "; VC_rank_dec_{rj}\n(push 1)");
+                    let (step_rel, next_args) =
+                        emit_smt_rule_step_prems(&mut s, rj, rule, n, &x_vars, &y_vars);
                     let _ = writeln!(
                         s,
-                        "(assert (and (Guard_{rj} {x_vars}) (not (>= (Rank_{} {x_vars}) {lb_s}))))\n(check-sat) ; expected: unsat\n(pop 1)\n",
-                        rule.from_loc
+                        "(assert (and {inv_prem}{step_rel} (not ({cmp} (Rank_{} {next_args}) (Rank_{} {x_vars})))))\n(check-sat) ; expected: unsat\n(pop 1)\n",
+                        rule.to_loc, rule.from_loc
                     );
                     emitted += 1;
+                    if analysis.rule_is_bounded[rj] {
+                        let _ = writeln!(s, "; VC_rank_lb_{rj}\n(push 1)");
+                        let (step_rel, _) =
+                            emit_smt_rule_step_prems(&mut s, rj, rule, n, &x_vars, &y_vars);
+                        let _ = writeln!(
+                            s,
+                            "(assert (and {inv_prem}{step_rel} (not (>= (Rank_{} {x_vars}) {lb1_s}))))\n(check-sat) ; expected: unsat\n(pop 1)\n",
+                            rule.from_loc
+                        );
+                        emitted += 1;
+                    }
+                } else if analysis.rule_is_strict[rj] {
+                    // Tier-1-strict AND bounded: R1' < R1 /\ R1 >= lb1!
+                    let _ = writeln!(s, "; VC_lex1_strict_and_lb_{rj}\n(push 1)");
+                    let (step_rel, next_args) =
+                        emit_smt_rule_step_prems(&mut s, rj, rule, n, &x_vars, &y_vars);
+                    let _ = writeln!(
+                        s,
+                        "(assert (and {inv_prem}{step_rel} (not (and (< (Rank_{} {next_args}) (Rank_{} {x_vars})) (>= (Rank_{} {x_vars}) {lb1_s})))))\n(check-sat) ; expected: unsat\n(pop 1)\n",
+                        rule.to_loc, rule.from_loc, rule.from_loc
+                    );
+                    emitted += 1;
+                } else {
+                    // Tier-2 edge: R1' <= R1 and R2' (< / <=) R2 (and optional R2 >= lb2).
+                    let cmp2 = if analysis.rule_is_strict2[rj] {
+                        "<"
+                    } else {
+                        "<="
+                    };
+                    let _ = writeln!(s, "; VC_lex2_dec_{rj}\n(push 1)");
+                    let (step_rel, next_args) =
+                        emit_smt_rule_step_prems(&mut s, rj, rule, n, &x_vars, &y_vars);
+                    let _ = writeln!(
+                        s,
+                        "(assert (and {inv_prem}{step_rel} (not (and (<= (Rank_{} {next_args}) (Rank_{} {x_vars})) ({cmp2} (Rank2_{} {next_args}) (Rank2_{} {x_vars}))))))\n(check-sat) ; expected: unsat\n(pop 1)\n",
+                        rule.to_loc, rule.from_loc, rule.to_loc, rule.from_loc
+                    );
+                    emitted += 1;
+                    if analysis.rule_is_bounded[rj] {
+                        let _ = writeln!(s, "; VC_lex2_lb_{rj}\n(push 1)");
+                        let (step_rel, _) =
+                            emit_smt_rule_step_prems(&mut s, rj, rule, n, &x_vars, &y_vars);
+                        let _ = writeln!(
+                            s,
+                            "(assert (and {inv_prem}{step_rel} (not (>= (Rank2_{} {x_vars}) {lb2_s}))))\n(check-sat) ; expected: unsat\n(pop 1)\n",
+                            rule.from_loc
+                        );
+                        emitted += 1;
+                    }
                 }
             }
             if emitted == 0 {
@@ -292,15 +450,31 @@ pub fn export_multiloc_smt2(spec: &MultiLocSpec, cert: &MultiLocCert) -> Option<
                             let s0 = smt_vars("s0_", n);
                             let mut clauses = vec![format!("(Init {s0})")];
                             for (step, &rj) in path.iter().enumerate() {
-                                let cur_v = smt_vars(&format!("s{step}_"), n);
-                                clauses.push(format!("(Guard_{rj} {cur_v})"));
+                                let pfx = format!("s{step}_");
+                                let cur_v = smt_vars(&pfx, n);
+                                let rule = &its.rules[rj];
                                 if step + 1 < path.len() {
-                                    let next_step = step + 1;
-                                    for i in 0..n {
-                                        clauses.push(format!(
-                                            "(= s{next_step}_{i} (Step_{rj}_{i} {cur_v}))"
-                                        ));
+                                    let next_pfx = format!("s{}_", step + 1);
+                                    let next_v = smt_vars(&next_pfx, n);
+                                    if rule.div_witnesses.is_empty() {
+                                        clauses.push(format!("(Guard_{rj} {cur_v})"));
+                                        for i in 0..n {
+                                            clauses.push(format!(
+                                                "(= {next_pfx}{i} (Step_{rj}_{i} {cur_v}))"
+                                            ));
+                                        }
+                                    } else {
+                                        clauses.push(format!("(Trans_{rj} {cur_v} {next_v})"));
                                     }
+                                } else if rule.div_witnesses.is_empty() {
+                                    clauses.push(format!("(Guard_{rj} {cur_v})"));
+                                } else {
+                                    let qp = smt_params_pfx("q", rule.div_witnesses.len());
+                                    let mut body = vec![format!("(Guard_{rj} {cur_v})")];
+                                    for (j, dw) in rule.div_witnesses.iter().enumerate() {
+                                        body.push(smt_div_eq(&pfx, j, dw));
+                                    }
+                                    clauses.push(format!("(exists ({qp}) {})", smt_and(&body)));
                                 }
                             }
                             let _ = writeln!(
@@ -351,19 +525,17 @@ fn emit_smt_safety(
         its.init_loc
     );
 
+    let y_vars = smt_vars("y", n);
     for (rj, rule) in its.rules.iter().enumerate() {
-        let next_args = smt_step_args(rj, n, &x_vars);
         let _ = writeln!(
             s,
             "; VC_rule_{rj} (Inductiveness: loc {} -> loc {})\n(push 1)",
             rule.from_loc, rule.to_loc
         );
-        for i in 0..n {
-            let _ = writeln!(s, "(declare-const x{i} Int)");
-        }
+        let (step_rel, next_args) = emit_smt_rule_step_prems(s, rj, rule, n, &x_vars, &y_vars);
         let _ = writeln!(
             s,
-            "(assert (and (Inv_{} {x_vars}) (Guard_{rj} {x_vars}) (not (Inv_{} {next_args}))))\n(check-sat) ; expected: unsat\n(pop 1)\n",
+            "(assert (and (Inv_{} {x_vars}) {step_rel} (not (Inv_{} {next_args}))))\n(check-sat) ; expected: unsat\n(pop 1)\n",
             rule.from_loc, rule.to_loc
         );
     }

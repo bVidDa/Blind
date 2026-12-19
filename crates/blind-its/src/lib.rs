@@ -16,9 +16,9 @@ use serde::{Deserialize, Serialize};
 
 pub use export::{export_its_lean4, export_its_smt2};
 pub use multiloc::{
-    export_multiloc_lean4, export_multiloc_smt2, verify_multiloc_cert, verify_multiloc_its,
-    MultiLocCert, MultiLocIts, MultiLocMode, MultiLocReport, MultiLocRule, MultiLocSafetyQuery,
-    MultiLocSpec, MultiLocVerdict,
+    accelerate_self_loops, export_multiloc_lean4, export_multiloc_smt2, verify_multiloc_cert,
+    verify_multiloc_its, MultiLocCert, MultiLocIts, MultiLocMode, MultiLocReport, MultiLocRule,
+    MultiLocSafetyQuery, MultiLocSpec, MultiLocVerdict,
 };
 pub use verify::{verify_its, verify_its_cert};
 
@@ -70,21 +70,23 @@ impl ItsLinExpr {
         Some(acc)
     }
 
-    /// Compose `self(update(x))`, returning the exact affine expression in `x`.
+    /// Compose `self(update(x))`, returning the exact affine expression in `x` (or `(x, q)` when
+    /// `update` carries auxiliary division-witness variables `q_0..q_{k-1}`).
     #[must_use]
     pub fn compose_update(&self, update: &[ItsLinExpr]) -> Option<ItsLinExpr> {
         let n = self.coeffs.len();
         if update.len() != n {
             return None;
         }
-        let mut out_coeffs = vec![0i128; n];
+        let out_dim = update.first().map_or(n, |u| u.coeffs.len());
+        let mut out_coeffs = vec![0i128; out_dim];
         let mut out_const = i128::from(self.constant);
         for (&c, u) in self.coeffs.iter().zip(update.iter()) {
+            if u.coeffs.len() != out_dim {
+                return None;
+            }
             if c == 0 {
                 continue;
-            }
-            if u.coeffs.len() != n {
-                return None;
             }
             let c128 = i128::from(c);
             out_const = out_const.checked_add(c128.checked_mul(i128::from(u.constant))?)?;
@@ -315,7 +317,76 @@ impl ItsConjunction {
     }
 }
 
-/// One nondeterministic guarded affine transition rule `guard(x) => x' = update(x)`.
+/// Exact Euclidean division witness `divisor * q = expr(x) - remainder` (`divisor >= 2`,
+/// `0 <= remainder < divisor`) introducing an auxiliary integer quotient variable `q`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ItsDivWitness {
+    pub divisor: i64,
+    pub expr: ItsLinExpr,
+    pub remainder: i64,
+}
+
+impl ItsDivWitness {
+    /// Evaluate the exact integer quotient `q = (expr(state) - remainder) / divisor`,
+    /// returning `None` if `expr(state) - remainder` is not divisible by `divisor`.
+    #[must_use]
+    pub fn eval_quotient(&self, state: &[i128]) -> Option<i128> {
+        if self.divisor < 2 || self.remainder < 0 || self.remainder >= self.divisor {
+            return None;
+        }
+        let val = self.expr.eval(state)?;
+        let num = val.checked_sub(i128::from(self.remainder))?;
+        let d = i128::from(self.divisor);
+        if num.rem_euclid(d) != 0 {
+            return None;
+        }
+        Some(num.div_euclid(d))
+    }
+}
+
+/// Evaluate auxiliary division witnesses and build the extended concrete state `(x, q)` of length `n + k`.
+pub(crate) fn eval_ext_state(state: &[i128], div_witnesses: &[ItsDivWitness]) -> Option<Vec<i128>> {
+    if div_witnesses.is_empty() {
+        return Some(state.to_vec());
+    }
+    let mut ext = Vec::with_capacity(state.len() + div_witnesses.len());
+    ext.extend_from_slice(state);
+    for dw in div_witnesses {
+        ext.push(dw.eval_quotient(state)?);
+    }
+    Some(ext)
+}
+
+/// Validate a slice of [`ItsDivWitness`] constraints against state dimension `n`.
+pub(crate) fn validate_div_witnesses(
+    witnesses: &[ItsDivWitness],
+    n: usize,
+    ctx: &str,
+) -> Result<(), String> {
+    for (j, dw) in witnesses.iter().enumerate() {
+        if dw.divisor < 2 {
+            return Err(format!(
+                "{ctx}.div_witnesses[{j}].divisor must be >= 2, got {}",
+                dw.divisor
+            ));
+        }
+        if dw.remainder < 0 || dw.remainder >= dw.divisor {
+            return Err(format!(
+                "{ctx}.div_witnesses[{j}].remainder {} out of range [0, {})",
+                dw.remainder, dw.divisor
+            ));
+        }
+        if dw.expr.coeffs.len() != n {
+            return Err(format!(
+                "{ctx}.div_witnesses[{j}].expr.coeffs length {} != dim {n}",
+                dw.expr.coeffs.len()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// One nondeterministic guarded affine transition rule `guard(x) => x' = update(x, q)`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ItsRule {
     #[serde(default)]
@@ -323,15 +394,18 @@ pub struct ItsRule {
     #[serde(default)]
     pub guard: ItsConjunction,
     pub update: Vec<ItsLinExpr>,
+    #[serde(default)]
+    pub div_witnesses: Vec<ItsDivWitness>,
 }
 
 impl ItsRule {
-    /// Apply this rule's affine update to a concrete state.
+    /// Apply this rule's affine (or exact-division-witnessed) update to a concrete state.
     #[must_use]
     pub fn apply(&self, state: &[i128]) -> Option<Vec<i128>> {
+        let ext = eval_ext_state(state, &self.div_witnesses)?;
         let mut next = Vec::with_capacity(self.update.len());
         for expr in &self.update {
-            next.push(expr.eval(state)?);
+            next.push(expr.eval(&ext)?);
         }
         Some(next)
     }
@@ -367,6 +441,8 @@ impl NondetIts {
                 format!("rule '{}'", rule.name)
             };
             validate_conjunction(&rule.guard, n, &format!("{label}.guard"))?;
+            validate_div_witnesses(&rule.div_witnesses, n, &label)?;
+            let ext_dim = n + rule.div_witnesses.len();
             if rule.update.len() != n {
                 return Err(format!(
                     "{label}.update length {} != dim {n}",
@@ -374,9 +450,9 @@ impl NondetIts {
                 ));
             }
             for (v, expr) in rule.update.iter().enumerate() {
-                if expr.coeffs.len() != n {
+                if expr.coeffs.len() != ext_dim {
                     return Err(format!(
-                        "{label}.update[{v}].coeffs length {} != dim {n}",
+                        "{label}.update[{v}].coeffs length {} != ext_dim {ext_dim}",
                         expr.coeffs.len()
                     ));
                 }

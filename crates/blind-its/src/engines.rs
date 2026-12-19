@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use super::solver::{
     entails_eq, entails_ineq, entails_mod, exact_upper_bound, gcd_i128, gcd_slice, is_unsat,
-    BoundResult,
+    rule_ext_premises, BoundResult,
 };
 use super::solver_search::find_feasible_points;
 use super::verify::verify_inductive_safety;
@@ -60,11 +60,19 @@ pub(crate) fn compute_inductive_octagon(
         }
         let expr = ItsLinExpr::new(form.clone(), 0);
         for rule in &its.rules {
-            if let Some(comp) = expr.compose_update(&rule.update) {
-                if let BoundResult::Bounded(ub) =
-                    exact_upper_bound(n, &[], &rule.guard.ineqs, &rule.guard.mods, &comp)
-                {
-                    ts.push(ub);
+            if let Some((ext_dim, ext_eqs, ext_ineqs, ext_mods)) = rule_ext_premises(
+                n,
+                &[],
+                &rule.guard.ineqs,
+                &rule.guard.mods,
+                &rule.div_witnesses,
+            ) {
+                if let Some(comp) = expr.compose_update(&rule.update) {
+                    if let BoundResult::Bounded(ub) =
+                        exact_upper_bound(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &comp)
+                    {
+                        ts.push(ub);
+                    }
                 }
             }
             if let BoundResult::Bounded(ub) =
@@ -97,7 +105,13 @@ pub(crate) fn compute_inductive_octagon(
         for rule in &its.rules {
             let mut prem_ineqs = cur_ineqs.clone();
             prem_ineqs.extend(rule.guard.ineqs.iter().cloned());
-            if is_unsat(n, &[], &prem_ineqs, &rule.guard.mods) {
+            let Some((ext_dim, ext_eqs, ext_ineqs, ext_mods)) =
+                rule_ext_premises(n, &[], &prem_ineqs, &rule.guard.mods, &rule.div_witnesses)
+            else {
+                next_bounds.fill(None);
+                continue;
+            };
+            if is_unsat(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods) {
                 continue;
             }
             for (fi, form) in forms.iter().enumerate() {
@@ -109,7 +123,7 @@ pub(crate) fn compute_inductive_octagon(
                     next_bounds[fi] = None;
                     continue;
                 };
-                match exact_upper_bound(n, &[], &prem_ineqs, &rule.guard.mods, &comp) {
+                match exact_upper_bound(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &comp) {
                     BoundResult::Unsat => {}
                     BoundResult::Unbounded => next_bounds[fi] = None,
                     BoundResult::Bounded(ub) => {
@@ -157,7 +171,17 @@ pub(crate) fn compute_inductive_octagon(
                     };
                     let mut prem_ineqs = cur_ineqs.clone();
                     prem_ineqs.extend(rule.guard.ineqs.iter().cloned());
-                    if !entails_ineq(n, &[], &prem_ineqs, &rule.guard.mods, &next_t) {
+                    let Some((ext_dim, ext_eqs, ext_ineqs, ext_mods)) = rule_ext_premises(
+                        n,
+                        &[],
+                        &prem_ineqs,
+                        &rule.guard.mods,
+                        &rule.div_witnesses,
+                    ) else {
+                        ok = false;
+                        break;
+                    };
+                    if !entails_ineq(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &next_t) {
                         ok = false;
                         break;
                     }
@@ -493,7 +517,17 @@ pub(crate) fn discover_affine_equalities(its: &NondetIts) -> Vec<ItsLinIneq> {
                     ok = false;
                     break;
                 };
-                if !entails_eq(n, &eqs, &rule.guard.ineqs, &rule.guard.mods, &next_eq) {
+                let Some((ext_dim, ext_eqs, ext_ineqs, ext_mods)) = rule_ext_premises(
+                    n,
+                    &eqs,
+                    &rule.guard.ineqs,
+                    &rule.guard.mods,
+                    &rule.div_witnesses,
+                ) else {
+                    ok = false;
+                    break;
+                };
+                if !entails_eq(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &next_eq) {
                     ok = false;
                     break;
                 }
@@ -563,7 +597,13 @@ pub(crate) fn discover_farkas_polyhedron(
             };
             let mut prem = test_ineqs.clone();
             prem.extend(rule.guard.ineqs.iter().cloned());
-            if !entails_ineq(n, &eqs, &prem, &rule.guard.mods, &next_c) {
+            let Some((ext_dim, ext_eqs, ext_ineqs, ext_mods)) =
+                rule_ext_premises(n, &eqs, &prem, &rule.guard.mods, &rule.div_witnesses)
+            else {
+                inductive = false;
+                break;
+            };
+            if !entails_ineq(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &next_c) {
                 inductive = false;
                 break;
             }
@@ -638,6 +678,10 @@ pub(crate) fn discover_modular_invariant(
         let mut g = 0i128;
         let mut is_pure_shift = true;
         for rule in &its.rules {
+            if !rule.div_witnesses.is_empty() {
+                is_pure_shift = false;
+                break;
+            }
             let u = &rule.update[v];
             let ok_id = u
                 .coeffs
@@ -703,7 +747,12 @@ pub(crate) fn discover_modular_invariant(
             };
             let mut prem_mods = rule.guard.mods.clone();
             prem_mods.push(cand.clone());
-            entails_mod(n, &[], &rule.guard.ineqs, &prem_mods, &next_c)
+            let Some((ext_dim, ext_eqs, ext_ineqs, ext_mods)) =
+                rule_ext_premises(n, &[], &rule.guard.ineqs, &prem_mods, &rule.div_witnesses)
+            else {
+                return false;
+            };
+            entails_mod(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &next_c)
         });
         if self_ind {
             if verify_inductive_safety(its, unsafe_disjuncts, &[], &[], std::slice::from_ref(&cand))

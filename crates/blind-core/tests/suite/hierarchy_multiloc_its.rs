@@ -495,6 +495,7 @@ fn adversarial_halting_l1_controls_and_tampered_multiloc_certs_rejected() {
                     3
                 ],
             },
+            call_summaries: Vec::new(),
         }),
     };
     assert_eq!(

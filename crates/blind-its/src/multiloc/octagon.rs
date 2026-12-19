@@ -1,11 +1,12 @@
 //! Per-location Octagon invariant synthesis (`PerLocOctagon`) and shared
 //! forward template abstract interpretation over exact `i128` arithmetic.
 
-use crate::solver::{entails_ineq, exact_upper_bound, is_unsat, BoundResult};
-use crate::{ItsLinExpr, ItsLinIneq};
+use crate::solver::{entails_ineq, exact_upper_bound, is_unsat, rule_ext_premises, BoundResult};
+use crate::{ItsLinExpr, ItsLinIneq, ItsModGuard};
 
+use super::accel::{active_vars_for_rules, close_active_vars_with_conj, projected_octagonal_forms};
 use super::verify::verify_multiloc_cert;
-use super::{MultiLocCert, MultiLocIts, MultiLocSafetyQuery, MultiLocSpec};
+use super::{MultiLocCert, MultiLocIts, MultiLocRule, MultiLocSafetyQuery, MultiLocSpec};
 
 /// Enumerate all canonical octagonal linear forms `±x_i` and `±x_i ± x_j (i < j)`.
 pub(crate) fn octagonal_forms(n: usize) -> Vec<Vec<i64>> {
@@ -45,12 +46,13 @@ fn bounds_to_ineqs(forms: &[Vec<i64>], bounds: &[Option<i128>]) -> Vec<ItsLinIne
 }
 
 /// Forward per-location abstract interpretation over template directions `forms` with
-/// guard/bad-derived threshold widening and exact soundness pruning.
+/// guard/bad-derived threshold widening, optional fixed equalities/congruences, and exact soundness pruning.
 pub(crate) fn compute_per_loc_template_bounds(
     its: &MultiLocIts,
     forms: &[Vec<i64>],
     extra_thresholds: &[Vec<Vec<i128>>],
     fixed_eqs: &[Vec<ItsLinIneq>],
+    fixed_mods: &[Vec<ItsModGuard>],
 ) -> Vec<Vec<ItsLinIneq>> {
     let n = its.num_vars;
     let l = its.num_locs;
@@ -67,7 +69,8 @@ pub(crate) fn compute_per_loc_template_bounds(
             }
             let expr = ItsLinExpr::new(forms[fi].clone(), 0);
             for rule in &its.rules {
-                let r_mods = rule.all_mods();
+                let mut r_mods = fixed_mods[rule.from_loc].clone();
+                r_mods.extend(rule.all_mods());
                 if rule.from_loc == loc {
                     if let BoundResult::Bounded(ub) =
                         exact_upper_bound(n, &fixed_eqs[loc], &rule.guard.ineqs, &r_mods, &expr)
@@ -76,15 +79,19 @@ pub(crate) fn compute_per_loc_template_bounds(
                     }
                 }
                 if rule.to_loc == loc {
-                    if let Some(comp) = expr.compose_update(&rule.update) {
-                        if let BoundResult::Bounded(ub) = exact_upper_bound(
-                            n,
-                            &fixed_eqs[rule.from_loc],
-                            &rule.guard.ineqs,
-                            &r_mods,
-                            &comp,
-                        ) {
-                            ts.push(ub);
+                    if let Some((ext_dim, ext_eqs, ext_ineqs, ext_mods)) = rule_ext_premises(
+                        n,
+                        &fixed_eqs[rule.from_loc],
+                        &rule.guard.ineqs,
+                        &r_mods,
+                        &rule.div_witnesses,
+                    ) {
+                        if let Some(comp) = expr.compose_update(&rule.update) {
+                            if let BoundResult::Bounded(ub) =
+                                exact_upper_bound(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &comp)
+                            {
+                                ts.push(ub);
+                            }
                         }
                     }
                 }
@@ -104,13 +111,15 @@ pub(crate) fn compute_per_loc_template_bounds(
         &its.init_constraints.mods,
     ) {
         reachable[its.init_loc] = true;
+        let mut init_mods = its.init_constraints.mods.clone();
+        init_mods.extend(fixed_mods[its.init_loc].iter().cloned());
         for (fi, form) in forms.iter().enumerate() {
             let expr = ItsLinExpr::new(form.clone(), 0);
             match exact_upper_bound(
                 n,
                 &fixed_eqs[its.init_loc],
                 &its.init_constraints.ineqs,
-                &its.init_constraints.mods,
+                &init_mods,
                 &expr,
             ) {
                 BoundResult::Unsat => {
@@ -146,8 +155,20 @@ pub(crate) fn compute_per_loc_template_bounds(
             }
             let mut prem_ineqs = cur_ineqs[u].clone();
             prem_ineqs.extend(rule.guard.ineqs.iter().cloned());
-            let prem_mods = rule.all_mods();
-            if is_unsat(n, &fixed_eqs[u], &prem_ineqs, &prem_mods) {
+            let mut prem_mods = fixed_mods[u].clone();
+            prem_mods.extend(rule.all_mods());
+            let Some((ext_dim, ext_eqs, ext_ineqs, ext_mods)) = rule_ext_premises(
+                n,
+                &fixed_eqs[u],
+                &prem_ineqs,
+                &prem_mods,
+                &rule.div_witnesses,
+            ) else {
+                next_reach[v] = true;
+                next_bounds[v] = vec![None; nf];
+                continue;
+            };
+            if is_unsat(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods) {
                 continue;
             }
 
@@ -167,7 +188,7 @@ pub(crate) fn compute_per_loc_template_bounds(
                     continue;
                 };
                 let ub_opt =
-                    match exact_upper_bound(n, &fixed_eqs[u], &prem_ineqs, &prem_mods, &comp) {
+                    match exact_upper_bound(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &comp) {
                         BoundResult::Unsat => continue,
                         BoundResult::Unbounded => None,
                         BoundResult::Bounded(ub) => Some(ub),
@@ -221,7 +242,17 @@ pub(crate) fn compute_per_loc_template_bounds(
             if reachable[rule.from_loc] && !reachable[rule.to_loc] {
                 let mut prem_ineqs = cur_ineqs[rule.from_loc].clone();
                 prem_ineqs.extend(rule.guard.ineqs.iter().cloned());
-                if !is_unsat(n, &fixed_eqs[rule.from_loc], &prem_ineqs, &rule.all_mods()) {
+                let mut prem_mods = fixed_mods[rule.from_loc].clone();
+                prem_mods.extend(rule.all_mods());
+                let unsat = rule_ext_premises(
+                    n,
+                    &fixed_eqs[rule.from_loc],
+                    &prem_ineqs,
+                    &prem_mods,
+                    &rule.div_witnesses,
+                )
+                .is_some_and(|(ed, ee, ei, em)| is_unsat(ed, &ee, &ei, &em));
+                if !unsat {
                     reachable[rule.to_loc] = true;
                     bounds[rule.to_loc] = vec![None; nf];
                     changed = true;
@@ -268,13 +299,19 @@ pub(crate) fn compute_per_loc_template_bounds(
                         };
                         let mut prem_ineqs = cur_ineqs[rule.from_loc].clone();
                         prem_ineqs.extend(rule.guard.ineqs.iter().cloned());
-                        if !entails_ineq(
+                        let mut prem_mods = fixed_mods[rule.from_loc].clone();
+                        prem_mods.extend(rule.all_mods());
+                        let Some((ext_dim, ext_eqs, ext_ineqs, ext_mods)) = rule_ext_premises(
                             n,
                             &fixed_eqs[rule.from_loc],
                             &prem_ineqs,
-                            &rule.all_mods(),
-                            &next_t,
-                        ) {
+                            &prem_mods,
+                            &rule.div_witnesses,
+                        ) else {
+                            ok = false;
+                            break;
+                        };
+                        if !entails_ineq(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &next_t) {
                             ok = false;
                             break;
                         }
@@ -308,10 +345,19 @@ pub(crate) fn discover_per_loc_octagon(
 ) -> Option<MultiLocCert> {
     let its = &spec.its;
     let n = its.num_vars;
-    if n > 8 {
-        return None;
-    }
-    let forms = octagonal_forms(n);
+    let forms = if n <= 8 {
+        octagonal_forms(n)
+    } else {
+        // SCC/active-variable projection lifts the n <= 8 cap when only <= 8 vars are active.
+        let rule_refs: Vec<&MultiLocRule> = its.rules.iter().collect();
+        let mut active =
+            active_vars_for_rules(n, &rule_refs, &query.bad_guard.ineqs, &query.all_mods());
+        close_active_vars_with_conj(n, &mut active, &its.init_constraints);
+        if active.is_empty() || active.len() > 8 {
+            return None;
+        }
+        projected_octagonal_forms(n, &active)
+    };
     let mut extra = vec![vec![Vec::new(); forms.len()]; its.num_locs];
     for iq in &query.bad_guard.ineqs {
         if let Some(neg) = iq.negate_int() {
@@ -321,7 +367,9 @@ pub(crate) fn discover_per_loc_octagon(
         }
     }
     let empty_eqs = vec![Vec::new(); its.num_locs];
-    let mut per_loc_bounds = compute_per_loc_template_bounds(its, &forms, &extra, &empty_eqs);
+    let empty_mods = vec![Vec::new(); its.num_locs];
+    let mut per_loc_bounds =
+        compute_per_loc_template_bounds(its, &forms, &extra, &empty_eqs, &empty_mods);
     let cert = MultiLocCert::PerLocOctagon {
         per_loc_bounds: per_loc_bounds.clone(),
     };

@@ -2,3 +2,4 @@
 
 mod its_core;
 mod its_multiloc;
+mod its_upgrades;
