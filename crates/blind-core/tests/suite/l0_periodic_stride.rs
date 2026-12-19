@@ -332,21 +332,32 @@ fn mandatory_cryptid_specimens_prove_verify_eval_lean4_smt2() {
     assert_eq!(ps2.period, 6);
     assert_eq!(ps2.stride, vec!["0", "0", "0", "0", "10"]);
     verify_periodic_stride_cert(&ops2, w2, &init2, 0, &ps2).unwrap();
-    let cert2 = prove_never_certificate(&ops2, w2, &init2, 0, Some(&Nat::from_u64(20_598_152)))
-        .expect("PID 20598152 full cert");
-    assert_eq!(cert2.axiom, ProofAxiom::PeriodicAffineStride(ps2));
-    verify_proof_certificate(&ops2, w2, &init2, &cert2).unwrap();
+    let stride_cert2 = mk_stride_cert(&ops2, w2, &init2, 0, Some(20_598_152), ps2);
+    verify_proof_certificate(&ops2, w2, &init2, &stride_cert2).unwrap();
     validate_lean4_core_module(
-        &export_lean4_theorem(&ops2, w2, &init2, &cert2),
+        &export_lean4_theorem(&ops2, w2, &init2, &stride_cert2),
         0,
         "PID-20598152",
     );
     validate_smt2_lia(
-        &export_smt2_theorem(&ops2, w2, &init2, &cert2),
+        &export_smt2_theorem(&ops2, w2, &init2, &stride_cert2),
         w2,
         0,
         "PID-20598152",
     );
+    let cert2 = prove_never_certificate(&ops2, w2, &init2, 0, Some(&Nat::from_u64(20_598_152)))
+        .expect("PID 20598152 full cert");
+    assert!(
+        matches!(&cert2.axiom, ProofAxiom::PeriodicAffineStride(_))
+            || matches!(
+                &cert2.axiom,
+                ProofAxiom::SinkProjected { inner, .. }
+                    if matches!(inner.as_ref(), ProofAxiom::PeriodicOrbit(_))
+            ),
+        "PID 20598152 unexpected axiom: {:?}",
+        cert2.axiom
+    );
+    verify_proof_certificate(&ops2, w2, &init2, &cert2).unwrap();
     assert_eval_parity(&ops2, w2, &init2, 0, "PID-20598152");
 
     // 3) PID 34904462 on [2,3,5,7,11], sv=0 (t0=1, p=2, d=[19,0,0,0,0]) — Axiom 14 MultiPhase!

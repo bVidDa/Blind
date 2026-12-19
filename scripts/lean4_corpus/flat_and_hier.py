@@ -140,6 +140,10 @@ _FLAT_PID_SPECS: tuple[tuple[str, str, int, list[int], int, bool], ...] = (
     ("w58_prime_28b_pid268436342", "PrimeFrontier28b::Irreducible", 268_436_342, [3, 2, 2, 2, 2], 0, False),
     ("w58_prime_29b_pid536871006", "PrimeFrontier29b::Irreducible", 536_871_006, [3, 2, 2, 2, 2, 2, 2], 0, False),
     ("w58_prime_30b_pid1073742126", "PrimeFrontier30b::Irreducible", 1_073_742_126, [2, 2, 2, 2, 2, 2, 2], 0, False),
+    ("v320_mod_cone_pid412536175_m3", "ModularConeRouter::Mod3", 412_536_175, [2, 2, 2, 2], 0, False),
+    ("v320_mod_cone_pid412536175_m9", "ModularConeRouter::Mod9", 412_536_175, [3, 2, 2, 2], 0, False),
+    ("v320_hom_scale_pid939881167", "HomogeneousScaling::4xP7", 939_881_167, [3, 2, 2, 2], 0, False),
+    ("v320_chunked264_pid1427395282", "ChunkedPrefix264::GuardLock", 1_427_395_282, [2, 3, 5, 7, 11], 0, False),
 )
 
 _FLAT_ENCODED_SPECS: tuple[tuple[str, str, tuple[Any, ...], list[int], int], ...] = (

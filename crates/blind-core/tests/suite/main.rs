@@ -73,6 +73,10 @@ mod lean4_axiom_free;
 mod lean_batch;
 mod phase3_l0_convergence;
 mod stress_audit;
+mod v320_w1_proofs;
+mod v320_w2_l0_exec;
+mod v320_w3_census;
+mod v320_w4_bigint_pool;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

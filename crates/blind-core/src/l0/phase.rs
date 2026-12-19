@@ -167,6 +167,7 @@ fn eval_l0_collaborative_impl(
     let mut rem = steps.clone();
     let mut current_ops: Vec<CompactOp> = prune_dead_at_cut(ops, width);
     let mut poly_cooldown: usize = 0;
+    let mut tried_cone = false;
     let mut tried_w18 = !allow_wave18;
     let mut tried_param = false;
 
@@ -183,6 +184,7 @@ fn eval_l0_collaborative_impl(
             }
             current_ops = prune_dead_at_cut(&current_ops, width);
             poly_cooldown = 0;
+            tried_cone = false;
             tried_w18 = false;
             tried_param = false;
         }
@@ -240,6 +242,7 @@ fn eval_l0_collaborative_impl(
             }
             current_ops = tail_ops;
             poly_cooldown = 0;
+            tried_cone = false;
             tried_w18 = false;
             tried_param = false;
             continue;
@@ -298,17 +301,25 @@ fn eval_l0_collaborative_impl(
                 ));
             }
             L0Topology::GeneralL0 => {
-                if let Some(tail) =
-                    try_eval_cone_unroll(&current_ops, width, &state, &rem, stop_variable, budget)?
-                {
-                    return Ok(combine_tail_checked(
+                if !tried_cone {
+                    tried_cone = true;
+                    if let Some(tail) = try_eval_cone_unroll(
                         &current_ops,
                         width,
+                        &state,
+                        &rem,
                         stop_variable,
                         budget,
-                        &done,
-                        tail,
-                    ));
+                    )? {
+                        return Ok(combine_tail_checked(
+                            &current_ops,
+                            width,
+                            stop_variable,
+                            budget,
+                            &done,
+                            tail,
+                        ));
+                    }
                 }
                 if let Some(tail) = try_eval_synchronized_pair(
                     &current_ops,

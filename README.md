@@ -1,4 +1,4 @@
-# Blind-TIPL (`v3.1.0`)
+# Blind-TIPL (`v3.2.0`)
 
 **Blind-TIPL** is an exact, zero-float execution, backward-inversion, and formal verification engine for **TIPL** (*The Integer Programming Language*). Every positive integer $p \in \mathbb{N}^+$ decodes bijectively via `pid-tree-v1` to a deterministic counter-machine AST over $\mathbb{N}^W$ composed of guarded/unguarded delta transfers and nested `CALL` loops. All fast evaluators, `PhaseAtlas` partitions, and non-halting certificates preserve bit-exact equivalence with the literal step-by-step semantics and export standalone proofs checked by **Lean 4.37.0** without `sorry`, custom axioms, or Mathlib.
 
@@ -13,7 +13,7 @@
                     │ depends on                      │ depends on
                     ▼                                 ▼
 ┌────────────────────────────────────┐  ┌─────────────────────────────────┐
-│  Blind-TIPL  (v3.1.0)              │  │  Limb-TILC  (v1.1.0)            │
+│  Blind-TIPL  (v3.2.0)              │  │  Limb-TILC  (v1.1.0)            │
 │  github.com/bVidDa/Blind           │  │  github.com/bVidDa/Limb         │
 │  Bijective counter machines (PID)  │  │  Bijective pure-β λ-calc (LID)  │
 │  PhaseAtlas · La Gran Tabla · ITS  │  │  BLC 4..=43 · Ω_λ · BB_λ · Golf │
@@ -31,10 +31,10 @@
 | Domain | Verified Result | Reproduce (1 Command) | Formal Proof |
 | :--- | :--- | :--- | :--- |
 | **`PhaseAtlas`, `L1H1-D0` & Universality Bounds** | `771 / 771` (`100%`) irreducible `k = 2` L0 primes closed (`k >= 3` lower bound); Canonical `L2` `PhaseAtlas(0)` `288/368` via `HierSinkSlice`; native `L1H1-D0` `PhaseAtlas` & `|B| = 1` dichotomy; `340`-bit guarded `UniversalBctL0` & `785`-bit guardless `UniversalCtsL0` | `cargo test --profile release-fast -p blind-core --test suite l0_phase_atlas` | `export_two_op_decidable_lean4()`, `BlindL1H1D0Decidable`, `UniversalBctL0`, `UniversalCtsL0` |
-| **L0 Census & Cryptid Closure** | `0` open in 20M 24-bit L0 windows; `0` survivors in `1..=100M` L0 cryptids and `0` open primes in `1..=200M` (Axioms 1–19 incl. `PisanoDoubling`) | `cargo test --release -p blind-core --test suite axioms_pisano_census` | Live Lean 4.37.0 (`0` `sorry`, standard axioms) |
+| **L0 Census & Cryptid Closure** | `0` open in 20M 24-bit L0 windows; `0` survivors in `1..=100M`, `0` open primes in `1..=200M`, and `28/32` first-billion L0 closure (Axioms 1–21 incl. `ModularConeRouter`, `HomogeneousScaling`, `ConstGuardProjected`) | `cargo test --profile release-fast -p blind-core --test suite v320_w1_proofs` | Live Lean 4.37.0 (`0` `sorry`, standard axioms) |
 | **La Gran Tabla & Backward Past ($P^{-1}$)** | Exact 2D `Fate` / `Past` / `Age` rendering in Gödel & Morton coordinates; exact `10^18+` primordial ancestor leaping (`trace_genealogy`) | `cargo test --release -p blind-table` | `HierPast::InfiniteRay`, `BackwardBasinSaturation` |
 | **Linear Circuits (`GF(2)` / `MCM` / `CMM`)** | `Whirlpool` & `Khazad` `64x64` `414` XOR, `AES InvMixColumns` `94` XOR, `AES MixColumns` `90` XOR; optimal `SCM 699829` (`6` ops) & `HEVC`/`VVC` | `cargo test --release -p blind-circuit` | O(k) term-mode `BlindCircuit` / `BlindMcm` / `BlindCmm` Lean 4.37.0 |
-| **Lean 4.37.0 Kernel Corpus** | `141 / 141` standalone proof modules, `163 / 163` theorems checked live by `lean` (`v4.37.0`) | `python -B scripts/lean4_v240_corpus.py` | Zero `sorry`, zero custom `axiom`, zero Mathlib |
+| **Lean 4.37.0 Kernel Corpus** | `146 / 146` standalone proof modules, `168 / 168` theorems checked live by `lean` (`v4.37.0`) | `python -B scripts/lean4_v240_corpus.py` | Zero `sorry`, zero custom `axiom`, zero Mathlib |
 
 ## Quickstart
 
