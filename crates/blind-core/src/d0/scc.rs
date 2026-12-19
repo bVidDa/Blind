@@ -3,9 +3,10 @@ use blind_bigint::{BitBudget, Nat};
 use crate::d0::matrix::{u128_bit_len, NatMatrix};
 use crate::types::EvalError;
 
-/// Attempt SCC / connected-component / sparse-CSR binary matrix powering for `n > 4`, `steps >= 8`.
-/// Returns `Ok(None)` when the matrix is a single dense connected component where standard dense
-/// binary power should handle it.
+/// Attempt SCC / connected-component / sparse-CSR binary matrix powering for `n >= 2`, `steps >= 8`.
+/// For `n <= 4`, only `x`-reachability, nilpotence, and disconnected WCC splitting are applied
+/// (keeping `TriMat` and sparse CSR for `n > 4`).
+/// Returns `Ok(None)` when the matrix is a single connected component handled by CH or dense power.
 pub fn try_apply_scc_power(
     m: &NatMatrix,
     x: &[Nat],
@@ -15,7 +16,7 @@ pub fn try_apply_scc_power(
     let n = m.rows;
     debug_assert_eq!(n, m.cols);
     debug_assert_eq!(n, x.len());
-    if n <= 4 || *steps < Nat::from_u64(8) {
+    if n < 2 || *steps < Nat::from_u64(8) {
         return Ok(None);
     }
 
@@ -106,10 +107,10 @@ pub fn try_apply_scc_power(
         return Ok(Some(out));
     }
 
-    // Case A2: Connected block-triangular condensation DAG (`sccs.len() >= 2`).
+    // Case A2: Connected block-triangular condensation DAG (`n > 4 && sccs.len() >= 2`).
     // Exploit Tarjan topological SCC ordering & DAG reachability so diagonal blocks stay
     // small and upper-triangular / unreachable blocks are never computed.
-    if sccs.len() >= 2 {
+    if n > 4 && sccs.len() >= 2 {
         let max_scc = sccs.iter().map(Vec::len).max().unwrap_or(0);
         if !(n >= 12 && max_scc >= 8 && nnz * 4 < n * n) {
             let res = apply_block_triangular_power(m, x, steps, &adj, sccs, budget)?;

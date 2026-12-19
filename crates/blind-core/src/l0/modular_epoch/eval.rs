@@ -84,11 +84,7 @@ pub fn try_eval_modular_epoch(
     else {
         return Ok(None);
     };
-    let stop_res = if stop_variable.is_some() {
-        StopResult::Never
-    } else {
-        StopResult::UpTo(steps.clone())
-    };
+    let stop_res = StopResult::Never;
     let t0_nat = Nat::from_u64(cert.prefix_steps as u64);
     let mut st = initial.to_vec();
     if steps <= &t0_nat {
@@ -142,7 +138,13 @@ pub fn try_eval_modular_epoch(
             }));
         }
         let _ = eval_epoch_state_budget(pm, &q, &Nat::ZERO, budget)?;
-        let _ = eval_epoch_state_budget(pm, &q, &sweep_len, budget)?;
+        let mut bounce_st = eval_epoch_state_budget(pm, &q, &sweep_len, budget)?;
+        if budget.max_value_bits.is_some() && m.bounce_len > 1 {
+            for _ in 1..m.bounce_len {
+                step_ops_nat(ops, &mut bounce_st);
+                check_state_budget(&bounce_st, budget)?;
+            }
+        }
         let next_q = eval_nonneg_affine_budget(
             &s_u64(m.next_q_alpha),
             &SignedInt::from_i64(m.next_q_beta),

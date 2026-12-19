@@ -189,7 +189,53 @@ pub(super) fn classify_region_engine_with_l0_slot(ir: &RegionIr) -> (EngineClass
         L0Topology::GeneralL0 => {
             let pruned = prune_dead_at_cut(ops, ir.width);
             let had_dead = pruned.len() < ops.len();
-            classify_general_l0_from_pruned_with_slot(&pruned, ir.width, had_dead)
+            let res = classify_general_l0_from_pruned_with_slot(&pruned, ir.width, had_dead);
+            if res.0 == EngineClass::GeneralL0 {
+                let nf = blind_ir::prime_normalize_l0(ops, ir.width);
+                if nf.is_strictly_reduced() {
+                    if nf.ops.is_empty() || nf.active_width == 0 {
+                        return (EngineClass::TrivialNoOp, None);
+                    }
+                    if !nf.ops.iter().any(CompactOp::is_delta) {
+                        let cls = if nf.ops.iter().any(|op| op.nguard > 0) {
+                            EngineClass::GuardFlowD0
+                        } else {
+                            EngineClass::PureD0Unguarded
+                        };
+                        return (cls, None);
+                    }
+                    return match classify_l0_topology(&nf.ops, nf.active_width) {
+                        L0Topology::PureD0 => {
+                            let cls = if nf.ops.iter().any(|op| op.nguard > 0) {
+                                EngineClass::GuardFlowD0
+                            } else {
+                                EngineClass::PureD0Unguarded
+                            };
+                            (cls, None)
+                        }
+                        L0Topology::Nonrenewable => (EngineClass::NonrenewableL0, None),
+                        L0Topology::FiniteSupply { .. } => (EngineClass::FiniteSupplyL0, None),
+                        L0Topology::ResourceLoop { kind, .. } => {
+                            let cls = match kind {
+                                ResourceLoopKind::DeltaClosed => {
+                                    EngineClass::ResourceLoopDeltaClosed
+                                }
+                                ResourceLoopKind::AutonomousD0 => {
+                                    EngineClass::ResourceLoopAutonomousD0
+                                }
+                                ResourceLoopKind::Mixed => EngineClass::ResourceLoopMixed,
+                            };
+                            (cls, None)
+                        }
+                        L0Topology::GeneralL0 => classify_general_l0_from_pruned_with_slot(
+                            &nf.ops,
+                            nf.active_width,
+                            true,
+                        ),
+                    };
+                }
+            }
+            res
         }
     }
 }

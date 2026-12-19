@@ -358,21 +358,26 @@ impl NatMatrix {
             return prep.apply_with(x, |core, sub_x| core.apply_power(sub_x, steps, budget));
         }
 
-        // Engine 3: Cayley-Hamilton for small cores (2 <= n <= 4).
-        if (2..=4).contains(&self.rows) {
-            return crate::d0::power::apply_cayley_hamilton(self, x, steps, budget);
+        // Exact O(1) lower-bound budget pre-check before heavy peeling / SCC / CH / binary power.
+        crate::d0::budget_bound::check_matrix_power_budget(self, x, steps, budget)?;
+
+        // Engine 3: Transient zero-row and zero-column core peeling for n > 4.
+        if self.rows > 4 {
+            if let Some(peeled) = try_peel_core_power(self, x, steps, budget)? {
+                return Ok(peeled);
+            }
         }
 
-        // Engine 3.5: Transient zero-row and zero-column core peeling for n > 4.
-        if let Some(peeled) = try_peel_core_power(self, x, steps, budget)? {
-            return Ok(peeled);
-        }
-
-        // Engine 3.75: SCC decomposition + sparse CSR binary powering for n > 4, steps >= 8.
-        if self.rows > 4 && *steps >= Nat::from_u64(8) {
+        // Engine 3.25: x-reachability, nilpotence, WCC split (n >= 2), and SCC/CSR (n > 4) for steps >= 8.
+        if self.rows >= 2 && *steps >= Nat::from_u64(8) {
             if let Some(scc_res) = crate::d0::scc::try_apply_scc_power(self, x, steps, budget)? {
                 return Ok(scc_res);
             }
+        }
+
+        // Engine 3.5: Cayley-Hamilton for small connected cores (2 <= n <= 4).
+        if (2..=4).contains(&self.rows) {
+            return crate::d0::power::apply_cayley_hamilton(self, x, steps, budget);
         }
 
         // Engine 3.9: Cayley-Hamilton for medium matrices (5 <= n <= 16) under heuristic.
@@ -680,26 +685,10 @@ pub(crate) fn poly_pow_mod_t(
         unit[t as usize] = SignedInt::ONE;
         return Ok(unit);
     }
-    // For x^m (x² - x - 1), reduce x^T exactly to
-    // x^m (F_{T-m-1} + F_{T-m} x). Reuse the synthesis engine's
-    // fast doubling instead of growing a polynomial ladder.
-    // Retain reusable small powers through x^128 in the ordinary v5
-    // basis. At x^256 even the quadratic coefficients need big integers.
-    if let Some(t) = steps.to_u64().filter(|&t| (256..=1 << 20).contains(&t)) {
-        if let [zeros @ .., SignedInt::Small(-1), SignedInt::Small(-1), SignedInt::Small(1)] =
-            char_poly
-        {
-            if zeros.iter().all(SignedInt::is_zero)
-                && n == zeros.len() + 2
-                && t >= n as u64
-                && budget.check_value_bits(t).is_ok()
-            {
-                let (a, b) = super::synth_prune::fib_pair(t as usize - zeros.len() - 1);
-                let mut coeffs = vec![SignedInt::ZERO; zeros.len()];
-                coeffs.extend([SignedInt::from_nat(&a), SignedInt::from_nat(&b)]);
-                return Ok(coeffs);
-            }
-        }
+    if let Some(coeffs) =
+        crate::d0::power::try_poly_pow_closed_form(steps, char_poly, n, 256, budget)?
+    {
+        return Ok(coeffs);
     }
     let total_bits = steps.bit_len() as usize;
     while ladder.len() < total_bits {

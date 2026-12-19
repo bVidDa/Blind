@@ -11,8 +11,12 @@ use crate::l0::parametric_util::{
     build_var_indices, find_eq_pairs, find_hist_periodic, state_enters_cone, state_sign_masks,
 };
 
-pub(crate) use crate::l0::cone_eval::{canonicalize_l0_ops, is_cone_closed_l0_prechecked};
-pub use crate::l0::cone_eval::{is_cone_closed_l0, try_eval_cone_unroll};
+pub(crate) use crate::l0::cone_eval::{
+    canonicalize_l0_ops, is_cone_closed_l0_prechecked, try_eval_cone_unroll_peeled,
+};
+pub use crate::l0::cone_eval::{
+    is_cone_closed_l0, try_eval_cone_unroll, try_eval_cone_unroll_with_plan,
+};
 
 const MAX_CONES: usize = 48;
 const MAX_UNROLL_PASSES: usize = 3;
@@ -47,6 +51,7 @@ pub(super) enum ConeLeafKind {
         transient: usize,
         stride: usize,
         matrix: NatMatrix,
+        odd_matrix: Option<NatMatrix>,
     },
     /// After `transient` passes, `c_local` reduces modulo `alpha * modulus` with reflection/absorption on `< modulus`.
     EuclideanReflect {
@@ -131,40 +136,35 @@ fn try_certify_linear_leaf_prechecked(
         transient,
         stride,
         matrix,
+        odd_matrix: None,
     })
+}
+
+struct UnrollCtx<'a> {
+    ops: &'a [CompactOp],
+    width: usize,
+    core_vars: &'a [usize],
+    sink_vars: &'a [usize],
+    core_idx: &'a [Option<usize>],
+    sink_idx: &'a [Option<usize>],
+    never_src_mask: u8,
 }
 
 /// Rule 5: Partition of `(zm, pm, eqs)` into 1 shrinking linear/geometric transient leaf
 /// (`H' == H` or `H' >= 2*H`) plus certified terminal leaves (`Idempotent` / `LinearMatrix`).
-#[allow(clippy::too_many_arguments)]
 fn try_certify_transient_partition(
-    ops: &[CompactOp],
-    width: usize,
-    core_vars: &[usize],
-    sink_vars: &[usize],
-    core_idx: &[Option<usize>],
-    sink_idx: &[Option<usize>],
-    never_src_mask: u8,
+    ctx: &UnrollCtx<'_>,
     all_gen: &[PassOut],
     transient: usize,
 ) -> Option<ConeLeafKind> {
     if all_gen.len() < 2 || all_gen.len() > 6 {
         return None;
     }
-    let k = core_vars.len();
+    let k = ctx.core_vars.len();
     let mut exits: Vec<CertifiedLeaf> = Vec::with_capacity(all_gen.len());
     let mut trans_leaf: Option<&PassOut> = None;
     for gl in all_gen {
-        if let Some(term_kind) = certify_gen_leaf_terminal(
-            ops,
-            width,
-            core_vars,
-            sink_vars,
-            core_idx,
-            sink_idx,
-            never_src_mask,
-            gl,
-        ) {
+        if let Some(term_kind) = certify_gen_leaf_terminal(ctx, gl) {
             exits.push(CertifiedLeaf {
                 cone: gl.cone.clone(),
                 kind: term_kind,
@@ -311,21 +311,10 @@ fn try_certify_transient_partition(
 }
 
 /// Certify a generic leaf `gl` as terminal (`LinearMatrix` at stride 1, or 1-step `Idempotent`/`LinearMatrix`).
-#[allow(clippy::too_many_arguments)]
-fn certify_gen_leaf_terminal(
-    ops: &[CompactOp],
-    width: usize,
-    core_vars: &[usize],
-    sink_vars: &[usize],
-    core_idx: &[Option<usize>],
-    sink_idx: &[Option<usize>],
-    never_src_mask: u8,
-    gl: &PassOut,
-) -> Option<ConeLeafKind> {
-    let k = core_vars.len();
-    // 0-step fixed point (excluding latched monotone-pos guards)?
+fn certify_gen_leaf_terminal(ctx: &UnrollCtx<'_>, gl: &PassOut) -> Option<ConeLeafKind> {
+    let k = ctx.core_vars.len();
     let latched0 = (0..k).fold(0u8, |acc, i| {
-        if ((never_src_mask >> i) & 1 != 0) && ((gl.cone.pos_mask >> i) & 1 != 0) {
+        if ((ctx.never_src_mask >> i) & 1 != 0) && ((gl.cone.pos_mask >> i) & 1 != 0) {
             acc | (1 << i)
         } else {
             acc
@@ -346,33 +335,33 @@ fn certify_gen_leaf_terminal(
             latched_mask: latched0,
         });
     }
-    // 0-step invariant linear?
     if state_enters_cone(&gl.cone, &gl.core, &gl.cone) {
         let mut mc = gl.core.clone();
         let mut ms = gl.sinks.clone();
         for e in mc.iter_mut().chain(ms.iter_mut()) {
             *e = e.mask_zeros(gl.cone.zero_mask, k);
         }
-        if let Some(matrix) = build_full_nat_matrix(width, core_vars, sink_vars, &mc, &ms) {
+        if let Some(matrix) =
+            build_full_nat_matrix(ctx.width, ctx.core_vars, ctx.sink_vars, &mc, &ms)
+        {
             return Some(ConeLeafKind::LinearMatrix {
                 transient: 0,
                 stride: 1,
                 matrix,
+                odd_matrix: None,
             });
         }
     }
-    // 1-step check: step `gl` once; certify if all children are 1-step idempotent, period-2,
-    // or a single child enters an invariant linear cone.
     let mut p2 = Vec::new();
     step_symbolic_ops(
-        ops,
+        ctx.ops,
         0,
         0,
-        core_idx,
-        sink_idx,
+        ctx.core_idx,
+        ctx.sink_idx,
         gl.cone.clone(),
         gl.core.clone(),
-        vec![LinExpr::ZERO; sink_vars.len()],
+        vec![LinExpr::ZERO; ctx.sink_vars.len()],
         &mut p2,
         4,
     )?;
@@ -381,7 +370,7 @@ fn certify_gen_leaf_terminal(
             let mut common = u8::MAX;
             for c2 in &p2 {
                 let latched = (0..k).fold(0u8, |acc, i| {
-                    if (never_src_mask >> i) & 1 == 0 {
+                    if (ctx.never_src_mask >> i) & 1 == 0 {
                         return acc;
                     }
                     let prev_pos = if use_pos_mask {
@@ -419,21 +408,30 @@ fn certify_gen_leaf_terminal(
     if p2.len() == 1 {
         let c2 = &p2[0];
         let (zm, pm) = state_sign_masks(&c2.cone, &c2.core, k);
-        let sub_gen =
-            build_generic_pass(ops, core_idx, sink_idx, k, sink_vars.len(), zm, pm, &[], 6)?;
+        let sub_gen = build_generic_pass(ctx, zm, pm, &[], 6)?;
         if let Some(lk) = sub_gen.iter().find_map(|sg| {
             is_self_invariant_nonneg(sg, k)
                 .then(|| {
                     try_certify_linear_leaf_prechecked(
-                        width, core_vars, sink_vars, &c2.cone, &c2.core, sg, 2, 1, true,
+                        ctx.width,
+                        ctx.core_vars,
+                        ctx.sink_vars,
+                        &c2.cone,
+                        &c2.core,
+                        sg,
+                        2,
+                        1,
+                        true,
                     )
                 })
                 .flatten()
         }) {
             return Some(lk);
         }
-        let latched2 = never_src_mask & pm;
-        if let Some(ek) = try_certify_euclidean(core_vars, sink_vars, zm, latched2, &sub_gen, 2) {
+        let latched2 = ctx.never_src_mask & pm;
+        if let Some(ek) =
+            try_certify_euclidean(ctx.core_vars, ctx.sink_vars, zm, latched2, &sub_gen, 2)
+        {
             return Some(ek);
         }
     }
@@ -603,40 +601,85 @@ fn try_certify_euclidean(
     None
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_generic_pass(
-    ops: &[CompactOp],
-    core_idx: &[Option<usize>],
-    sink_idx: &[Option<usize>],
-    k: usize,
-    sink_len: usize,
+    ctx: &UnrollCtx<'_>,
     zm: u8,
     pm: u8,
     eq_pairs: &[(usize, usize)],
     max_leaves: usize,
 ) -> Option<Vec<PassOut>> {
-    let mut g_core: SmallVec<[LinExpr; MAX_CORE_VARS]> = SmallVec::new();
-    for i in 0..k {
-        g_core.push(if (zm >> i) & 1 != 0 {
-            LinExpr::ZERO
-        } else {
-            LinExpr::unit(i)
-        });
-    }
+    let k = ctx.core_vars.len();
+    let g_core: SmallVec<[LinExpr; MAX_CORE_VARS]> = (0..k)
+        .map(|i| {
+            if (zm >> i) & 1 != 0 {
+                LinExpr::ZERO
+            } else {
+                LinExpr::unit(i)
+            }
+        })
+        .collect();
     let mut g_out = Vec::new();
     step_symbolic_ops(
-        ops,
+        ctx.ops,
         0,
         0,
-        core_idx,
-        sink_idx,
+        ctx.core_idx,
+        ctx.sink_idx,
         Cone::from_masks_and_eqs(k, zm, pm, eq_pairs),
         g_core,
-        vec![LinExpr::ZERO; sink_len],
+        vec![LinExpr::ZERO; ctx.sink_vars.len()],
         &mut g_out,
         max_leaves,
     )?;
     Some(g_out)
+}
+
+fn build_odd_stride2_matrix(
+    ctx: &UnrollCtx<'_>,
+    o1: &PassOut,
+    gleaf: &PassOut,
+) -> Option<NatMatrix> {
+    let k = ctx.core_vars.len();
+    let (zm1, pm1) = state_sign_masks(&gleaf.cone, &o1.core, k);
+    let p1_next = build_generic_pass(ctx, zm1, pm1, &[], 8)?;
+    let l1 = p1_next
+        .iter()
+        .find(|cand| state_enters_cone(&gleaf.cone, &o1.core, &cand.cone))?;
+    let (zm0, zm_odd) = (gleaf.cone.zero_mask, l1.cone.zero_mask);
+    let o1_c: SmallVec<[LinExpr; MAX_CORE_VARS]> =
+        o1.core.iter().map(|e| e.mask_zeros(zm0, k)).collect();
+    let o1_s: Vec<LinExpr> = o1.sinks.iter().map(|e| e.mask_zeros(zm0, k)).collect();
+    let l1_c: SmallVec<[LinExpr; MAX_CORE_VARS]> =
+        l1.core.iter().map(|e| e.mask_zeros(zm_odd, k)).collect();
+    let l1_s: Vec<LinExpr> = l1.sinks.iter().map(|e| e.mask_zeros(zm_odd, k)).collect();
+    for i in 0..k {
+        let comp = l1_c[i].compose(&o1_c, k)?.mask_zeros(zm0, k);
+        if !gleaf.cone.exprs_equal(&comp, &gleaf.core[i]) {
+            return None;
+        }
+    }
+    for si in 0..ctx.sink_vars.len() {
+        let comp = o1_s[si]
+            .add(&l1_s[si].compose(&o1_c, k)?, k)?
+            .mask_zeros(zm0, k);
+        if !gleaf.cone.exprs_equal(&comp, &gleaf.sinks[si]) {
+            return None;
+        }
+    }
+    let odd_c: SmallVec<[LinExpr; MAX_CORE_VARS]> = o1_c
+        .iter()
+        .map(|e| Some(e.compose(&l1_c, k)?.mask_zeros(zm_odd, k)))
+        .collect::<Option<_>>()?;
+    let odd_s: Vec<LinExpr> = (0..ctx.sink_vars.len())
+        .map(|si| {
+            Some(
+                l1_s[si]
+                    .add(&o1_s[si].compose(&l1_c, k)?, k)?
+                    .mask_zeros(zm_odd, k),
+            )
+        })
+        .collect::<Option<_>>()?;
+    build_full_nat_matrix(ctx.width, ctx.core_vars, ctx.sink_vars, &odd_c, &odd_s)
 }
 
 /// Compile an exact symbolic cone-unrolling plan for a read-only-guard-free flat L0 branch.
@@ -660,6 +703,15 @@ pub(super) fn compile_cone_branch_plan_budgeted(
         return None;
     }
     let (core_idx, sink_idx) = build_var_indices(width, &core_vars, &sink_vars);
+    let ctx = UnrollCtx {
+        ops,
+        width,
+        core_vars: &core_vars,
+        sink_vars: &sink_vars,
+        core_idx: &core_idx,
+        sink_idx: &sink_idx,
+        never_src_mask,
+    };
 
     struct ActiveLeaf {
         cone: Cone,
@@ -686,9 +738,13 @@ pub(super) fn compile_cone_branch_plan_budgeted(
             .collect();
         GenEntry { leaves, self_inv }
     };
+    struct Gen2Entry {
+        leaves: Vec<(PassOut, PassOut)>,
+        self_inv: SmallVec<[usize; 4]>,
+    }
     let mut gen_cache: FxHashMap<GenKey, Option<GenEntry>> = FxHashMap::default();
     let mut part_cache: FxHashMap<(GenKey, u8), Option<ConeLeafKind>> = FxHashMap::default();
-    let mut gen2_cache: FxHashMap<(u8, u8), Option<GenEntry>> = FxHashMap::default();
+    let mut gen2_cache: FxHashMap<(u8, u8), Option<Gen2Entry>> = FxHashMap::default();
 
     for t in 1..=(MAX_UNROLL_PASSES + 1) {
         let mut next_active = Vec::new();
@@ -748,18 +804,7 @@ pub(super) fn compile_cone_branch_plan_budgeted(
                         let entry = gen_cache
                             .entry(gkey.clone())
                             .or_insert_with(|| {
-                                build_generic_pass(
-                                    ops,
-                                    &core_idx,
-                                    &sink_idx,
-                                    k,
-                                    sink_vars.len(),
-                                    zm_q,
-                                    pm_q,
-                                    &eq_q,
-                                    8,
-                                )
-                                .map(&wrap_gen)
+                                build_generic_pass(&ctx, zm_q, pm_q, &eq_q, 8).map(&wrap_gen)
                             })
                             .as_ref()?;
                         if let Some(lk) = entry.self_inv.iter().find_map(|&idx| {
@@ -788,19 +833,7 @@ pub(super) fn compile_cone_branch_plan_budgeted(
                                     &entry.leaves,
                                     0,
                                 )
-                                .or_else(|| {
-                                    try_certify_transient_partition(
-                                        ops,
-                                        width,
-                                        &core_vars,
-                                        &sink_vars,
-                                        &core_idx,
-                                        &sink_idx,
-                                        never_src_mask,
-                                        &entry.leaves,
-                                        0,
-                                    )
-                                })
+                                .or_else(|| try_certify_transient_partition(&ctx, &entry.leaves, 0))
                             })
                             .clone()?;
                         match &mut res {
@@ -838,40 +871,68 @@ pub(super) fn compile_cone_branch_plan_budgeted(
                         let gl2 = gen2_cache
                             .entry((zm, pm))
                             .or_insert_with(|| {
-                                let p1 = build_generic_pass(
-                                    ops,
-                                    &core_idx,
-                                    &sink_idx,
-                                    k,
-                                    sink_vars.len(),
-                                    zm,
-                                    pm,
-                                    &[],
-                                    4,
-                                )?;
-                                let mut p2 = Vec::new();
+                                let p1 = build_generic_pass(&ctx, zm, pm, &[], 4)?;
+                                let mut pairs: Vec<(PassOut, PassOut)> = Vec::new();
                                 for o1 in p1 {
+                                    let mut sub = Vec::new();
                                     step_symbolic_ops(
-                                        ops, 0, 0, &core_idx, &sink_idx, o1.cone, o1.core,
-                                        o1.sinks, &mut p2, 8,
+                                        ops,
+                                        0,
+                                        0,
+                                        &core_idx,
+                                        &sink_idx,
+                                        o1.cone.clone(),
+                                        o1.core.clone(),
+                                        o1.sinks.clone(),
+                                        &mut sub,
+                                        8,
                                     )?;
+                                    for o2 in sub {
+                                        pairs.push((
+                                            PassOut {
+                                                cone: o1.cone.clone(),
+                                                core: o1.core.clone(),
+                                                sinks: o1.sinks.clone(),
+                                            },
+                                            o2,
+                                        ));
+                                    }
                                 }
-                                Some(wrap_gen(p2))
+                                let self_inv = pairs
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(_, (_, gl))| is_self_invariant_nonneg(gl, k))
+                                    .map(|(idx, _)| idx)
+                                    .collect();
+                                Some(Gen2Entry {
+                                    leaves: pairs,
+                                    self_inv,
+                                })
                             })
                             .as_ref();
                         if let Some(lin2) = gl2.and_then(|entry| {
                             entry.self_inv.iter().find_map(|&idx| {
-                                try_certify_linear_leaf_prechecked(
+                                let (o1, o2) = &entry.leaves[idx];
+                                let mut lk = try_certify_linear_leaf_prechecked(
                                     width,
                                     &core_vars,
                                     &sink_vars,
                                     &out.cone,
                                     &out.core,
-                                    &entry.leaves[idx],
+                                    o2,
                                     t,
                                     2,
                                     build_matrices,
-                                )
+                                )?;
+                                if build_matrices {
+                                    if let ConeLeafKind::LinearMatrix {
+                                        ref mut odd_matrix, ..
+                                    } = lk
+                                    {
+                                        *odd_matrix = build_odd_stride2_matrix(&ctx, o1, o2);
+                                    }
+                                }
+                                Some(lk)
                             })
                         }) {
                             certified.push(CertifiedLeaf {

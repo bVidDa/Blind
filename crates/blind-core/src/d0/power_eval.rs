@@ -99,7 +99,7 @@ impl MatrixPowerPlan {
                     return Ok(res);
                 }
             }
-            if w.rows > 4 && *steps >= Nat::from_u64(8) {
+            if w.rows >= 2 && *steps >= Nat::from_u64(8) {
                 if let Some(scc_res) = try_apply_scc_power(w, wx, steps, budget)? {
                     return Ok(scc_res);
                 }

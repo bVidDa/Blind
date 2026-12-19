@@ -6,6 +6,7 @@ pub mod champion_catalog;
 mod cone_algebra;
 mod cone_eval;
 pub mod cone_router;
+pub(crate) mod cone_router_eval;
 pub mod cone_unroll;
 pub mod cvass_never;
 pub mod dynamic;

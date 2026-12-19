@@ -18,7 +18,7 @@ use crate::l0::parametric_util::{
     WorkBudgetReset,
 };
 use crate::l0::periodic_block::{analyze_core_outer_quotient, is_outer_d0_quotient_covered};
-use crate::l0::resources::{eval_nat_matrix, offset_tail};
+use crate::l0::resources::{eval_nat_matrix, eval_pure_d0, offset_tail};
 use crate::literal::{check_state_budget, step_ops_nat};
 use crate::types::{EvalError, EvalResult, StopResult};
 
@@ -407,15 +407,86 @@ impl StepCtx<'_> {
     }
 }
 
-/// Evaluate a flat L0 component using symbolic piecewise-affine cone unrolling if certified.
-/// Assumes `initial[sv] > 0` (when `sv.is_some()`) and `steps > 0`.
-pub fn try_eval_cone_unroll(
+/// Evaluate a flat L0 component using a precompiled `ConeBranchPlan` (no TLS lookup/recompile).
+/// Assumes `ops` already has read-only guards resolved for `initial`, `initial[sv] > 0`, and `steps > 0`.
+pub fn try_eval_cone_unroll_with_plan(
+    ops: &[CompactOp],
+    plan: &ConeBranchPlan,
+    initial: &[Nat],
+    steps: &Nat,
+    stop_variable: Option<usize>,
+    budget: &BitBudget,
+) -> Result<Option<EvalResult>, EvalError> {
+    if ops.is_empty() || steps.is_zero() {
+        return Ok(None);
+    }
+    let core_x = core_vec(&plan.core_vars, initial);
+    let Some(leaf) = plan.leaves.iter().find(|l| l.cone.matches_nat(&core_x)) else {
+        return Ok(None);
+    };
+    eval_leaf_kind(ops, plan, &leaf.kind, initial, steps, stop_variable, budget)
+}
+
+fn try_peel_cone_unroll(
     ops: &[CompactOp],
     width: usize,
     initial: &[Nat],
     steps: &Nat,
     stop_variable: Option<usize>,
     budget: &BitBudget,
+    next_depth: usize,
+) -> Result<Option<EvalResult>, EvalError> {
+    let peel = |k: usize, tail: Vec<CompactOp>| -> Result<Option<EvalResult>, EvalError> {
+        let mut ctx = StepCtx {
+            ops,
+            state: initial.to_vec(),
+            done: Nat::ZERO,
+            rem: steps.clone(),
+            sv: stop_variable,
+            budget,
+        };
+        if let Some(res) = ctx.step_n(k)? {
+            return Ok(Some(res));
+        }
+        if ctx.rem.is_zero() {
+            return Ok(Some(ctx.finish(false)));
+        }
+        let sub = try_eval_cone_unroll_rec(
+            &tail,
+            width,
+            &ctx.state,
+            &ctx.rem,
+            stop_variable,
+            budget,
+            next_depth,
+        )?;
+        Ok(sub.map(|t| offset_tail(&ctx.done, t)))
+    };
+    if let Some(tail) = prune_post_pass1(ops, width) {
+        if tail.len() < ops.len() {
+            if let Some(res) = peel(1, tail)? {
+                return Ok(Some(res));
+            }
+        }
+    }
+    if let Some((k, tail)) = prune_coexistence_prefix(ops, width) {
+        if k > 0 && tail.len() < ops.len() {
+            if let Some(res) = peel(k, tail)? {
+                return Ok(Some(res));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn try_eval_cone_unroll_rec(
+    ops: &[CompactOp],
+    width: usize,
+    initial: &[Nat],
+    steps: &Nat,
+    stop_variable: Option<usize>,
+    budget: &BitBudget,
+    depth: usize,
 ) -> Result<Option<EvalResult>, EvalError> {
     if ops.is_empty() || width == 0 || steps.is_zero() {
         return Ok(None);
@@ -442,23 +513,63 @@ pub fn try_eval_cone_unroll(
             terminated: false,
         }));
     }
-    let Some(plan) = get_or_compile_plan(&eff_ops, width) else {
+    if !eff_ops.iter().any(CompactOp::is_delta) && !eff_ops.iter().any(|op| op.nguard > 0) {
+        return Ok(Some(eval_pure_d0(
+            &eff_ops,
+            width,
+            initial,
+            steps,
+            stop_variable,
+            budget,
+        )?));
+    }
+    if let Some(plan) = get_or_compile_plan(&eff_ops, width) {
+        if let Some(res) =
+            try_eval_cone_unroll_with_plan(&eff_ops, &plan, initial, steps, stop_variable, budget)?
+        {
+            return Ok(Some(res));
+        }
+    }
+    if depth >= 4 {
         return Ok(None);
-    };
-    let core_x = core_vec(&plan.core_vars, initial);
-    let Some(leaf) = plan.leaves.iter().find(|l| l.cone.matches_nat(&core_x)) else {
-        return Ok(None);
-    };
-
-    eval_leaf_kind(
+    }
+    try_peel_cone_unroll(
         &eff_ops,
-        &plan,
-        &leaf.kind,
+        width,
         initial,
         steps,
         stop_variable,
         budget,
+        depth + 1,
     )
+}
+
+/// Try only post-pass1 / coexistence peeling into cone unrolling (when direct compile already failed).
+pub(crate) fn try_eval_cone_unroll_peeled(
+    ops: &[CompactOp],
+    width: usize,
+    initial: &[Nat],
+    steps: &Nat,
+    stop_variable: Option<usize>,
+    budget: &BitBudget,
+) -> Result<Option<EvalResult>, EvalError> {
+    if ops.is_empty() || width == 0 || steps.is_zero() {
+        return Ok(None);
+    }
+    try_peel_cone_unroll(ops, width, initial, steps, stop_variable, budget, 1)
+}
+
+/// Evaluate a flat L0 component using symbolic piecewise-affine cone unrolling if certified.
+/// Assumes `initial[sv] > 0` (when `sv.is_some()`) and `steps > 0`.
+pub fn try_eval_cone_unroll(
+    ops: &[CompactOp],
+    width: usize,
+    initial: &[Nat],
+    steps: &Nat,
+    stop_variable: Option<usize>,
+    budget: &BitBudget,
+) -> Result<Option<EvalResult>, EvalError> {
+    try_eval_cone_unroll_rec(ops, width, initial, steps, stop_variable, budget, 0)
 }
 
 fn eval_leaf_kind(
@@ -546,13 +657,21 @@ fn eval_leaf_kind(
             Ok(Some(ctx.finish(true)))
         }
 
-        ConeLeafKind::LinearMatrix { stride, matrix, .. } => {
+        ConeLeafKind::LinearMatrix {
+            stride,
+            matrix,
+            odd_matrix,
+            ..
+        } => {
             if *stride == 1 {
                 let tail = eval_nat_matrix(matrix, &ctx.state, &ctx.rem, stop_variable, budget)?;
                 return Ok(Some(offset_tail(&ctx.done, tail)));
             }
             let (q, r) = ctx.rem.div_rem_u64(2);
             if let Some(sv) = stop_variable {
+                let Some(odd_m) = odd_matrix.as_ref() else {
+                    return Ok(None);
+                };
                 let even_res = eval_nat_matrix(matrix, &ctx.state, &q, Some(sv), budget)?;
                 let mut odd_start = ctx.state.clone();
                 step_ops_nat(eff_ops, &mut odd_start);
@@ -571,7 +690,7 @@ fn eval_leaf_kind(
                 } else {
                     q.sub_u64_checked(1).unwrap_or(Nat::ZERO)
                 };
-                let odd_res = eval_nat_matrix(matrix, &odd_start, &odd_q, Some(sv), budget)?;
+                let odd_res = eval_nat_matrix(odd_m, &odd_start, &odd_q, Some(sv), budget)?;
                 let best_stop: Option<Nat> = match (&even_res.first_zero, &odd_res.first_zero) {
                     (StopResult::Found(te), StopResult::Found(to)) => {
                         let se = te.mul_ref(&Nat::from_u64(2));
@@ -680,18 +799,24 @@ fn eval_leaf_kind(
             if let Some(res) = ctx.step_n(1)? {
                 return Ok(Some(res));
             }
-            let p_found = if core_matches_masked(&plan.core_vars, &ctx.state, &snap0, *latched_mask)
-            {
-                Some(1usize)
+            let found = if core_matches_masked(&plan.core_vars, &ctx.state, &snap0, *latched_mask) {
+                Some((1usize, snap0))
             } else if !ctx.rem.is_zero() {
+                let snap1 = ctx.state.clone();
                 if let Some(res) = ctx.step_n(1)? {
                     return Ok(Some(res));
                 }
-                core_matches_masked(&plan.core_vars, &ctx.state, &snap0, *latched_mask).then_some(2)
+                if core_matches_masked(&plan.core_vars, &ctx.state, &snap1, *latched_mask) {
+                    Some((1usize, snap1))
+                } else if core_matches_masked(&plan.core_vars, &ctx.state, &snap0, *latched_mask) {
+                    Some((2usize, snap0))
+                } else {
+                    None
+                }
             } else {
                 None
             };
-            let Some(p) = p_found else {
+            let Some((p, base_snap)) = found else {
                 return Ok(ctx.rem.is_zero().then(|| ctx.finish(false)));
             };
             if !ctx.rem.is_zero() {
@@ -702,7 +827,7 @@ fn eval_leaf_kind(
                         &plan.sink_vars,
                         *latched_mask,
                         &mut ctx.state,
-                        &snap0,
+                        &base_snap,
                         &q,
                         budget,
                     )?;
@@ -811,7 +936,10 @@ fn eval_leaf_kind(
                         return Ok(Some(ctx.found()));
                     }
                 } else {
-                    for _ in 0..MAX_GEO_LIT_STEPS {
+                    let geo_cap = (g_val.bit_len().saturating_sub(h_val.bit_len()) as usize)
+                        .saturating_add(4)
+                        .clamp(MAX_GEO_LIT_STEPS, 4096);
+                    for _ in 0..geo_cap {
                         if ctx.rem.is_zero()
                             || !tp
                                 .trans_cone

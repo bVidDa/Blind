@@ -56,6 +56,63 @@ use crate::pool::Pool;
 use crate::types::{EvalError, EvalResult, StopResult};
 pub(crate) use eval_pass::{region_to_nodes_intern, remap_sorted_op, DriverBuilder};
 
+/// Zero-heap stack check: returns `true` iff a flat delta region with `width <= 4` splits
+/// into `>= 2` disjoint weakly-connected components over its written variables.
+#[inline]
+fn has_disjoint_wcc_small(ops: &[CompactOp], width: usize) -> bool {
+    if !(2..=4).contains(&width) || ops.len() < 2 {
+        return false;
+    }
+    let mut written = 0u8;
+    for op in ops {
+        for &v in op.src_slice().iter().chain(op.target_slice()) {
+            if (v as usize) < width {
+                written |= 1u8 << v;
+            }
+        }
+    }
+    if written.count_ones() < 2 {
+        return false;
+    }
+    let mut parent = [0u8, 1, 2, 3];
+    let find = |p: &mut [u8; 4], mut x: u8| -> u8 {
+        while p[x as usize] != x {
+            p[x as usize] = p[p[x as usize] as usize];
+            x = p[x as usize];
+        }
+        x
+    };
+    for op in ops {
+        let mut first: Option<u8> = None;
+        for &v in op
+            .src_slice()
+            .iter()
+            .chain(op.target_slice())
+            .chain(op.guard_slice())
+        {
+            let vu = v as usize;
+            if vu < width && ((written >> vu) & 1) != 0 {
+                let vb = vu as u8;
+                if let Some(f) = first {
+                    let (ra, rb) = (find(&mut parent, f), find(&mut parent, vb));
+                    if ra != rb {
+                        parent[rb as usize] = ra;
+                    }
+                } else {
+                    first = Some(vb);
+                }
+            }
+        }
+    }
+    let mut root_mask = 0u8;
+    for v in 0..width {
+        if ((written >> v) & 1) != 0 {
+            root_mask |= 1u8 << find(&mut parent, v as u8);
+        }
+    }
+    root_mask.count_ones() >= 2
+}
+
 /// Evaluate any `RegionIr` (L0 or arbitrary multi-level hierarchy) using component
 /// decomposition, write-only sink isolation, L0 solvers, child summaries, and multi-level induction.
 pub fn eval_region_with_pool(
@@ -95,8 +152,12 @@ pub fn eval_region_with_pool(
     }
     if let Some(ops) = region.flat_ops() {
         let short = steps.to_u64().is_some_and(|t| t <= 8);
-        // Keep the small-region solver and its reusable plans for long runs.
-        if region.width <= 4 && !short {
+        // Keep the small-region solver and its reusable plans for long runs,
+        // except when a small delta region splits into >= 2 disjoint WCCs.
+        if region.width <= 4
+            && !short
+            && !(region.has_deltas && has_disjoint_wcc_small(ops, region.width))
+        {
             return eval_flat_cached(pool, region, ops, initial, steps, stop_variable);
         }
         // Avoid repeated steps and rebuilding a decomposition when no target

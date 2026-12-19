@@ -1,4 +1,4 @@
-use blind_bigint::{BitBudget, Nat, SignedInt};
+use blind_bigint::{BitBudget, LimitError, Nat, SignedInt};
 
 mod cached;
 pub(crate) use cached::CachedPlan;
@@ -503,6 +503,347 @@ pub fn apply_cayley_hamilton(
 ) -> Result<Vec<Nat>, EvalError> {
     check_matrix_power_budget(mat, x, steps, budget)?;
     let mut plan = CayleyHamiltonPlan::new(mat);
-    let coeffs = plan.coeffs_for(steps, budget)?;
+    let coeffs =
+        if let Some(c) = try_poly_pow_closed_form(steps, &plan.char_poly, plan.n, 16, budget)? {
+            c
+        } else {
+            plan.coeffs_for(steps, budget)?
+        };
     combine_cayley_vec(mat, x, steps, &coeffs, budget)
+}
+
+fn pow2_nat(k: u64) -> Nat {
+    if k < 64 {
+        return Nat::from_u64(1u64 << k);
+    }
+    if k < 128 {
+        return Nat::from_u128(1u128 << k);
+    }
+    let byte_idx = (k / 8) as usize;
+    let mut bytes = vec![0u8; byte_idx + 1];
+    bytes[byte_idx] = 1u8 << (k % 8);
+    Nat::from_le_bytes(&bytes)
+}
+
+#[inline]
+fn poly_coeff_cap(n: usize, budget: &BitBudget) -> Option<(u64, u64)> {
+    budget.max_value_bits.map(|limit| {
+        let cap = if n > 4 {
+            limit.saturating_mul(8).max(256)
+        } else {
+            limit.saturating_mul(4)
+        };
+        (limit, cap)
+    })
+}
+
+#[inline]
+fn check_signed_cap(v: &SignedInt, cap: Option<(u64, u64)>) -> Result<(), EvalError> {
+    if let Some((limit, max_c)) = cap {
+        let bits = v.to_bigint().bits();
+        if bits > max_c {
+            return Err(EvalError::Budget(LimitError::ValueBitsExceeded {
+                bits,
+                limit,
+            }));
+        }
+    }
+    Ok(())
+}
+
+fn pow_small_base_checked(base: u64, k: u64, cap: Option<(u64, u64)>) -> Result<Nat, EvalError> {
+    if base == 0 {
+        return Ok(if k == 0 { Nat::ONE } else { Nat::ZERO });
+    }
+    if base == 1 || k == 0 {
+        return Ok(Nat::ONE);
+    }
+    if base.is_power_of_two() {
+        let shift = u64::from(base.trailing_zeros());
+        let bits = k.saturating_mul(shift).saturating_add(1);
+        if let Some((limit, max_c)) = cap {
+            if bits > max_c {
+                return Err(EvalError::Budget(LimitError::ValueBitsExceeded {
+                    bits,
+                    limit,
+                }));
+            }
+        }
+        return Ok(pow2_nat(k.saturating_mul(shift)));
+    }
+    let b_floor = u64::from(63 - base.leading_zeros());
+    let min_bits = k.saturating_mul(b_floor).saturating_add(1);
+    if let Some((limit, max_c)) = cap {
+        if min_bits > max_c {
+            return Err(EvalError::Budget(LimitError::ValueBitsExceeded {
+                bits: min_bits,
+                limit,
+            }));
+        }
+    }
+    let tmp_budget = BitBudget {
+        max_value_bits: cap.map(|(_, max_c)| max_c),
+        ..BitBudget::unbounded()
+    };
+    Nat::from_u64(base)
+        .pow_u64_budget(k, &tmp_budget)
+        .map_err(|e| match (e, cap) {
+            (LimitError::ValueBitsExceeded { bits, .. }, Some((limit, _))) => {
+                EvalError::Budget(LimitError::ValueBitsExceeded { bits, limit })
+            }
+            (other, _) => EvalError::Budget(other),
+        })
+}
+
+/// 2-squaring Cassini Fibonacci doubling: computes `(F_k, F_{k+1})` using only `a^2` and `b^2`.
+fn fib_pair_fast(k: usize) -> (Nat, Nat) {
+    match k {
+        0 => (Nat::ZERO, Nat::ONE),
+        1 => (Nat::ONE, Nat::ONE),
+        2 => (Nat::ONE, Nat::from_u64(2)),
+        _ => {
+            let m = k / 2;
+            let (a, b) = fib_pair_fast(m);
+            let aa = a.mul_ref(&a);
+            let bb = b.mul_ref(&b);
+            let d = aa.add_ref(&bb);
+            let two_bb = bb.add_ref(&bb);
+            let three_aa = aa.add_ref(&aa).add_ref(&aa);
+            let c = if m % 2 == 1 {
+                two_bb.add_u64(2).sub_checked(&three_aa).unwrap()
+            } else {
+                two_bb.sub_checked(&three_aa.add_u64(2)).unwrap()
+            };
+            if k % 2 == 1 {
+                let next = c.add_ref(&d);
+                (d, next)
+            } else {
+                (c, d)
+            }
+        }
+    }
+}
+
+fn eval_closed_primitive(
+    steps: &Nat,
+    k_nat: &Nat,
+    g: &[SignedInt],
+    fib_min_t: u64,
+    cap: Option<(u64, u64)>,
+) -> Result<Option<Vec<SignedInt>>, EvalError> {
+    match g {
+        [SignedInt::Small(q0), SignedInt::Small(1)] => {
+            let Some(a) = q0.checked_neg() else {
+                return Ok(None);
+            };
+            if a == 1 {
+                return Ok(Some(vec![SignedInt::ONE]));
+            }
+            if a == -1 {
+                let odd = k_nat.div_rem_u64(2).1 == 1;
+                return Ok(Some(vec![if odd {
+                    SignedInt::Small(-1)
+                } else {
+                    SignedInt::ONE
+                }]));
+            }
+            let Some(k) = k_nat.to_u64() else {
+                return Ok(None);
+            };
+            if k > (1 << 22) && cap.is_none() {
+                return Ok(None);
+            }
+            let Ok(base) = u64::try_from(a.unsigned_abs()) else {
+                return Ok(None);
+            };
+            let mag = pow_small_base_checked(base, k, cap)?;
+            let val = if a < 0 && (k & 1) == 1 {
+                SignedInt::from_nat(&mag).neg_ref()
+            } else {
+                SignedInt::from_nat(&mag)
+            };
+            check_signed_cap(&val, cap)?;
+            Ok(Some(vec![val]))
+        }
+        [SignedInt::Small(-1), SignedInt::Small(-1), SignedInt::Small(1)] => {
+            if steps
+                .to_u64()
+                .is_none_or(|t| t < fib_min_t || t > (1 << 22))
+            {
+                return Ok(None);
+            }
+            let Some(k) = k_nat.to_u64().filter(|&k| k >= 1) else {
+                return Ok(None);
+            };
+            if let Some((limit, max_c)) = cap {
+                let lb = k.saturating_mul(69) / 100;
+                if lb > max_c {
+                    return Err(EvalError::Budget(LimitError::ValueBitsExceeded {
+                        bits: lb,
+                        limit,
+                    }));
+                }
+            }
+            let (f_km1, f_k) = fib_pair_fast(k as usize - 1);
+            let (c0, c1) = (SignedInt::from_nat(&f_km1), SignedInt::from_nat(&f_k));
+            check_signed_cap(&c0, cap)?;
+            check_signed_cap(&c1, cap)?;
+            Ok(Some(vec![c0, c1]))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Budget-guarded closed-form reduction of `x^steps mod char_poly` for
+/// `x^m(x - a)`, `x^m(x^2 - x - 1)`, `x^m(x - 1)(x - a)`, `x^m(x - 1)(x^2 - x - 1)`,
+/// and general `(x - 1)^r` (`r <= 2`) synthetic-factored multiples of those bases.
+pub(crate) fn try_poly_pow_closed_form(
+    steps: &Nat,
+    char_poly: &[SignedInt],
+    n: usize,
+    fib_min_t: u64,
+    budget: &BitBudget,
+) -> Result<Option<Vec<SignedInt>>, EvalError> {
+    if n == 0 || char_poly.len() != n + 1 || char_poly[n] != SignedInt::ONE {
+        return Ok(None);
+    }
+    let m = char_poly.iter().take_while(|c| c.is_zero()).count();
+    let d = n - m;
+    if d == 0 {
+        return Ok(None);
+    }
+    let Some(k_nat) = steps.sub_u64_checked(m as u64) else {
+        return Ok(None);
+    };
+    if k_nat.is_zero() {
+        return Ok(None);
+    }
+    let cap = poly_coeff_cap(n, budget);
+
+    // Factor out (x - 1)^r via exact synthetic division.
+    let mut g: Vec<SignedInt> = char_poly[m..].to_vec();
+    let mut r = 0usize;
+    while g.len() >= 2 {
+        let sum_at_1 = g.iter().fold(SignedInt::ZERO, |acc, c| acc.add_ref(c));
+        if !sum_at_1.is_zero() {
+            break;
+        }
+        let deg = g.len() - 1;
+        let mut h = vec![SignedInt::ZERO; deg];
+        h[deg - 1] = SignedInt::ONE;
+        for i in (0..deg - 1).rev() {
+            h[i] = g[i + 1].add_ref(&h[i + 1]);
+        }
+        g = h;
+        r += 1;
+    }
+
+    let rem = if r == 0 {
+        let Some(rg) = eval_closed_primitive(steps, &k_nat, &g, fib_min_t, cap)? else {
+            return Ok(None);
+        };
+        rg
+    } else if g.len() == 1 {
+        // Pure (x - 1)^r: sum_{j=0}^{r-1} C(k, j) * (x - 1)^j.
+        if r > 4 {
+            return Ok(None);
+        }
+        let k_s = SignedInt::from_nat(&k_nat);
+        let mut out = vec![SignedInt::ZERO; r];
+        let mut binom = SignedInt::ONE;
+        let mut basis = vec![SignedInt::ZERO; r];
+        basis[0] = SignedInt::ONE;
+        for j in 0..r {
+            for i in 0..=j {
+                out[i] = out[i].add_ref(&binom.mul_ref(&basis[i]));
+            }
+            if j + 1 < r {
+                let num = binom.mul_ref(&k_s.sub_ref(&SignedInt::from_i64(j as i64)));
+                let Some(next_b) = signed_div_exact(&num, &SignedInt::from_i64((j + 1) as i64))
+                else {
+                    return Ok(None);
+                };
+                binom = next_b;
+                let mut next_basis = vec![SignedInt::ZERO; r];
+                for i in 0..=j {
+                    next_basis[i] = next_basis[i].sub_ref(&basis[i]);
+                    next_basis[i + 1] = next_basis[i + 1].add_ref(&basis[i]);
+                }
+                basis = next_basis;
+            }
+        }
+        for v in &out {
+            check_signed_cap(v, cap)?;
+        }
+        out
+    } else if r == 1 {
+        let Some(rg) = eval_closed_primitive(steps, &k_nat, &g, fib_min_t, cap)? else {
+            return Ok(None);
+        };
+        let g1 = g.iter().fold(SignedInt::ZERO, |acc, c| acc.add_ref(c));
+        let rg1 = rg.iter().fold(SignedInt::ZERO, |acc, c| acc.add_ref(c));
+        let Some(c0) = signed_div_exact(&SignedInt::ONE.sub_ref(&rg1), &g1) else {
+            return Ok(None);
+        };
+        let mut out = vec![SignedInt::ZERO; d];
+        for (i, v) in rg.iter().enumerate() {
+            out[i] = v.clone();
+        }
+        for (i, gi) in g.iter().enumerate() {
+            out[i] = out[i].add_ref(&c0.mul_ref(gi));
+        }
+        for v in &out {
+            check_signed_cap(v, cap)?;
+        }
+        out
+    } else if r == 2 {
+        let Some(rg) = eval_closed_primitive(steps, &k_nat, &g, fib_min_t, cap)? else {
+            return Ok(None);
+        };
+        let g1 = g.iter().fold(SignedInt::ZERO, |acc, c| acc.add_ref(c));
+        let gp1 = g
+            .iter()
+            .enumerate()
+            .skip(1)
+            .fold(SignedInt::ZERO, |acc, (i, c)| {
+                acc.add_ref(&c.mul_ref(&SignedInt::from_i64(i as i64)))
+            });
+        let rg1 = rg.iter().fold(SignedInt::ZERO, |acc, c| acc.add_ref(c));
+        let rgp1 = rg
+            .iter()
+            .enumerate()
+            .skip(1)
+            .fold(SignedInt::ZERO, |acc, (i, c)| {
+                acc.add_ref(&c.mul_ref(&SignedInt::from_i64(i as i64)))
+            });
+        let Some(c0) = signed_div_exact(&SignedInt::ONE.sub_ref(&rg1), &g1) else {
+            return Ok(None);
+        };
+        let rhs1 = SignedInt::from_nat(&k_nat)
+            .sub_ref(&rgp1)
+            .sub_ref(&c0.mul_ref(&gp1));
+        let Some(c1) = signed_div_exact(&rhs1, &g1) else {
+            return Ok(None);
+        };
+        let c0_minus_c1 = c0.sub_ref(&c1);
+        let mut out = vec![SignedInt::ZERO; d];
+        for (i, v) in rg.iter().enumerate() {
+            out[i] = v.clone();
+        }
+        for (i, gi) in g.iter().enumerate() {
+            out[i] = out[i].add_ref(&c0_minus_c1.mul_ref(gi));
+            out[i + 1] = out[i + 1].add_ref(&c1.mul_ref(gi));
+        }
+        for v in &out {
+            check_signed_cap(v, cap)?;
+        }
+        out
+    } else {
+        return Ok(None);
+    };
+
+    let mut full = vec![SignedInt::ZERO; m];
+    full.extend(rem);
+    debug_assert_eq!(full.len(), n);
+    Ok(Some(full))
 }
