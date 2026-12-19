@@ -13,9 +13,9 @@ use blind_bigint::Nat;
 use blind_codec::{decode, Limits};
 use blind_core::l0::universal_cts::{
     build_universal_cts_l0, compile_fused_l0, compile_two_tag_to_cts, decode_cts_data,
-    encode_cts_cursor, encode_cts_data, encode_cts_program, eval_fused_reference,
-    eval_two_tag_reference, eval_universal_cts_l0, FusedL0Instr, TwoTagSystem, CTS_REG_B,
-    CTS_REG_C, CTS_REG_D, CTS_REG_M, CTS_REG_P, CTS_REG_T,
+    encode_cts_cursor, encode_cts_data, encode_cts_program, eval_cts_reference,
+    eval_fused_reference, eval_two_tag_reference, eval_universal_cts_l0, FusedL0Instr,
+    TwoTagSystem, CTS_REG_B, CTS_REG_C, CTS_REG_D, CTS_REG_M, CTS_REG_P, CTS_REG_T,
 };
 use blind_core::l0::universal_cts_lean4::{
     export_lean4_fused_soundness, export_lean4_universal_cts_soundness,
@@ -178,6 +178,11 @@ fn universal_cts_executes_eight_plus_programs_including_cook_two_tag() {
         );
     }
 
+    // Exercise the convenience top-level helper on a fast direct case.
+    let helper_res =
+        eval_universal_cts_l0(&["0", ""], "10", 50_000).expect("eval_universal_cts_l0");
+    assert!(helper_res.exact_match && helper_res.halted && helper_res.pool_agreed);
+
     // 9: Genuine Cook (2004) 2-Tag -> Cyclic Tag translation #1 (2-symbol alphabet, 4 CTS prods):
     // Alphabet {0=a, 1=b}: a -> bb, b -> "" on "aaaa"
     // Trajectory: aaaa -> aabb -> bbbb -> bb -> "" (4 2-Tag steps = 16 CTS steps, P = 6,510!)
@@ -193,51 +198,6 @@ fn universal_cts_executes_eight_plus_programs_including_cook_two_tag() {
     let (cts1_owned, cts1_init) =
         compile_two_tag_to_cts(&two_tag_1, &tt1_init).expect("compile 2-Tag #1");
     let cts1_refs: Vec<&str> = cts1_owned.iter().map(String::as_str).collect();
-    let cts1_res = eval_universal_cts_l0(&cts1_refs, &cts1_init, 500_000).expect("eval 2-Tag #1");
-    assert!(cts1_res.reference.halted);
-    assert_eq!(cts1_res.reference.steps, 16);
-    assert!(
-        cts1_res.halted,
-        "Cook 2-Tag #1 did not halt in UniversalCTS L0"
-    );
-    assert!(cts1_res.pool_agreed);
-    assert_eq!(
-        cts1_res.final_regs[CTS_REG_C],
-        encode_cts_cursor(&cts1_refs, cts1_res.reference.prod_idx).unwrap()
-    );
-
-    // Verify step-by-step checkpoint parity on Cook 2-Tag #1 at every `pc == 0` pass!
-    let mut state = univ.initial_state_for_cts(&cts1_refs, &cts1_init).unwrap();
-    let mut observed_cts_states: Vec<String> = Vec::new();
-    let q0 = univ.compiled.state_vars[0];
-    let mut passes = 0usize;
-    while !univ.compiled.is_halted(&state) && passes < 500_000 {
-        if state[q0] == Nat::ONE {
-            let regs = univ.compiled.extract_regs(&state);
-            if regs[CTS_REG_T].is_zero() && regs[CTS_REG_B].is_zero() {
-                if let Ok(cur_data) = decode_cts_data(&regs[CTS_REG_D], &regs[CTS_REG_M]) {
-                    if observed_cts_states.last().map(String::as_str) != Some(cur_data.as_str()) {
-                        observed_cts_states.push(cur_data);
-                    }
-                }
-            }
-        }
-        step_ops_nat(&univ.compiled.ops, &mut state);
-        passes += 1;
-    }
-    assert!(univ.compiled.is_halted(&state));
-    // Every intermediate 2-Tag word ("aaaa", "aabb", "bbbb", "bb") must appear in encoded form!
-    for expected_word in [
-        "10101010", // aaaa
-        "10100101", // aabb
-        "01010101", // bbbb
-        "0101",     // bb
-    ] {
-        assert!(
-            observed_cts_states.iter().any(|s| s == expected_word),
-            "missing 2-Tag checkpoint `{expected_word}` in {observed_cts_states:?}"
-        );
-    }
 
     // 10: Genuine Cook (2004) 2-Tag -> Cyclic Tag translation #2 (3-symbol alphabet, 6 CTS prods):
     // Alphabet {0=a, 1=b, 2=c}: a -> "", b -> c, c -> "" on "bbac" -> "acc" -> "c" -> "" (15 CTS steps, P < 20,000!)
@@ -251,27 +211,102 @@ fn universal_cts_executes_eight_plus_programs_including_cook_two_tag() {
     let (cts2_owned, cts2_init) =
         compile_two_tag_to_cts(&two_tag_2, &tt2_init).expect("compile 2-Tag #2");
     let cts2_refs: Vec<&str> = cts2_owned.iter().map(String::as_str).collect();
-    let cts2_res = univ
-        .eval_cts(&cts2_refs, &cts2_init, 500_000, 1000)
-        .expect("eval 2-Tag #2");
-    assert!(cts2_res.reference.halted);
-    assert_eq!(cts2_res.reference.steps, 15);
-    assert!(
-        cts2_res.halted,
-        "Cook 2-Tag #2 did not halt in UniversalCTS L0"
-    );
-    assert!(cts2_res.pool_agreed);
-    assert_eq!(
-        cts2_res.final_regs[CTS_REG_C],
-        encode_cts_cursor(&cts2_refs, cts2_res.reference.prod_idx).unwrap()
-    );
 
-    // 10: Verify encode_cts_data / decode_cts_data roundtrip and Pool::evaluate fixed-point stability.
-    let (d, m) = encode_cts_data("1011001").unwrap();
-    assert_eq!(decode_cts_data(&d, &m).unwrap(), "1011001");
+    // Run Cook 2-Tag #1 (single pass collecting checkpoints + Pool parity, no redundant 2nd simulation!)
+    // and Cook 2-Tag #2 concurrently.
     let pid = univ.compiled.pid().unwrap();
     let mut pool = Pool::default();
     let ir = pool.analyze(&pid, &Limits::l0(), None).unwrap();
+
+    let (state, cts1_passes, observed_cts_states) = std::thread::scope(|scope| {
+        let univ_ref = &univ;
+        let cts2_refs_slice = &cts2_refs;
+        let cts2_init_str = cts2_init.as_str();
+        let h2 = scope.spawn(move || {
+            let cts2_res = univ_ref
+                .eval_cts(cts2_refs_slice, cts2_init_str, 500_000, 1000)
+                .expect("eval 2-Tag #2");
+            assert!(cts2_res.reference.halted);
+            assert_eq!(cts2_res.reference.steps, 15);
+            assert!(
+                cts2_res.halted,
+                "Cook 2-Tag #2 did not halt in UniversalCTS L0"
+            );
+            assert!(cts2_res.pool_agreed);
+            assert_eq!(
+                cts2_res.final_regs[CTS_REG_C],
+                encode_cts_cursor(cts2_refs_slice, cts2_res.reference.prod_idx).unwrap()
+            );
+        });
+
+        let init_state = univ.initial_state_for_cts(&cts1_refs, &cts1_init).unwrap();
+        let mut state = init_state.clone();
+        let mut observed_cts_states: Vec<String> = Vec::new();
+        let q0 = univ.compiled.state_vars[0];
+        let reg_t = univ.compiled.reg_vars[CTS_REG_T];
+        let mut passes = 0usize;
+        let mut cts_steps = 0usize;
+        while !univ.compiled.is_halted(&state) && passes < 500_000 {
+            if state[q0] == Nat::ONE && state[reg_t].is_zero() {
+                let regs = univ.compiled.extract_regs(&state);
+                if regs[CTS_REG_B].is_zero() {
+                    if let Ok(cur_data) = decode_cts_data(&regs[CTS_REG_D], &regs[CTS_REG_M]) {
+                        if observed_cts_states.last().map(String::as_str) != Some(cur_data.as_str())
+                        {
+                            observed_cts_states.push(cur_data);
+                        }
+                    }
+                }
+            }
+            step_ops_nat(&univ.compiled.ops, &mut state);
+            passes += 1;
+            if state[q0] == Nat::ONE && state[reg_t].is_zero() {
+                cts_steps += 1;
+            }
+        }
+        assert!(
+            univ.compiled.is_halted(&state),
+            "Cook 2-Tag #1 did not halt in UniversalCTS L0"
+        );
+        let cts1_ref = eval_cts_reference(&cts1_refs, &cts1_init, cts_steps).unwrap();
+        assert!(cts1_ref.halted);
+        assert_eq!(cts1_ref.steps, 16);
+        let final_regs = univ.compiled.extract_regs(&state);
+        assert_eq!(
+            final_regs[CTS_REG_C],
+            encode_cts_cursor(&cts1_refs, cts1_ref.prod_idx).unwrap()
+        );
+        assert_eq!(univ.compiled.control_token_sum(&state), Nat::ONE);
+        assert_eq!(univ.compiled.shadow_token_sum(&state), Nat::ZERO);
+
+        let pool_res = pool
+            .evaluate(&ir, &init_state, &Nat::from_u64(passes as u64), None)
+            .expect("Pool::evaluate 2-Tag #1");
+        assert_eq!(
+            pool_res.values, state,
+            "Pool::evaluate disagreed on Cook 2-Tag #1"
+        );
+
+        h2.join().expect("Cook 2-Tag #2 worker panicked");
+        (state, passes, observed_cts_states)
+    });
+    assert!(cts1_passes > 0);
+    // Every intermediate 2-Tag word ("aaaa", "aabb", "bbbb", "bb") must appear in encoded form!
+    for expected_word in [
+        "10101010", // aaaa
+        "10100101", // aabb
+        "01010101", // bbbb
+        "0101",     // bb
+    ] {
+        assert!(
+            observed_cts_states.iter().any(|s| s == expected_word),
+            "missing 2-Tag checkpoint `{expected_word}` in {observed_cts_states:?}"
+        );
+    }
+
+    // 11: Verify encode_cts_data / decode_cts_data roundtrip and Pool::evaluate fixed-point stability.
+    let (d, m) = encode_cts_data("1011001").unwrap();
+    assert_eq!(decode_cts_data(&d, &m).unwrap(), "1011001");
     let extra = pool
         .evaluate(&ir, &state, &Nat::from_u64(50), None)
         .expect("post-halt fixed point");

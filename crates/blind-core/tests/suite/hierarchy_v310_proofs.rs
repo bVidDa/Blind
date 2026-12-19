@@ -138,25 +138,45 @@ fn v310_hier_sink_slice_closes_flagship_pids_and_l2_atlas() {
     };
 
     // 2. Canonical L2 `PhaseAtlas(0)` scan across PID 1..=10,000 must be >= 54%!
-    let (mut total_l2, mut closed_l2) = (0usize, 0usize);
-    for pid in 1u64..=10_000 {
-        let Ok(nodes) = decode(&Nat::from_u64(pid), &lim, None) else {
-            continue;
-        };
-        let Ok(ir) = lower_tree(&nodes) else {
-            continue;
-        };
-        if ir.depth != 2 {
-            continue;
+    let (total_l2, closed_l2) = std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        let chunks = [
+            (1u64, 2_500u64),
+            (2_501, 5_000),
+            (5_001, 7_500),
+            (7_501, 10_000),
+        ];
+        for (lo, hi) in chunks {
+            let lim_ref = &lim;
+            let bgt_ref = &budget;
+            handles.push(s.spawn(move || {
+                let (mut tot, mut cls) = (0usize, 0usize);
+                for pid in lo..=hi {
+                    let Ok(nodes) = decode(&Nat::from_u64(pid), lim_ref, None) else {
+                        continue;
+                    };
+                    let Ok(ir) = lower_tree(&nodes) else {
+                        continue;
+                    };
+                    if ir.depth != 2 {
+                        continue;
+                    }
+                    tot += 1;
+                    if let Some(atlas) = build_l1_phase_atlas(&ir, 0, bgt_ref) {
+                        assert_eq!(sum_atlas_densities(&atlas), Rat::one());
+                        if atlas.open_density.0.is_zero() {
+                            cls += 1;
+                        }
+                    }
+                }
+                (tot, cls)
+            }));
         }
-        total_l2 += 1;
-        if let Some(atlas) = build_l1_phase_atlas(&ir, 0, &budget) {
-            assert_eq!(sum_atlas_densities(&atlas), Rat::one());
-            if atlas.open_density.0.is_zero() {
-                closed_l2 += 1;
-            }
-        }
-    }
+        handles.into_iter().fold((0usize, 0usize), |(t, c), h| {
+            let (dt, dc) = h.join().unwrap();
+            (t + dt, c + dc)
+        })
+    });
     assert!(total_l2 > 0, "expected canonical L2 PIDs in 1..=10,000");
     assert!(
         closed_l2 * 100 >= total_l2 * 54,

@@ -56,87 +56,82 @@ def _axiom_name(cert: dict) -> str:
     raise AssertionError(f"unexpected axiom shape: {ax!r}")
 
 
-_PARITY_PROBE_V280 = r"""
-import json
-import blind_tipl as bt
+def _collect_v280_parity_probe() -> dict:
+    l0 = bt.Limits(max_depth=0)
+    pool = bt.Pool()
 
-l0 = bt.Limits(max_depth=0)
-pool = bt.Pool()
+    # Wave 1: analyze compaction check (200 PIDs for quick parity)
+    for pid in range(10_000_000, 10_000_200):
+        pool.analyze(pid, limits=l0)
+    st = pool.stats()
 
-# Wave 1: analyze compaction check (200 PIDs for quick parity)
-for pid in range(10_000_000, 10_000_200):
-    pool.analyze(pid, limits=l0)
-st = pool.stats()
+    # Wave 2: GradedKerFaceL0, BCT, Pisano
+    p_gk = pool.analyze(10_022_894, limits=l0)
+    gk_init = [100_000 + i for i in range(p_gk.width)]
+    r_gk = p_gk.evaluate(gk_init, steps=1_000_000)
 
-# Wave 2: GradedKerFaceL0, BCT, Pisano
-p_gk = pool.analyze(10_022_894, limits=l0)
-gk_init = [100_000 + i for i in range(p_gk.width)]
-r_gk = p_gk.evaluate(gk_init, steps=1_000_000)
+    bct = bt.eval_universal_bct_l0("11010", "1011", max_steps=50_000)
 
-bct = bt.eval_universal_bct_l0("11010", "1011", max_steps=50_000)
+    p78 = pool.analyze(78_762_399, limits=l0)
+    r78_a = p78.evaluate([7, 11, 3, 5, 13], steps=20_000, stop_variable=0)
+    r78_b = p78.evaluate([11, 13, 17, 19, 23], steps=50_000, stop_variable=0)
 
-p78 = pool.analyze(78_762_399, limits=l0)
-r78_a = p78.evaluate([7, 11, 3, 5, 13], steps=20_000, stop_variable=0)
-r78_b = p78.evaluate([11, 13, 17, 19, 23], steps=50_000, stop_variable=0)
+    p70 = pool.analyze(70_641_663, limits=l0)
+    r70 = p70.evaluate([7, 11, 3, 5, 13], steps=10**15)
+    p97 = pool.analyze(97_457_252, limits=l0)
+    r97 = p97.evaluate([11, 13, 17, 19, 23], steps=10**15)
 
-p70 = pool.analyze(70_641_663, limits=l0)
-r70 = p70.evaluate([7, 11, 3, 5, 13], steps=10**15)
-p97 = pool.analyze(97_457_252, limits=l0)
-r97 = p97.evaluate([11, 13, 17, 19, 23], steps=10**15)
+    # Wave 3: CountdownTimerClosedL0 inspect, census & eval
+    insp_79 = pool.inspect(7_900_273)
+    cen_79 = bt.census(7_900_270, 10)
+    p79 = pool.analyze(7_900_273)
+    r79 = p79.evaluate([100_000 + i for i in range(p79.width)], steps=100_000)
 
-# Wave 3: CountdownTimerClosedL0 inspect, census & eval
-insp_79 = pool.inspect(7_900_273)
-cen_79 = bt.census(7_900_270, 10)
-p79 = pool.analyze(7_900_273)
-r79 = p79.evaluate([100_000 + i for i in range(p79.width)], steps=100_000)
+    # Wave 4: prove_never + hunt_frontier_batch(primes_only=...)
+    proofs = {}
+    for pid, init in [
+        (70_641_659, [3, 5, 7, 11, 13]),
+        (70_641_663, [5, 2, 7, 3, 11]),
+        (97_457_252, [2, 3, 5, 7, 11]),
+        (97_509_092, [2, 3, 5, 7, 11, 13]),
+        (4_251_325_982, [1, 2, 3, 4]),
+    ]:
+        res = bt.prove_never(pid, init, 0, limits=l0, lean4=True)
+        assert res is not None, f"failed to prove PID {pid}"
+        proofs[str(pid)] = {
+            "axiom": res["certificate"]["axiom"],
+            "lean4_len": len(res["lean4"]),
+            "lean4": res["lean4"],
+        }
 
-# Wave 4: prove_never + hunt_frontier_batch(primes_only=...)
-proofs = {}
-for pid, init in [
-    (70_641_659, [3, 5, 7, 11, 13]),
-    (70_641_663, [5, 2, 7, 3, 11]),
-    (97_457_252, [2, 3, 5, 7, 11]),
-    (97_509_092, [2, 3, 5, 7, 11, 13]),
-    (4_251_325_982, [1, 2, 3, 4]),
-]:
-    res = bt.prove_never(pid, init, 0, limits=l0, lean4=True)
-    assert res is not None, f"failed to prove PID {pid}"
-    proofs[str(pid)] = {
-        "axiom": res["certificate"]["axiom"],
-        "lean4_len": len(res["lean4"]),
-        "lean4": res["lean4"],
+    fp = bt.prove_never(78_762_399, [7, 11, 3, 5, 13], 0, limits=l0)
+
+    h_all = bt.hunt_frontier_batch(1, 2_000, max_steps=500, threads=1, primes_only=False)
+    h_pri = bt.hunt_frontier_batch(1, 2_000, max_steps=500, threads=1, primes_only=True)
+    for rep in (h_all, h_pri):
+        rep.pop("elapsed_ms", None)
+        rep.pop("census_elapsed_ms", None)
+        rep.pop("pids_per_sec", None)
+
+    return {
+        "version": bt.__version__,
+        "stats_entries": st["ir_entries"],
+        "gk_values": list(r_gk.values),
+        "bct_exact": bct["exact_match"],
+        "bct_pool_agreed": bct["pool_agreed"],
+        "bct_steps": bct["bct_steps_completed"],
+        "r78_a_fz": [r78_a.first_zero.kind, r78_a.first_zero.step],
+        "r78_b_fz": [r78_b.first_zero.kind, r78_b.first_zero.step],
+        "r70_values": [str(v) for v in r70.values],
+        "r97_values": [str(v) for v in r97.values],
+        "insp_79_recipe": insp_79["solver_recipe"],
+        "cen_79_hier": cen_79["hierarchy_breakdown"],
+        "r79_values": list(r79.values),
+        "proofs": proofs,
+        "fp_none": fp is None,
+        "h_all": h_all,
+        "h_pri": h_pri,
     }
-
-fp = bt.prove_never(78_762_399, [7, 11, 3, 5, 13], 0, limits=l0)
-
-h_all = bt.hunt_frontier_batch(1, 2_000, max_steps=500, threads=1, primes_only=False)
-h_pri = bt.hunt_frontier_batch(1, 2_000, max_steps=500, threads=1, primes_only=True)
-for rep in (h_all, h_pri):
-    rep.pop("elapsed_ms", None)
-    rep.pop("census_elapsed_ms", None)
-    rep.pop("pids_per_sec", None)
-
-out = {
-    "version": bt.__version__,
-    "stats_entries": st["ir_entries"],
-    "gk_values": list(r_gk.values),
-    "bct_exact": bct["exact_match"],
-    "bct_pool_agreed": bct["pool_agreed"],
-    "bct_steps": bct["bct_steps_completed"],
-    "r78_a_fz": [r78_a.first_zero.kind, r78_a.first_zero.step],
-    "r78_b_fz": [r78_b.first_zero.kind, r78_b.first_zero.step],
-    "r70_values": [str(v) for v in r70.values],
-    "r97_values": [str(v) for v in r97.values],
-    "insp_79_recipe": insp_79["solver_recipe"],
-    "cen_79_hier": cen_79["hierarchy_breakdown"],
-    "r79_values": list(r79.values),
-    "proofs": proofs,
-    "fp_none": fp is None,
-    "h_all": h_all,
-    "h_pri": h_pri,
-}
-print(json.dumps(out, sort_keys=True))
-"""
 
 
 class TestBlindV280(unittest.TestCase):
@@ -357,33 +352,31 @@ class TestBlindV280(unittest.TestCase):
     def test_05_pyo3_equals_ctypes_parity(self) -> None:
         if _skip_dup_ctypes_parity():
             return
-        env_base = os.environ.copy()
-        env_base["PYTHONPATH"] = str(PYTHON_DIR)
+        d_local = json.loads(json.dumps(_collect_v280_parity_probe(), sort_keys=True))
 
-        env_pyo3 = env_base.copy()
-        env_pyo3.pop("BLIND_FORCE_CTYPES", None)
-        r_pyo3 = subprocess.run(
-            [sys.executable, "-B", "-c", _PARITY_PROBE_V280],
-            env=env_pyo3,
+        env_other = os.environ.copy()
+        env_other["PYTHONPATH"] = str(PYTHON_DIR)
+        if os.environ.get("BLIND_FORCE_CTYPES") == "1":
+            env_other.pop("BLIND_FORCE_CTYPES", None)
+        else:
+            env_other["BLIND_FORCE_CTYPES"] = "1"
+
+        runner = (
+            "import json, sys; sys.path.insert(0, sys.argv[1]); "
+            "import test_pool_compact_and_pisano as m; "
+            "print(json.dumps(m._collect_v280_parity_probe(), sort_keys=True))"
+        )
+        r_other = subprocess.run(
+            [sys.executable, "-B", "-c", runner, str(Path(__file__).resolve().parent)],
+            env=env_other,
             capture_output=True,
             text=True,
             check=True,
         )
 
-        env_ct = env_base.copy()
-        env_ct["BLIND_FORCE_CTYPES"] = "1"
-        r_ct = subprocess.run(
-            [sys.executable, "-B", "-c", _PARITY_PROBE_V280],
-            env=env_ct,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-
-        d_pyo3 = json.loads(r_pyo3.stdout)
-        d_ct = json.loads(r_ct.stdout)
-        self.assertEqual(d_pyo3, d_ct)
-        self.assertEqual(d_pyo3["version"], bt.__version__)
+        d_other = json.loads(r_other.stdout)
+        self.assertEqual(d_local, d_other)
+        self.assertEqual(d_local["version"], bt.__version__)
 
 
 if __name__ == "__main__":

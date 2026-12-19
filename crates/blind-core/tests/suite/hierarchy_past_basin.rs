@@ -22,20 +22,6 @@ fn mk_row(s: &[u32], g: &[u32], t: &[u32]) -> Row {
     Row::new(s, g, t)
 }
 
-fn find_lean_exe() -> Option<std::path::PathBuf> {
-    if let Ok(out) = std::process::Command::new("lean").arg("--version").output() {
-        if out.status.success() {
-            return Some(std::path::PathBuf::from("lean"));
-        }
-    }
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    let cand = std::path::PathBuf::from(home)
-        .join(".elan")
-        .join("bin")
-        .join(if cfg!(windows) { "lean.exe" } else { "lean" });
-    cand.is_file().then_some(cand)
-}
-
 fn audit_zero_axiom_basin(src: &str, theorem_name: &str, label: &str) {
     assert!(!src.trim().is_empty(), "[{label}] empty Lean 4 output");
     for (lineno, raw) in src.lines().enumerate() {
@@ -62,27 +48,8 @@ fn audit_zero_axiom_basin(src: &str, theorem_name: &str, label: &str) {
     );
 }
 
-fn verify_live_lean4(src: &str, label: &str) {
-    let Some(lean) = find_lean_exe() else {
-        eprintln!("[w70] skipping live lean4 check for {label} (lean binary not found)");
-        return;
-    };
-    let tmp = std::env::temp_dir().join(format!(
-        "blind_w70_hier_basin_{label}_{}.lean",
-        std::process::id()
-    ));
-    std::fs::write(&tmp, src).expect("write temp lean file");
-    let out = std::process::Command::new(&lean)
-        .arg(&tmp)
-        .output()
-        .expect("run lean");
-    let _ = std::fs::remove_file(&tmp);
-    assert!(
-        out.status.success(),
-        "[{label}] live Lean 4.37.0 rejected proof!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{src}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr),
-    );
+fn verify_live_lean4_batch(batch_label: &str, cases: &[(&str, &str)]) {
+    crate::lean_batch::verify_lean4_batch(batch_label, cases);
 }
 
 #[test]
@@ -111,7 +78,7 @@ fn wave70_path1_stuttering_flat_basin_and_live_lean4() {
     let lean_src = emit_lean4_hier_backward_basin(&ir21, &init, &cert, "pid21_counter_never_zero")
         .expect("emit Lean 4 for StutteringFlatBasin");
     audit_zero_axiom_basin(&lean_src, "pid21_counter_never_zero", "stuttering_pid21");
-    verify_live_lean4(&lean_src, "stuttering_pid21");
+    verify_live_lean4_batch("w70_stuttering_pid21", &[("stuttering_pid21", &lean_src)]);
 }
 
 #[test]
@@ -196,7 +163,6 @@ fn wave70_path2_direct_call_preserving_basin_and_live_lean4() {
     assert!(lean_src.contains("def iterBody0"));
     assert!(lean_src.contains("def stepCall0"));
     assert!(lean_src.contains("def stepRegion"));
-    verify_live_lean4(&lean_src, "direct_multi_cone");
 
     // 2. Also test unguarded CALL where body preserves a delta basin on stop_var itself:
     //    Call(0||) { delta(1, 2) -> () } with init = [3, 5, 1] -> x1 > x2 is preserved forever!
@@ -215,7 +181,13 @@ fn wave70_path2_direct_call_preserving_basin_and_live_lean4() {
         emit_lean4_hier_backward_basin(&ir_db, &init_db, &cert_db, "delta_body_call_never")
             .expect("emit Lean 4 for delta-body CALL");
     audit_zero_axiom_basin(&lean_db, "delta_body_call_never", "direct_delta_body");
-    verify_live_lean4(&lean_db, "direct_delta_body");
+    verify_live_lean4_batch(
+        "w70_direct_basins",
+        &[
+            ("direct_multi_cone", &lean_src),
+            ("direct_delta_body", &lean_db),
+        ],
+    );
 }
 
 #[test]

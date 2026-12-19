@@ -102,104 +102,12 @@ fn audit_lean4_zero_axiom(src: &str, sv: usize, label: &str) {
     assert!(src.contains(&sig), "[{label}] missing `{sig}`:\n{src}");
 }
 
-fn find_lean_exe() -> Option<std::path::PathBuf> {
-    if let Ok(out) = std::process::Command::new("lean").arg("--version").output() {
-        if out.status.success() {
-            return Some(std::path::PathBuf::from("lean"));
-        }
-    }
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    let cand = std::path::PathBuf::from(home)
-        .join(".elan")
-        .join("bin")
-        .join(if cfg!(windows) { "lean.exe" } else { "lean" });
-    cand.is_file().then_some(cand)
-}
-
 fn verify_with_real_lean4_if_available(src: &str, label: &str) {
-    let Some(lean) = find_lean_exe() else {
-        return;
-    };
-    let tmp = std::env::temp_dir().join(format!(
-        "blind_cone_router_{label}_{}.lean",
-        std::process::id()
-    ));
-    std::fs::write(&tmp, src).expect("write temp lean file");
-    let out = std::process::Command::new(&lean)
-        .arg(&tmp)
-        .output()
-        .expect("run lean");
-    let _ = std::fs::remove_file(&tmp);
-    assert!(
-        out.status.success(),
-        "[{label}] live Lean 4 kernel rejected proof!\nstdout:\n{}\nstderr:\n{}\n--- SOURCE ---\n{src}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr),
-    );
+    crate::lean_batch::verify_lean4_batch(label, &[(label, src)]);
 }
 
 fn verify_with_real_z3_if_available(smt2: &str, label: &str) {
-    let tmp = std::env::temp_dir().join(format!(
-        "blind_cone_router_{label}_{}.smt2",
-        std::process::id()
-    ));
-    std::fs::write(&tmp, smt2).expect("write temp smt2 file");
-    let py = std::process::Command::new("python")
-        .arg("-c")
-        .arg(format!(
-            "import z3, sys; s = z3.Solver(); \
-             txt = open(r'{}', encoding='utf-8').read(); \
-             import subprocess; \
-             res = []\n\
-             # Run via z3 API push/pop or z3 binary\n",
-            tmp.display()
-        ))
-        .output();
-    let _ = py;
-    // Try direct `z3` binary or python `z3` CLI wrapper (`python -c ...`)
-    let script = r#"
-import sys, z3
-src = open(sys.argv[1], encoding="utf-8").read()
-# Split on (check-sat) blocks via z3's SMT2 parser by using z3 binary if available,
-# else execute through z3.Context / z3.parse_smt2_string per push/pop chunk.
-import shutil, subprocess
-z3_bin = shutil.which("z3")
-if z3_bin:
-    p = subprocess.run([z3_bin, sys.argv[1]], capture_output=True, text=True)
-    if p.returncode != 0:
-        print(p.stdout, p.stderr, file=sys.stderr)
-        sys.exit(p.returncode)
-    lines = [l.strip() for l in p.stdout.splitlines() if l.strip()]
-    assert lines == ["unsat", "unsat", "unsat"], f"unexpected z3 output: {lines}"
-    sys.exit(0)
-# Fallback: locate libz3 CLI or parse each (push 1)...(pop 1) section with z3.parse_smt2_string
-chunks = src.split("(push 1)")
-header = chunks[0]
-results = []
-for ch in chunks[1:]:
-    body = ch.split("(check-sat)")[0]
-    s = z3.Solver()
-    s.from_string(header + "\n" + body)
-    results.append(str(s.check()))
-assert results == ["unsat", "unsat", "unsat"], f"unexpected z3 results: {results}"
-"#;
-    let out = std::process::Command::new("python")
-        .args(["-c", script, tmp.to_str().unwrap()])
-        .output();
-    let _ = std::fs::remove_file(&tmp);
-    if let Ok(out) = out {
-        if out.status.success() {
-            return;
-        }
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        if !stderr.contains("No module named 'z3'") {
-            panic!(
-                "[{label}] live z3 rejected SMT2 proof!\nstdout:\n{}\nstderr:\n{}\n--- SMT2 ---\n{smt2}",
-                String::from_utf8_lossy(&out.stdout),
-                stderr
-            );
-        }
-    }
+    crate::lean_batch::verify_z3_3unsat_batch(label, &[(label, smt2)]);
 }
 
 #[test]

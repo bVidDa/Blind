@@ -124,59 +124,7 @@ fn validate_smt2_script(smt2: &str, label: &str) {
 }
 
 fn assert_z3_unsat_all_vcs(smt2: &str, label: &str) {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    let py = r#"
-import sys, z3
-src = sys.stdin.read()
-hdr, blocks, cur = [], [], None
-for ln in src.splitlines():
-    s = ln.strip()
-    if s == "(push 1)":
-        cur = []
-    elif s == "(pop 1)" and cur is not None:
-        blocks.append("\n".join(cur))
-        cur = None
-    elif cur is not None:
-        if not s.startswith("(check-sat)"):
-            cur.append(ln)
-    elif not s.startswith("(set-logic"):
-        hdr.append(ln)
-h = "\n".join(hdr)
-out = []
-for b in blocks:
-    sv = z3.Solver()
-    sv.set("timeout", 2000)
-    sv.from_string(h + "\n" + b)
-    out.append(str(sv.check()))
-print(",".join(out))
-"#;
-    let Ok(mut child) = Command::new("python")
-        .arg("-c")
-        .arg(py)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    else {
-        return; // skip live z3 if python unavailable
-    };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(smt2.as_bytes());
-    }
-    let output = child.wait_with_output().unwrap();
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        if err.contains("No module named 'z3'") {
-            return;
-        }
-        panic!("[{label}] python z3 failed: {err}");
-    }
-    let statuses = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    assert_eq!(
-        statuses, "unsat,unsat,unsat",
-        "[{label}] Z3 VC statuses: {statuses}\n{smt2}"
-    );
+    crate::lean_batch::verify_z3_3unsat_batch(label, &[(label, smt2)]);
 }
 
 fn t_weighted_2x_y_ops() -> Vec<CompactOp> {
@@ -230,6 +178,7 @@ fn t_relu_abs_drift_ops() -> Vec<CompactOp> {
 fn bench1_weighted_2x_y_raw_and_canonical_pid_397687403363392() {
     // Raw ordering: even init (100000, 150000, 1, 0) & odd init (100000, 150001, 1, 0)
     let ops = t_weighted_2x_y_ops();
+    let mut z3_batch: Vec<(&str, String)> = Vec::new();
     for (label, init) in [
         ("weighted_2x_y_even", nats(&[100_000, 150_000, 1, 0])),
         ("weighted_2x_y_odd", nats(&[100_000, 150_001, 1, 0])),
@@ -241,7 +190,7 @@ fn bench1_weighted_2x_y_raw_and_canonical_pid_397687403363392() {
         validate_lean4_body(&lean, 0, label);
         let smt2 = emit_smt2_pass_linear_spec(&ops, 4, &init, 0, &cert);
         validate_smt2_script(&smt2, label);
-        assert_z3_unsat_all_vcs(&smt2, label);
+        z3_batch.push((label, smt2));
     }
 
     // Canonical encoded PID 397687403363392
@@ -278,7 +227,9 @@ fn bench1_weighted_2x_y_raw_and_canonical_pid_397687403363392() {
     validate_lean4_body(&lean, canon_sv, "pid_397687403363392");
     let smt2 = emit_smt2_pass_linear_spec(&canon_ops, ir.width, &canon_init, canon_sv, &cert);
     validate_smt2_script(&smt2, "pid_397687403363392");
-    assert_z3_unsat_all_vcs(&smt2, "pid_397687403363392");
+    z3_batch.push(("pid_397687403363392", smt2));
+    let refs: Vec<(&str, &str)> = z3_batch.iter().map(|(l, s)| (*l, s.as_str())).collect();
+    crate::lean_batch::verify_z3_3unsat_batch("bench1_weighted_2x_y", &refs);
 }
 
 #[test]
