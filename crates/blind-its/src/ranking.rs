@@ -2,7 +2,8 @@
 
 use super::engines::{compute_inductive_octagon, discover_affine_equalities};
 use super::solver::{
-    entails_ineq, exact_lower_bound, exact_upper_bound, gcd_slice, is_unsat, BoundResult, Row128,
+    entails_ineq, exact_lower_bound, exact_upper_bound, extend_expr, gcd_slice, is_unsat,
+    rule_ext_premises, BoundResult, Row128,
 };
 use super::solver_search::find_rational_feasible_point;
 use super::verify::verify_its_cert;
@@ -113,17 +114,25 @@ fn synthesize_linear_ranking(
         for rule in &its.rules {
             let mut prem_ineqs = inv_ineqs.to_vec();
             prem_ineqs.extend(rule.guard.ineqs.iter().cloned());
-            if is_unsat(n, inv_eqs, &prem_ineqs, &rule.guard.mods) {
+            let (ext_dim, ext_eqs, ext_ineqs, ext_mods) = rule_ext_premises(
+                n,
+                inv_eqs,
+                &prem_ineqs,
+                &rule.guard.mods,
+                &rule.div_witnesses,
+            )?;
+            if is_unsat(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods) {
                 continue;
             }
             let next_r = ranking.compose_update(&rule.update)?;
-            let diff = next_r.sub(&ranking)?;
+            let cur_r = extend_expr(&ranking, ext_dim);
+            let diff = next_r.sub(&cur_r)?;
             let dec_rhs = (-1i64).checked_sub(diff.constant)?;
             let dec_ineq = ItsLinIneq::new(diff.coeffs, dec_rhs);
-            if !entails_ineq(n, inv_eqs, &prem_ineqs, &rule.guard.mods, &dec_ineq) {
+            if !entails_ineq(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &dec_ineq) {
                 return None;
             }
-            match exact_lower_bound(n, inv_eqs, &prem_ineqs, &rule.guard.mods, &ranking) {
+            match exact_lower_bound(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &cur_r) {
                 BoundResult::Unsat => {}
                 BoundResult::Unbounded => return None,
                 BoundResult::Bounded(lb) => {
@@ -198,12 +207,13 @@ where
 }
 
 fn is_identity_linear_part(rule: &ItsRule) -> bool {
-    rule.update.iter().enumerate().all(|(i, expr)| {
-        expr.coeffs
-            .iter()
-            .enumerate()
-            .all(|(j, &c)| if i == j { c == 1 } else { c == 0 })
-    })
+    rule.div_witnesses.is_empty()
+        && rule.update.iter().enumerate().all(|(i, expr)| {
+            expr.coeffs
+                .iter()
+                .enumerate()
+                .all(|(j, &c)| if i == j { c == 1 } else { c == 0 })
+        })
 }
 
 fn solve_constant_delta_ranking_lp(
@@ -211,6 +221,9 @@ fn solve_constant_delta_ranking_lp(
     inv_eqs: &[ItsLinIneq],
     inv_ineqs: &[ItsLinIneq],
 ) -> Option<Vec<i64>> {
+    if its.rules.iter().any(|r| !r.div_witnesses.is_empty()) {
+        return None;
+    }
     let n = its.dim();
     let mut rows: Vec<Row128> = Vec::new();
     let mut has_active = false;
@@ -274,6 +287,9 @@ fn solve_farkas_ranking_lp(
     inv_eqs: &[ItsLinIneq],
     inv_ineqs: &[ItsLinIneq],
 ) -> Option<Vec<i64>> {
+    if its.rules.iter().any(|r| !r.div_witnesses.is_empty()) {
+        return None;
+    }
     let n = its.dim();
     let mut active: Vec<(&ItsRule, Vec<ItsLinIneq>)> = Vec::new();
     for rule in &its.rules {

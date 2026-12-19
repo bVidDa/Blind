@@ -1,10 +1,13 @@
-//! Wave 54B: Complete `L1/L2+ -> MultiLocIts` lowering, proving, and independent micro-verification.
+//! Wave 54B + Wave 4: Complete `L1/L2+ -> MultiLocIts` lowering, summary-assisted proving,
+//! independent micro-verification, and Lean 4.37.0 summary bridge.
 //!
 //! Translates hierarchical guard arities (`0, 1, 2` guards inside `CALL` bodies AND parent
-//! pre/post ops) into an exact multi-location CFG [`blind_its::MultiLocIts`]. Every emitted
-//! [`HierMultiLocCert`] is independently re-lowered and verified by [`verify_hier_multiloc_cert`].
+//! pre/post ops) into an exact multi-location CFG [`blind_its::MultiLocIts`], optionally
+//! accelerating summarized `CallNode`s into direct `in_loc -> post_loc` summary edges with
+//! precondition-violation edges routed to a dedicated `err_loc`.
 //! Strictly zero-float (`i64`/`i128` + `blind-bigint`).
 
+pub mod export_lean;
 pub mod lower;
 
 use blind_bigint::Nat;
@@ -12,8 +15,12 @@ use blind_ir::RegionIr;
 use blind_its::{verify_multiloc_cert, verify_multiloc_its, MultiLocCert, MultiLocVerdict};
 use serde::Serialize;
 
-pub use lower::{lower_l1_to_multiloc_its, LoweredHierMultiLoc};
+pub use export_lean::export_hier_multiloc_summary_lean4;
+pub use lower::{
+    lower_l1_to_multiloc_its, lower_l1_to_multiloc_its_with_summaries, LoweredHierMultiLoc,
+};
 
+use crate::hierarchy::compositional_prove::CallSummaryKind;
 use crate::hierarchy::hier_prove::{advance_checked, step_region_bounded};
 use crate::proof_cert::ProofError;
 use lower::{MAX_MULTILOC_DEPTH, MAX_MULTILOC_L1_WIDTH};
@@ -25,12 +32,22 @@ const QUICK_HALT_BIT_HEADROOM: u64 = 512;
 const VERIFY_WORK_FUEL: u64 = 262_144;
 const VERIFY_BIT_HEADROOM: u64 = 16_384;
 
+/// Summary binding the `call_index`-th `CallNode` (in tree pre-order) to a verified
+/// [`CallSummaryKind`] inside a summary-assisted [`HierMultiLocCert`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MultiLocCallSummary {
+    pub call_index: usize,
+    pub summary: CallSummaryKind,
+}
+
 /// Independently micro-verifiable hierarchical `MultiLocIts` non-termination certificate.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HierMultiLocCert {
     pub stop_var: usize,
     pub prefix_steps: usize,
     pub multiloc_cert: MultiLocCert,
+    #[serde(default)]
+    pub call_summaries: Vec<MultiLocCallSummary>,
 }
 
 fn is_safety_cert(cert: &MultiLocCert) -> bool {
@@ -42,10 +59,11 @@ fn is_safety_cert(cert: &MultiLocCert) -> bool {
     )
 }
 
-/// Independent micro-verifier for [`HierMultiLocCert`].
+/// Independent micro-verifier for [`HierMultiLocCert`] (both standard and summary-assisted).
 ///
 /// Re-runs any prefix steps literally (checking `x[stop_var] > 0` at every pass), deterministically
-/// re-lowers `region` from the anchor state via [`lower_l1_to_multiloc_its`], and checks the
+/// re-lowers `region` from the anchor state via [`lower_l1_to_multiloc_its_with_summaries`]
+/// (which statically verifies every `CallSummaryKind` in `cert.call_summaries`), and checks the
 /// safety certificate via [`blind_its::verify_multiloc_cert`].
 pub fn verify_hier_multiloc_cert(
     region: &RegionIr,
@@ -87,17 +105,44 @@ pub fn verify_hier_multiloc_cert(
         .map_err(|()| ProofError::InvalidHierarchicalMultiLocCertificate)?
     };
 
-    let lowered = lower_l1_to_multiloc_its(region, &anchor, stop_var)
-        .ok_or(ProofError::InvalidHierarchicalMultiLocCertificate)?;
+    let lowered =
+        lower_l1_to_multiloc_its_with_summaries(region, &anchor, stop_var, &cert.call_summaries)
+            .ok_or(ProofError::InvalidHierarchicalMultiLocCertificate)?;
     if !verify_multiloc_cert(&lowered.spec, &cert.multiloc_cert) {
         return Err(ProofError::InvalidHierarchicalMultiLocCertificate);
     }
     Ok(())
 }
 
-/// Discover and independently verify a [`HierMultiLocCert`] for an `L1` [`RegionIr`].
+/// Discover and independently verify a summary-assisted [`HierMultiLocCert`] using explicit
+/// `call_summaries` (allocating `err_loc` and direct summary edges `in_loc -> post_loc`).
+#[must_use]
+pub fn try_prove_hier_multiloc_with_summaries(
+    region: &RegionIr,
+    initial: &[Nat],
+    stop_var: usize,
+    call_summaries: &[MultiLocCallSummary],
+) -> Option<HierMultiLocCert> {
+    let lowered =
+        lower_l1_to_multiloc_its_with_summaries(region, initial, stop_var, call_summaries)?;
+    let report = verify_multiloc_its(&lowered.spec, false, false);
+    let MultiLocVerdict::Safe(multiloc_cert) = report.verdict else {
+        return None;
+    };
+    let cert = HierMultiLocCert {
+        stop_var,
+        prefix_steps: 0,
+        multiloc_cert,
+        call_summaries: call_summaries.to_vec(),
+    };
+    verify_hier_multiloc_cert(region, initial, stop_var, &cert)
+        .ok()
+        .map(|()| cert)
+}
+
+/// Discover and independently verify a [`HierMultiLocCert`] for an `L1/L2+` [`RegionIr`].
 ///
-/// Always runs a fast bounded literal halting probe first so halting `L1` programs return `None`
+/// Always runs a fast bounded literal halting probe first so halting programs return `None`
 /// immediately with zero false positives.
 #[must_use]
 pub fn try_prove_hier_multiloc(
@@ -138,7 +183,7 @@ pub fn try_prove_hier_multiloc(
         }
     }
 
-    // 2. Try lowering + MultiLocIts safety verification from prefix_steps = 0..=MAX_PREFIX.
+    // 2. Try standard lowering + MultiLocIts safety verification from prefix_steps = 0..=MAX_PREFIX.
     for (prefix_steps, anchor) in anchors.iter().enumerate() {
         let Some(lowered) = lower_l1_to_multiloc_its(region, anchor, stop_var) else {
             continue;
@@ -150,6 +195,7 @@ pub fn try_prove_hier_multiloc(
                     stop_var,
                     prefix_steps,
                     multiloc_cert,
+                    call_summaries: Vec::new(),
                 };
                 if verify_hier_multiloc_cert(region, initial, stop_var, &cert).is_ok() {
                     return Some(cert);

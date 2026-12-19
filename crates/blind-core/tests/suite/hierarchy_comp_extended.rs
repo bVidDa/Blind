@@ -449,6 +449,7 @@ fn adversarial_soundness_halting_and_tampered_certs_rejected() {
                 summary: CallSummaryKind::DeadCall {
                     reason: DeadCallReason::TimerZero,
                 },
+                child_summaries: Vec::new(),
             }],
             its_cert: ItsCert::Octagon {
                 ineqs: vec![ItsLinIneq::new(

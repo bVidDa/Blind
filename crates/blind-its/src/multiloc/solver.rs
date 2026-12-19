@@ -11,7 +11,7 @@
 
 use std::collections::{HashSet, VecDeque};
 
-use crate::solver::is_unsat;
+use crate::solver::{is_unsat, rule_ext_premises};
 use crate::solver_search::find_feasible_points;
 use crate::{ItsLinExpr, ItsLinIneq};
 
@@ -192,7 +192,10 @@ fn find_safety_counterexample(
     }
 
     for (rj, rule) in its.rules.iter().enumerate() {
-        if rule.from_loc != its.init_loc || rule.to_loc != query.bad_loc {
+        if rule.from_loc != its.init_loc
+            || rule.to_loc != query.bad_loc
+            || !rule.div_witnesses.is_empty()
+        {
             continue;
         }
         if let Some(bad_back) = bad_full.compose_update(&rule.update) {
@@ -443,7 +446,7 @@ fn build_pullback_mod_exprs(
             continue;
         };
         for rule in &its.rules {
-            if rule.to_loc == v && exprs[rule.from_loc].is_none() {
+            if rule.to_loc == v && exprs[rule.from_loc].is_none() && rule.div_witnesses.is_empty() {
                 if let Some(pb) = ev.compose_update(&rule.update) {
                     let stripped = ItsLinExpr::new(pb.coeffs, 0);
                     if stripped.coeffs != bad_coeffs {
@@ -501,17 +504,20 @@ fn run_modular_fixpoint(
                 let in_mg = expr_mod_guard(&per_loc_expr[u], modulus, r_in)?;
                 let mut prem_mods = base_mods.clone();
                 prem_mods.push(in_mg);
-                if is_unsat(n, &[], &rule.guard.ineqs, &prem_mods) {
+                let (ext_dim, ext_eqs, ext_ineqs, ext_mods) =
+                    rule_ext_premises(n, &[], &rule.guard.ineqs, &prem_mods, &rule.div_witnesses)?;
+                if is_unsat(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods) {
                     continue;
                 }
+                let mut test_mods = ext_mods;
                 for r_out in 0..modulus {
                     if per_loc_residues[v].contains(&r_out) {
                         continue;
                     }
                     let out_mg = expr_mod_guard(&next_expr, modulus, r_out)?;
-                    prem_mods.push(out_mg);
-                    let unsat = is_unsat(n, &[], &rule.guard.ineqs, &prem_mods);
-                    prem_mods.pop();
+                    test_mods.push(out_mg);
+                    let unsat = is_unsat(ext_dim, &ext_eqs, &ext_ineqs, &test_mods);
+                    test_mods.pop();
                     if !unsat {
                         per_loc_residues[v].push(r_out);
                         changed = true;

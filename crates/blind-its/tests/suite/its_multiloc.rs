@@ -41,6 +41,7 @@ fn mk_rule(
         guard: conj(ineqs),
         mod_guards,
         update,
+        div_witnesses: Vec::new(),
     }
 }
 
@@ -833,6 +834,9 @@ fn micro_verifier_rejects_all_tampered_certificates() {
         &MultiLocCert::PerLocRanking {
             per_loc_rank: vec![ItsLinExpr::new(vec![-1], 0)],
             lower_bound: 0,
+            per_loc_inv: Vec::new(),
+            per_loc_rank2: Vec::new(),
+            lower_bound2: 0,
         }
     ));
     assert!(!verify_multiloc_cert(
@@ -840,6 +844,9 @@ fn micro_verifier_rejects_all_tampered_certificates() {
         &MultiLocCert::PerLocRanking {
             per_loc_rank: vec![ItsLinExpr::new(vec![1], 0)],
             lower_bound: 2,
+            per_loc_inv: Vec::new(),
+            per_loc_rank2: Vec::new(),
+            lower_bound2: 0,
         }
     ));
     assert!(verify_multiloc_cert(
@@ -847,6 +854,9 @@ fn micro_verifier_rejects_all_tampered_certificates() {
         &MultiLocCert::PerLocRanking {
             per_loc_rank: vec![ItsLinExpr::new(vec![1], 0)],
             lower_bound: 1,
+            per_loc_inv: Vec::new(),
+            per_loc_rank2: Vec::new(),
+            lower_bound2: 0,
         }
     ));
 

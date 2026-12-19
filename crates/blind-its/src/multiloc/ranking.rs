@@ -1,22 +1,28 @@
-//! Multi-location termination synthesis (`FinitePathTermination` + `PerLocRanking`).
+//! Multi-location termination synthesis (`FinitePathTermination` + 1-level & 2-level lex `PerLocRanking`).
 //!
 //! Strictly zero-float (`i64`/`i128` exact arithmetic):
 //! 1. Structural DAG detection (`FinitePathTermination`).
 //! 2. Bounded symbolic path refutation (`FinitePathTermination`, `max_steps <= 2`).
-//! 3. Per-SCC per-location linear ranking synthesis (`PerLocRanking`):
-//!    - Uniform / scaled weight + exact integer Bellman-Ford per-location constant offsets
-//!      (handles multi-phase cycles where some edges increase a variable while cycles decrease it).
-//!    - Constant-delta & Farkas LP synthesis over `find_rational_feasible_point` (handles
-//!      multi-variable weighted rankings and variable-swapping multi-location loops).
+//! 3. Per-SCC per-location 1-level & 2-level lexicographic linear ranking synthesis (`PerLocRanking`),
+//!    with optional `per_loc_inv` seeding, SCC-local active variable projection (Upgrade D),
+//!    exact `ItsDivWitness` premises (Upgrade C), and generic sub-SCC lifting for Tier-2 (Upgrade A).
 
-use crate::solver::{exact_lower_bound, exact_upper_bound, is_unsat, BoundResult, Row128};
+use crate::solver::{
+    exact_lower_bound, exact_upper_bound, extend_expr, is_unsat, rule_ext_premises, BoundResult,
+    Row128,
+};
 use crate::solver_search::find_rational_feasible_point;
-use crate::ItsLinExpr;
+use crate::{ItsConjunction, ItsLinExpr, ItsLinIneq, ItsModGuard};
 
+use super::accel::{
+    active_vars_for_rules, lift_expr_from_active, project_conj_to_active, project_rule_to_active,
+};
+use super::octagon::compute_per_loc_template_bounds;
+use super::ranking_lex::synthesize_scc_lex2_ranking;
 use super::verify::verify_multiloc_cert;
 use super::{
-    compute_scc_ranks, dag_potential, reachable_dag_depths, MultiLocCert, MultiLocRule,
-    MultiLocSpec,
+    compute_scc_ranks, dag_potential, reachable_dag_depths, MultiLocCert, MultiLocIts,
+    MultiLocRule, MultiLocSpec,
 };
 
 pub(crate) fn discover_multiloc_termination(spec: &MultiLocSpec) -> Option<MultiLocCert> {
@@ -43,15 +49,140 @@ pub(crate) fn discover_multiloc_termination(spec: &MultiLocSpec) -> Option<Multi
         }
     }
 
-    // 3. Per-SCC Per-Location Linear Ranking Synthesis (`PerLocRanking`).
-    let cert = synthesize_per_loc_ranking(spec)?;
-    if verify_multiloc_cert(spec, &cert) {
-        return Some(cert);
+    // 3. Per-SCC Per-Location Ranking Synthesis without extra per_loc_inv first (fast & compact).
+    if let Some(cert) = synthesize_per_loc_ranking(spec, &[]) {
+        if verify_multiloc_cert(spec, &cert) {
+            return Some(cert);
+        }
+    }
+
+    // 4. Seed supporting `per_loc_inv` (bounds like `x_i >= 0` & phase equalities) and retry!
+    let seeded_inv = discover_supporting_per_loc_inv(its);
+    if seeded_inv.iter().any(|c| !c.is_empty()) {
+        if let Some(cert) = synthesize_per_loc_ranking(spec, &seeded_inv) {
+            if verify_multiloc_cert(spec, &cert) {
+                return Some(prune_ranking_inv(spec, cert));
+            }
+        }
     }
     None
 }
 
-fn synthesize_per_loc_ranking(spec: &MultiLocSpec) -> Option<MultiLocCert> {
+/// Fast supporting invariant discovery for termination (`±e_i` + init/guard directions).
+fn discover_supporting_per_loc_inv(its: &MultiLocIts) -> Vec<ItsConjunction> {
+    let n = its.num_vars;
+    let l = its.num_locs;
+    let mut forms: Vec<Vec<i64>> = Vec::new();
+    let mut push_form = |c: Vec<i64>| {
+        if forms.len() < 96 && c.iter().any(|&v| v != 0) && !forms.contains(&c) {
+            forms.push(c);
+        }
+    };
+    for i in 0..n {
+        let mut neg = vec![0i64; n];
+        neg[i] = -1;
+        push_form(neg);
+        let mut pos = vec![0i64; n];
+        pos[i] = 1;
+        push_form(pos);
+    }
+    for iq in &its.init_constraints.ineqs {
+        push_form(iq.coeffs.clone());
+    }
+    for rule in &its.rules {
+        for iq in &rule.guard.ineqs {
+            push_form(iq.coeffs.clone());
+        }
+    }
+    let empty_extra = vec![vec![Vec::new(); forms.len()]; l];
+    let empty_eqs = vec![Vec::new(); l];
+    let empty_mods: Vec<Vec<ItsModGuard>> = vec![Vec::new(); l];
+    let bounds =
+        compute_per_loc_template_bounds(its, &forms, &empty_extra, &empty_eqs, &empty_mods);
+    bounds
+        .into_iter()
+        .map(|ineqs| ItsConjunction {
+            ineqs,
+            mods: Vec::new(),
+        })
+        .collect()
+}
+
+/// Greedily prune unused clauses from `per_loc_inv` while preserving micro-verifier validity.
+fn prune_ranking_inv(spec: &MultiLocSpec, cert: MultiLocCert) -> MultiLocCert {
+    let MultiLocCert::PerLocRanking {
+        per_loc_rank,
+        lower_bound,
+        mut per_loc_inv,
+        per_loc_rank2,
+        lower_bound2,
+    } = cert
+    else {
+        return cert;
+    };
+    if per_loc_inv.is_empty() {
+        return MultiLocCert::PerLocRanking {
+            per_loc_rank,
+            lower_bound,
+            per_loc_inv,
+            per_loc_rank2,
+            lower_bound2,
+        };
+    }
+    // Quick check: if empty inv already verifies, drop it entirely.
+    let no_inv = MultiLocCert::PerLocRanking {
+        per_loc_rank: per_loc_rank.clone(),
+        lower_bound,
+        per_loc_inv: Vec::new(),
+        per_loc_rank2: per_loc_rank2.clone(),
+        lower_bound2,
+    };
+    if verify_multiloc_cert(spec, &no_inv) {
+        return no_inv;
+    }
+    for loc in 0..per_loc_inv.len() {
+        let mut i = 0;
+        while i < per_loc_inv[loc].ineqs.len() {
+            let rem = per_loc_inv[loc].ineqs.remove(i);
+            let test = MultiLocCert::PerLocRanking {
+                per_loc_rank: per_loc_rank.clone(),
+                lower_bound,
+                per_loc_inv: per_loc_inv.clone(),
+                per_loc_rank2: per_loc_rank2.clone(),
+                lower_bound2,
+            };
+            if !verify_multiloc_cert(spec, &test) {
+                per_loc_inv[loc].ineqs.insert(i, rem);
+                i += 1;
+            }
+        }
+    }
+    MultiLocCert::PerLocRanking {
+        per_loc_rank,
+        lower_bound,
+        per_loc_inv,
+        per_loc_rank2,
+        lower_bound2,
+    }
+}
+
+enum SccRankResult {
+    OneLevel {
+        ranks1: Vec<ItsLinExpr>,
+        lb1: i128,
+    },
+    Lex2 {
+        ranks1: Vec<ItsLinExpr>,
+        lb1: i128,
+        ranks2: Vec<ItsLinExpr>,
+        lb2: i128,
+    },
+}
+
+fn synthesize_per_loc_ranking(
+    spec: &MultiLocSpec,
+    per_loc_inv: &[ItsConjunction],
+) -> Option<MultiLocCert> {
     let its = &spec.its;
     let n = its.num_vars;
     let l = its.num_locs;
@@ -60,7 +191,10 @@ fn synthesize_per_loc_ranking(spec: &MultiLocSpec) -> Option<MultiLocCert> {
 
     let max_scc = scc_rank.iter().copied().max().unwrap_or(0);
     let mut per_loc_rank: Vec<ItsLinExpr> = (0..l).map(|_| ItsLinExpr::zero(n)).collect();
-    let mut global_lb: Option<i128> = None;
+    let mut per_loc_rank2: Vec<ItsLinExpr> = (0..l).map(|_| ItsLinExpr::zero(n)).collect();
+    let mut global_lb1: Option<i128> = None;
+    let mut global_lb2: Option<i128> = None;
+    let mut any_lex2 = false;
 
     for scc_id in 0..=max_scc {
         let locs: Vec<usize> = (0..l)
@@ -82,27 +216,140 @@ fn synthesize_per_loc_ranking(spec: &MultiLocSpec) -> Option<MultiLocCert> {
             continue;
         }
 
-        let (scc_ranks, scc_lb) = synthesize_scc_ranking(n, &locs, &intra_rules)?;
-        for (&loc, rank) in locs.iter().zip(scc_ranks) {
-            per_loc_rank[loc] = rank;
+        let loc_invs: Vec<ItsConjunction> = locs
+            .iter()
+            .map(|&loc| {
+                if per_loc_inv.is_empty() {
+                    ItsConjunction::truth()
+                } else {
+                    per_loc_inv[loc].clone()
+                }
+            })
+            .collect();
+
+        match synthesize_scc_with_projection(n, &locs, &intra_rules, &loc_invs)? {
+            SccRankResult::OneLevel { ranks1, lb1 } => {
+                for (&loc, r1) in locs.iter().zip(ranks1) {
+                    per_loc_rank[loc] = r1;
+                }
+                global_lb1 = Some(global_lb1.map_or(lb1, |cur| cur.min(lb1)));
+            }
+            SccRankResult::Lex2 {
+                ranks1,
+                lb1,
+                ranks2,
+                lb2,
+            } => {
+                any_lex2 = true;
+                for ((&loc, r1), r2) in locs.iter().zip(ranks1).zip(ranks2) {
+                    per_loc_rank[loc] = r1;
+                    per_loc_rank2[loc] = r2;
+                }
+                global_lb1 = Some(global_lb1.map_or(lb1, |cur| cur.min(lb1)));
+                global_lb2 = Some(global_lb2.map_or(lb2, |cur| cur.min(lb2)));
+            }
         }
-        global_lb = Some(global_lb.map_or(scc_lb, |cur| cur.min(scc_lb)));
     }
 
-    let lb64 = i64::try_from(global_lb.unwrap_or(0)).ok()?;
+    let lb1 = i64::try_from(global_lb1.unwrap_or(0)).ok()?;
+    let lb2 = i64::try_from(global_lb2.unwrap_or(0)).ok()?;
     Some(MultiLocCert::PerLocRanking {
         per_loc_rank,
-        lower_bound: lb64,
+        lower_bound: lb1,
+        per_loc_inv: per_loc_inv.to_vec(),
+        per_loc_rank2: if any_lex2 { per_loc_rank2 } else { Vec::new() },
+        lower_bound2: if any_lex2 { lb2 } else { 0 },
     })
 }
 
-/// Synthesize `(ranks_for_locs, lower_bound)` for a single non-trivial SCC.
-fn synthesize_scc_ranking(
+/// Apply SCC-local active variable projection (Upgrade D) before synthesizing a 1-level
+/// or 2-level lex ranking for a single SCC.
+fn synthesize_scc_with_projection(
     n: usize,
     locs: &[usize],
     rules: &[&MultiLocRule],
-) -> Option<(Vec<ItsLinExpr>, i128)> {
-    // Tier 1: Candidate single-vector weights `w` with exact Bellman-Ford per-loc offsets `c_loc`.
+    loc_invs: &[ItsConjunction],
+) -> Option<SccRankResult> {
+    let active = active_vars_for_rules(n, rules, &[], &[]);
+    if !active.is_empty() && active.len() < n {
+        let proj_rules_opt: Option<Vec<MultiLocRule>> = rules
+            .iter()
+            .map(|r| project_rule_to_active(n, &active, r))
+            .collect();
+        if let Some(proj_rules) = proj_rules_opt {
+            let proj_refs: Vec<&MultiLocRule> = proj_rules.iter().collect();
+            let proj_invs: Vec<ItsConjunction> = loc_invs
+                .iter()
+                .map(|c| project_conj_to_active(n, &active, c))
+                .collect();
+            let m = active.len();
+            if let Some(res) = synthesize_scc_1_or_2(m, locs, &proj_refs, &proj_invs) {
+                return Some(match res {
+                    SccRankResult::OneLevel { ranks1, lb1 } => SccRankResult::OneLevel {
+                        ranks1: ranks1
+                            .iter()
+                            .map(|e| lift_expr_from_active(n, &active, e))
+                            .collect(),
+                        lb1,
+                    },
+                    SccRankResult::Lex2 {
+                        ranks1,
+                        lb1,
+                        ranks2,
+                        lb2,
+                    } => SccRankResult::Lex2 {
+                        ranks1: ranks1
+                            .iter()
+                            .map(|e| lift_expr_from_active(n, &active, e))
+                            .collect(),
+                        lb1,
+                        ranks2: ranks2
+                            .iter()
+                            .map(|e| lift_expr_from_active(n, &active, e))
+                            .collect(),
+                        lb2,
+                    },
+                });
+            }
+        }
+    }
+    synthesize_scc_1_or_2(n, locs, rules, loc_invs)
+}
+
+fn synthesize_scc_1_or_2(
+    n: usize,
+    locs: &[usize],
+    rules: &[&MultiLocRule],
+    loc_invs: &[ItsConjunction],
+) -> Option<SccRankResult> {
+    if let Some((ranks1, lb1)) = synthesize_scc_ranking_1level(n, locs, rules, loc_invs) {
+        return Some(SccRankResult::OneLevel { ranks1, lb1 });
+    }
+    if let Some((ranks1, lb1, ranks2, lb2)) = synthesize_scc_lex2_ranking(n, locs, rules, loc_invs)
+    {
+        return Some(SccRankResult::Lex2 {
+            ranks1,
+            lb1,
+            ranks2,
+            lb2,
+        });
+    }
+    None
+}
+
+pub(super) fn rule_premises_with_inv(
+    n: usize,
+    inv: &ItsConjunction,
+    rule: &MultiLocRule,
+) -> Option<crate::solver::ExtPremises> {
+    let mut prem_ineqs = inv.ineqs.clone();
+    prem_ineqs.extend(rule.guard.ineqs.iter().cloned());
+    let mut prem_mods = inv.mods.clone();
+    prem_mods.extend(rule.all_mods());
+    rule_ext_premises(n, &[], &prem_ineqs, &prem_mods, &rule.div_witnesses)
+}
+
+pub(super) fn candidate_weights(n: usize) -> Vec<Vec<i64>> {
     let mut candidates: Vec<Vec<i64>> = Vec::new();
     for i in 0..n {
         for s in [1i64, -1] {
@@ -125,22 +372,30 @@ fn synthesize_scc_ranking(
             }
         }
     }
-    if let Some(w) = solve_scc_uniform_farkas_lp(n, rules) {
-        candidates.push(w);
-    }
     if n <= 3 {
         let mut cur = vec![0i64; n];
         collect_small_weights(0, n, 3, &mut cur, &mut candidates);
     }
+    candidates
+}
 
+/// Synthesize 1-level `(ranks_for_locs, lower_bound)` for a single non-trivial SCC.
+pub(super) fn synthesize_scc_ranking_1level(
+    n: usize,
+    locs: &[usize],
+    rules: &[&MultiLocRule],
+    loc_invs: &[ItsConjunction],
+) -> Option<(Vec<ItsLinExpr>, i128)> {
+    let mut candidates = candidate_weights(n);
+    if let Some(w) = solve_scc_uniform_farkas_lp(n, locs, rules, loc_invs) {
+        candidates.insert(0, w);
+    }
     for w in &candidates {
-        if let Some(res) = try_weight_with_offsets(n, locs, rules, w) {
+        if let Some(res) = try_weight_with_offsets(n, locs, rules, loc_invs, w) {
             return Some(res);
         }
     }
-
-    // Tier 2: General per-location Farkas LP (allows distinct `w_loc` per location, e.g. var swaps).
-    solve_scc_per_loc_farkas_lp(n, locs, rules)
+    solve_scc_per_loc_farkas_lp(n, locs, rules, loc_invs)
 }
 
 fn collect_small_weights(
@@ -174,6 +429,7 @@ fn try_weight_with_offsets(
     n: usize,
     locs: &[usize],
     rules: &[&MultiLocRule],
+    loc_invs: &[ItsConjunction],
     w: &[i64],
 ) -> Option<(Vec<ItsLinExpr>, i128)> {
     if w.iter().all(|&c| c == 0) {
@@ -182,7 +438,6 @@ fn try_weight_with_offsets(
     let k = locs.len();
     let loc_idx = |loc: usize| locs.iter().position(|&l| l == loc);
 
-    // Compute exact worst-case delta and lower bound on every active intra-SCC rule.
     let base_expr = ItsLinExpr::new(w.to_vec(), 0);
     let mut active_edges: Vec<(usize, usize, i128, Option<i128>)> = Vec::new();
     let mut unbounded_edges: Vec<(usize, usize)> = Vec::new();
@@ -190,18 +445,20 @@ fn try_weight_with_offsets(
     for rule in rules {
         let u = loc_idx(rule.from_loc)?;
         let v = loc_idx(rule.to_loc)?;
-        let prem_mods = rule.all_mods();
-        if is_unsat(n, &[], &rule.guard.ineqs, &prem_mods) {
+        let (ext_dim, ext_eqs, ext_ineqs, ext_mods) =
+            rule_premises_with_inv(n, &loc_invs[u], rule)?;
+        if is_unsat(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods) {
             continue;
         }
         let next_e = base_expr.compose_update(&rule.update)?;
-        let diff = next_e.sub(&base_expr)?;
-        let delta = match exact_upper_bound(n, &[], &rule.guard.ineqs, &prem_mods, &diff) {
+        let cur_e = extend_expr(&base_expr, ext_dim);
+        let diff = next_e.sub(&cur_e)?;
+        let delta = match exact_upper_bound(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &diff) {
             BoundResult::Unsat => continue,
             BoundResult::Unbounded => return None,
             BoundResult::Bounded(ub) => ub,
         };
-        let lb_opt = match exact_lower_bound(n, &[], &rule.guard.ineqs, &prem_mods, &base_expr) {
+        let lb_opt = match exact_lower_bound(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &cur_e) {
             BoundResult::Unsat => continue,
             BoundResult::Unbounded => {
                 unbounded_edges.push((u, v));
@@ -212,10 +469,9 @@ fn try_weight_with_offsets(
         active_edges.push((u, v, delta, lb_opt));
     }
 
-    // Check that unbounded edges are acyclic (required for lower-bound soundness).
     dag_potential(k, &unbounded_edges)?;
 
-    // Attempt A: Zero offsets (`c_loc = 0`): works whenever all deltas <= 0 and zero-delta edges are acyclic.
+    // Attempt A: Zero offsets (`c_loc = 0`).
     if active_edges.iter().all(|&(_, _, d, _)| d <= 0) {
         let weak_edges: Vec<(usize, usize)> = active_edges
             .iter()
@@ -233,7 +489,7 @@ fn try_weight_with_offsets(
         }
     }
 
-    // Attempt B: Exact Bellman-Ford offsets `c_v - c_u <= -scale * delta - 1` (all strict!).
+    // Attempt B: Exact Bellman-Ford offsets `c_v - c_u <= -scale * delta - 1`.
     for scale in [1i128, k as i128] {
         let scaled_w: Option<Vec<i64>> = w
             .iter()
@@ -297,8 +553,7 @@ fn try_weight_with_offsets(
 }
 
 /// Solve difference constraints `c[v] - c[u] <= weight` over `Z^k` via exact Bellman-Ford.
-/// Returns `None` iff a negative cycle exists.
-fn bellman_ford_offsets(k: usize, edges: &[(usize, usize, i128)]) -> Option<Vec<i128>> {
+pub(super) fn bellman_ford_offsets(k: usize, edges: &[(usize, usize, i128)]) -> Option<Vec<i128>> {
     let mut dist = vec![0i128; k];
     for iter in 0..=k {
         let mut changed = false;
@@ -316,7 +571,6 @@ fn bellman_ford_offsets(k: usize, edges: &[(usize, usize, i128)]) -> Option<Vec<
             break;
         }
     }
-    // Shift so dist[0] == 0 for cleaner constants.
     let base = dist.first().copied().unwrap_or(0);
     for d in &mut dist {
         *d = d.checked_sub(base)?;
@@ -324,13 +578,25 @@ fn bellman_ford_offsets(k: usize, edges: &[(usize, usize, i128)]) -> Option<Vec<
     Some(dist)
 }
 
-/// Constant-delta uniform weight LP for an SCC (finds e.g. `3x + 2y` for TermCOMP loops).
-fn solve_scc_uniform_farkas_lp(n: usize, rules: &[&MultiLocRule]) -> Option<Vec<i64>> {
+/// Constant-delta uniform weight LP for an SCC (handles zero-delta acyclic fallthrough edges!).
+fn solve_scc_uniform_farkas_lp(
+    n: usize,
+    locs: &[usize],
+    rules: &[&MultiLocRule],
+    loc_invs: &[ItsConjunction],
+) -> Option<Vec<i64>> {
+    let loc_idx = |loc: usize| locs.iter().position(|&l| l == loc);
     let mut rows: Vec<Row128> = Vec::new();
-    let mut active_rules: Vec<&MultiLocRule> = Vec::new();
+    let mut active_rules: Vec<(usize, &MultiLocRule)> = Vec::new();
+    let mut has_nonzero = false;
+
     for &rule in rules {
-        let prem_mods = rule.all_mods();
-        if is_unsat(n, &[], &rule.guard.ineqs, &prem_mods) {
+        if !rule.div_witnesses.is_empty() {
+            return None;
+        }
+        let u = loc_idx(rule.from_loc)?;
+        let (ed, ee, ei, em) = rule_premises_with_inv(n, &loc_invs[u], rule)?;
+        if is_unsat(ed, &ee, &ei, &em) {
             continue;
         }
         let is_id_lin = rule.update.iter().enumerate().all(|(i, e)| {
@@ -342,26 +608,38 @@ fn solve_scc_uniform_farkas_lp(n: usize, rules: &[&MultiLocRule]) -> Option<Vec<
         if !is_id_lin {
             return None;
         }
-        active_rules.push(rule);
-        let coeffs: Vec<i128> = rule.update.iter().map(|u| i128::from(u.constant)).collect();
+        active_rules.push((u, rule));
+        let coeffs: Vec<i128> = rule.update.iter().map(|e| i128::from(e.constant)).collect();
+        if coeffs.iter().all(|&c| c == 0) {
+            if rule.from_loc == rule.to_loc {
+                return None;
+            }
+            // Cross-location identity edge is handled by `phi`, do not force 0 <= -1.
+            continue;
+        }
+        has_nonzero = true;
         rows.push(Row128 { coeffs, rhs: -1 });
     }
-    if active_rules.is_empty() {
+    if active_rules.is_empty() || !has_nonzero {
         return None;
     }
     for i in 0..n {
         let e = ItsLinExpr::var(n, i);
-        let all_lb = active_rules.iter().all(|r| {
-            !matches!(
-                exact_lower_bound(n, &[], &r.guard.ineqs, &r.all_mods(), &e),
-                BoundResult::Unbounded
-            )
+        let all_lb = active_rules.iter().all(|&(u, r)| {
+            rule_premises_with_inv(n, &loc_invs[u], r).is_some_and(|(ed, ee, ei, em)| {
+                !matches!(
+                    exact_lower_bound(ed, &ee, &ei, &em, &e),
+                    BoundResult::Unbounded
+                )
+            })
         });
-        let all_ub = active_rules.iter().all(|r| {
-            !matches!(
-                exact_upper_bound(n, &[], &r.guard.ineqs, &r.all_mods(), &e),
-                BoundResult::Unbounded
-            )
+        let all_ub = active_rules.iter().all(|&(u, r)| {
+            rule_premises_with_inv(n, &loc_invs[u], r).is_some_and(|(ed, ee, ei, em)| {
+                !matches!(
+                    exact_upper_bound(ed, &ee, &ei, &em, &e),
+                    BoundResult::Unbounded
+                )
+            })
         });
         if all_lb && !all_ub {
             let mut c = vec![0i128; n];
@@ -384,56 +662,57 @@ fn solve_scc_uniform_farkas_lp(n: usize, rules: &[&MultiLocRule]) -> Option<Vec<
     sol.into_iter().map(|v| i64::try_from(v).ok()).collect()
 }
 
-/// Per-location Farkas LP synthesizer for small SCCs (handles variable-swapping loops
-/// like `L0 (tracks x) <-> L1 (tracks y)` with distinct `w_loc` per location).
+/// Per-location Farkas LP synthesizer for small SCCs (handles variable-swapping loops).
 fn solve_scc_per_loc_farkas_lp(
     n: usize,
     locs: &[usize],
     rules: &[&MultiLocRule],
+    loc_invs: &[ItsConjunction],
 ) -> Option<(Vec<ItsLinExpr>, i128)> {
     let k = locs.len();
     let loc_idx = |loc: usize| locs.iter().position(|&l| l == loc);
 
-    // Filter active rules.
-    let mut active: Vec<(usize, usize, &MultiLocRule)> = Vec::new();
+    let mut active: Vec<(usize, usize, &MultiLocRule, Vec<ItsLinIneq>)> = Vec::new();
     for &rule in rules {
+        if !rule.div_witnesses.is_empty() {
+            return None;
+        }
         let u = loc_idx(rule.from_loc)?;
         let v = loc_idx(rule.to_loc)?;
-        if is_unsat(n, &[], &rule.guard.ineqs, &rule.all_mods()) {
+        let mut g = loc_invs[u].ineqs.clone();
+        g.extend(rule.guard.ineqs.iter().cloned());
+        let mut mods = loc_invs[u].mods.clone();
+        mods.extend(rule.all_mods());
+        if is_unsat(n, &[], &g, &mods) {
             continue;
         }
-        active.push((u, v, rule));
+        active.push((u, v, rule, g));
     }
     if active.is_empty() {
         return None;
     }
 
-    // Variables: for each loc l in 0..k, (w_{l,0}..w_{l,n-1}, c_l), followed by Farkas lambdas per rule.
     let stride = n + 1;
     let rank_vars = k * stride;
     let mut lam_offsets = Vec::with_capacity(active.len());
     let mut total_vars = rank_vars;
-    for &(_, _, rule) in &active {
+    for (_, _, _, g) in &active {
         lam_offsets.push(total_vars);
-        total_vars += rule.guard.ineqs.len();
+        total_vars += g.len();
     }
     if total_vars > 24 {
         return None;
     }
 
     let mut rows: Vec<Row128> = Vec::new();
-    for (idx, &(u, v, rule)) in active.iter().enumerate() {
+    for (idx, &(u, v, rule, ref g)) in active.iter().enumerate() {
         let off = lam_offsets[idx];
-        let g = &rule.guard.ineqs;
         let m = g.len();
-        // lambda >= 0 <=> -lambda <= 0.
         for r in 0..m {
             let mut c = vec![0i128; total_vars];
             c[off + r] = -1;
             rows.push(Row128 { coeffs: c, rhs: 0 });
         }
-        // Farkas equality for each variable col:
-        // sum_r lambda_r * g[r].coeffs[col] == sum_i w_{v,i} * A_{i,col} - w_{u,col}.
         for col in 0..n {
             let mut eq = vec![0i128; total_vars];
             for r in 0..m {
@@ -450,8 +729,6 @@ fn solve_scc_per_loc_farkas_lp(
                 rhs: 0,
             });
         }
-        // Strict decrease rhs:
-        // sum_r lambda_r * g[r].rhs + sum_i w_{v,i} * b_i + c_v - c_u <= -1.
         let mut dec = vec![0i128; total_vars];
         for r in 0..m {
             dec[off + r] = i128::from(g[r].rhs);
@@ -467,27 +744,30 @@ fn solve_scc_per_loc_farkas_lp(
         });
     }
 
-    // Sign constraints per location based on variable bounds in outgoing guards of that location.
     for l_idx in 0..k {
-        let out_rules: Vec<&MultiLocRule> = active
+        let out_rules: Vec<(&MultiLocRule, &Vec<ItsLinIneq>)> = active
             .iter()
-            .filter(|&&(u, _, _)| u == l_idx)
-            .map(|&(_, _, r)| r)
+            .filter(|&&(u, _, _, _)| u == l_idx)
+            .map(|(_, _, r, g)| (*r, g))
             .collect();
         if out_rules.is_empty() {
             continue;
         }
         for i in 0..n {
             let e = ItsLinExpr::var(n, i);
-            let any_lb = out_rules.iter().any(|r| {
+            let any_lb = out_rules.iter().any(|&(r, g)| {
+                let mut ms = loc_invs[l_idx].mods.clone();
+                ms.extend(r.all_mods());
                 !matches!(
-                    exact_lower_bound(n, &[], &r.guard.ineqs, &r.all_mods(), &e),
+                    exact_lower_bound(n, &[], g, &ms, &e),
                     BoundResult::Unbounded
                 )
             });
-            let any_ub = out_rules.iter().any(|r| {
+            let any_ub = out_rules.iter().any(|&(r, g)| {
+                let mut ms = loc_invs[l_idx].mods.clone();
+                ms.extend(r.all_mods());
                 !matches!(
-                    exact_upper_bound(n, &[], &r.guard.ineqs, &r.all_mods(), &e),
+                    exact_upper_bound(n, &[], g, &ms, &e),
                     BoundResult::Unbounded
                 )
             });
@@ -499,6 +779,13 @@ fn solve_scc_per_loc_farkas_lp(
                 let mut c = vec![0i128; total_vars];
                 c[l_idx * stride + i] = 1;
                 rows.push(Row128 { coeffs: c, rhs: 0 });
+            } else if !any_lb && !any_ub {
+                let mut c1 = vec![0i128; total_vars];
+                c1[l_idx * stride + i] = 1;
+                let mut c2 = vec![0i128; total_vars];
+                c2[l_idx * stride + i] = -1;
+                rows.push(Row128 { coeffs: c1, rhs: 0 });
+                rows.push(Row128 { coeffs: c2, rhs: 0 });
             }
         }
     }
@@ -513,11 +800,12 @@ fn solve_scc_per_loc_farkas_lp(
         ranks.push(ItsLinExpr::new(coeffs?, c64));
     }
 
-    // Compute lower bound over all bounded outgoing edges and verify unbounded edges are acyclic.
     let mut unbounded_edges: Vec<(usize, usize)> = Vec::new();
     let mut lb_min: Option<i128> = None;
-    for &(u, v, rule) in &active {
-        match exact_lower_bound(n, &[], &rule.guard.ineqs, &rule.all_mods(), &ranks[u]) {
+    for &(u, v, rule, ref g) in &active {
+        let mut ms = loc_invs[u].mods.clone();
+        ms.extend(rule.all_mods());
+        match exact_lower_bound(n, &[], g, &ms, &ranks[u]) {
             BoundResult::Unsat => {}
             BoundResult::Unbounded => unbounded_edges.push((u, v)),
             BoundResult::Bounded(lb) => lb_min = Some(lb_min.map_or(lb, |cur| cur.min(lb))),

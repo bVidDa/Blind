@@ -15,11 +15,13 @@ use super::engines::{
     discover_farkas_polyhedron, discover_modular_invariant, discover_octagon_safety,
 };
 use super::ranking::discover_termination;
-use super::solver::{entails_eq, entails_ineq, entails_mod, is_unsat};
+use super::solver::{
+    entails_eq, entails_ineq, entails_mod, extend_expr, extend_ineq, is_unsat, rule_ext_premises,
+};
 use super::solver_search::find_feasible_points;
 use super::{
-    validate_conjunction, ItsCert, ItsConjunction, ItsLinExpr, ItsLinIneq, ItsModGuard,
-    ItsSafetyQuery, ItsTraceStep, ItsVerdict, NondetIts,
+    validate_conjunction, ItsCert, ItsConjunction, ItsLinIneq, ItsModGuard, ItsSafetyQuery,
+    ItsTraceStep, ItsVerdict, NondetIts,
 };
 
 const MAX_BFS_DEPTH: usize = 24;
@@ -116,25 +118,34 @@ pub fn verify_its_cert(
             }
             verify_invariant_base_and_step(its, inv_equalities, inv_ineqs, inv_mods)?;
 
-            // VC3 & VC4: for every rule, Inv ∧ Guard => R(x') <= R(x) - 1 AND R(x) >= lower_bound.
+            // VC3 & VC4: for every rule, Inv ∧ Guard ∧ DivEqs => R(x') <= R(x) - 1 AND R(x) >= lower_bound.
             for (rj, rule) in its.rules.iter().enumerate() {
                 let mut prem_ineqs = inv_ineqs.clone();
                 prem_ineqs.extend(rule.guard.ineqs.iter().cloned());
                 let mut prem_mods = inv_mods.clone();
                 prem_mods.extend(rule.guard.mods.iter().cloned());
+                let (ext_dim, ext_eqs, ext_ineqs, ext_mods) = rule_ext_premises(
+                    n,
+                    inv_equalities,
+                    &prem_ineqs,
+                    &prem_mods,
+                    &rule.div_witnesses,
+                )
+                .ok_or_else(|| format!("invalid div_witnesses on rule {rj}"))?;
 
-                // Strict decrease: R(x') - R(x) <= -1  <=>  (diff.coeffs) · x <= -1 - diff.constant
+                // Strict decrease: R(x') - R(x) <= -1  <=>  (diff.coeffs) · (x,q) <= -1 - diff.constant
                 let next_r = ranking
                     .compose_update(&rule.update)
                     .ok_or_else(|| format!("overflow composing ranking on rule {rj}"))?;
+                let cur_r = extend_expr(ranking, ext_dim);
                 let diff = next_r
-                    .sub(ranking)
+                    .sub(&cur_r)
                     .ok_or_else(|| format!("overflow computing ranking delta on rule {rj}"))?;
                 let dec_rhs = (-1i64)
                     .checked_sub(diff.constant)
                     .ok_or_else(|| format!("overflow computing decrease rhs on rule {rj}"))?;
                 let dec_ineq = ItsLinIneq::new(diff.coeffs, dec_rhs);
-                if !entails_ineq(n, inv_equalities, &prem_ineqs, &prem_mods, &dec_ineq) {
+                if !entails_ineq(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &dec_ineq) {
                     return Err(format!(
                         "RankingTermination VC3 failed: rule {rj} does not strictly decrease R"
                     ));
@@ -147,11 +158,14 @@ pub fn verify_its_cert(
                     .constant
                     .checked_sub(*lower_bound)
                     .ok_or_else(|| format!("overflow computing lower_bound rhs on rule {rj}"))?;
-                let lb_ineq = ItsLinIneq::new(
-                    neg_w.ok_or_else(|| "overflow negating ranking coeffs".to_owned())?,
-                    lb_rhs,
+                let lb_ineq = extend_ineq(
+                    &ItsLinIneq::new(
+                        neg_w.ok_or_else(|| "overflow negating ranking coeffs".to_owned())?,
+                        lb_rhs,
+                    ),
+                    ext_dim,
                 );
-                if !entails_ineq(n, inv_equalities, &prem_ineqs, &prem_mods, &lb_ineq) {
+                if !entails_ineq(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &lb_ineq) {
                     return Err(format!(
                         "RankingTermination VC4 failed: rule {rj} does not preserve R >= {lower_bound}"
                     ));
@@ -186,10 +200,8 @@ pub fn verify_its_cert(
             let m = its.rules.len();
             match *max_steps {
                 0 => {
-                    for (r0, rule0) in its.rules.iter().enumerate() {
-                        let mut ineqs = inv_ineqs.clone();
-                        ineqs.extend(rule0.guard.ineqs.iter().cloned());
-                        if !is_unsat(n, &[], &ineqs, &rule0.guard.mods) {
+                    for r0 in 0..m {
+                        if !is_rule_chain_unsat(its, inv_ineqs, &[r0]) {
                             return Err(format!(
                                 "FiniteStepTermination(0) failed: rule {r0} is enabled"
                             ));
@@ -199,18 +211,7 @@ pub fn verify_its_cert(
                 1 => {
                     for r0 in 0..m {
                         for r1 in 0..m {
-                            let g1_back = its.rules[r1]
-                                .guard
-                                .compose_update(&its.rules[r0].update)
-                                .ok_or_else(|| {
-                                    "overflow composing guards in 1-step check".to_owned()
-                                })?;
-                            let mut ineqs = inv_ineqs.clone();
-                            ineqs.extend(its.rules[r0].guard.ineqs.iter().cloned());
-                            ineqs.extend(g1_back.ineqs);
-                            let mut mods = its.rules[r0].guard.mods.clone();
-                            mods.extend(g1_back.mods);
-                            if !is_unsat(n, &[], &ineqs, &mods) {
+                            if !is_rule_chain_unsat(its, inv_ineqs, &[r0, r1]) {
                                 return Err(format!(
                                     "FiniteStepTermination(1) failed: chain ({r0} -> {r1}) is feasible"
                                 ));
@@ -221,25 +222,8 @@ pub fn verify_its_cert(
                 2 => {
                     for r0 in 0..m {
                         for r1 in 0..m {
-                            let u01 = compose_updates(&its.rules[r1].update, &its.rules[r0].update)
-                                .ok_or_else(|| "overflow composing 2-step updates".to_owned())?;
-                            let g1_back = its.rules[r1]
-                                .guard
-                                .compose_update(&its.rules[r0].update)
-                                .ok_or_else(|| "overflow composing guard1".to_owned())?;
                             for r2 in 0..m {
-                                let g2_back = its.rules[r2]
-                                    .guard
-                                    .compose_update(&u01)
-                                    .ok_or_else(|| "overflow composing guard2".to_owned())?;
-                                let mut ineqs = inv_ineqs.clone();
-                                ineqs.extend(its.rules[r0].guard.ineqs.iter().cloned());
-                                ineqs.extend(g1_back.ineqs.iter().cloned());
-                                ineqs.extend(g2_back.ineqs);
-                                let mut mods = its.rules[r0].guard.mods.clone();
-                                mods.extend(g1_back.mods.iter().cloned());
-                                mods.extend(g2_back.mods);
-                                if !is_unsat(n, &[], &ineqs, &mods) {
+                                if !is_rule_chain_unsat(its, inv_ineqs, &[r0, r1, r2]) {
                                     return Err(format!(
                                         "FiniteStepTermination(2) failed: chain ({r0}->{r1}->{r2}) is feasible"
                                     ));
@@ -255,8 +239,77 @@ pub fn verify_its_cert(
     }
 }
 
-fn compose_updates(outer: &[ItsLinExpr], inner: &[ItsLinExpr]) -> Option<Vec<ItsLinExpr>> {
-    outer.iter().map(|e| e.compose_update(inner)).collect()
+fn is_rule_chain_unsat(its: &NondetIts, inv_ineqs: &[ItsLinIneq], chain: &[usize]) -> bool {
+    let n = its.dim();
+    if chain.is_empty() {
+        return false;
+    }
+    let steps = chain.len();
+    // Compute offsets for state s_0..s_{steps-1} and div witnesses q_{t,j} for each step t.
+    let mut state_off = Vec::with_capacity(steps);
+    let mut q_off = Vec::with_capacity(steps);
+    let mut total = 0usize;
+    for &rj in chain {
+        state_off.push(total);
+        total += n;
+        q_off.push(total);
+        total += its.rules[rj].div_witnesses.len();
+    }
+    let place = |coeffs: &[i64], off: usize, dim: usize| -> Vec<i64> {
+        let mut v = vec![0i64; dim];
+        for (i, &c) in coeffs.iter().enumerate() {
+            v[off + i] = c;
+        }
+        v
+    };
+    let mut eqs: Vec<ItsLinIneq> = Vec::new();
+    let mut ineqs: Vec<ItsLinIneq> = inv_ineqs
+        .iter()
+        .map(|iq| ItsLinIneq::new(place(&iq.coeffs, state_off[0], total), iq.rhs))
+        .collect();
+    let mut mods: Vec<ItsModGuard> = Vec::new();
+
+    for (t, &rj) in chain.iter().enumerate() {
+        let rule = &its.rules[rj];
+        let s_off = state_off[t];
+        let w_off = q_off[t];
+        for iq in &rule.guard.ineqs {
+            ineqs.push(ItsLinIneq::new(place(&iq.coeffs, s_off, total), iq.rhs));
+        }
+        for mg in &rule.guard.mods {
+            mods.push(ItsModGuard {
+                coeffs: place(&mg.coeffs, s_off, total),
+                modulus: mg.modulus,
+                residue: mg.residue,
+            });
+        }
+        for (j, dw) in rule.div_witnesses.iter().enumerate() {
+            let mut c = place(&dw.expr.coeffs, s_off, total);
+            let Some(neg_d) = dw.divisor.checked_neg() else {
+                return false;
+            };
+            let Some(rhs) = dw.remainder.checked_sub(dw.expr.constant) else {
+                return false;
+            };
+            c[w_off + j] = neg_d;
+            eqs.push(ItsLinIneq::new(c, rhs));
+        }
+        if t + 1 < steps {
+            let next_off = state_off[t + 1];
+            for (v, upd) in rule.update.iter().enumerate() {
+                let mut c = vec![0i64; total];
+                c[s_off..(s_off + n)].copy_from_slice(&upd.coeffs[..n]);
+                let k = rule.div_witnesses.len();
+                c[w_off..(w_off + k)].copy_from_slice(&upd.coeffs[n..(n + k)]);
+                c[next_off + v] = -1;
+                let Some(rhs) = upd.constant.checked_neg() else {
+                    return false;
+                };
+                eqs.push(ItsLinIneq::new(c, rhs));
+            }
+        }
+    }
+    is_unsat(total, &eqs, &ineqs, &mods)
 }
 
 fn verify_invariant_base_and_step(
@@ -283,18 +336,21 @@ fn verify_invariant_base_and_step(
         }
     }
 
-    // VC2: For every rule T_j, Inv ∧ Guard_j => Inv'.
+    // VC2: For every rule T_j, Inv ∧ Guard_j ∧ DivEqs_j => Inv'.
     for (rj, rule) in its.rules.iter().enumerate() {
         let mut prem_ineqs = inv_ineqs.to_vec();
         prem_ineqs.extend(rule.guard.ineqs.iter().cloned());
         let mut prem_mods = inv_mods.to_vec();
         prem_mods.extend(rule.guard.mods.iter().cloned());
+        let (ext_dim, ext_eqs, ext_ineqs, ext_mods) =
+            rule_ext_premises(n, inv_eqs, &prem_ineqs, &prem_mods, &rule.div_witnesses)
+                .ok_or_else(|| format!("invalid div_witnesses on rule {rj}"))?;
 
         for (i, eq) in inv_eqs.iter().enumerate() {
             let next_eq = eq
                 .compose_update(&rule.update)
                 .ok_or_else(|| format!("overflow composing eq[{i}] on rule {rj}"))?;
-            if !entails_eq(n, inv_eqs, &prem_ineqs, &prem_mods, &next_eq) {
+            if !entails_eq(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &next_eq) {
                 return Err(format!("VC2 failed: rule {rj} breaks inv equality[{i}]"));
             }
         }
@@ -302,7 +358,7 @@ fn verify_invariant_base_and_step(
             let next_iq = iq
                 .compose_update(&rule.update)
                 .ok_or_else(|| format!("overflow composing ineq[{i}] on rule {rj}"))?;
-            if !entails_ineq(n, inv_eqs, &prem_ineqs, &prem_mods, &next_iq) {
+            if !entails_ineq(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &next_iq) {
                 return Err(format!("VC2 failed: rule {rj} breaks inv ineq[{i}]"));
             }
         }
@@ -310,7 +366,7 @@ fn verify_invariant_base_and_step(
             let next_mg = mg
                 .compose_update(&rule.update)
                 .ok_or_else(|| format!("overflow composing mod[{i}] on rule {rj}"))?;
-            if !entails_mod(n, inv_eqs, &prem_ineqs, &prem_mods, &next_mg) {
+            if !entails_mod(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &next_mg) {
                 return Err(format!("VC2 failed: rule {rj} breaks inv mod[{i}]"));
             }
         }

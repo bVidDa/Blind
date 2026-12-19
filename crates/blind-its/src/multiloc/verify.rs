@@ -4,7 +4,9 @@
 //! MUST pass [`verify_multiloc_cert`] before being returned. Tampered or incomplete
 //! certificates are unconditionally rejected.
 
-use crate::solver::{entails_ineq, entails_mod, is_unsat};
+use crate::solver::{
+    entails_ineq, entails_mod, extend_expr, extend_ineq, is_unsat, rule_ext_premises,
+};
 use crate::{validate_conjunction, ItsConjunction, ItsLinExpr, ItsLinIneq, ItsModGuard};
 
 use super::{
@@ -21,14 +23,20 @@ const MAX_SYMBOLIC_PATHS: usize = 256;
 pub(crate) struct RankingAnalysis {
     pub reachable: Vec<bool>,
     pub scc_rank: Vec<usize>,
-    /// Strictly decreasing potential on non-strict intra-SCC edges (`phi[to] < phi[from]`).
+    /// True iff 2-level lexicographic ranking (`!per_loc_rank2.is_empty()`).
+    pub is_lex2: bool,
+    /// Strictly decreasing potential on non-strict intra-SCC edges (Tier-1 if 1-level, Tier-2 if 2-level).
     pub phi: Vec<usize>,
-    /// Strictly decreasing potential on unbounded intra-SCC edges (`psi[to] < psi[from]`).
+    /// Strictly decreasing potential on unbounded intra-SCC edges (Tier-1 if 1-level, Tier-2 if 2-level).
     pub psi: Vec<usize>,
     /// Per-rule flags for reachable intra-SCC rules.
     pub rule_is_intra_scc: Vec<bool>,
+    /// 1-level: Tier-1 strict drop. 2-level: Tier-1 strict drop AND `R1 >= lb1`.
     pub rule_is_strict: Vec<bool>,
+    /// 1-level: `R1 >= lb1`. 2-level: `true` for Tier-1-strict rules, `R2 >= lb2` for Tier-2 rules.
     pub rule_is_bounded: Vec<bool>,
+    /// 2-level: Tier-2 strict drop (`R2_to(x') <= R2_from(x) - 1`) on non-Tier-1-strict edges.
+    pub rule_is_strict2: Vec<bool>,
 }
 
 /// Verified structural classification of a [`MultiLocCert::FinitePathTermination`] certificate.
@@ -67,7 +75,18 @@ pub fn verify_multiloc_cert(spec: &MultiLocSpec, cert: &MultiLocCert) -> bool {
         MultiLocCert::PerLocRanking {
             per_loc_rank,
             lower_bound,
-        } => analyze_per_loc_ranking(spec, per_loc_rank, *lower_bound).is_some(),
+            per_loc_inv,
+            per_loc_rank2,
+            lower_bound2,
+        } => analyze_per_loc_ranking(
+            spec,
+            per_loc_rank,
+            *lower_bound,
+            per_loc_inv,
+            per_loc_rank2,
+            *lower_bound2,
+        )
+        .is_some(),
         MultiLocCert::FinitePathTermination { max_steps } => {
             analyze_finite_path(spec, *max_steps).is_some()
         }
@@ -114,7 +133,7 @@ fn verify_per_loc_polyhedron(spec: &MultiLocSpec, per_loc_inv: &[ItsConjunction]
         }
     }
 
-    // VC2: Edge inductiveness for EVERY rule r: I_{from}(x) /\ guard_r(x) => I_{to}(update_r(x)).
+    // VC2: Edge inductiveness for EVERY rule r: I_{from}(x) /\ guard_r(x) /\ div_eqs => I_{to}(update_r(x, q)).
     for rule in &its.rules {
         let from_inv = &per_loc_inv[rule.from_loc];
         let to_inv = &per_loc_inv[rule.to_loc];
@@ -122,12 +141,17 @@ fn verify_per_loc_polyhedron(spec: &MultiLocSpec, per_loc_inv: &[ItsConjunction]
         prem_ineqs.extend(rule.guard.ineqs.iter().cloned());
         let mut prem_mods = from_inv.mods.clone();
         prem_mods.extend(rule.all_mods());
+        let Some((ext_dim, ext_eqs, ext_ineqs, ext_mods)) =
+            rule_ext_premises(n, &[], &prem_ineqs, &prem_mods, &rule.div_witnesses)
+        else {
+            return false;
+        };
 
         for iq in &to_inv.ineqs {
             let Some(next_iq) = iq.compose_update(&rule.update) else {
                 return false;
             };
-            if !entails_ineq(n, &[], &prem_ineqs, &prem_mods, &next_iq) {
+            if !entails_ineq(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &next_iq) {
                 return false;
             }
         }
@@ -135,7 +159,7 @@ fn verify_per_loc_polyhedron(spec: &MultiLocSpec, per_loc_inv: &[ItsConjunction]
             let Some(next_mg) = mg.compose_update(&rule.update) else {
                 return false;
             };
-            if !entails_mod(n, &[], &prem_ineqs, &prem_mods, &next_mg) {
+            if !entails_mod(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &next_mg) {
                 return false;
             }
         }
@@ -190,16 +214,17 @@ pub(crate) fn expr_mod_guard(expr: &ItsLinExpr, modulus: i64, residue: i64) -> O
     })
 }
 
-/// Check `premises => (expr(x) mod modulus) ∈ allowed_residues` over `Z^n`.
+/// Check `premises => (expr(x) mod modulus) ∈ allowed_residues` over `Z^dim`.
 fn entails_residue_set(
-    n: usize,
+    dim: usize,
+    prem_eqs: &[ItsLinIneq],
     prem_ineqs: &[ItsLinIneq],
     prem_mods: &[ItsModGuard],
     expr: &ItsLinExpr,
     modulus: i64,
     allowed_residues: &[i64],
 ) -> bool {
-    if is_unsat(n, &[], prem_ineqs, prem_mods) {
+    if is_unsat(dim, prem_eqs, prem_ineqs, prem_mods) {
         return true;
     }
     if allowed_residues.is_empty() {
@@ -215,7 +240,7 @@ fn entails_residue_set(
                 return false;
             };
             all_mods.push(mg);
-            let unsat = is_unsat(n, &[], prem_ineqs, &all_mods);
+            let unsat = is_unsat(dim, prem_eqs, prem_ineqs, &all_mods);
             all_mods.pop();
             if !unsat {
                 return false;
@@ -226,7 +251,7 @@ fn entails_residue_set(
     // For large moduli (> 64): sound sufficient check that some single allowed residue is entailed.
     for &r_ok in allowed_residues {
         if let Some(mg) = expr_mod_guard(expr, modulus, r_ok) {
-            if entails_mod(n, &[], prem_ineqs, prem_mods, &mg) {
+            if entails_mod(dim, prem_eqs, prem_ineqs, prem_mods, &mg) {
                 return true;
             }
         }
@@ -262,6 +287,7 @@ fn verify_per_loc_modular(
     // VC1: Initiation at init_loc.
     if !entails_residue_set(
         n,
+        &[],
         &its.init_constraints.ineqs,
         &its.init_constraints.mods,
         &per_loc_expr[its.init_loc],
@@ -285,13 +311,13 @@ fn verify_per_loc_modular(
             };
             let mut prem_mods = base_mods.clone();
             prem_mods.push(in_mg);
+            let Some((ext_dim, ext_eqs, ext_ineqs, ext_mods)) =
+                rule_ext_premises(n, &[], &rule.guard.ineqs, &prem_mods, &rule.div_witnesses)
+            else {
+                return false;
+            };
             if !entails_residue_set(
-                n,
-                &rule.guard.ineqs,
-                &prem_mods,
-                &next_expr,
-                modulus,
-                to_res,
+                ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &next_expr, modulus, to_res,
             ) {
                 return false;
             }
@@ -315,20 +341,97 @@ fn verify_per_loc_modular(
     true
 }
 
-/// Analyze and micro-verify a [`MultiLocCert::PerLocRanking`] certificate.
+fn verify_per_loc_inv_inductive(
+    its: &MultiLocIts,
+    reachable: &[bool],
+    per_loc_inv: &[ItsConjunction],
+) -> bool {
+    if per_loc_inv.is_empty() {
+        return true;
+    }
+    let n = its.num_vars;
+    if per_loc_inv.len() != its.num_locs {
+        return false;
+    }
+    for (loc, inv) in per_loc_inv.iter().enumerate() {
+        if validate_conjunction(inv, n, &format!("per_loc_inv[{loc}]")).is_err() {
+            return false;
+        }
+    }
+    // VC1: Initiation at init_loc.
+    let init_inv = &per_loc_inv[its.init_loc];
+    for iq in &init_inv.ineqs {
+        if !entails_ineq(
+            n,
+            &[],
+            &its.init_constraints.ineqs,
+            &its.init_constraints.mods,
+            iq,
+        ) {
+            return false;
+        }
+    }
+    for mg in &init_inv.mods {
+        if !entails_mod(
+            n,
+            &[],
+            &its.init_constraints.ineqs,
+            &its.init_constraints.mods,
+            mg,
+        ) {
+            return false;
+        }
+    }
+    // VC2: Edge inductiveness on every reachable edge.
+    for rule in &its.rules {
+        if !reachable[rule.from_loc] {
+            continue;
+        }
+        let from_inv = &per_loc_inv[rule.from_loc];
+        let to_inv = &per_loc_inv[rule.to_loc];
+        let mut prem_ineqs = from_inv.ineqs.clone();
+        prem_ineqs.extend(rule.guard.ineqs.iter().cloned());
+        let mut prem_mods = from_inv.mods.clone();
+        prem_mods.extend(rule.all_mods());
+        let Some((ext_dim, ext_eqs, ext_ineqs, ext_mods)) =
+            rule_ext_premises(n, &[], &prem_ineqs, &prem_mods, &rule.div_witnesses)
+        else {
+            return false;
+        };
+        for iq in &to_inv.ineqs {
+            let Some(next_iq) = iq.compose_update(&rule.update) else {
+                return false;
+            };
+            if !entails_ineq(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &next_iq) {
+                return false;
+            }
+        }
+        for mg in &to_inv.mods {
+            let Some(next_mg) = mg.compose_update(&rule.update) else {
+                return false;
+            };
+            if !entails_mod(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &next_mg) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Analyze and micro-verify a [`MultiLocCert::PerLocRanking`] certificate (1-level or 2-level lex,
+/// optionally strengthened by `per_loc_inv`).
 ///
-/// Soundness theorem:
-/// 1. Cross-SCC edges strictly decrease `scc_rank[loc]`, so any infinite run eventually stays in one SCC.
-/// 2. On every reachable intra-SCC edge `u -> v`:
-///    - `guard(x) => R_v(update(x)) <= R_u(x)` (non-increasing),
-///    - non-strict intra-SCC edges form an acyclic graph (`phi`), so `L * R_loc(x) + phi[loc]`
-///      strictly decreases by `>= 1` at every intra-SCC step,
-///    - unbounded intra-SCC edges (`guard(x) => R_u(x) >= lower_bound` fails) form an acyclic graph
-///      (`psi`), so once `R < lower_bound` at most `L - 1` steps remain.
+/// Critical 2-level lex soundness invariant:
+/// Every Tier-1-strict edge MUST simultaneously satisfy `R1_to(x') <= R1_from(x) - 1` AND
+/// `R1_from(x) >= lower_bound` (NEVER unbounded via `psi1`, which would allow infinite cycling
+/// with Tier-2 edges!).
 pub(crate) fn analyze_per_loc_ranking(
     spec: &MultiLocSpec,
     per_loc_rank: &[ItsLinExpr],
     lower_bound: i64,
+    per_loc_inv: &[ItsConjunction],
+    per_loc_rank2: &[ItsLinExpr],
+    lower_bound2: i64,
 ) -> Option<RankingAnalysis> {
     if !matches!(spec.mode, MultiLocMode::Termination) {
         return None;
@@ -344,13 +447,28 @@ pub(crate) fn analyze_per_loc_ranking(
             return None;
         }
     }
+    let is_lex2 = !per_loc_rank2.is_empty();
+    if is_lex2 {
+        if per_loc_rank2.len() != l {
+            return None;
+        }
+        for r in per_loc_rank2 {
+            if r.coeffs.len() != n {
+                return None;
+            }
+        }
+    }
 
     let reachable = its.reachable_locs();
+    if !verify_per_loc_inv_inductive(its, &reachable, per_loc_inv) {
+        return None;
+    }
     let scc_rank = compute_scc_ranks(its);
     let m = its.rules.len();
     let mut rule_is_intra_scc = vec![false; m];
     let mut rule_is_strict = vec![false; m];
     let mut rule_is_bounded = vec![false; m];
+    let mut rule_is_strict2 = vec![false; m];
     let mut non_strict_edges: Vec<(usize, usize)> = Vec::new();
     let mut unbounded_edges: Vec<(usize, usize)> = Vec::new();
 
@@ -361,44 +479,99 @@ pub(crate) fn analyze_per_loc_ranking(
         if scc_rank[rule.to_loc] < scc_rank[rule.from_loc] {
             continue;
         }
-        // Intra-SCC edge (must have scc_rank[to] == scc_rank[from]).
         if scc_rank[rule.to_loc] != scc_rank[rule.from_loc] {
             return None;
         }
         rule_is_intra_scc[rj] = true;
 
-        let r_from = &per_loc_rank[rule.from_loc];
-        let r_to = &per_loc_rank[rule.to_loc];
-        let next_r = r_to.compose_update(&rule.update)?;
-        let diff = next_r.sub(r_from)?;
-        let prem_mods = rule.all_mods();
-
-        // Check strict decrease: R_to(x') - R_from(x) <= -1.
-        let strict_rhs = (-1i64).checked_sub(diff.constant)?;
-        let strict_ineq = ItsLinIneq::new(diff.coeffs.clone(), strict_rhs);
-        let is_strict = entails_ineq(n, &[], &rule.guard.ineqs, &prem_mods, &strict_ineq);
-
-        if is_strict {
-            rule_is_strict[rj] = true;
+        let mut prem_ineqs = if per_loc_inv.is_empty() {
+            Vec::new()
         } else {
-            // Must at least be non-increasing: R_to(x') - R_from(x) <= 0.
-            let weak_rhs = 0i64.checked_sub(diff.constant)?;
-            let weak_ineq = ItsLinIneq::new(diff.coeffs, weak_rhs);
-            if !entails_ineq(n, &[], &rule.guard.ineqs, &prem_mods, &weak_ineq) {
-                return None;
-            }
-            non_strict_edges.push((rule.from_loc, rule.to_loc));
-        }
+            per_loc_inv[rule.from_loc].ineqs.clone()
+        };
+        prem_ineqs.extend(rule.guard.ineqs.iter().cloned());
+        let mut prem_mods = if per_loc_inv.is_empty() {
+            Vec::new()
+        } else {
+            per_loc_inv[rule.from_loc].mods.clone()
+        };
+        prem_mods.extend(rule.all_mods());
+        let (ext_dim, ext_eqs, ext_ineqs, ext_mods) =
+            rule_ext_premises(n, &[], &prem_ineqs, &prem_mods, &rule.div_witnesses)?;
 
-        // Check lower bound: R_from(x) >= lower_bound  <=>  (-coeffs) · x <= constant - lower_bound.
-        let neg_c: Option<Vec<i64>> = r_from.coeffs.iter().map(|&c| c.checked_neg()).collect();
-        let lb_rhs = r_from.constant.checked_sub(lower_bound)?;
-        let lb_ineq = ItsLinIneq::new(neg_c?, lb_rhs);
-        let is_bounded = entails_ineq(n, &[], &rule.guard.ineqs, &prem_mods, &lb_ineq);
-        if is_bounded {
+        let r1_from = &per_loc_rank[rule.from_loc];
+        let r1_to = &per_loc_rank[rule.to_loc];
+        let next_r1 = r1_to.compose_update(&rule.update)?;
+        let cur_r1 = extend_expr(r1_from, ext_dim);
+        let diff1 = next_r1.sub(&cur_r1)?;
+
+        let strict1_rhs = (-1i64).checked_sub(diff1.constant)?;
+        let strict1_ineq = ItsLinIneq::new(diff1.coeffs.clone(), strict1_rhs);
+        let is_strict1 = entails_ineq(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &strict1_ineq);
+
+        let neg_c1: Option<Vec<i64>> = r1_from.coeffs.iter().map(|&c| c.checked_neg()).collect();
+        let lb1_rhs = r1_from.constant.checked_sub(lower_bound)?;
+        let lb1_ineq = extend_ineq(&ItsLinIneq::new(neg_c1?, lb1_rhs), ext_dim);
+        let is_bounded1 = entails_ineq(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &lb1_ineq);
+
+        if !is_lex2 {
+            if is_strict1 {
+                rule_is_strict[rj] = true;
+            } else {
+                let weak1_rhs = 0i64.checked_sub(diff1.constant)?;
+                let weak1_ineq = ItsLinIneq::new(diff1.coeffs, weak1_rhs);
+                if !entails_ineq(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &weak1_ineq) {
+                    return None;
+                }
+                non_strict_edges.push((rule.from_loc, rule.to_loc));
+            }
+            if is_bounded1 {
+                rule_is_bounded[rj] = true;
+            } else {
+                unbounded_edges.push((rule.from_loc, rule.to_loc));
+            }
+        } else if is_strict1 && is_bounded1 {
+            // Tier-1-strict edge: MUST satisfy BOTH strict Tier-1 drop AND R1 >= lower_bound!
+            rule_is_strict[rj] = true;
             rule_is_bounded[rj] = true;
         } else {
-            unbounded_edges.push((rule.from_loc, rule.to_loc));
+            // Non-Tier-1-strict edge: Tier-1 must be non-increasing, and Tier-2 must make progress.
+            if !is_strict1 {
+                let weak1_rhs = 0i64.checked_sub(diff1.constant)?;
+                let weak1_ineq = ItsLinIneq::new(diff1.coeffs, weak1_rhs);
+                if !entails_ineq(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &weak1_ineq) {
+                    return None;
+                }
+            }
+            let r2_from = &per_loc_rank2[rule.from_loc];
+            let r2_to = &per_loc_rank2[rule.to_loc];
+            let next_r2 = r2_to.compose_update(&rule.update)?;
+            let cur_r2 = extend_expr(r2_from, ext_dim);
+            let diff2 = next_r2.sub(&cur_r2)?;
+
+            let strict2_rhs = (-1i64).checked_sub(diff2.constant)?;
+            let strict2_ineq = ItsLinIneq::new(diff2.coeffs.clone(), strict2_rhs);
+            let is_strict2 = entails_ineq(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &strict2_ineq);
+            if is_strict2 {
+                rule_is_strict2[rj] = true;
+            } else {
+                let weak2_rhs = 0i64.checked_sub(diff2.constant)?;
+                let weak2_ineq = ItsLinIneq::new(diff2.coeffs, weak2_rhs);
+                if !entails_ineq(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &weak2_ineq) {
+                    return None;
+                }
+                non_strict_edges.push((rule.from_loc, rule.to_loc));
+            }
+
+            let neg_c2: Option<Vec<i64>> =
+                r2_from.coeffs.iter().map(|&c| c.checked_neg()).collect();
+            let lb2_rhs = r2_from.constant.checked_sub(lower_bound2)?;
+            let lb2_ineq = extend_ineq(&ItsLinIneq::new(neg_c2?, lb2_rhs), ext_dim);
+            if entails_ineq(ext_dim, &ext_eqs, &ext_ineqs, &ext_mods, &lb2_ineq) {
+                rule_is_bounded[rj] = true;
+            } else {
+                unbounded_edges.push((rule.from_loc, rule.to_loc));
+            }
         }
     }
 
@@ -408,16 +581,97 @@ pub(crate) fn analyze_per_loc_ranking(
     Some(RankingAnalysis {
         reachable,
         scc_rank,
+        is_lex2,
         phi,
         psi,
         rule_is_intra_scc,
         rule_is_strict,
         rule_is_bounded,
+        rule_is_strict2,
     })
 }
 
-fn compose_updates(outer: &[ItsLinExpr], inner: &[ItsLinExpr]) -> Option<Vec<ItsLinExpr>> {
-    outer.iter().map(|e| e.compose_update(inner)).collect()
+fn is_multiloc_path_unsat(its: &MultiLocIts, path: &[usize]) -> bool {
+    let n = its.num_vars;
+    if path.is_empty() {
+        return false;
+    }
+    let steps = path.len();
+    let mut state_off = Vec::with_capacity(steps);
+    let mut q_off = Vec::with_capacity(steps);
+    let mut total = 0usize;
+    for &rj in path {
+        state_off.push(total);
+        total += n;
+        q_off.push(total);
+        total += its.rules[rj].div_witnesses.len();
+    }
+    let place = |coeffs: &[i64], off: usize, dim: usize| -> Vec<i64> {
+        let mut v = vec![0i64; dim];
+        for (i, &c) in coeffs.iter().enumerate() {
+            v[off + i] = c;
+        }
+        v
+    };
+    let mut eqs: Vec<ItsLinIneq> = Vec::new();
+    let mut ineqs: Vec<ItsLinIneq> = its
+        .init_constraints
+        .ineqs
+        .iter()
+        .map(|iq| ItsLinIneq::new(place(&iq.coeffs, state_off[0], total), iq.rhs))
+        .collect();
+    let mut mods: Vec<ItsModGuard> = its
+        .init_constraints
+        .mods
+        .iter()
+        .map(|mg| ItsModGuard {
+            coeffs: place(&mg.coeffs, state_off[0], total),
+            modulus: mg.modulus,
+            residue: mg.residue,
+        })
+        .collect();
+
+    for (t, &rj) in path.iter().enumerate() {
+        let rule = &its.rules[rj];
+        let s_off = state_off[t];
+        let w_off = q_off[t];
+        for iq in &rule.guard.ineqs {
+            ineqs.push(ItsLinIneq::new(place(&iq.coeffs, s_off, total), iq.rhs));
+        }
+        for mg in rule.all_mods() {
+            mods.push(ItsModGuard {
+                coeffs: place(&mg.coeffs, s_off, total),
+                modulus: mg.modulus,
+                residue: mg.residue,
+            });
+        }
+        for (j, dw) in rule.div_witnesses.iter().enumerate() {
+            let mut c = place(&dw.expr.coeffs, s_off, total);
+            let Some(neg_d) = dw.divisor.checked_neg() else {
+                return false;
+            };
+            let Some(rhs) = dw.remainder.checked_sub(dw.expr.constant) else {
+                return false;
+            };
+            c[w_off + j] = neg_d;
+            eqs.push(ItsLinIneq::new(c, rhs));
+        }
+        if t + 1 < steps {
+            let next_off = state_off[t + 1];
+            for (v, upd) in rule.update.iter().enumerate() {
+                let mut c = vec![0i64; total];
+                c[s_off..(s_off + n)].copy_from_slice(&upd.coeffs[..n]);
+                let k = rule.div_witnesses.len();
+                c[w_off..(w_off + k)].copy_from_slice(&upd.coeffs[n..(n + k)]);
+                c[next_off + v] = -1;
+                let Some(rhs) = upd.constant.checked_neg() else {
+                    return false;
+                };
+                eqs.push(ItsLinIneq::new(c, rhs));
+            }
+        }
+    }
+    is_unsat(total, &eqs, &ineqs, &mods)
 }
 
 fn enumerate_paths_from(
@@ -474,24 +728,8 @@ pub(crate) fn analyze_finite_path(
     if !enumerate_paths_from(its, its.init_loc, max_steps + 1, &mut cur, &mut paths) {
         return None;
     }
-    let n = its.num_vars;
-    let id_update: Vec<ItsLinExpr> = (0..n).map(|i| ItsLinExpr::var(n, i)).collect();
-
     for path in &paths {
-        let mut ineqs = its.init_constraints.ineqs.clone();
-        let mut mods = its.init_constraints.mods.clone();
-        let mut acc_update = id_update.clone();
-
-        for (step_idx, &rj) in path.iter().enumerate() {
-            let rule = &its.rules[rj];
-            let g_back = rule.full_guard().compose_update(&acc_update)?;
-            ineqs.extend(g_back.ineqs);
-            mods.extend(g_back.mods);
-            if step_idx + 1 < path.len() {
-                acc_update = compose_updates(&rule.update, &acc_update)?;
-            }
-        }
-        if !is_unsat(n, &[], &ineqs, &mods) {
+        if !is_multiloc_path_unsat(its, path) {
             return None;
         }
     }

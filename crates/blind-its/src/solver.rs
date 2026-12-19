@@ -4,7 +4,7 @@
 //! - Every `is_unsat` returning `true` is an exact mathematical proof of unsatisfiability over `Z`.
 //! - Any overflow or row-cap hit conservatively returns `false` / `None` (never unsound!).
 
-use super::{ItsLinExpr, ItsLinIneq, ItsModGuard};
+use super::{ItsDivWitness, ItsLinExpr, ItsLinIneq, ItsModGuard};
 
 pub(crate) const MAX_FM_ROWS: usize = 512;
 const MAX_COL_OPS: usize = 256;
@@ -747,6 +747,77 @@ pub(crate) fn exact_upper_bound(
         Some(ub) => BoundResult::Bounded(ub),
         None => BoundResult::Unbounded,
     }
+}
+
+/// Pad a linear expression from `Z^n` to `Z^{ext_dim}` with trailing zeros.
+pub(crate) fn extend_expr(e: &ItsLinExpr, ext_dim: usize) -> ItsLinExpr {
+    let mut coeffs = e.coeffs.clone();
+    coeffs.resize(ext_dim, 0);
+    ItsLinExpr::new(coeffs, e.constant)
+}
+
+/// Pad a linear inequality from `Z^n` to `Z^{ext_dim}` with trailing zeros.
+pub(crate) fn extend_ineq(iq: &ItsLinIneq, ext_dim: usize) -> ItsLinIneq {
+    let mut coeffs = iq.coeffs.clone();
+    coeffs.resize(ext_dim, 0);
+    ItsLinIneq::new(coeffs, iq.rhs)
+}
+
+/// Pad a modular guard from `Z^n` to `Z^{ext_dim}` with trailing zeros.
+pub(crate) fn extend_mod(mg: &ItsModGuard, ext_dim: usize) -> ItsModGuard {
+    let mut coeffs = mg.coeffs.clone();
+    coeffs.resize(ext_dim, 0);
+    ItsModGuard {
+        coeffs,
+        modulus: mg.modulus,
+        residue: mg.residue,
+    }
+}
+
+/// Extended rule premises `(ext_dim, eqs, ineqs, mods)` over `Z^{n+k}`.
+pub(crate) type ExtPremises = (usize, Vec<ItsLinIneq>, Vec<ItsLinIneq>, Vec<ItsModGuard>);
+
+/// Lift premises `(eqs, ineqs, mods)` over `Z^n` to `Z^{n+k}` by appending the exact
+/// linear Diophantine equations `expr_j(x) - d_j * q_j = r_j` for each [`ItsDivWitness`].
+pub(crate) fn rule_ext_premises(
+    n: usize,
+    prem_eqs: &[ItsLinIneq],
+    prem_ineqs: &[ItsLinIneq],
+    prem_mods: &[ItsModGuard],
+    div_witnesses: &[ItsDivWitness],
+) -> Option<ExtPremises> {
+    let k = div_witnesses.len();
+    let ext_dim = n + k;
+    if k == 0 {
+        return Some((
+            n,
+            prem_eqs.to_vec(),
+            prem_ineqs.to_vec(),
+            prem_mods.to_vec(),
+        ));
+    }
+    let mut eqs: Vec<ItsLinIneq> = prem_eqs.iter().map(|e| extend_ineq(e, ext_dim)).collect();
+    for (j, dw) in div_witnesses.iter().enumerate() {
+        if dw.divisor < 2
+            || dw.remainder < 0
+            || dw.remainder >= dw.divisor
+            || dw.expr.coeffs.len() != n
+        {
+            return None;
+        }
+        // d_j * q_j = expr_j(x) - r_j  <=>  expr_j.coeffs · x - d_j * q_j = r_j - expr_j.constant
+        let mut c = dw.expr.coeffs.clone();
+        c.resize(ext_dim, 0);
+        c[n + j] = dw.divisor.checked_neg()?;
+        let rhs = dw.remainder.checked_sub(dw.expr.constant)?;
+        eqs.push(ItsLinIneq::new(c, rhs));
+    }
+    let ineqs: Vec<ItsLinIneq> = prem_ineqs
+        .iter()
+        .map(|iq| extend_ineq(iq, ext_dim))
+        .collect();
+    let mods: Vec<ItsModGuard> = prem_mods.iter().map(|mg| extend_mod(mg, ext_dim)).collect();
+    Some((ext_dim, eqs, ineqs, mods))
 }
 
 /// Compute exact integer lower bound `min { expr(x) | premises }`.

@@ -7,7 +7,9 @@ use crate::{ItsConjunction, ItsLinExpr, ItsLinIneq, ItsModGuard};
 
 use super::export_lean_term::{emit_lean_finite_path, emit_lean_ranking};
 use super::verify::{analyze_finite_path, analyze_per_loc_ranking, verify_multiloc_cert};
-use super::{MultiLocCert, MultiLocIts, MultiLocMode, MultiLocSafetyQuery, MultiLocSpec};
+use super::{
+    MultiLocCert, MultiLocIts, MultiLocMode, MultiLocRule, MultiLocSafetyQuery, MultiLocSpec,
+};
 
 pub(crate) fn lean_int(v: i128) -> String {
     if v >= 0 {
@@ -28,14 +30,19 @@ fn lean_int_types(n: usize) -> String {
     vec!["Int"; n].join(" → ")
 }
 
-pub(crate) fn lean_lin_expr(pfx: &str, coeffs: &[i64], constant: i64) -> String {
+pub(crate) fn lean_lin_expr_ext(pfx: &str, n: usize, coeffs: &[i64], constant: i64) -> String {
     let mut parts: Vec<String> = Vec::new();
     for (i, &c) in coeffs.iter().enumerate() {
+        let var = if i < n {
+            format!("{pfx}{i}")
+        } else {
+            format!("q{}", i - n)
+        };
         match c {
             0 => {}
-            1 => parts.push(format!("{pfx}{i}")),
-            -1 => parts.push(format!("(-{pfx}{i})")),
-            k => parts.push(format!("{} * {pfx}{i}", lean_int(i128::from(k)))),
+            1 => parts.push(var),
+            -1 => parts.push(format!("(-{var})")),
+            k => parts.push(format!("{} * {var}", lean_int(i128::from(k)))),
         }
     }
     if constant != 0 {
@@ -46,6 +53,10 @@ pub(crate) fn lean_lin_expr(pfx: &str, coeffs: &[i64], constant: i64) -> String 
     } else {
         parts.join(" + ")
     }
+}
+
+pub(crate) fn lean_lin_expr(pfx: &str, coeffs: &[i64], constant: i64) -> String {
+    lean_lin_expr_ext(pfx, coeffs.len(), coeffs, constant)
 }
 
 fn lean_ineq(pfx: &str, iq: &ItsLinIneq) -> String {
@@ -89,7 +100,7 @@ fn lean_or(parts: &[String]) -> String {
     }
 }
 
-fn lean_conj(pfx: &str, conj: &ItsConjunction) -> String {
+pub(crate) fn lean_conj(pfx: &str, conj: &ItsConjunction) -> String {
     let mut parts = Vec::with_capacity(conj.ineqs.len() + conj.mods.len());
     for iq in &conj.ineqs {
         parts.push(lean_ineq(pfx, iq));
@@ -100,11 +111,31 @@ fn lean_conj(pfx: &str, conj: &ItsConjunction) -> String {
     lean_and(&parts)
 }
 
-pub(crate) fn lean_step_rcases_pattern(m: usize, n: usize, hg: &str) -> String {
-    let mut elems = vec!["rfl", hg, "rfl"];
-    elems.extend(std::iter::repeat_n("rfl", n));
-    let one = format!("⟨{}⟩", elems.join(", "));
-    vec![one; m].join(" | ")
+pub(crate) fn lean_step_rcases_pattern(
+    rules: &[MultiLocRule],
+    n: usize,
+    hg: &str,
+    qpfx: &str,
+) -> String {
+    rules
+        .iter()
+        .map(|rule| {
+            let k = rule.div_witnesses.len();
+            let mut elems: Vec<String> = Vec::with_capacity(k * 2 + n + 3);
+            for j in 0..k {
+                elems.push(format!("{qpfx}{j}"));
+            }
+            elems.push("rfl".to_owned());
+            elems.push(hg.to_owned());
+            for j in 0..k {
+                elems.push(format!("{qpfx}w{j}"));
+            }
+            elems.push("rfl".to_owned());
+            elems.extend(std::iter::repeat_n("rfl".to_owned(), n));
+            format!("⟨{}⟩", elems.join(", "))
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
 }
 
 pub(crate) fn lean_match_nat_table(vals: &[usize]) -> String {
@@ -158,15 +189,32 @@ pub fn export_multiloc_lean4(spec: &MultiLocSpec, cert: &MultiLocCert) -> Option
             let mut cl = vec![
                 format!("loc = {}", rule.from_loc),
                 format!("Guard_{rj} {xs}"),
-                format!("loc' = {}", rule.to_loc),
             ];
+            for (j, dw) in rule.div_witnesses.iter().enumerate() {
+                cl.push(format!(
+                    "{} * q{j} = ({}) - {}",
+                    lean_int(i128::from(dw.divisor)),
+                    lean_lin_expr("x", &dw.expr.coeffs, dw.expr.constant),
+                    lean_int(i128::from(dw.remainder))
+                ));
+            }
+            cl.push(format!("loc' = {}", rule.to_loc));
             for (i, expr) in rule.update.iter().enumerate() {
                 cl.push(format!(
                     "x'{i} = {}",
-                    lean_lin_expr("x", &expr.coeffs, expr.constant)
+                    lean_lin_expr_ext("x", n, &expr.coeffs, expr.constant)
                 ));
             }
-            cl.join(" ∧ ")
+            let body = cl.join(" ∧ ");
+            if rule.div_witnesses.is_empty() {
+                body
+            } else {
+                let qvars = (0..rule.div_witnesses.len())
+                    .map(|j| format!("q{j}"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                format!("∃ {qvars} : Int, {body}")
+            }
         })
         .collect();
     let _ = writeln!(
@@ -216,9 +264,28 @@ pub fn export_multiloc_lean4(spec: &MultiLocSpec, cert: &MultiLocCert) -> Option
         MultiLocCert::PerLocRanking {
             per_loc_rank,
             lower_bound,
+            per_loc_inv,
+            per_loc_rank2,
+            lower_bound2,
         } => {
-            let analysis = analyze_per_loc_ranking(spec, per_loc_rank, *lower_bound)?;
-            emit_lean_ranking(&mut s, its, per_loc_rank, *lower_bound, &analysis);
+            let analysis = analyze_per_loc_ranking(
+                spec,
+                per_loc_rank,
+                *lower_bound,
+                per_loc_inv,
+                per_loc_rank2,
+                *lower_bound2,
+            )?;
+            emit_lean_ranking(
+                &mut s,
+                its,
+                per_loc_rank,
+                *lower_bound,
+                per_loc_inv,
+                per_loc_rank2,
+                *lower_bound2,
+                &analysis,
+            );
         }
         MultiLocCert::FinitePathTermination { max_steps } => {
             let analysis = analyze_finite_path(spec, *max_steps)?;
@@ -304,7 +371,7 @@ fn emit_lean_safety_conj(
         let _ = writeln!(
             s,
             "  rcases hs with {}",
-            lean_step_rcases_pattern(its.rules.len(), n, "hg")
+            lean_step_rcases_pattern(&its.rules, n, "hg", "q")
         );
         for rj in 0..its.rules.len() {
             let _ = writeln!(s, "  · (try simp [Inv, Guard_{rj}] at *)");
@@ -378,7 +445,7 @@ fn emit_lean_safety_modular(
         let _ = writeln!(
             s,
             "  rcases hs with {}",
-            lean_step_rcases_pattern(its.rules.len(), n, "hg")
+            lean_step_rcases_pattern(&its.rules, n, "hg", "q")
         );
         for (rj, rule) in its.rules.iter().enumerate() {
             let from_len = per_loc_residues[rule.from_loc].len();
