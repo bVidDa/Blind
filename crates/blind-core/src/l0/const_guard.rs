@@ -311,9 +311,9 @@ pub fn emit_lean4_const_guard_body(
         initial,
         &make_inner_cert(&simp, width, initial, sv, inner),
     );
-    let mut sub_body = inner_lean.replacen("namespace BlindCert", "namespace Sub", 1);
+    let mut sub_body = inner_lean.replacen("namespace BlindCert", "namespace CgSub", 1);
     if let Some(pos) = sub_body.rfind("end BlindCert") {
-        sub_body.replace_range(pos..pos + "end BlindCert".len(), "end Sub");
+        sub_body.replace_range(pos..pos + "end BlindCert".len(), "end CgSub");
     }
     let mut s = String::with_capacity(sub_body.len() + 3072);
     s.push_str(&sub_body);
@@ -321,8 +321,8 @@ pub fn emit_lean4_const_guard_body(
     let lift_fields: Vec<String> = (0..width).map(|v| format!("x{v} := st.x{v}")).collect();
     let _ = writeln!(
         s,
-        "\ndef liftState (st : State) : Sub.State :=\n  {{ {} }}\n\n\
-         theorem lift_init : liftState initState = Sub.initState := rfl\n",
+        "\ndef liftState (st : State) : CgSub.State :=\n  {{ {} }}\n\n\
+         theorem lift_init : liftState initState = CgSub.initState := rfl\n",
         lift_fields.join(", ")
     );
 
@@ -365,12 +365,19 @@ pub fn emit_lean4_const_guard_body(
                 if guards.is_empty() && delta.is_none() {
                     let _ = writeln!(
                         s,
-                        "theorem lift_stepOp{i} (st : State) (_h : constInv st) : liftState (stepOp{i} st) = Sub.stepOp{j} (liftState st) := rfl\n"
+                        "theorem lift_stepOp{i} (st : State) (_h : constInv st) : liftState (stepOp{i} st) = CgSub.stepOp{j} (liftState st) := rfl\n"
                     );
+                } else if guards.iter().any(|g| pos_guards.contains(g)) {
+                    let _ = writeln!(
+                        s,
+                        "theorem lift_stepOp{i} (st : State) (h : constInv st) : liftState (stepOp{i} st) = CgSub.stepOp{j} (liftState st) := by\n  unfold stepOp{i} CgSub.stepOp{j} liftState\n  simp only [constInv] at h\n  try dsimp only"
+                    );
+                    emit_live_op_lift(&mut s, &guards, pos_guards, delta, 0, 2);
+                    let _ = writeln!(s);
                 } else {
                     let _ = writeln!(
                         s,
-                        "theorem lift_stepOp{i} (st : State) (h : constInv st) : liftState (stepOp{i} st) = Sub.stepOp{j} (liftState st) := by\n  unfold stepOp{i} Sub.stepOp{j} liftState\n  simp only [constInv] at h\n  try dsimp only"
+                        "theorem lift_stepOp{i} (st : State) (_h : constInv st) : liftState (stepOp{i} st) = CgSub.stepOp{j} (liftState st) := by\n  unfold stepOp{i} CgSub.stepOp{j} liftState\n  try dsimp only"
                     );
                     emit_live_op_lift(&mut s, &guards, pos_guards, delta, 0, 2);
                     let _ = writeln!(s);
@@ -398,12 +405,12 @@ pub fn emit_lean4_const_guard_body(
     if ops.is_empty() {
         let _ = writeln!(
             s,
-            "theorem lift_stepPass (st : State) (_h : constInv st) : liftState (stepPass st) = Sub.stepPass (liftState st) := rfl\n"
+            "theorem lift_stepPass (st : State) (_h : constInv st) : liftState (stepPass st) = CgSub.stepPass (liftState st) := rfl\n"
         );
     } else {
         let _ = writeln!(
             s,
-            "theorem lift_stepPass (st : State) (h : constInv st) : liftState (stepPass st) = Sub.stepPass (liftState st) := by\n  unfold stepPass Sub.stepPass\n  have hc0 := h"
+            "theorem lift_stepPass (st : State) (h : constInv st) : liftState (stepPass st) = CgSub.stepPass (liftState st) := by\n  unfold stepPass CgSub.stepPass\n  have hc0 := h"
         );
         let mut cur = "st".to_string();
         for i in 0..(ops.len() - 1) {
@@ -420,13 +427,13 @@ pub fn emit_lean4_const_guard_body(
     let _ = writeln!(
         s,
         "theorem lift_runSteps (t : Nat) (st : State) (h : constInv st) :\n    \
-           liftState (runSteps t st) = Sub.runSteps t (liftState st) := by\n  \
+           liftState (runSteps t st) = CgSub.runSteps t (liftState st) := by\n  \
            induction t generalizing st with\n  | zero => rfl\n  | succ n ih =>\n    \
-             simp only [runSteps, Sub.runSteps]\n    \
+             simp only [runSteps, CgSub.runSteps]\n    \
              rw [ih (stepPass st) (constInv_stepPass st h), lift_stepPass st h]\n\n\
          theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0 := by\n  \
-           have hsub : (Sub.runSteps t Sub.initState).x{sv} > 0 := Sub.never_zero t\n  \
-           have hlift : liftState (runSteps t initState) = Sub.runSteps t Sub.initState := by\n    \
+           have hsub : (CgSub.runSteps t CgSub.initState).x{sv} > 0 := CgSub.never_zero t\n  \
+           have hlift : liftState (runSteps t initState) = CgSub.runSteps t CgSub.initState := by\n    \
              rw [lift_runSteps t initState constInv_init, lift_init]\n  \
            have hfield : (liftState (runSteps t initState)).x{sv} = (runSteps t initState).x{sv} := rfl\n  \
            rw [← hfield, hlift]\n  exact hsub"

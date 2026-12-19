@@ -595,6 +595,18 @@ pub fn verify_proof_certificate(
     }
 }
 
+/// Fallibly export a self-contained, zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4 core proof
+/// module encoding the exact Blind program, initial state, formal certificate witness, and
+/// constructive proof of `theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0`.
+pub fn try_export_lean4_theorem(
+    ops: &[CompactOp],
+    width: usize,
+    initial: &[Nat],
+    cert: &ProofCertificate,
+) -> Result<String, String> {
+    crate::lean4_export::try_export_lean4_theorem(ops, width, initial, cert)
+}
+
 /// Export a self-contained, zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4 core proof module
 /// encoding the exact Blind program, initial state, formal certificate witness, and constructive
 /// proof of `theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0`.
@@ -606,6 +618,16 @@ pub fn export_lean4_theorem(
     cert: &ProofCertificate,
 ) -> String {
     crate::lean4_export::export_lean4_theorem(ops, width, initial, cert)
+}
+
+/// Fallibly export a self-contained, zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4 core proof
+/// module for ANY `RegionIr` (flat L0/D0 or hierarchical `depth >= 1` `CALL` region).
+pub fn try_export_lean4_region_theorem(
+    region: &RegionIr,
+    initial: &[Nat],
+    cert: &ProofCertificate,
+) -> Result<String, String> {
+    crate::lean4_export::try_export_lean4_region_theorem(region, initial, cert)
 }
 
 /// Export a self-contained, zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4 core proof module
@@ -622,7 +644,8 @@ pub fn export_lean4_region_theorem(
 pub mod hier_past_lean4;
 pub(crate) mod hier_past_lean4_emit;
 pub use crate::lean4_export::{
-    export_lean4_parametric_theorem, export_lean4_split_bundle, Lean4SplitBundle,
+    export_lean4_parametric_theorem, export_lean4_split_bundle, try_export_lean4_split_bundle,
+    Lean4SplitBundle,
 };
 pub use crate::smt2_export::export_smt2_region_theorem;
 pub use hier_past_lean4::{emit_lean4_hier_backward_basin, export_lean4_call_infinite_ray};

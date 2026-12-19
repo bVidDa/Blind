@@ -34,9 +34,10 @@ mod modular_cone_router;
 pub mod parametric;
 mod past;
 mod periodic;
-pub use hier::export_lean4_region_theorem;
+pub use hier::{export_lean4_region_theorem, try_export_lean4_region_theorem};
 pub use parametric::{
-    export_lean4_parametric_theorem, export_lean4_split_bundle, Lean4SplitBundle,
+    export_lean4_parametric_theorem, export_lean4_split_bundle, try_export_lean4_split_bundle,
+    Lean4SplitBundle,
 };
 
 use common::{
@@ -46,14 +47,33 @@ use common::{
     op_branch_eq_prop, OpBranch,
 };
 
-/// Export a self-contained, zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4 core proof module.
-#[must_use]
-pub fn export_lean4_theorem(
+/// Export a self-contained, zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4 core proof module,
+/// returning `Err` for unsupported axioms (`SemigroupGrowthWitness`) or misrouted hierarchical
+/// variants (which require `try_export_lean4_region_theorem`).
+pub fn try_export_lean4_theorem(
     ops: &[CompactOp],
     width: usize,
     initial: &[Nat],
     cert: &ProofCertificate,
-) -> String {
+) -> Result<String, String> {
+    match &cert.axiom {
+        ProofAxiom::SemigroupGrowthWitness { .. } => {
+            return Err(
+                "Lean 4 export is not supported for SemigroupGrowthWitness; use SMT-LIB2 or JSON"
+                    .to_string(),
+            );
+        }
+        ProofAxiom::HierarchicalItsSummary(_)
+        | ProofAxiom::HierarchicalMultiLocIts(_)
+        | ProofAxiom::HierSinkProjected { .. }
+        | ProofAxiom::HierBackwardBasin(_) => {
+            return Err(
+                "hierarchical proof axioms require try_export_lean4_region_theorem (not flat try_export_lean4_theorem)"
+                    .to_string(),
+            );
+        }
+        _ => {}
+    }
     let mut s = String::with_capacity(4096);
     let ctx = LeanCtx {
         ops,
@@ -143,18 +163,25 @@ pub fn export_lean4_theorem(
         ProofAxiom::HierarchicalItsSummary(_)
         | ProofAxiom::HierarchicalMultiLocIts(_)
         | ProofAxiom::HierSinkProjected { .. }
-        | ProofAxiom::HierBackwardBasin(_) => {
-            let _ = writeln!(
-                s,
-                "-- Use export_lean4_region_theorem for hierarchical regions."
-            );
-        }
-        ProofAxiom::SemigroupGrowthWitness { growth } => {
-            let _ = writeln!(s, "-- Exact Mandel-Simon / Weber-Seidl semigroup growth law.\ndef growthLaw : String := \"{growth}\"\ntheorem growth_law_eq : growthLaw = \"{growth}\" := rfl");
-        }
+        | ProofAxiom::HierBackwardBasin(_)
+        | ProofAxiom::SemigroupGrowthWitness { .. } => unreachable!(),
     }
     let _ = writeln!(s, "\nend BlindCert");
-    s
+    Ok(s)
+}
+
+/// Export a self-contained, zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4 core proof module.
+///
+/// Panics if `cert.axiom` is not supported for flat Lean 4 export; prefer
+/// [`try_export_lean4_theorem`] when fallible handling is desired.
+#[must_use]
+pub fn export_lean4_theorem(
+    ops: &[CompactOp],
+    width: usize,
+    initial: &[Nat],
+    cert: &ProofCertificate,
+) -> String {
+    try_export_lean4_theorem(ops, width, initial, cert).unwrap_or_else(|e| panic!("{e}"))
 }
 
 #[derive(Clone, Copy)]

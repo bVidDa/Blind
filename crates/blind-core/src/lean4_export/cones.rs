@@ -638,9 +638,32 @@ impl LeanCtx<'_> {
                         tracked.push(v);
                     }
                 }
-                let _ = writeln!(s, "def satSteps : Nat := {sat_steps}\n");
                 if sat_steps > 0 {
-                    self.emit_prefix_pos(s, "satSteps");
+                    let flds: Vec<String> = (0..self.width)
+                        .map(|v| format!("x{v} := {}", s_sat[v].to_decimal_string()))
+                        .collect();
+                    let _ = writeln!(
+                        s,
+                        "def satSteps : Nat := {sat_steps}\ndef satState : State := {{ {} }}\n",
+                        flds.join(", ")
+                    );
+                    let _ = emit_chunked_prefix_and_pos(
+                        s,
+                        self.ops,
+                        self.width,
+                        self.sv,
+                        self.initial,
+                        sat_steps,
+                        "initState",
+                        "satSteps",
+                        "satState",
+                        "sat",
+                        "sat_eq",
+                        "prefix_pos",
+                        true,
+                    );
+                } else {
+                    let _ = writeln!(s, "def satSteps : Nat := 0\n");
                 }
                 let id_sym: Vec<Vec<i64>> = (0..k)
                     .map(|i| {
@@ -679,7 +702,11 @@ impl LeanCtx<'_> {
                         ));
                     }
                 }
-                let _ = writeln!(s, "def satInv (st : State) : Prop :=\n  {}\n\ntheorem sat_init : satInv (runSteps satSteps initState) := by\n  unfold satInv\n  decide\n", cl.join(" ∧ "));
+                if sat_steps > 0 {
+                    let _ = writeln!(s, "def satInv (st : State) : Prop :=\n  {}\n\ntheorem sat_init : satInv (runSteps satSteps initState) := by\n  rw [sat_eq]\n  unfold satInv satState\n  decide\n", cl.join(" ∧ "));
+                } else {
+                    let _ = writeln!(s, "def satInv (st : State) : Prop :=\n  {}\n\ntheorem sat_init : satInv (runSteps satSteps initState) := by\n  unfold satInv\n  decide\n", cl.join(" ∧ "));
+                }
                 if per == 1 {
                     let _ = writeln!(s, "theorem satInv_stepPass (st : State) (h : satInv st) : satInv (stepPass st) := by\n  simp only [satInv] at h\n  unfold stepPass");
                     let _ = self.emit_linear_chain(s, &tracked, &br1, "st", "");
@@ -761,9 +788,33 @@ impl LeanCtx<'_> {
                         tracked.push(v);
                     }
                 }
-                let _ = writeln!(s, "def satSteps : Nat := {sat_tot}\n");
                 if sat_tot > 0 {
-                    self.emit_prefix_pos(s, "satSteps");
+                    let s_sat_tot = self.step_seq(&s_sat, pre).pop().unwrap();
+                    let flds: Vec<String> = (0..self.width)
+                        .map(|v| format!("x{v} := {}", s_sat_tot[v].to_decimal_string()))
+                        .collect();
+                    let _ = writeln!(
+                        s,
+                        "def satSteps : Nat := {sat_tot}\ndef satState : State := {{ {} }}\n",
+                        flds.join(", ")
+                    );
+                    let _ = emit_chunked_prefix_and_pos(
+                        s,
+                        self.ops,
+                        self.width,
+                        self.sv,
+                        self.initial,
+                        sat_tot,
+                        "initState",
+                        "satSteps",
+                        "satState",
+                        "sat",
+                        "sat_eq",
+                        "prefix_pos",
+                        true,
+                    );
+                } else {
+                    let _ = writeln!(s, "def satSteps : Nat := 0\n");
                 }
                 let c_cl = self.cone_clauses(
                     "st",
@@ -807,7 +858,13 @@ impl LeanCtx<'_> {
                     "def satInv (st : State) : Prop :=\n  coneInv st ∧ ({disj})\n"
                 );
                 if p == 1 {
-                    let _ = writeln!(s, "theorem sat_init : satInv (runSteps satSteps initState) := by\n  unfold satInv coneInv maskInv0\n  decide\n");
+                    if sat_tot > 0 {
+                        let _ = writeln!(s, "theorem sat_init : satInv (runSteps satSteps initState) := by\n  rw [sat_eq]\n  unfold satInv coneInv maskInv0 satState\n  decide\n");
+                    } else {
+                        let _ = writeln!(s, "theorem sat_init : satInv (runSteps satSteps initState) := by\n  unfold satInv coneInv maskInv0\n  decide\n");
+                    }
+                } else if sat_tot > 0 {
+                    let _ = writeln!(s, "theorem sat_init : satInv (runSteps satSteps initState) := by\n  rw [sat_eq]\n  unfold satInv\n  exact ⟨by unfold coneInv satState; decide, Or.inl (by unfold maskInv0 satState; decide)⟩\n");
                 } else {
                     let _ = writeln!(s, "theorem sat_init : satInv (runSteps satSteps initState) := by\n  unfold satInv\n  exact ⟨by unfold coneInv; decide, Or.inl (by unfold maskInv0; decide)⟩\n");
                 }

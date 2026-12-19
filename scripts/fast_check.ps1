@@ -116,6 +116,9 @@ if ($Mode -eq "Quick") {
             if ($LASTEXITCODE -ne 0) { return }
             ruff check python tests scripts benchmarks
         }
+        Invoke-Step "Lean 4.37.0 BlindTheory library full audit (11/11 modules)" {
+            & "$PSScriptRoot\audit_all_lean.ps1"
+        }
         Invoke-Step "Lean 4.37.0 full kernel corpus (>= 132/132)" {
             $env:PYTHONPATH = "$RepoRoot\python;$RepoRoot"
             python -B scripts/lean4_v240_corpus.py

@@ -48,6 +48,7 @@ __all__ = [
     "eval_universal_bct_l0",
     "eval_universal_cts_l0",
     "eval_universal_rc2cm",
+    "export_l1h1_d0_decidable_lean4",
     "export_lean4_call_infinite_ray",
     "export_two_op_decidable_lean4",
     "export_universal_rc2cm_lean4",
@@ -142,6 +143,7 @@ if _core_mod is not None:
     eval_universal_bct_l0 = _core_mod.eval_universal_bct_l0
     eval_universal_cts_l0 = _core_mod.eval_universal_cts_l0
     eval_universal_rc2cm = _core_mod.eval_universal_rc2cm
+    export_l1h1_d0_decidable_lean4 = _core_mod.export_l1h1_d0_decidable_lean4
     export_lean4_call_infinite_ray = _core_mod.export_lean4_call_infinite_ray
     export_two_op_decidable_lean4 = _core_mod.export_two_op_decidable_lean4
     export_universal_rc2cm_lean4 = _core_mod.export_universal_rc2cm_lean4
@@ -259,6 +261,7 @@ else:
         eval_universal_bct_l0,
         eval_universal_cts_l0,
         eval_universal_rc2cm,
+        export_l1h1_d0_decidable_lean4,
         export_two_op_decidable_lean4,
         export_universal_rc2cm_lean4,
         flatten_l1_to_l0,

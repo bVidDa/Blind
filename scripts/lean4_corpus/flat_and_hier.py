@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import blind_tipl as ba
@@ -55,67 +54,28 @@ _PROG2_GUARDED_DELTA = [((0, 1), (3,), (2,)), ((3, 2), (), ())]
 # Compiles to canonical PID 112411361 = (0 || 1); Call((2 || ), [(3 || )]); (1 || 4).
 _PREFIX_CALL_SUFFIX_SRC = "(2) -> (3)\nCALL (0) { (1) -> () }\n(3) -> (4)"
 
-# Static witness for Finite(1) backward uniqueness (no Rust Lean 4 FiniteExact exporter).
-_LEAN_PID19_FINITE1 = """\
--- Blind v2.2.0 Zero-Axiom Lean 4.37.0 Certificate: PID 19 Finite(1) Backward Uniqueness at [0, 1]
--- Proves ∀ x0 x1 : Nat, evalCall [x0, x1] = [0, 1] → x0 = 0 ∧ x1 = 1
-namespace BlindV220Pid19Finite1
+_PASS_MODULAR_TREE = (
+    ((0,), (), (1, 2)),
+    ((1,), (), (0, 3)),
+    ((2,), (), (0,)),
+    ((3,), (), (0,)),
+)
 
-set_option linter.unusedVariables false
-
-def evalOp0 : List Nat → List Nat
-  | [x0, x1] => [x0, 0]
-  | st => st
-
-def stepBody (st : List Nat) : List Nat :=
-  evalOp0 st
-
-def iterBody : Nat → List Nat → List Nat
-  | 0, st => st
-  | n + 1, st => iterBody n (stepBody st)
-
-def evalCall : List Nat → List Nat
-  | [x0, x1] =>
-    if x0 > 0 then
-      match iterBody x0 [x0, x1] with
-      | [y0, y1] => [y0 - x0, y1]
-      | st => st
-    else
-      [x0, x1]
-  | st => st
-
-private theorem iterBody_zero (n tv : Nat) :
-    iterBody n [tv, 0] = [tv, 0] := by
-  induction n with
-  | zero => rfl
-  | succ m ih =>
-    simp only [iterBody, stepBody, evalOp0]
-    exact ih
-
-theorem pid19_finite_unique (x0 x1 : Nat) (h : evalCall [x0, x1] = [0, 1]) :
-    x0 = 0 ∧ x1 = 1 := by
-  cases x0 with
-  | zero =>
-    simp only [evalCall] at h
-    split at h
-    case isTrue => omega
-    simp only [List.cons.injEq, and_true] at h
-    rcases h with ⟨_, h1⟩
-    exact ⟨rfl, h1⟩
-  | succ n =>
-    simp only [evalCall] at h
-    split at h
-    case isFalse => omega
-    have hiter : iterBody (n + 1) [n + 1, x1] = [n + 1, 0] := by
-      simp only [iterBody, stepBody, evalOp0]
-      exact iterBody_zero n (n + 1)
-    rw [hiter] at h
-    dsimp only at h
-    simp only [List.cons.injEq, and_true] at h
-    omega
-
-end BlindV220Pid19Finite1
-"""
+_ONEHOT_RING_4X_TREE = (
+    Call(
+        ((0,), (), ()),
+        (
+            ((1,), (), (2, 3)),
+            ((4,), (), (1,)),
+            ((5,), (), (4,)),
+            ((3,), (), (5,)),
+        ),
+    ),
+    ((2,), (), (0, 6)),
+    ((6,), (), (0, 7)),
+    ((7,), (), (0, 8)),
+    ((8,), (), (0,)),
+)
 
 _FLAT_PID_SPECS: tuple[tuple[str, str, int, list[int], int, bool], ...] = (
     ("farkas_pid2", "FarkasDual", 2, [10, 4], 0, True),
@@ -324,13 +284,6 @@ def build_hier_past_and_basin_cases(
             41, [0, 0, 0], "pid41_infinite_predecessors",
         )
     )
-    cases.append(
-        case_cls(
-            name="w68_hier_past_pid19_finite1",
-            family="HierPast::FiniteExact",
-            lean_src=_LEAN_PID19_FINITE1,
-        )
-    )
     compiled_multi = ba.compile_tipl_source(
         _PREFIX_CALL_SUFFIX_SRC, limits="canonical", reduce_l1=False
     )
@@ -343,30 +296,13 @@ def build_hier_past_and_basin_cases(
     return cases
 
 
-def _load_l1h1_d0_decidable_lean4() -> str:
-    rs_path = (
-        Path(__file__).resolve().parents[2]
-        / "crates"
-        / "blind-core"
-        / "src"
-        / "hierarchy"
-        / "l1h1_d0_decidable_lean4.rs"
-    )
-    txt = rs_path.read_text(encoding="utf-8")
-    m = re.search(r'r#"(.*?)"#', txt, re.DOTALL)
-    if not m:
-        raise RuntimeError(f"Could not extract Lean 4 module from {rs_path}")
-    return m.group(1)
-
-
-def build_flat_and_hier_cases(
+def build_flat_core_cases(
     case_cls: Callable[..., Any],
     prove_flat_fn: Callable[..., Any],
-    encode_and_prove_fn: Callable[..., Any],
     *,
     quick: bool = False,
 ) -> list[Any]:
-    """Generate 60 flat, Petri, hierarchical, parametric, universal, cone, basin, and CALL-past cases."""
+    """Generate fast-to-emit flat, universal, cone, basin, and CALL-past cases."""
     cases: list[Any] = [
         prove_flat_fn(name, family, pid, init, sv, limits=L0, quick=is_q)
         for name, family, pid, init, sv, is_q in _FLAT_PID_SPECS
@@ -399,12 +335,95 @@ def build_flat_and_hier_cases(
         case_cls(
             name="v310_l1h1_d0_single_op_decidable",
             family="L1H1D0::DecidableDichotomy",
-            lean_src=_load_l1h1_d0_decidable_lean4(),
+            lean_src=ba.export_l1h1_d0_decidable_lean4(),
             quick=True,
         )
     )
+    return cases
+
+
+def build_flat_extended_cases(
+    prove_flat_fn: Callable[..., Any],
+    encode_and_prove_fn: Callable[..., Any],
+    *,
+    quick: bool = False,
+) -> list[Any]:
+    """Generate v3.2.0-rc2 core axiom, Petri, parametric, and split-hier cases."""
     if quick:
-        return cases
+        return []
+    cases: list[Any] = []
+
+    # Wave 2 (v3.2.0-rc2) new core axiom certificates with strict expected_axiom assertions (6)
+    cases.append(
+        prove_flat_fn(
+            "v320rc2_geo_sat_pid1741759_2p128",
+            "GeometricSaturation::Chunked128",
+            1_741_759,
+            [1, 1, 2**128 + 4, 1],
+            0,
+            limits=L0,
+            expected_axiom="GeometricSaturation",
+        )
+    )
+    cases.append(
+        encode_and_prove_fn(
+            "v320rc2_pass_modular_inv",
+            "PassModularInvariant",
+            _PASS_MODULAR_TREE,
+            [5, 0, 0, 0],
+            0,
+            limits=L0,
+            expected_axiom="PassModularInvariant",
+        )
+    )
+    cases.append(
+        prove_flat_fn(
+            "v320rc2_pisano_doubling_pid97509092",
+            "PisanoDoubling",
+            97_509_092,
+            [2, 3, 5, 7, 11, 13],
+            0,
+            limits=L0,
+            expected_axiom="PisanoDoubling",
+        )
+    )
+    hs_ops = list(ba.decode(939_881_167, limits=L0))
+    cg_first = (hs_ops[0][0], (*hs_ops[0][1], 4), hs_ops[0][2])
+    cg_tree = (cg_first, *hs_ops[1:], ((0,), (5,), ()))
+    cases.append(
+        encode_and_prove_fn(
+            "v320rc2_const_guard_proj_939881167",
+            "ConstGuardProjected::HomScale",
+            cg_tree,
+            [3, 2, 2, 2, 1, 0],
+            0,
+            limits=L0,
+            expected_axiom="ConstGuardProjected",
+        )
+    )
+    hs_hier_tree = (*hs_ops, Call(((4,), (), ()), (((5,), (), ()),)))
+    cases.append(
+        encode_and_prove_fn(
+            "v320rc2_hier_sink_proj_939881167",
+            "HierSinkProjected::HomScale",
+            hs_hier_tree,
+            [3, 2, 2, 2, 5, 7],
+            0,
+            limits=None,
+            expected_axiom="HierSinkProjected",
+        )
+    )
+    cases.append(
+        encode_and_prove_fn(
+            "v320rc2_onehot_ring_divmod_3p4x",
+            "HierarchicalItsSummary::OneHotRing",
+            _ONEHOT_RING_4X_TREE,
+            [3, 0, 0, 0, 0, 1, 0, 0, 0],
+            0,
+            limits=None,
+            expected_axiom="HierarchicalItsSummary",
+        )
+    )
 
     for name, family, tree, init, sv in _FLAT_ENCODED_SPECS:
         cases.append(encode_and_prove_fn(name, family, tree, init, sv))
@@ -466,6 +485,20 @@ def build_flat_and_hier_cases(
         )
     )
     return cases
+
+
+def build_flat_and_hier_cases(
+    case_cls: Callable[..., Any],
+    prove_flat_fn: Callable[..., Any],
+    encode_and_prove_fn: Callable[..., Any],
+    *,
+    quick: bool = False,
+) -> list[Any]:
+    """Generate flat, Petri, hierarchical, parametric, universal, cone, basin, and CALL-past cases."""
+    return [
+        *build_flat_core_cases(case_cls, prove_flat_fn, quick=quick),
+        *build_flat_extended_cases(prove_flat_fn, encode_and_prove_fn, quick=quick),
+    ]
 
 
 def build_w70_hier_basin_cases(case_cls: Callable[..., Any], *, quick: bool = False) -> list[Any]:

@@ -8,7 +8,7 @@ from typing import Any
 import blind_tipl as ba
 from blind_tipl import Call, Limits
 
-_W69_CURATED_PIDS: tuple[int, ...] = (903, 909, 915, 19, 20, 21, 41, 260_675, 81_595)
+_W69_CURATED_PIDS: tuple[int, ...] = (903, 909, 915, 19, 20, 21, 41, 107, 4291, 260_675, 81_595)
 
 
 def _eq(coeffs: list[int], rhs: int) -> list[dict[str, Any]]:
@@ -361,14 +361,13 @@ def _build_multiloc_remaining(case_cls: Callable[..., Any]) -> list[Any]:
     return [_ml_case(case_cls, n, fam, spec, st, ax) for n, fam, spec, st, ax in specs]
 
 
-def build_its_and_multiloc_cases(
+def build_nondet_and_multiloc_cases(
     case_cls: Callable[..., Any],
     prove_flat_fn: Callable[..., Any],
-    encode_and_prove_fn: Callable[..., Any],
     *,
     quick: bool = False,
 ) -> list[Any]:
-    """Generate 27 NondetIts, HierarchicalItsSummary, MultiLocIts, FlattenedL1, and HierMultiLoc cases."""
+    """Generate NondetIts, MultiLocIts, and L1->L0 FlattenedL1 cases."""
     cases: list[Any] = [
         _ml_case(
             case_cls,
@@ -396,8 +395,39 @@ def build_its_and_multiloc_cases(
     if quick:
         return cases
 
-    # Wave 46 NondetIts Safety & Termination (6)
     cases.extend(_build_nondet_its_cases(case_cls))
+    cases.extend(_build_multiloc_remaining(case_cls))
+
+    # Wave 54B L1 -> L0 Stuttering Flattening on PID 342,709,206,928,087 (1)
+    flat = ba.flatten_l1_to_l0(342_709_206_928_087)
+    if flat is None or not flat.get("pid_dec"):
+        raise RuntimeError("flatten_l1_to_l0(342709206928087) failed to encode flat L0 PID")
+    l1_init = [2, 3, 5, 7, 11]
+    flat_init = [0] * int(flat["flat_width"])
+    for orig_v, val in enumerate(l1_init):
+        flat_init[int(flat["orig_to_flat"][orig_v])] = val
+    flat_init[int(flat["phase_one_var"])] = 1
+    flat_init[int(flat["phase_active_var"])] = 0
+    cases.append(
+        prove_flat_fn(
+            "w54b_l1_flatten_342709206928087", "FlattenedL1::StutteringL0",
+            int(flat["pid_dec"]), flat_init, int(flat["orig_to_flat"][2]),
+            limits=Limits(max_depth=0),
+        )
+    )
+    return cases
+
+
+def build_w50_hier_its_cases(
+    prove_flat_fn: Callable[..., Any],
+    encode_and_prove_fn: Callable[..., Any],
+    *,
+    quick: bool = False,
+) -> list[Any]:
+    """Generate Wave 50 HierarchicalItsSummary cases."""
+    if quick:
+        return []
+    cases: list[Any] = []
 
     # Wave 50 HierarchicalItsSummary (6)
     primes9 = [2, 3, 5, 7, 11, 13, 17, 19, 23]
@@ -456,29 +486,21 @@ def build_its_and_multiloc_cases(
             [9, 0, 0, 1, 0, 0, 1], 0, limits=None,
         )
     )
+    return cases
 
-    # Wave 54A MultiLocIts remaining families (9)
-    cases.extend(_build_multiloc_remaining(case_cls))
 
-    # Wave 54B L1 -> L0 Stuttering Flattening on PID 342,709,206,928,087 (1)
-    flat = ba.flatten_l1_to_l0(342_709_206_928_087)
-    if flat is None or not flat.get("pid_dec"):
-        raise RuntimeError("flatten_l1_to_l0(342709206928087) failed to encode flat L0 PID")
-    l1_init = [2, 3, 5, 7, 11]
-    flat_init = [0] * int(flat["flat_width"])
-    for orig_v, val in enumerate(l1_init):
-        flat_init[int(flat["orig_to_flat"][orig_v])] = val
-    flat_init[int(flat["phase_one_var"])] = 1
-    flat_init[int(flat["phase_active_var"])] = 0
-    cases.append(
-        prove_flat_fn(
-            "w54b_l1_flatten_342709206928087", "FlattenedL1::StutteringL0",
-            int(flat["pid_dec"]), flat_init, int(flat["orig_to_flat"][2]),
-            limits=Limits(max_depth=0),
-        )
-    )
+def build_w54b_hml_cases(
+    prove_flat_fn: Callable[..., Any],
+    encode_and_prove_fn: Callable[..., Any],
+    *,
+    quick: bool = False,
+) -> list[Any]:
+    """Generate Wave 54B & v3.2.0-rc2 HierarchicalMultiLocIts cases."""
+    if quick:
+        return []
+    cases: list[Any] = []
 
-    # Wave 54B HierarchicalMultiLocIts remaining cases (3)
+    # Wave 54B HierarchicalMultiLocIts remaining cases (3) + v3.2.0-rc2 L2/L3 (2)
     cases.append(
         prove_flat_fn(
             "w54b_hml_pid342709206928087_sv2", "HierMultiLocIts::GrowingBody",
@@ -523,7 +545,55 @@ def build_its_and_multiloc_cases(
             [2, 3, 5, 0, 7, 0], 0, limits=None,
         )
     )
+    cases.append(
+        encode_and_prove_fn(
+            "v320rc2_hml_l2_nested_tree",
+            "HierMultiLocIts::L2Tree",
+            (
+                Call(((0,), (), (1,)), (Call(((2,), (), ()), (((3,), (), ()),)),)),
+                ((1,), (), (0, 3)),
+                ((3,), (), (0,)),
+            ),
+            [2, 0, 3, 1],
+            0,
+            limits=None,
+            expected_axiom="HierarchicalMultiLocIts",
+        )
+    )
+    cases.append(
+        encode_and_prove_fn(
+            "v320rc2_hml_l3_nested_tree",
+            "HierMultiLocIts::L3Tree",
+            (
+                Call(
+                    ((0,), (), (1,)),
+                    (Call(((2,), (), ()), (Call(((3,), (), ()), (((4,), (), ()),)),)),),
+                ),
+                ((1,), (), (0, 4)),
+                ((4,), (), (0,)),
+            ),
+            [2, 0, 2, 2, 1],
+            0,
+            limits=None,
+            expected_axiom="HierarchicalMultiLocIts",
+        )
+    )
     return cases
+
+
+def build_its_and_multiloc_cases(
+    case_cls: Callable[..., Any],
+    prove_flat_fn: Callable[..., Any],
+    encode_and_prove_fn: Callable[..., Any],
+    *,
+    quick: bool = False,
+) -> list[Any]:
+    """Generate NondetIts, HierarchicalItsSummary, MultiLocIts, FlattenedL1, and HierMultiLoc cases."""
+    return [
+        *build_nondet_and_multiloc_cases(case_cls, prove_flat_fn, quick=quick),
+        *build_w50_hier_its_cases(prove_flat_fn, encode_and_prove_fn, quick=quick),
+        *build_w54b_hml_cases(prove_flat_fn, encode_and_prove_fn, quick=quick),
+    ]
 
 
 def build_w69_l1_reduce_cases(case_cls: Callable[..., Any], *, quick: bool = False) -> list[Any]:
@@ -558,16 +628,25 @@ def build_w69_l1_reduce_cases(case_cls: Callable[..., Any], *, quick: bool = Fal
     stutter_pid, _ = ba.encode((stutter_node,), index_to_name=True)
     _try_add(int(stutter_pid), tag="w69_l1_reduce_stutter_inc")
 
+    multi_call_tree = (
+        Call(((0,), (), (1,)), (((2,), (), (3,)),)),
+        Call(((4,), (), ()), (((3,), (), (5,)),)),
+        Call(((0,), (), ()), (((5,), (), ()),)),
+    )
+    multi_call_pid, _ = ba.encode(multi_call_tree, index_to_name=True)
+    if not _try_add(int(multi_call_pid), tag="v320rc2_l1_reduce_multi_call"):
+        raise RuntimeError(f"Expected Multi-CALL L1Reduce proof for PID {multi_call_pid}")
+
     if quick:
         return [c for c in cases if c.quick] or cases[:3]
 
     for cand in range(22, 1001):
-        if len(cases) >= 13 and len(regimes_seen) >= 3:
+        if len(cases) >= 15 and len(regimes_seen) >= 4:
             break
         _try_add(cand)
 
-    if len(cases) < 13:
-        raise RuntimeError(f"Expected >= 13 W69 L1->L0 proofs, got {len(cases)}")
-    if len(regimes_seen) < 3:
-        raise RuntimeError(f"Expected all 3 W69 regimes, only saw {sorted(regimes_seen)}")
+    if len(cases) < 15:
+        raise RuntimeError(f"Expected >= 15 W69 L1->L0 proofs, got {len(cases)}")
+    if len(regimes_seen) < 4:
+        raise RuntimeError(f"Expected all 4 W69 regimes, only saw {sorted(regimes_seen)}")
     return cases

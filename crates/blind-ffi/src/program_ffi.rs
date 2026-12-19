@@ -6,10 +6,10 @@ use blind_dispatch::hierarchy::{
 };
 use blind_dispatch::query::{query_programs_report, QueryProgramsProfile};
 use blind_dispatch::universal::{
-    champion_catalog_report, two_op_decidable_lean4_report, universal_bct_build_report,
-    universal_bct_eval_report, universal_cts_build_report, universal_cts_eval_report,
-    universal_l0_report, universal_rc2cm_build_report, universal_rc2cm_eval_report,
-    universal_rc2cm_lean4_report,
+    champion_catalog_report, l1h1_d0_decidable_lean4_report, two_op_decidable_lean4_report,
+    universal_bct_build_report, universal_bct_eval_report, universal_cts_build_report,
+    universal_cts_eval_report, universal_l0_report, universal_rc2cm_build_report,
+    universal_rc2cm_eval_report, universal_rc2cm_lean4_report,
 };
 use core::ffi::c_char;
 use serde_json::{json, Value};
@@ -284,6 +284,21 @@ pub unsafe extern "C" fn blind_export_two_op_decidable_lean4_json(
     )
 }
 
+/// Export the standalone Lean 4.37.0 `L1H1-D0` `|B| = 1` decidability dichotomy module.
+///
+/// # Safety
+/// `query_json` must be a valid null-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn blind_export_l1h1_d0_decidable_lean4_json(
+    query_json: *const c_char,
+) -> *mut c_char {
+    dispatch_cstr_report(
+        query_json,
+        "blind_export_l1h1_d0_decidable_lean4_json",
+        |_| l1h1_d0_decidable_lean4_report(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -407,5 +422,12 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("all_771_k2_primes_decidable"));
+
+        let l1h1 = call_ffi(blind_export_l1h1_d0_decidable_lean4_json, json!({}));
+        assert_eq!(l1h1["namespace"], "BlindL1H1D0Decidable");
+        assert!(l1h1["lean4"]
+            .as_str()
+            .unwrap()
+            .contains("l1h1_d0_single_op_body_decidable"));
     }
 }

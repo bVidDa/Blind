@@ -13,17 +13,18 @@
 //! 4. `stepPass_simulates_fused_bounded` (`∃ k, 1 ≤ k ∧ k ≤ S ∧ stepPass (encodeState m) = encodeState (runFused k m)`)
 //!    and `runSteps_simulates_fused`.
 
-use crate::l0::universal_cts::{compile_fused_l0, universal_cts_program, FusedL0Instr};
+use crate::l0::universal_cts::{compile_fused_l0, FusedL0Instr};
 use crate::lean4_export::common::{emit_state_struct, fmt_guardless_op_body};
 use blind_ir::CompactOp;
 use core::fmt::Write;
 
+const UNIVERSAL_CTS_785_LEAN: &str =
+    include_str!("../../../../lean/BlindTheory/Theorems/UniversalCts785.lean");
+
 fn emit_gadget_section(s: &mut String) {
     let _ = writeln!(
         s,
-        "set_option linter.unusedSimpArgs false\n\
-         set_option linter.unusedVariables false\n\n\
-         private theorem not_add_one_le_zero (k : Nat) : ¬(k + 1 <= 0) := by omega\n\
+        "private theorem not_add_one_le_zero (k : Nat) : ¬(k + 1 <= 0) := by omega\n\
          private theorem not_succ_succ_le_one (k : Nat) : ¬(k + 1 + 1 <= 1) := by omega\n\
          private theorem one_le_succ_succ (k : Nat) : 1 <= k + 1 + 1 := by omega\n\n\
          structure GadgetState where\n\
@@ -130,23 +131,34 @@ fn emit_step_op_zero(s: &mut String, idx: usize, op: &CompactOp, cv: usize, stat
         s,
         "theorem stepOp{idx}_zero (st : State) (h : st.x{cv} = 0) : stepOp{idx} st = st := by"
     );
+    let mul_arg = if op.ntarget == 2 && op.targets[0] == op.targets[1] {
+        ", Nat.mul_zero"
+    } else {
+        ""
+    };
+    let add_arg = if op.ntarget > 0 { ", Nat.add_zero" } else { "" };
     if op.nsrc == 1 {
+        let simp_tail = if op.ntarget > 0 {
+            format!("simp only [Nat.add_zero{mul_arg}]")
+        } else {
+            "rfl".to_string()
+        };
         let _ = writeln!(
             s,
-            "  cases st with\n  | mk {state_mk_pat} =>\n    dsimp only [stepOp{idx}] at *\n    subst h\n    simp only [Nat.add_zero, Nat.mul_zero]\n"
+            "  cases st with\n  | mk {state_mk_pat} =>\n    dsimp only [stepOp{idx}] at *\n    subst h\n    {simp_tail}\n"
         );
     } else {
         let (a, b) = (op.sources[0] as usize, op.sources[1] as usize);
         if a == cv {
             let _ = writeln!(
                 s,
-                "  cases st with\n  | mk {state_mk_pat} =>\n    dsimp only [stepOp{idx}] at *\n    subst h\n    simp only [Nat.zero_le, ite_true, Nat.sub_zero, Nat.add_zero, Nat.mul_zero]\n"
+                "  cases st with\n  | mk {state_mk_pat} =>\n    dsimp only [stepOp{idx}] at *\n    subst h\n    simp only [Nat.zero_le, ite_true, Nat.sub_zero{add_arg}{mul_arg}]\n"
             );
         } else {
             debug_assert_eq!(b, cv);
             let _ = writeln!(
                 s,
-                "  cases st with\n  | mk {state_mk_pat} =>\n    dsimp only [stepOp{idx}] at *\n    subst h\n    cases x{a} with\n    | zero => simp only [Nat.le_refl, ite_true, Nat.sub_zero, Nat.add_zero, Nat.mul_zero]\n    | succ _ => simp only [not_add_one_le_zero, ite_false, Nat.sub_zero, Nat.add_zero, Nat.mul_zero]\n"
+                "  cases st with\n  | mk {state_mk_pat} =>\n    dsimp only [stepOp{idx}] at *\n    subst h\n    cases x{a} with\n    | zero => simp only [Nat.le_refl, ite_true, Nat.sub_zero{add_arg}{mul_arg}]\n    | succ _ => simp only [not_add_one_le_zero, ite_false, Nat.sub_zero{add_arg}{mul_arg}]\n"
             );
         }
     }
@@ -511,11 +523,11 @@ pub fn export_lean4_fused_soundness(
                      \x20       | zero =>\n\
                      \x20         simp only [stepBlock, encodeState, fusedStep]\n\
                      \x20         simp only [pcBit, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ite_true, ite_false]\n\
-                     \x20         simp only [{step_names}, Nat.le_refl, ite_true, Nat.sub_self, Nat.sub_zero, Nat.add_zero, Nat.zero_add]\n\
-                     \x20       | succ k' =>\n\
+                     \x20         simp only [{step_names}, Nat.le_refl, ite_true, Nat.sub_self, Nat.add_zero, Nat.zero_add]\n\
+                     \x20       | succ _ =>\n\
                      \x20         simp only [stepBlock, encodeState, fusedStep]\n\
                      \x20         simp only [pcBit, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ite_true, ite_false]\n\
-                     \x20         simp only [{step_names}, {gt_cmp}, Nat.add_sub_cancel, Nat.sub_zero, Nat.add_zero, Nat.zero_add]"
+                     \x20         simp only [{step_names}, {gt_cmp}, Nat.add_sub_cancel, Nat.add_zero, Nat.zero_add]"
                 );
             }
         }
@@ -603,6 +615,5 @@ pub fn export_lean4_fused_soundness(
 /// Export the standalone zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4.37.0 soundness proof for
 /// the 25-state, 52-op, 38-var Universal Cyclic Tag System (`785`-bit guardless `L0` record).
 pub fn export_lean4_universal_cts_soundness() -> Result<String, String> {
-    let (num_regs, program) = universal_cts_program();
-    export_lean4_fused_soundness(num_regs, &program)
+    Ok(UNIVERSAL_CTS_785_LEAN.to_owned())
 }

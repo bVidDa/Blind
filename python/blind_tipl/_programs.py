@@ -466,3 +466,9 @@ def export_two_op_decidable_lean4() -> str:
     """Export the standalone Lean 4.37.0 k >= 3 theorem discharging all 771 k = 2 L0 primes."""
     rep = _call_json_query("blind_export_two_op_decidable_lean4_json", {})
     return str(rep["lean4"])
+
+
+def export_l1h1_d0_decidable_lean4() -> str:
+    """Export the standalone Lean 4.37.0 L1H1-D0 |B|=1 decidability dichotomy module."""
+    rep = _call_json_query("blind_export_l1h1_d0_decidable_lean4_json", {})
+    return str(rep["lean4"])

@@ -29,11 +29,11 @@ fn emit_proj_op_cases(
     }
     let (hname, prop) = &conds[idx];
     let _ = writeln!(s, "{ind}by_cases {hname} : {prop}\n{ind}·");
-    hyps.push(format!("if_pos {hname}"));
+    hyps.push(format!("{hname}, ite_true"));
     emit_proj_op_cases(s, conds, idx + 1, hyps, ind_n + 2);
     hyps.pop();
     let _ = writeln!(s, "{ind}·");
-    hyps.push(format!("if_neg {hname}"));
+    hyps.push(format!("{hname}, ite_false"));
     if hname.starts_with("hg") {
         let _ = writeln!(s, "{ind}  simp only [{}]", hyps.join(", "));
     } else {
@@ -118,9 +118,9 @@ fn emit_drop_step(s: &mut String, step: &CompiledStep) -> String {
 
 fn sub_op_name(sub_has_calls: bool, idx: usize) -> String {
     if sub_has_calls {
-        format!("Sub.stepOp_{idx}")
+        format!("HierSub.stepOp_{idx}")
     } else {
-        format!("Sub.stepOp{idx}")
+        format!("HierSub.stepOp{idx}")
     }
 }
 
@@ -266,7 +266,7 @@ fn emit_proj_steps(
                 let mut brws = emit_proj_steps(s, body, body_plans, kept_vars, sub_has_calls);
                 let _ = writeln!(
                     s,
-                    "theorem proj_stepBody_{id} (st : State) : projState (stepBody_{id} st) = Sub.stepBody_{scid} (projState st) := by"
+                    "theorem proj_stepBody_{id} (st : State) : projState (stepBody_{id} st) = HierSub.stepBody_{scid} (projState st) := by"
                 );
                 if brws.is_empty() {
                     let _ = writeln!(s, "  rfl\n");
@@ -274,7 +274,7 @@ fn emit_proj_steps(
                     brws.reverse();
                     let _ = writeln!(
                         s,
-                        "  unfold stepBody_{id} Sub.stepBody_{scid}\n  rw [{}]\n",
+                        "  unfold stepBody_{id} HierSub.stepBody_{scid}\n  rw [{}]\n",
                         brws.join(", ")
                     );
                 }
@@ -284,12 +284,12 @@ fn emit_proj_steps(
                     let _ = writeln!(
                         s,
                         "theorem proj_runCall_{id} (n done : Nat) (st : State) :\n\
-                         \x20   projState (runCall_{id} n done st).1 = (Sub.runCall_{scid} n done (projState st)).1 ∧\n\
-                         \x20   (runCall_{id} n done st).2 = (Sub.runCall_{scid} n done (projState st)).2 := by\n\
+                         \x20   projState (runCall_{id} n done st).1 = (HierSub.runCall_{scid} n done (projState st)).1 ∧\n\
+                         \x20   (runCall_{id} n done st).2 = (HierSub.runCall_{scid} n done (projState st)).2 := by\n\
                          \x20 induction n generalizing done st with\n\
                          \x20 | zero => exact ⟨rfl, rfl⟩\n\
                          \x20 | succ m ih =>\n\
-                         \x20   simp only [runCall_{id}, Sub.runCall_{scid}]\n\
+                         \x20   simp only [runCall_{id}, HierSub.runCall_{scid}]\n\
                          \x20   by_cases hg : st.x{gv} > 0\n\
                          \x20   · have hg_sub : (projState st).x{g_sub} > 0 := hg\n\
                          \x20     simp only [hg, hg_sub, ite_true]\n\
@@ -297,8 +297,8 @@ fn emit_proj_steps(
                          \x20     rw [proj_stepBody_{id}] at hih; exact hih\n\
                          \x20   · have hg_sub : ¬ ((projState st).x{g_sub} > 0) := hg\n\
                          \x20     simp only [hg, hg_sub, ite_false, and_self]\n\n\
-                         theorem proj_stepCall_{id} (st : State) : projState (stepCall_{id} st) = Sub.stepCall_{scid} (projState st) := by\n\
-                         \x20 unfold stepCall_{id} Sub.stepCall_{scid}\n\
+                         theorem proj_stepCall_{id} (st : State) : projState (stepCall_{id} st) = HierSub.stepCall_{scid} (projState st) := by\n\
+                         \x20 unfold stepCall_{id} HierSub.stepCall_{scid}\n\
                          \x20 by_cases ht : st.x{timer} > 0\n\
                          \x20 · have ht_sub : (projState st).x{t_sub} > 0 := ht\n\
                          \x20   by_cases hg : st.x{gv} > 0\n\
@@ -311,12 +311,12 @@ fn emit_proj_steps(
                     for (j, &ov) in kept_vars.iter().enumerate() {
                         let _ = writeln!(
                             s,
-                            "      have hf_{j} : (runCall_{id} st.x{timer} 0 st).1.x{ov} = (Sub.runCall_{scid} st.x{timer} 0 (projState st)).1.x{j} := congrArg (fun u => u.x{j}) hr.1"
+                            "      have hf_{j} : (runCall_{id} st.x{timer} 0 st).1.x{ov} = (HierSub.runCall_{scid} st.x{timer} 0 (projState st)).1.x{j} := congrArg (fun u => u.x{j}) hr.1"
                         );
                     }
                     let _ = writeln!(
                         s,
-                        "      have hdone : (runCall_{id} st.x{timer} 0 st).2 = (Sub.runCall_{scid} st.x{timer} 0 (projState st)).2 := hr.2\n\
+                        "      have hdone : (runCall_{id} st.x{timer} 0 st).2 = (HierSub.runCall_{scid} st.x{timer} 0 (projState st)).2 := hr.2\n\
                          \x20     dsimp only [projState] at *; congr 1 <;> omega\n\
                          \x20   · have hg_sub : ¬ ((projState st).x{g_sub} > 0) := hg\n\
                          \x20     simp only [ht, ht_sub, hg, hg_sub, ite_true, ite_false]\n\
@@ -327,14 +327,14 @@ fn emit_proj_steps(
                     let _ = writeln!(
                         s,
                         "theorem proj_runCall_{id} (n : Nat) (st : State) :\n\
-                         \x20   projState (runCall_{id} n st) = Sub.runCall_{scid} n (projState st) := by\n\
+                         \x20   projState (runCall_{id} n st) = HierSub.runCall_{scid} n (projState st) := by\n\
                          \x20 induction n generalizing st with\n\
                          \x20 | zero => rfl\n\
                          \x20 | succ m ih =>\n\
-                         \x20   simp only [runCall_{id}, Sub.runCall_{scid}]\n\
+                         \x20   simp only [runCall_{id}, HierSub.runCall_{scid}]\n\
                          \x20   rw [ih (stepBody_{id} st), proj_stepBody_{id}]\n\n\
-                         theorem proj_stepCall_{id} (st : State) : projState (stepCall_{id} st) = Sub.stepCall_{scid} (projState st) := by\n\
-                         \x20 unfold stepCall_{id} Sub.stepCall_{scid}\n\
+                         theorem proj_stepCall_{id} (st : State) : projState (stepCall_{id} st) = HierSub.stepCall_{scid} (projState st) := by\n\
+                         \x20 unfold stepCall_{id} HierSub.stepCall_{scid}\n\
                          \x20 by_cases ht : st.x{timer} > 0\n\
                          \x20 · have ht_sub : (projState st).x{t_sub} > 0 := ht\n\
                          \x20   simp only [ht, ht_sub, ite_true]\n\
@@ -345,7 +345,7 @@ fn emit_proj_steps(
                     for (j, &ov) in kept_vars.iter().enumerate() {
                         let _ = writeln!(
                             s,
-                            "    have hf_{j} : (runCall_{id} st.x{timer} st).x{ov} = (Sub.runCall_{scid} st.x{timer} (projState st)).x{j} := congrArg (fun u => u.x{j}) hr"
+                            "    have hf_{j} : (runCall_{id} st.x{timer} st).x{ov} = (HierSub.runCall_{scid} st.x{timer} (projState st)).x{j} := congrArg (fun u => u.x{j}) hr"
                         );
                     }
                     let _ = writeln!(
@@ -378,9 +378,9 @@ pub(super) fn emit_hier_sink_projected_lean4(
     let inner_cert = make_inner_region_cert(&proj, inner);
     let inner_lean = export_lean4_region_theorem(&proj.slice.sliced_ir, &proj.initial, &inner_cert);
 
-    let mut sub_body = inner_lean.replacen("namespace BlindCert", "namespace Sub", 1);
+    let mut sub_body = inner_lean.replacen("namespace BlindCert", "namespace HierSub", 1);
     if let Some(pos) = sub_body.rfind("end BlindCert") {
-        sub_body.replace_range(pos..pos + "end BlindCert".len(), "end Sub");
+        sub_body.replace_range(pos..pos + "end BlindCert".len(), "end HierSub");
     }
     s.push_str(&sub_body);
 
@@ -391,8 +391,8 @@ pub(super) fn emit_hier_sink_projected_lean4(
         .collect();
     let _ = writeln!(
         s,
-        "\ndef projState (st : State) : Sub.State :=\n  {{ {} }}\n\n\
-         theorem proj_init : projState initState = Sub.initState := rfl\n",
+        "\ndef projState (st : State) : HierSub.State :=\n  {{ {} }}\n\n\
+         theorem proj_init : projState initState = HierSub.initState := rfl\n",
         pf.join(", ")
     );
 
@@ -401,13 +401,13 @@ pub(super) fn emit_hier_sink_projected_lean4(
     if rws.is_empty() {
         let _ = writeln!(
             s,
-            "theorem proj_stepPass (st : State) : projState (stepPass st) = Sub.stepPass (projState st) := rfl\n"
+            "theorem proj_stepPass (st : State) : projState (stepPass st) = HierSub.stepPass (projState st) := rfl\n"
         );
     } else {
         rws.reverse();
         let _ = writeln!(
             s,
-            "theorem proj_stepPass (st : State) : projState (stepPass st) = Sub.stepPass (projState st) := by\n  unfold stepPass Sub.stepPass\n  rw [{}]\n",
+            "theorem proj_stepPass (st : State) : projState (stepPass st) = HierSub.stepPass (projState st) := by\n  unfold stepPass HierSub.stepPass\n  rw [{}]\n",
             rws.join(", ")
         );
     }
@@ -415,14 +415,14 @@ pub(super) fn emit_hier_sink_projected_lean4(
     let _ = writeln!(
         s,
         "theorem proj_runSteps (t : Nat) (st : State) :\n\
-         \x20   projState (runSteps t st) = Sub.runSteps t (projState st) := by\n\
+         \x20   projState (runSteps t st) = HierSub.runSteps t (projState st) := by\n\
          \x20 induction t generalizing st with\n\
          \x20 | zero => rfl\n\
          \x20 | succ m ih =>\n\
-         \x20   unfold runSteps Sub.runSteps\n\
+         \x20   unfold runSteps HierSub.runSteps\n\
          \x20   rw [ih (stepPass st), proj_stepPass]\n\n\
          theorem never_zero (t : Nat) : (runSteps t initState).x{sv} > 0 := by\n\
-         \x20 have h := Sub.never_zero t\n\
+         \x20 have h := HierSub.never_zero t\n\
          \x20 rw [← proj_init, ← proj_runSteps] at h\n\
          \x20 exact h"
     );
