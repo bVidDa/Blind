@@ -23,9 +23,18 @@ use crate::hierarchy::l1_flatten::flatten_l1_to_l0;
 
 mod lean4;
 mod lean4_multi;
+mod lean4_peel;
 mod lean4_stutter;
+pub mod peel;
 
-pub use lean4::emit_lean4_l1_reduce;
+pub use lean4::{emit_lean4_l1_reduce, emit_lean4_peel_or_level};
+pub use lean4_peel::{
+    emit_lean4_call_peel, emit_lean4_iter_body_sim_lemmas, emit_lean4_level_reduce,
+};
+pub use peel::{
+    peel_call_pass1, reduce_level_bottom_up, reduce_level_step, reduce_one_pass_l1,
+    CallPeelReduction, ExactOnePassKind, LevelReduction, PeeledCallInfo,
+};
 
 #[derive(Serialize)]
 struct CompactOpJson<'a> {
@@ -270,7 +279,7 @@ fn finalize_exact_one_pass(
     })
 }
 
-fn try_dead_call_elim(region: &RegionIr) -> Option<L1Reduction> {
+pub(super) fn try_dead_call_elim(region: &RegionIr) -> Option<L1Reduction> {
     let mut must_zero = vec![false; region.width];
     let mut raw_ops: Vec<CompactOp> = Vec::new();
     let mut eliminated = 0usize;
@@ -460,7 +469,7 @@ fn try_idempotent_pre_guard_multi(region: &RegionIr) -> Option<L1Reduction> {
     finalize_exact_one_pass(raw_ops, w, 0, L1ReduceRegime::IdempotentPreGuard)
 }
 
-fn try_idempotent_pre_guard(region: &RegionIr) -> Option<L1Reduction> {
+pub(super) fn try_idempotent_pre_guard(region: &RegionIr) -> Option<L1Reduction> {
     let Some(sp) = split_single_call(region) else {
         return try_idempotent_pre_guard_multi(region);
     };
@@ -562,7 +571,7 @@ pub(super) fn choose_relay_plan(sp: &SingleCallSplit) -> Option<RelayPlan> {
     None
 }
 
-fn try_idempotent_guard_relay(region: &RegionIr) -> Option<L1Reduction> {
+pub(super) fn try_idempotent_guard_relay(region: &RegionIr) -> Option<L1Reduction> {
     let sp = split_single_call(region)?;
     classify_idempotent_body(&sp.body_ops, region.width)?;
     let plan = choose_relay_plan(&sp)?;

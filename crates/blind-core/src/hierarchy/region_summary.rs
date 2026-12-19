@@ -10,14 +10,18 @@ use rustc_hash::FxHashMap;
 
 use crate::d0::{NatMatrix, SupportHash, SupportMatrix};
 use crate::hierarchy::clock_query::build_child_orbit;
+use crate::hierarchy::countdown_timer::is_countdown_timer_closed_l0;
+use crate::hierarchy::hier_prove::region_ops_count;
 use crate::hierarchy::l1h1_d0::outer_exec::{
     build_l1h1_d0_support_orbit, compile_l1h1_d0_k_pass_matrix,
 };
 use crate::hierarchy::l1h1_d0::L1H1D0Plan;
 use crate::hierarchy::l2_alg_loops::has_l2_alg_plan;
-use crate::hierarchy::lift::{build_tree_pass, eval_pure_d0_tree_matrix, verify_timers};
+use crate::hierarchy::lift::{
+    build_tree_pass, eval_pure_d0_tree_matrix, has_no_duplicates, verify_timers,
+};
 use crate::hierarchy::macro_lower::try_macro_lower_child_flat_direct;
-use crate::hierarchy::partial_auto::certify_idempotent_call;
+use crate::hierarchy::partial_auto::{certify_idempotent_call, IdempotentCert};
 use crate::hierarchy::step_region_with_pool;
 use crate::hierarchy::summary::eval_guarded_d0_const_matrix;
 use crate::pool::evict::ChildOrbit;
@@ -59,11 +63,13 @@ pub struct SupportSummary {
 pub enum ChildEvalPlan {
     FlatPureD0,
     FlatGuardedD0,
+    FlatBoundedDelta,
     FlatMacroLowered,
     PureD0TreeConstTimer,
     Idempotent { k: usize, full: bool },
     L2Alg,
     L1H1D0(Arc<L1H1D0Plan>),
+    CountdownClosed,
     General,
 }
 
@@ -459,51 +465,141 @@ fn collect_produced_vars(region: &RegionIr, out: &mut [bool]) {
     }
 }
 
-/// Certify whether an `L1+` hierarchical `RegionIr` is Simon-idempotent (`f^{k+1} = f^k`).
+#[inline]
+fn mask_u64_slice(sl: &[u32]) -> u64 {
+    sl.iter().fold(0u64, |m, &v| m | (1u64 << v))
+}
+
+/// Core recursive Simon-idempotent (`F^{k+1} = F^k`) certifier for `L1+` `RegionIr`.
 ///
-/// Sound sufficient condition:
-/// 1. Every `CallNode` has `!l2p.contains(timer)` and neither `timer` nor `guard` is ever
-///    produced anywhere in `region` (so after pass 1, every `CallNode` has `timer == 0` or
-///    `guard == 0` permanently and becomes a no-op for all `t >= 2`).
-/// 2. The residual `FlatBlock` ops (which alone execute for `t >= 2`) are either empty (`k = 1`)
-///    or certified idempotent with `k_flat <= 5` (giving `k = 1 + k_flat`).
-fn certify_tree_idempotent(region: &RegionIr) -> Option<(usize, bool)> {
+/// Partitions top-level `CallNode`s into:
+/// - Case A (Pass-1 dead): `!l2p.contains(t) && !produced[t] && g.is_none_or(|gv| !produced[gv])`.
+/// - Case B (live idempotent child): child certified `Idempotent { k_c, full: true }` with header
+///   disjointness, body isolation from `FlatBlock`s/headers/other Case-B calls (except shared
+///   global `write_only` sinks), and `residual_ops` (all `FlatBlock` ops + Case-B header ops)
+///   certified idempotent in `k_res` passes.
+///
+/// Exact bound: `k = has_case_a + k_res + max(k_c) <= 6`, unconditional `full = true`.
+fn certify_tree_idempotent_core(
+    region: &RegionIr,
+    mut child_idem: impl FnMut(usize, &RegionIr) -> Option<(usize, bool)>,
+) -> Option<(usize, bool)> {
     if !region.has_calls || region.width == 0 || region.width > 64 {
         return None;
     }
     let mut produced = vec![false; region.width];
     collect_produced_vars(region, &mut produced);
+    let global_wo = region.ports.write_only_mask;
 
+    let mut has_case_a = false;
+    let mut max_kc = 0usize;
     let mut residual_ops = Vec::new();
-    for item in &region.items {
+    let mut flat_and_hdr_mask = 0u64;
+    let mut case_b_bodies: Vec<u64> = Vec::new();
+
+    for (idx, item) in region.items.iter().enumerate() {
         match item {
-            RegionItem::FlatBlock(ops) => residual_ops.extend_from_slice(ops),
+            RegionItem::FlatBlock(ops) => {
+                for op in ops {
+                    flat_and_hdr_mask |= mask_u64_slice(op.src_slice())
+                        | mask_u64_slice(op.guard_slice())
+                        | mask_u64_slice(op.target_slice());
+                }
+                residual_ops.extend_from_slice(ops);
+            }
             RegionItem::CallNode {
                 timer,
                 guard,
+                counter,
+                child,
                 local_to_parent: l2p,
-                ..
             } => {
-                if l2p.contains(timer) || produced[*timer as usize] {
+                if l2p.len() != child.width || !has_no_duplicates(l2p) {
                     return None;
                 }
-                if guard.is_some_and(|g| produced[g as usize]) {
+                let is_case_a = !l2p.contains(timer)
+                    && !produced[*timer as usize]
+                    && guard.is_none_or(|g| !produced[g as usize]);
+                if is_case_a {
+                    has_case_a = true;
+                    continue;
+                }
+                let (k_c, child_full) = child_idem(idx, child)?;
+                if !child_full || k_c > 6 {
                     return None;
                 }
+                let t = *timer;
+                if guard.is_some_and(|g| g == t)
+                    || counter.is_some_and(|c| c == t || *guard == Some(c))
+                {
+                    return None;
+                }
+                let hdr_mask =
+                    (1u64 << t) | guard.map_or(0, |g| 1u64 << g) | counter.map_or(0, |c| 1u64 << c);
+                let l2p_mask = mask_u64_slice(l2p);
+                if (l2p_mask & hdr_mask) != 0 {
+                    return None;
+                }
+                flat_and_hdr_mask |= hdr_mask;
+                case_b_bodies.push(l2p_mask & !global_wo);
+                max_kc = max_kc.max(k_c);
+                let g_sl: [u32; 1] = [guard.unwrap_or(0)];
+                let c_sl: [u32; 1] = [counter.unwrap_or(0)];
+                residual_ops.push(CompactOp::from_slices(
+                    &[t],
+                    if guard.is_some() { &g_sl[..1] } else { &[] },
+                    if counter.is_some() { &c_sl[..1] } else { &[] },
+                ));
             }
         }
     }
-    let full = region.ports.consumes().next().is_none();
-    if residual_ops.is_empty() {
-        return Some((1, full));
+
+    let mut seen_bodies = 0u64;
+    for body_non_wo in case_b_bodies {
+        if (body_non_wo & flat_and_hdr_mask) != 0 || (body_non_wo & seen_bodies) != 0 {
+            return None;
+        }
+        seen_bodies |= body_non_wo;
     }
-    let flat_ir = region_from_flat_ops(residual_ops, region.width);
-    let cert = certify_idempotent_call(&flat_ir, None)?;
-    if cert.k <= 5 {
-        Some((1 + cert.k, full))
+
+    let k_res = if residual_ops.is_empty() {
+        0
     } else {
-        None
+        let flat_ir = region_from_flat_ops(residual_ops, region.width);
+        certify_idempotent_call(&flat_ir, None)?.k
+    };
+    let k = usize::from(has_case_a) + k_res + max_kc;
+    (k <= 6).then_some((k, true))
+}
+
+fn certify_tree_idempotent(
+    region: &RegionIr,
+    child_sums: &[Option<Arc<RegionSummary>>],
+) -> Option<(usize, bool)> {
+    certify_tree_idempotent_core(region, |idx, _| {
+        match child_sums[idx].as_ref()?.child_eval_plan {
+            ChildEvalPlan::Idempotent { k, full } => Some((k, full)),
+            _ => None,
+        }
+    })
+}
+
+/// Pure static zero-`Pool` recursive Simon-idempotent certifier for `L1+` regions
+/// (`depth <= 8`, `ops <= 64`), returning unconditional `full = true`.
+#[must_use]
+pub(crate) fn certify_tree_idempotent_static(region: &RegionIr) -> Option<IdempotentCert> {
+    if !region.has_calls || region.depth > 8 || region_ops_count(region) > 64 {
+        return None;
     }
+    fn rec(r: &RegionIr) -> Option<(usize, bool)> {
+        if r.flat_ops().is_some() {
+            let c = certify_idempotent_call(r, None)?;
+            return Some((c.k, c.full));
+        }
+        certify_tree_idempotent_core(r, |_, child| rec(child))
+    }
+    let (k, full) = rec(region)?;
+    Some(IdempotentCert { k, full })
 }
 
 fn support_matrix_is_idempotent(sm: &SupportMatrix) -> bool {
@@ -527,8 +623,10 @@ fn matrix_preserves_all_positives(m: &NatMatrix) -> bool {
 fn choose_child_eval_plan(
     region: &RegionIr,
     is_pure_d0_tree: bool,
+    growth: GrowthSummary,
     lowered_flat: Option<&[CompactOp]>,
     l1h1_plan: Option<Arc<L1H1D0Plan>>,
+    child_sums: &[Option<Arc<RegionSummary>>],
 ) -> ChildEvalPlan {
     if region.flat_ops().is_some() {
         if !region.has_deltas && !region.has_guards {
@@ -543,12 +641,15 @@ fn choose_child_eval_plan(
                 full: cert.full,
             };
         }
+        if region.has_deltas && growth == GrowthSummary::Bounded {
+            return ChildEvalPlan::FlatBoundedDelta;
+        }
         return ChildEvalPlan::General;
     }
     if has_l2_alg_plan(region) {
         return ChildEvalPlan::L2Alg;
     }
-    if let Some((k, full)) = certify_tree_idempotent(region) {
+    if let Some((k, full)) = certify_tree_idempotent(region, child_sums) {
         return ChildEvalPlan::Idempotent { k, full };
     }
     if lowered_flat.is_some() {
@@ -559,6 +660,9 @@ fn choose_child_eval_plan(
     }
     if is_pure_d0_tree && !region.has_guards {
         return ChildEvalPlan::PureD0TreeConstTimer;
+    }
+    if is_countdown_timer_closed_l0(region) {
+        return ChildEvalPlan::CountdownClosed;
     }
     ChildEvalPlan::General
 }
@@ -615,9 +719,15 @@ pub fn get_or_build_region_summary(pool: &mut Pool, region: &RegionIr) -> Arc<Re
     };
 
     let l1h1_plan = pool.get_or_compile_l1h1_d0(region);
-    let child_eval_plan =
-        choose_child_eval_plan(region, is_pure_d0_tree, lowered_flat.as_deref(), l1h1_plan);
     let growth = classify_region_growth(region, lowered_flat.as_deref(), &child_sums);
+    let child_eval_plan = choose_child_eval_plan(
+        region,
+        is_pure_d0_tree,
+        growth,
+        lowered_flat.as_deref(),
+        l1h1_plan,
+        &child_sums,
+    );
     let absorbing_mask = compute_absorbing_mask(region, &child_sums);
     let d0_exact_mask = compute_d0_exact_mask(region, &child_sums);
 

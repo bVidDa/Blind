@@ -121,11 +121,16 @@ pub(super) fn hierarchy_sub_slot(ir: &RegionIr, cls: HierarchyClass) -> usize {
         HierarchyClass::GeneralHierarchical if is_partial_auto_extractable(ir) => 4,
         HierarchyClass::GeneralHierarchical if is_idempotent_call_region(ir) => 5,
         HierarchyClass::GeneralHierarchical if is_finite_prefix_controller_region(ir) => 6,
-        HierarchyClass::GeneralHierarchical if is_countdown_timer_closed_l0(ir) => 7,
+        HierarchyClass::GeneralHierarchical
+            if ir.depth == 1 && is_countdown_timer_closed_l0(ir) =>
+        {
+            7
+        }
         HierarchyClass::GeneralHierarchical if has_l2_alg_plan(ir) => 8,
         HierarchyClass::GeneralHierarchical if is_coupled_siblings_region(ir) => 9,
         HierarchyClass::GeneralHierarchical if is_dag_split_region(ir) => 10,
         HierarchyClass::GeneralHierarchical if is_hoisted_hierarchy_region(ir) => 11,
+        HierarchyClass::GeneralHierarchical if is_countdown_timer_closed_l0(ir) => 7,
         HierarchyClass::GeneralHierarchical => 12,
     }
 }
