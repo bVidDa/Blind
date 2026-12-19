@@ -1,8 +1,6 @@
 use blind_bigint::Nat;
 use blind_ir::{decompose_region, CompactOp, IrHash, RegionDecomposition, RegionIr};
-use core::cmp::Reverse;
 use rustc_hash::FxHashMap;
-use std::collections::BinaryHeap;
 use std::sync::Arc;
 
 use super::budget::{
@@ -22,83 +20,13 @@ use crate::l0::phase_atlas::{build_phase_atlas, try_certify_never_from_atlas, Ph
 use crate::proof_cert::{prove_never_certificate, ProofCertificate};
 use crate::types::{EvalError, EvalResult, StopResult};
 
-/// Bounded LRU-evictable cache of `Arc<PhaseAtlas>` keyed by `(IrHash, stop_var)`,
-/// governed by `Pool::config.max_ram_bytes` with exact `PhaseAtlas::approx_bytes()` accounting.
+/// Bounded LRU-evictable cache of `Arc<PhaseAtlas>` keyed by `(IrHash, stop_var as u32)`,
+/// governed by `Pool::evict_heap` (`EvictKey::PhaseAtlas`) and `Pool::config.max_ram_bytes`.
 #[derive(Debug, Default)]
 pub(super) struct PhaseAtlasCache {
-    pub(super) entries: FxHashMap<(IrHash, usize), CacheEntry<Arc<PhaseAtlas>>>,
-    lru: BinaryHeap<Reverse<(u64, IrHash, usize)>>,
+    pub(super) entries: FxHashMap<(IrHash, u32), CacheEntry<Arc<PhaseAtlas>>>,
     pub(super) hits: u64,
     pub(super) misses: u64,
-}
-
-impl PhaseAtlasCache {
-    #[inline]
-    pub(super) fn push_touch(&mut self, ts: u64, ir_hash: IrHash, stop_var: usize) {
-        self.lru.push(Reverse((ts, ir_hash, stop_var)));
-        if self.lru.len() > self.entries.len() * 2 + 64 {
-            self.rebuild_lru();
-        }
-    }
-
-    pub(super) fn peek_oldest_live_ts(&mut self) -> Option<u64> {
-        while let Some(&Reverse((ts, h, sv))) = self.lru.peek() {
-            if self
-                .entries
-                .get(&(h, sv))
-                .is_some_and(|e| e.last_used == ts)
-            {
-                return Some(ts);
-            }
-            self.lru.pop();
-        }
-        None
-    }
-
-    pub(super) fn evict_oldest(&mut self) -> Option<usize> {
-        while let Some(Reverse((ts, h, sv))) = self.lru.pop() {
-            if self
-                .entries
-                .get(&(h, sv))
-                .is_some_and(|e| e.last_used == ts)
-            {
-                return self.entries.remove(&(h, sv)).map(|e| e.bytes);
-            }
-        }
-        if !self.entries.is_empty() {
-            self.rebuild_lru();
-            while let Some(Reverse((ts, h, sv))) = self.lru.pop() {
-                if self
-                    .entries
-                    .get(&(h, sv))
-                    .is_some_and(|e| e.last_used == ts)
-                {
-                    return self.entries.remove(&(h, sv)).map(|e| e.bytes);
-                }
-            }
-        }
-        None
-    }
-
-    #[inline]
-    pub(super) fn lru_is_bloated(&self, floor: usize) -> bool {
-        self.lru.capacity() > 2 * self.entries.len().max(floor)
-    }
-
-    pub(super) fn rebuild_lru(&mut self) {
-        let items: Vec<_> = self
-            .entries
-            .iter()
-            .map(|(&(h, sv), e)| Reverse((e.last_used, h, sv)))
-            .collect();
-        self.lru = BinaryHeap::from(items);
-    }
-
-    pub(super) fn shrink_to_fit(&mut self) {
-        self.entries.shrink_to_fit();
-        self.rebuild_lru();
-        self.lru.shrink_to_fit();
-    }
 }
 
 impl Pool {
@@ -144,7 +72,7 @@ impl Pool {
             }
         }
         if let Some(entry) = self.decomp_cache.get_mut(&hash) {
-            entry.last_used = now;
+            entry.set_timestamp(now);
             let res = match &entry.value {
                 CachedDecomp::Singleton => None,
                 CachedDecomp::Multi(d) => Some(Arc::clone(d)),
@@ -242,7 +170,7 @@ impl Pool {
         let ir_hash = region.ir_hash;
         let now = self.tick();
         if let Some(entry) = self.child_summaries.get_mut(&ir_hash) {
-            entry.last_used = now;
+            entry.set_timestamp(now);
             self.stats.summary_hits += 1;
             self.record_touch(now, EvictKey::Summary(ir_hash));
             return;
@@ -254,7 +182,7 @@ impl Pool {
         let ir_hash = region.ir_hash;
         let now = self.tick();
         if let Some(entry) = self.child_summaries.get_mut(&ir_hash) {
-            entry.last_used = now;
+            entry.set_timestamp(now);
             let val = entry.value.clone();
             self.stats.summary_hits += 1;
             self.record_touch(now, EvictKey::Summary(ir_hash));
@@ -322,36 +250,36 @@ impl Pool {
         stop_variable: Option<usize>,
     ) -> Result<EvalResult, EvalError> {
         let persist = self.is_canonical_ir(&ir_hash);
-        let (mhash, shash) = if let Some(&pair) = self.get_d0_link(&ir_hash) {
-            pair
-        } else {
-            let mat = NatMatrix::from_d0_ops(ops, width);
-            let (mh, sh, _) = self.intern_matrix_and_support_opt(mat, persist);
-            self.set_d0_link(ir_hash, (mh, sh));
-            if persist {
-                self.dirty_d0_links.insert(ir_hash);
-            }
-            (mh, sh)
-        };
-        if let Some(min_pid) = self.lookup_ir_min_pid(&ir_hash).cloned() {
-            if update_min_pid(&mut self.reverse_matrix_pids, mhash, &min_pid) {
-                self.dirty_reverse_pids.insert((1, mhash.0));
-            }
-        }
 
         if let Some(sv) = stop_variable {
+            let (mhash, shash) = if let Some(&pair) = self.get_d0_link(&ir_hash) {
+                pair
+            } else {
+                let mat = NatMatrix::from_d0_ops(ops, width);
+                let (mh, sh, _) = self.intern_matrix_and_support_opt(mat, persist);
+                self.set_d0_link(ir_hash, (mh, sh));
+                if persist {
+                    self.dirty_d0_links.insert(ir_hash);
+                }
+                (mh, sh)
+            };
+            if let Some(min_pid) = self.lookup_ir_min_pid(&ir_hash).cloned() {
+                if update_min_pid(&mut self.reverse_matrix_pids, mhash, &min_pid) {
+                    self.dirty_reverse_pids.insert((1, mhash.0));
+                }
+            }
             if !self.matrix_cache.contains_key(&mhash) || !self.support_cache.contains_key(&shash) {
                 let mat = NatMatrix::from_d0_ops(ops, width);
                 self.intern_matrix_and_support_opt(mat, persist);
             } else {
                 let now = self.tick();
                 if let Some(me) = self.matrix_cache.get_mut(&mhash) {
-                    me.last_used = now;
+                    me.set_timestamp(now);
                     self.stats.matrix_hits += 1;
                     self.record_touch(now, EvictKey::Matrix(mhash));
                 }
                 if let Some(se) = self.support_cache.get_mut(&shash) {
-                    se.last_used = now;
+                    se.set_timestamp(now);
                     self.stats.support_hits += 1;
                     self.record_touch(now, EvictKey::Support(shash));
                 }
@@ -395,17 +323,35 @@ impl Pool {
             });
         }
 
-        let now = self.tick();
-        let mat = if let Some(me) = self.matrix_cache.get_mut(&mhash) {
-            me.last_used = now;
-            let arc = Arc::clone(&me.value);
-            self.stats.matrix_hits += 1;
-            self.record_touch(now, EvictKey::Matrix(mhash));
-            arc
+        // Lazy SupportGraph path: when stop_variable is None, avoid constructing or caching
+        // SupportGraph while still recording `(mhash, shash)` in `d0_links`.
+        let (mhash, mat) = if let Some(&(mh, _)) = self.get_d0_link(&ir_hash) {
+            let now = self.tick();
+            if let Some(me) = self.matrix_cache.get_mut(&mh) {
+                me.set_timestamp(now);
+                let arc = Arc::clone(&me.value);
+                self.stats.matrix_hits += 1;
+                self.record_touch(now, EvictKey::Matrix(mh));
+                (mh, arc)
+            } else {
+                let mat = NatMatrix::from_d0_ops(ops, width);
+                let (mh, _, arc) = self.intern_matrix_only_opt(mat, persist);
+                (mh, arc)
+            }
         } else {
             let mat = NatMatrix::from_d0_ops(ops, width);
-            self.intern_matrix_and_support_opt(mat, persist).2
+            let (mh, sh, arc) = self.intern_matrix_only_opt(mat, persist);
+            self.set_d0_link(ir_hash, (mh, sh));
+            if persist {
+                self.dirty_d0_links.insert(ir_hash);
+            }
+            (mh, arc)
         };
+        if let Some(min_pid) = self.lookup_ir_min_pid(&ir_hash).cloned() {
+            if update_min_pid(&mut self.reverse_matrix_pids, mhash, &min_pid) {
+                self.dirty_reverse_pids.insert((1, mhash.0));
+            }
+        }
 
         let values = self.run_power_cached_opt(&mat, initial, steps, persist)?;
         Ok(EvalResult {
@@ -430,7 +376,7 @@ impl Pool {
             .products
             .contains_key(&(mat.hash, steps.clone()));
         let prev_plan_sig = self.power_plan_sig(&mat.hash);
-        let (values, touches) = match self.power_cache.eval_power(
+        let (values, touches) = match self.power_cache.eval_power_opt(
             mat,
             initial,
             steps,
@@ -438,6 +384,7 @@ impl Pool {
             self.config.max_ram_bytes,
             now,
             &mut self.tracked_bytes,
+            persist,
         ) {
             Ok(res) => res,
             Err(err) => {
@@ -463,6 +410,44 @@ impl Pool {
         steps: &Nat,
     ) -> Result<Vec<Nat>, EvalError> {
         self.run_power_cached_opt(mat, initial, steps, true)
+    }
+
+    pub(crate) fn eval_matrix_power_cached_ephemeral(
+        &mut self,
+        mat: &NatMatrix,
+        initial: &[Nat],
+        steps: &Nat,
+    ) -> Result<Vec<Nat>, EvalError> {
+        self.run_power_cached_opt(mat, initial, steps, false)
+    }
+
+    pub(crate) fn pow_matrix_cached_ephemeral(
+        &mut self,
+        mat: &NatMatrix,
+        steps: &Nat,
+    ) -> Result<NatMatrix, EvalError> {
+        let now = self.tick();
+        let plan_misses_before = self.power_cache.plan_misses;
+        let (prod, touches) = match self.power_cache.pow_matrix_cached(
+            mat,
+            steps,
+            &self.config.bit_budget,
+            self.config.max_ram_bytes,
+            now,
+            &mut self.tracked_bytes,
+            false,
+        ) {
+            Ok(res) => res,
+            Err(err) => {
+                self.rebuild_evict_heap();
+                self.enforce_budget();
+                return Err(err);
+            }
+        };
+        self.power_cache.plan_misses = plan_misses_before;
+        self.record_power_touches(&touches);
+        self.enforce_budget();
+        Ok(prod)
     }
 
     pub(crate) fn get_or_build_support_for_d0(&mut self, region: &RegionIr) -> SupportGraph {
@@ -511,7 +496,7 @@ impl Pool {
                 (ops, width, now),
                 (&mut self.tracked_bytes, &mut self.stats),
             );
-            entry.last_used = now;
+            entry.set_timestamp(now);
             let old_bytes = entry.bytes;
             let r = entry
                 .value
@@ -578,16 +563,19 @@ impl Pool {
     /// Borrow a cached `PhaseAtlas` for `(ir_hash, stop_var)` without mutating LRU order.
     #[must_use]
     pub fn get_phase_atlas(&self, ir_hash: &IrHash, stop_var: usize) -> Option<&Arc<PhaseAtlas>> {
+        let sv = u32::try_from(stop_var).ok()?;
         self.phase_atlases
             .entries
-            .get(&(*ir_hash, stop_var))
+            .get(&(*ir_hash, sv))
             .map(|e| &e.value)
     }
 
     /// Hydrate a persisted `PhaseAtlas` into the Pool under `max_ram_bytes` budget control.
     pub fn insert_loaded_phase_atlas(&mut self, ir_hash: IrHash, atlas: PhaseAtlas) {
-        let stop_var = atlas.stop_var;
-        let key = (ir_hash, stop_var);
+        let Ok(sv) = u32::try_from(atlas.stop_var) else {
+            return;
+        };
+        let key = (ir_hash, sv);
         if self.phase_atlases.entries.contains_key(&key) {
             return;
         }
@@ -603,7 +591,7 @@ impl Pool {
                 last_used: now,
             },
         );
-        self.phase_atlases.push_touch(now, ir_hash, stop_var);
+        self.record_touch(now, EvictKey::PhaseAtlas(ir_hash, sv));
         self.stats.disk_loads += 1;
         self.enforce_budget();
     }
@@ -614,13 +602,14 @@ impl Pool {
         region: &RegionIr,
         stop_var: usize,
     ) -> Option<Arc<PhaseAtlas>> {
-        let key = (region.ir_hash, stop_var);
+        let sv = u32::try_from(stop_var).ok()?;
+        let key = (region.ir_hash, sv);
         let now = self.tick();
         if let Some(entry) = self.phase_atlases.entries.get_mut(&key) {
-            entry.last_used = now;
+            entry.set_timestamp(now);
             let arc = Arc::clone(&entry.value);
             self.phase_atlases.hits += 1;
-            self.phase_atlases.push_touch(now, region.ir_hash, stop_var);
+            self.record_touch(now, EvictKey::PhaseAtlas(region.ir_hash, sv));
             return Some(arc);
         }
         let ops = region.flat_ops()?;
@@ -637,7 +626,7 @@ impl Pool {
                 last_used: now,
             },
         );
-        self.phase_atlases.push_touch(now, region.ir_hash, stop_var);
+        self.record_touch(now, EvictKey::PhaseAtlas(region.ir_hash, sv));
         self.enforce_budget();
         Some(arc)
     }
@@ -654,15 +643,18 @@ impl Pool {
         pid: Option<&Nat>,
     ) -> Option<ProofCertificate> {
         if let Some(ops) = region.flat_ops() {
-            let key = (region.ir_hash, stop_var);
-            let cached = if let Some(entry) = self.phase_atlases.entries.get_mut(&key) {
-                let now = self.clock.wrapping_add(1);
-                self.clock = now;
-                entry.last_used = now;
-                let arc = Arc::clone(&entry.value);
-                self.phase_atlases.hits += 1;
-                self.phase_atlases.push_touch(now, region.ir_hash, stop_var);
-                Some(arc)
+            let cached = if let Ok(sv) = u32::try_from(stop_var) {
+                let key = (region.ir_hash, sv);
+                let now = self.tick();
+                if let Some(entry) = self.phase_atlases.entries.get_mut(&key) {
+                    entry.set_timestamp(now);
+                    let arc = Arc::clone(&entry.value);
+                    self.phase_atlases.hits += 1;
+                    self.record_touch(now, EvictKey::PhaseAtlas(region.ir_hash, sv));
+                    Some(arc)
+                } else {
+                    None
+                }
             } else {
                 None
             };

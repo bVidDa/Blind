@@ -2,7 +2,7 @@ use core::cmp::Ordering;
 use core::fmt;
 use num_bigint::{BigInt, Sign};
 use num_integer::Integer;
-use num_traits::{Signed, ToPrimitive, Zero};
+use num_traits::{Signed, ToPrimitive};
 
 use crate::nat::Nat;
 
@@ -79,6 +79,15 @@ impl SignedInt {
 
     #[inline]
     #[must_use]
+    pub fn bit_len(&self) -> u64 {
+        match self {
+            Self::Small(v) => (128 - v.unsigned_abs().leading_zeros()) as u64,
+            Self::Big(b) => b.bits(),
+        }
+    }
+
+    #[inline]
+    #[must_use]
     pub fn is_zero(&self) -> bool {
         matches!(self, Self::Small(0))
     }
@@ -117,11 +126,15 @@ impl SignedInt {
     #[must_use]
     pub fn add_ref(&self, rhs: &Self) -> Self {
         match (self, rhs) {
+            (Self::Small(0), r) => r.clone(),
+            (l, Self::Small(0)) => l.clone(),
             (Self::Small(a), Self::Small(b)) => match a.checked_add(*b) {
                 Some(s) => Self::Small(s),
-                None => Self::from_bigint(BigInt::from(*a) + BigInt::from(*b)),
+                None => Self::from_bigint(BigInt::from(*a) + *b),
             },
-            _ => Self::from_bigint(self.to_bigint() + rhs.to_bigint()),
+            (Self::Big(a), Self::Small(b)) => Self::from_bigint(&**a + *b),
+            (Self::Small(a), Self::Big(b)) => Self::from_bigint(&**b + *a),
+            (Self::Big(a), Self::Big(b)) => Self::from_bigint(&**a + &**b),
         }
     }
 
@@ -129,11 +142,15 @@ impl SignedInt {
     #[must_use]
     pub fn sub_ref(&self, rhs: &Self) -> Self {
         match (self, rhs) {
+            (l, Self::Small(0)) => l.clone(),
+            (Self::Small(0), r) => r.neg_ref(),
             (Self::Small(a), Self::Small(b)) => match a.checked_sub(*b) {
                 Some(s) => Self::Small(s),
-                None => Self::from_bigint(BigInt::from(*a) - BigInt::from(*b)),
+                None => Self::from_bigint(BigInt::from(*a) - *b),
             },
-            _ => Self::from_bigint(self.to_bigint() - rhs.to_bigint()),
+            (Self::Big(a), Self::Small(b)) => Self::from_bigint(&**a - *b),
+            (Self::Small(a), Self::Big(b)) => Self::from_bigint(-(&**b - *a)),
+            (Self::Big(a), Self::Big(b)) => Self::from_bigint(&**a - &**b),
         }
     }
 
@@ -144,11 +161,19 @@ impl SignedInt {
             (Self::Small(0), _) | (_, Self::Small(0)) => Self::ZERO,
             (Self::Small(1), r) => r.clone(),
             (l, Self::Small(1)) => l.clone(),
+            (Self::Small(-1), r) => r.neg_ref(),
+            (l, Self::Small(-1)) => l.neg_ref(),
             (Self::Small(a), Self::Small(b)) => match a.checked_mul(*b) {
                 Some(p) => Self::Small(p),
-                None => Self::from_bigint(BigInt::from(*a) * BigInt::from(*b)),
+                None => Self::from_bigint(BigInt::from(*a) * *b),
             },
-            _ => Self::from_bigint(self.to_bigint() * rhs.to_bigint()),
+            (Self::Big(a), Self::Small(b)) => Self::from_bigint(&**a * *b),
+            (Self::Small(a), Self::Big(b)) => Self::from_bigint(&**b * *a),
+            (Self::Big(a), Self::Big(b)) => {
+                let mag = crate::ntt::mul_biguint(a.magnitude(), b.magnitude());
+                let sign = a.sign() * b.sign();
+                Self::from_bigint(BigInt::from_biguint(sign, mag))
+            }
         }
     }
 
@@ -169,7 +194,16 @@ impl SignedInt {
                     Self::from_bigint(BigInt::from(*a).div_floor(&BigInt::from(*b)))
                 }
             }
-            _ => Self::from_bigint(self.to_bigint().div_floor(&rhs.to_bigint())),
+            (Self::Small(0), Self::Big(_)) => Self::ZERO,
+            (Self::Small(a), Self::Big(b)) => {
+                if (*a > 0) == b.is_positive() {
+                    Self::ZERO
+                } else {
+                    Self::Small(-1)
+                }
+            }
+            (Self::Big(a), Self::Small(b)) => Self::from_bigint(a.div_floor(&BigInt::from(*b))),
+            (Self::Big(a), Self::Big(b)) => Self::from_bigint(a.div_floor(b)),
         }
     }
 
@@ -177,6 +211,9 @@ impl SignedInt {
     #[must_use]
     pub fn div_exact(&self, rhs: u64) -> Option<Self> {
         assert!(rhs > 0);
+        if rhs == 1 {
+            return Some(self.clone());
+        }
         match self {
             Self::Small(a) => {
                 let d = rhs as i128;
@@ -187,12 +224,16 @@ impl SignedInt {
                 }
             }
             Self::Big(b) => {
-                let (q, r) = b.div_rem(&BigInt::from(rhs));
-                if r.is_zero() {
-                    Some(Self::from_bigint(q))
-                } else {
-                    None
+                let mag = b.magnitude();
+                if crate::nat::rem_biguint_u64(mag, rhs) != 0 {
+                    return None;
                 }
+                let q_mag = if rhs.is_power_of_two() {
+                    mag >> rhs.trailing_zeros()
+                } else {
+                    mag / rhs
+                };
+                Some(Self::from_bigint(BigInt::from_biguint(b.sign(), q_mag)))
             }
         }
     }

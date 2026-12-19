@@ -301,7 +301,7 @@ pub(crate) fn write_d0_link_rows<'a>(
 pub(crate) fn write_pid_index_rows<'a>(
     tx: &Transaction<'_>,
     now: i64,
-    items: impl Iterator<Item = (&'a (Nat, Limits), &'a IrHash)>,
+    items: impl Iterator<Item = ((Nat, Limits), &'a IrHash)>,
 ) -> std::result::Result<usize, StoreError> {
     let mut stmt = tx.prepare_cached(
         "INSERT INTO pid_index (pid_dec, limits_key, ir_hash, updated_at)
@@ -311,7 +311,7 @@ pub(crate) fn write_pid_index_rows<'a>(
     let mut written = 0usize;
     for ((pid, limits), ih) in items {
         let pid_dec = pid.to_decimal_string();
-        let limits_key = encode_limits(limits);
+        let limits_key = encode_limits(&limits);
         stmt.execute(params![
             pid_dec,
             limits_key.as_slice(),

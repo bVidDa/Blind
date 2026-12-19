@@ -1,4 +1,4 @@
-//! Keep one full lookup key. Pending writes and eviction share compact owner lists.
+//! Compact `Alias`-keyed PID index (`16 B` keys vs `80 B` `(Nat, Limits)`).
 use super::{FxHashMap, IrHash, Limits, Nat};
 use smallvec::SmallVec;
 use std::collections::hash_map::Entry;
@@ -6,7 +6,7 @@ use std::collections::hash_map::Entry;
 type Key = (Nat, Limits);
 type Owners = FxHashMap<IrHash, SmallVec<[Alias; 1]>>;
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Alias {
     Default(u64),
     L0(u64),
@@ -15,21 +15,39 @@ pub(super) enum Alias {
 }
 
 impl Alias {
+    #[inline]
     pub(super) fn new(pid: &Nat, limits: &Limits) -> Self {
-        if let Some(pid) = pid.to_u64() {
+        if let Some(u) = pid.to_u64() {
             if *limits == Limits::default() {
-                return Self::Default(pid);
+                return Self::Default(u);
             }
             if *limits == Limits::l0() {
-                return Self::L0(pid);
+                return Self::L0(u);
             }
             if *limits == Limits::d0() {
-                return Self::D0(pid);
+                return Self::D0(u);
             }
         }
         Self::Other(Box::new((pid.clone(), *limits)))
     }
 
+    #[inline]
+    pub(super) fn from_owned(pid: Nat, limits: Limits) -> Self {
+        if let Some(u) = pid.to_u64() {
+            if limits == Limits::default() {
+                return Self::Default(u);
+            }
+            if limits == Limits::l0() {
+                return Self::L0(u);
+            }
+            if limits == Limits::d0() {
+                return Self::D0(u);
+            }
+        }
+        Self::Other(Box::new((pid, limits)))
+    }
+
+    #[inline]
     pub(super) fn with_key<T>(&self, f: impl FnOnce(&Key) -> T) -> T {
         match self {
             Self::Default(pid) => f(&(Nat::from_u64(*pid), Limits::default())),
@@ -38,12 +56,31 @@ impl Alias {
             Self::Other(key) => f(key),
         }
     }
+
+    #[inline]
+    pub(super) fn to_key(&self) -> Key {
+        match self {
+            Self::Default(pid) => (Nat::from_u64(*pid), Limits::default()),
+            Self::L0(pid) => (Nat::from_u64(*pid), Limits::l0()),
+            Self::D0(pid) => (Nat::from_u64(*pid), Limits::d0()),
+            Self::Other(key) => (**key).clone(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn pid_heap_bytes(&self) -> usize {
+        match self {
+            Self::Other(key) => key.0.heap_bytes(),
+            _ => 0,
+        }
+    }
 }
 
+/// Compact read-only handle to the Pool's `(PID, Limits) -> IrHash` index.
 #[derive(Default)]
-pub(super) struct PidIndex {
-    pub(super) forward: FxHashMap<Key, IrHash>,
-    // Both the forward key and its eviction alias may own a BigUint.
+pub struct PidIndex {
+    pub(super) forward: FxHashMap<Alias, IrHash>,
+    // Both the forward alias and its eviction owner alias may own a BigUint.
     pub(super) pid_heap_bytes: usize,
     dirty: Owners,
     // Clean snapshots need no duplicate bookkeeping until the first actual eviction.
@@ -65,36 +102,64 @@ fn unlink(owners: &mut Owners, hash: IrHash, alias: &Alias) -> bool {
 }
 
 impl PidIndex {
-    /// Returns true only for a newly inserted key. A reload cannot cancel a pending write.
-    pub(super) fn insert(&mut self, key: Key, hash: IrHash, mut dirty: bool) -> bool {
-        let (fresh, alias) = match self.forward.entry(key) {
+    /// Number of indexed `(PID, Limits)` aliases currently in RAM.
+    #[inline]
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.forward.len()
+    }
+
+    /// True iff no `(PID, Limits)` aliases are currently indexed.
+    #[inline]
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.forward.is_empty()
+    }
+
+    /// True iff `(pid, limits)` is present in the index.
+    #[inline]
+    #[must_use]
+    pub fn contains_key(&self, key: &(Nat, Limits)) -> bool {
+        self.forward.contains_key(&Alias::new(&key.0, &key.1))
+    }
+
+    /// Look up the `IrHash` mapped from `(pid, limits)`.
+    #[inline]
+    #[must_use]
+    pub fn get(&self, key: &(Nat, Limits)) -> Option<&IrHash> {
+        self.forward.get(&Alias::new(&key.0, &key.1))
+    }
+
+    /// Returns true only for a newly inserted alias. A reload cannot cancel a pending write.
+    pub(super) fn insert(&mut self, alias: Alias, hash: IrHash, mut dirty: bool) -> bool {
+        let (fresh, owner_alias) = match self.forward.entry(alias) {
             Entry::Vacant(entry) => {
-                self.pid_heap_bytes += 2 * entry.key().0.heap_bytes();
+                self.pid_heap_bytes += 2 * entry.key().pid_heap_bytes();
                 if !dirty && self.clean.is_none() {
                     entry.insert(hash);
                     return true;
                 }
-                let alias = Alias::new(&entry.key().0, &entry.key().1);
+                let cloned = entry.key().clone();
                 entry.insert(hash);
-                (true, alias)
+                (true, cloned)
             }
             Entry::Occupied(mut entry) => {
                 if *entry.get() == hash && !dirty {
                     return false;
                 }
                 let old = entry.insert(hash);
-                let alias = Alias::new(&entry.key().0, &entry.key().1);
-                dirty |= unlink(&mut self.dirty, old, &alias);
+                let cloned = entry.key().clone();
+                dirty |= unlink(&mut self.dirty, old, &cloned);
                 if let Some(clean) = &mut self.clean {
-                    unlink(clean, old, &alias);
+                    unlink(clean, old, &cloned);
                 }
-                (false, alias)
+                (false, cloned)
             }
         };
         if dirty {
-            self.dirty.entry(hash).or_default().push(alias);
+            self.dirty.entry(hash).or_default().push(owner_alias);
         } else if let Some(clean) = &mut self.clean {
-            clean.entry(hash).or_default().push(alias);
+            clean.entry(hash).or_default().push(owner_alias);
         }
         fresh
     }
@@ -118,18 +183,14 @@ impl PidIndex {
     pub(super) fn evict(&mut self, hash: IrHash) {
         if self.clean.is_none() {
             let mut owners = Owners::default();
-            // The common streaming case has one pending alias for every key.
-            // Mixed snapshots need a single linear partition, even for many aliases.
             if self.dirty.len() != self.forward.len()
                 && self.dirty.values().map(|keys| keys.len()).sum::<usize>() != self.forward.len()
             {
-                let pending: super::FxHashSet<_> = self.pending().map(|(key, _)| key).collect();
-                for (key, &owner) in &self.forward {
-                    if !pending.contains(key) {
-                        owners
-                            .entry(owner)
-                            .or_default()
-                            .push(Alias::new(&key.0, &key.1));
+                let pending: super::FxHashSet<Alias> =
+                    self.dirty.values().flatten().cloned().collect();
+                for (alias, &owner) in &self.forward {
+                    if !pending.contains(alias) {
+                        owners.entry(owner).or_default().push(alias.clone());
                     }
                 }
             }
@@ -139,21 +200,19 @@ impl PidIndex {
         for owners in [&mut self.dirty, clean] {
             if let Some(keys) = owners.remove(&hash) {
                 for alias in keys {
-                    alias.with_key(|key| {
-                        if self.forward.remove(key).is_some() {
-                            self.pid_heap_bytes -= 2 * key.0.heap_bytes();
-                        }
-                    });
+                    if self.forward.remove(&alias).is_some() {
+                        self.pid_heap_bytes -= 2 * alias.pid_heap_bytes();
+                    }
                 }
             }
         }
     }
 
-    pub(super) fn pending(&self) -> impl Iterator<Item = (&Key, &IrHash)> {
+    pub(super) fn pending(&self) -> impl Iterator<Item = (Key, &IrHash)> {
         self.dirty
             .values()
             .flatten()
-            .filter_map(|alias| alias.with_key(|key| self.forward.get_key_value(key)))
+            .filter_map(|alias| self.forward.get(alias).map(|h| (alias.to_key(), h)))
     }
 
     pub(super) fn has_dirty(&self) -> bool {
@@ -185,6 +244,7 @@ mod tests {
 
     #[test]
     fn aliases_pay_once_and_follow_their_owner_on_eviction() {
+        assert_eq!(core::mem::size_of::<Alias>(), 16);
         let mut pool = Pool::new(PoolConfig {
             max_ram_bytes: 65_536,
             ..PoolConfig::default()
@@ -262,33 +322,34 @@ mod tests {
                 ..Limits::default()
             },
         );
-        assert!(index.insert(loaded.clone(), a, false));
-        assert!(index.insert(local.clone(), a, true));
-        assert!(index.insert(moved.clone(), a, true));
-        assert!(index.insert(large.clone(), b, true));
+        let mk = |k: &Key| Alias::new(&k.0, &k.1);
+        assert!(index.insert(mk(&loaded), a, false));
+        assert!(index.insert(mk(&local), a, true));
+        assert!(index.insert(mk(&moved), a, true));
+        assert!(index.insert(mk(&large), b, true));
         assert_eq!(index.pid_heap_bytes, 2 * large.0.heap_bytes());
-        assert!(!index.insert(local.clone(), a, false));
-        assert!(!index.insert(moved.clone(), b, false));
+        assert!(!index.insert(mk(&local), a, false));
+        assert!(!index.insert(mk(&moved), b, false));
         assert_eq!(index.pending().count(), 3);
         assert!(index
             .pending()
-            .any(|(key, owner)| *key == moved && *owner == b));
+            .any(|(key, owner)| key == moved && *owner == b));
 
         index.evict(a);
-        assert!(!index.forward.contains_key(&loaded));
-        assert!(!index.forward.contains_key(&local));
+        assert!(!index.contains_key(&loaded));
+        assert!(!index.contains_key(&local));
         assert_eq!(index.pending().count(), 2);
         index.clear_dirty();
         assert!(!index.has_dirty());
-        assert_eq!(index.forward[&large], b);
-        assert!(!index.insert(moved.clone(), a, false));
-        assert!(!index.insert(large.clone(), b, true));
+        assert_eq!(index.get(&large), Some(&b));
+        assert!(!index.insert(mk(&moved), a, false));
+        assert!(!index.insert(mk(&large), b, true));
         index.evict(b);
         assert_eq!(index.pid_heap_bytes, 0);
         assert!(!index.has_dirty());
-        assert_eq!(index.forward.len(), 1);
-        assert_eq!(index.forward[&moved], a);
+        assert_eq!(index.len(), 1);
+        assert_eq!(index.get(&moved), Some(&a));
         index.evict(a);
-        assert!(index.forward.is_empty());
+        assert!(index.is_empty());
     }
 }

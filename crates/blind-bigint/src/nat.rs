@@ -194,8 +194,33 @@ impl Nat {
             },
             (Self::Small(a), Self::Big(b)) => Self::Big(Box::new(&**b * *a)),
             (Self::Big(a), Self::Small(b)) => Self::Big(Box::new(&**a * *b)),
-            (Self::Big(a), Self::Big(b)) => Self::Big(Box::new(&**a * &**b)),
+            (Self::Big(a), Self::Big(b)) => Self::Big(Box::new(crate::ntt::mul_biguint(a, b))),
         }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn sqr_ref(&self) -> Self {
+        match self {
+            Self::Small(0) => Self::ZERO,
+            Self::Small(1) => Self::ONE,
+            Self::Small(a) => match a.checked_mul(*a) {
+                Some(prod) => Self::Small(prod),
+                None => Self::from_u128((*a as u128) * (*a as u128)),
+            },
+            Self::Big(a) => Self::Big(Box::new(crate::ntt::sqr_biguint(a))),
+        }
+    }
+
+    pub fn checked_sqr_budget(&self, budget: &BitBudget) -> Result<Self, LimitError> {
+        if self.is_zero() {
+            return Ok(Self::ZERO);
+        }
+        let min_bits = self.bit_len().saturating_mul(2).saturating_sub(1);
+        budget.check_value_bits(min_bits)?;
+        let res = self.sqr_ref();
+        budget.check_value_bits(res.bit_len())?;
+        Ok(res)
     }
 
     pub fn checked_mul_budget(&self, rhs: &Self, budget: &BitBudget) -> Result<Self, LimitError> {
@@ -229,7 +254,7 @@ impl Nat {
             }
             exp >>= 1;
             if exp > 0 {
-                base = base.checked_mul_budget(&base, budget)?;
+                base = base.checked_sqr_budget(budget)?;
             }
         }
         Ok(acc)
@@ -377,6 +402,47 @@ impl Nat {
         }
     }
 
+    #[inline]
+    #[must_use]
+    pub fn le_byte_len(&self) -> usize {
+        self.bit_len().div_ceil(8) as usize
+    }
+
+    #[inline]
+    pub fn write_le_bytes(&self, mut f: impl FnMut(&[u8])) {
+        match self {
+            Self::Small(0) => {}
+            Self::Small(v) => {
+                let bytes = v.to_le_bytes();
+                let len = 8 - (v.leading_zeros() as usize / 8);
+                f(&bytes[..len]);
+            }
+            Self::Big(b) => {
+                let mut iter = b.iter_u32_digits();
+                let total = iter.len();
+                for idx in 0..total {
+                    let limb = iter.next().unwrap();
+                    let bytes = limb.to_le_bytes();
+                    if idx + 1 < total {
+                        f(&bytes);
+                    } else {
+                        let len = 4 - (limb.leading_zeros() as usize / 8);
+                        f(&bytes[..len]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn bit(&self, index: u64) -> bool {
+        match self {
+            Self::Small(v) => index < 64 && ((*v >> index) & 1) == 1,
+            Self::Big(b) => b.bit(index),
+        }
+    }
+
     #[must_use]
     pub fn to_le_bytes(&self) -> Vec<u8> {
         match self {
@@ -422,7 +488,7 @@ const fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
 }
 
 #[inline]
-fn rem_biguint_u64(b: &BigUint, divisor: u64) -> u64 {
+pub(crate) fn rem_biguint_u64(b: &BigUint, divisor: u64) -> u64 {
     if divisor == 1 {
         return 0;
     }
@@ -563,7 +629,11 @@ impl Nat {
                 **a *= *b;
             }
             (Self::Big(a), Self::Big(b)) => {
-                **a *= &**b;
+                if crate::ntt::should_use_ntt(a, b) {
+                    **a = crate::ntt::mul_biguint(a, b);
+                } else {
+                    **a *= &**b;
+                }
             }
             (lhs @ Self::Small(_), Self::Big(b)) => {
                 let Self::Small(a) = *lhs else { unreachable!() };

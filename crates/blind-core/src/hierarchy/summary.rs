@@ -439,12 +439,12 @@ fn pure_d0_const_impl(
     };
     let mpow = match fm.as_deref() {
         Some(f) if exec.is_one() => f.clone(),
-        Some(f) => cm
-            .pow(&exec.sub_u64_checked(1).unwrap(), &budget)
+        Some(f) => pool
+            .pow_matrix_cached_ephemeral(&cm, &exec.sub_u64_checked(1).unwrap())
             .ok()?
             .mul_mat(f, &budget)
             .ok()?,
-        None => cm.pow(&exec, &budget).ok()?,
+        None => pool.pow_matrix_cached_ephemeral(&cm, &exec).ok()?,
     };
     let out = apply_nat_matrix_to_polys(&mpow, &perm_polys(sub_in, &norm.canon_to_orig), deg);
     Some((perm_polys(&out, &norm.orig_to_canon), exec))
@@ -733,7 +733,11 @@ pub fn eval_guarded_d0_const_timer(
             };
             let (laps, tail) = rem.div_rem_u64(clen as u64);
             if !laps.is_zero() {
-                acc = cm.pow(&laps, &budget).ok()?.mul_mat(&acc, &budget).ok()?;
+                acc = pool
+                    .pow_matrix_cached_ephemeral(&cm, &laps)
+                    .ok()?
+                    .mul_mat(&acc, &budget)
+                    .ok()?;
             }
             for (_, m) in &hist[cs..cs + tail as usize] {
                 acc = m.mul_mat(&acc, &budget).ok()?;

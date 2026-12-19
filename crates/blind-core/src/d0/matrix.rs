@@ -39,9 +39,8 @@ impl NatMatrix {
         for (idx, val) in data.iter().enumerate() {
             if !val.is_zero() {
                 h.write_u64(idx as u64);
-                let le = val.to_le_bytes();
-                h.write_u64(le.len() as u64);
-                h.write_bytes(&le);
+                h.write_u64(val.le_byte_len() as u64);
+                val.write_le_bytes(|chunk| h.write_bytes(chunk));
             }
         }
         let hash = MatrixHash(h.finish().0);
@@ -441,11 +440,9 @@ impl NatMatrix {
         }
         let mut base = self.clone();
         let mut acc = Self::identity(self.rows);
-        let bytes = steps.to_le_bytes();
         let total_bits = steps.bit_len();
         for bit_idx in 0..total_bits {
-            let byte = bytes[(bit_idx / 8) as usize];
-            if ((byte >> (bit_idx % 8)) & 1) == 1 {
+            if steps.bit(bit_idx) {
                 acc = base.mul_mat(&acc, budget)?;
             }
             if bit_idx + 1 < total_bits {
@@ -463,11 +460,9 @@ impl NatMatrix {
     ) -> Result<Vec<Nat>, EvalError> {
         let mut cur = x.to_vec();
         let mut base = self.clone();
-        let bytes = steps.to_le_bytes();
         let total_bits = steps.bit_len();
         for bit_idx in 0..total_bits {
-            let byte = bytes[(bit_idx / 8) as usize];
-            if ((byte >> (bit_idx % 8)) & 1) == 1 {
+            if steps.bit(bit_idx) {
                 cur = base.mul_vec(&cur, budget)?;
             }
             if bit_idx + 1 < total_bits {
@@ -661,7 +656,7 @@ fn poly_mul_mod(
             limit.saturating_mul(4)
         };
         for v in &prod {
-            let bits = v.to_bigint().bits();
+            let bits = v.bit_len();
             if bits > cap {
                 return Err(EvalError::Budget(LimitError::ValueBitsExceeded {
                     bits,
@@ -701,10 +696,9 @@ pub(crate) fn poly_pow_mod_t(
         )?;
         ladder.push(sq);
     }
-    let bytes = steps.to_le_bytes();
     let mut acc: Option<Vec<SignedInt>> = None;
     for (bit_idx, pow_poly) in ladder.iter().enumerate().take(total_bits) {
-        if ((bytes[bit_idx / 8] >> (bit_idx % 8)) & 1) == 1 {
+        if steps.bit(bit_idx as u64) {
             acc = Some(match acc {
                 None => pow_poly.clone(),
                 Some(cur) => poly_mul_mod(&cur, pow_poly, char_poly, n, budget)?,

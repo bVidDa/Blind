@@ -516,6 +516,12 @@ pub fn try_eval_coupled_siblings(
             terminated: true,
         }));
     }
+    if (pool.hier_dispatch_mask(region.ir_hash)
+        & crate::pool::hier_aux::DISPATCH_NO_COUPLED_SIBLINGS)
+        != 0
+    {
+        return Ok(None);
+    }
     let (mut calls, mut sl_ops, mut drv_ops) = (Vec::new(), Vec::new(), Vec::new());
     let (mut c_src, mut c_rd, mut c_tgt, mut n_ops) = (0u64, 0u64, 0u64, 0usize);
     for item in &region.items {
@@ -539,6 +545,10 @@ pub fn try_eval_coupled_siblings(
                 || !has_no_duplicates(l)
                 || calls.len() >= 16
             {
+                pool.set_hier_dispatch_flag(
+                    region.ir_hash,
+                    crate::pool::hier_aux::DISPATCH_NO_COUPLED_SIBLINGS,
+                );
                 return Ok(None);
             }
             n_ops += 1;
@@ -559,6 +569,10 @@ pub fn try_eval_coupled_siblings(
         (ctrl_wr & c.3) != 0 || (c_rd & (c.2 | c.4)) != 0
     };
     if calls.len() < 2 || n_ops > 256 || calls.iter().any(bad) {
+        pool.set_hier_dispatch_flag(
+            region.ir_hash,
+            crate::pool::hier_aux::DISPATCH_NO_COUPLED_SIBLINGS,
+        );
         return Ok(None);
     }
     let mut raw: Vec<(Vec<usize>, u64, u64)> = Vec::new();
@@ -579,11 +593,19 @@ pub fn try_eval_coupled_siblings(
     let (mut seen_wr, mut shared) = (ctrl_wr, 0u64);
     for (m, _, wr) in &raw {
         if m.len() > 8 {
+            pool.set_hier_dispatch_flag(
+                region.ir_hash,
+                crate::pool::hier_aux::DISPATCH_NO_COUPLED_SIBLINGS,
+            );
             return Ok(None);
         }
         (shared, seen_wr) = (shared | (*wr & seen_wr), seen_wr | *wr);
     }
     if raw.iter().all(|(m, _, _)| m.len() == 1) && shared == 0 {
+        pool.set_hier_dispatch_flag(
+            region.ir_hash,
+            crate::pool::hier_aux::DISPATCH_NO_COUPLED_SIBLINGS,
+        );
         return Ok(None);
     }
 
@@ -595,6 +617,10 @@ pub fn try_eval_coupled_siblings(
             (src, rd, tgt) = (src | calls[i].2, rd | calls[i].3, tgt | calls[i].4);
         }
         if touched.count_ones() > 20 {
+            pool.set_hier_dispatch_flag(
+                region.ir_hash,
+                crate::pool::hier_aux::DISPATCH_NO_COUPLED_SIBLINGS,
+            );
             return Ok(None);
         }
         let coords: Vec<usize> = (0..region.width)

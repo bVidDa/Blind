@@ -14,6 +14,7 @@ pub use evict::{
     CachedCalendar, CachedChildOrbit, ChildOrbit, ChildPayment, CompiledCalendar, HierEntry,
     PayItem, PayOp, PaymentCacheEntry, PaymentShape,
 };
+pub use pid_index::PidIndex;
 pub use quotient_cache::{
     compute_quotient_hash, compute_quotient_hash_from_ops, QuotientCache, QuotientCacheEntry,
     QuotientCacheStats, QuotientDuality, QuotientLookupResult,
@@ -67,8 +68,6 @@ pub struct Pool {
     dirty_irs: FxHashSet<IrHash>,
     dirty_matrices: FxHashSet<MatrixHash>,
     dirty_supports: FxHashSet<SupportHash>,
-    ephemeral_matrices: FxHashSet<MatrixHash>,
-    ephemeral_supports: FxHashSet<SupportHash>,
     dirty_summaries: FxHashSet<IrHash>,
     dirty_d0_links: FxHashSet<IrHash>,
     dirty_reverse_pids: FxHashSet<(u8, [u8; 16])>,
@@ -76,7 +75,7 @@ pub struct Pool {
     dirty_power_products: FxHashSet<(MatrixHash, Nat)>,
     dirty_leaf_matrices: FxHashSet<IrHash>,
     dirty_guard_flows: FxHashSet<GuardKey>,
-    clean_hier_fps: FxHashMap<IrHash, u64>,
+    dirty_hier: FxHashSet<IrHash>,
     first_zero_hits: u64,
     first_zero_misses: u64,
     quotient_cache: QuotientCache,
@@ -124,8 +123,6 @@ impl Pool {
             dirty_irs: FxHashSet::default(),
             dirty_matrices: FxHashSet::default(),
             dirty_supports: FxHashSet::default(),
-            ephemeral_matrices: FxHashSet::default(),
-            ephemeral_supports: FxHashSet::default(),
             dirty_summaries: FxHashSet::default(),
             dirty_d0_links: FxHashSet::default(),
             dirty_reverse_pids: FxHashSet::default(),
@@ -133,7 +130,7 @@ impl Pool {
             dirty_power_products: FxHashSet::default(),
             dirty_leaf_matrices: FxHashSet::default(),
             dirty_guard_flows: FxHashSet::default(),
-            clean_hier_fps: FxHashMap::default(),
+            dirty_hier: FxHashSet::default(),
             first_zero_hits: 0,
             first_zero_misses: 0,
             quotient_cache: QuotientCache::new(),
@@ -186,7 +183,7 @@ impl Pool {
 
     #[inline]
     fn tick(&mut self) -> u64 {
-        self.clock = self.clock.wrapping_add(1);
+        self.clock = self.clock.wrapping_add(1) & evict::ENTRY_TS_MASK;
         self.clock
     }
 
@@ -219,6 +216,13 @@ impl Pool {
             None => self.canonical_sub_irs.insert(region.ir_hash),
         };
         if newly_marked {
+            if self
+                .hier_cache
+                .get(&region.ir_hash)
+                .is_some_and(|e| e.value.has_persisted_data())
+            {
+                self.dirty_hier.insert(region.ir_hash);
+            }
             self.register_canonical_children(region);
         }
     }
@@ -265,8 +269,8 @@ impl Pool {
         limits: &Limits,
         max_instructions: Option<usize>,
     ) -> Result<Arc<RegionIr>, EvalError> {
-        let key = (pid.clone(), *limits);
-        if let Some(hash) = self.pid_index.forward.get(&key).copied() {
+        let alias = pid_index::Alias::new(pid, limits);
+        if let Some(hash) = self.pid_index.forward.get(&alias).copied() {
             let now = self.tick();
             if let Some(entry) = self.ir_cache.get_mut(&hash) {
                 // Instruction limits belong to this request, not the one that warmed the IR.
@@ -275,7 +279,7 @@ impl Pool {
                 }) {
                     return Err(blind_codec::CodecError::InstructionLimitExceeded.into());
                 }
-                entry.last_used = now;
+                entry.set_timestamp(now);
                 let ir = Arc::clone(&entry.value.ir);
                 self.stats.ir_hits += 1;
                 self.record_touch(now, EvictKey::Ir(hash));
@@ -293,7 +297,7 @@ impl Pool {
         };
         self.intern_ir_with_meta(ir.clone(), true, Some(&canonical_pid));
         self.register_canonical_children(&ir);
-        self.pid_index.insert(key, ir.ir_hash, true);
+        self.pid_index.insert(alias, ir.ir_hash, true);
         self.record_d0_reverse_pid(&ir, &canonical_pid);
         self.enforce_budget();
         Ok(ir)
@@ -312,7 +316,7 @@ impl Pool {
         let hash = ir.ir_hash;
         let now = self.tick();
         if let Some(entry) = self.ir_cache.get_mut(&hash) {
-            entry.last_used = now;
+            entry.set_timestamp(now);
             if let Some(pid) = min_pid {
                 entry.value.update_min_pid(pid);
             } else if canonical {
@@ -323,6 +327,10 @@ impl Pool {
         }
         let is_canon = canonical || self.canonical_sub_irs.remove(&hash);
         let d0_pair = self.d0_sub_links.remove(&hash).map(Box::new);
+        let dispatch_mask = self
+            .hier_cache
+            .get(&hash)
+            .map_or(0, |e| e.value.dispatch_mask());
         let flags = if is_canon || min_pid.is_some() {
             IR_FLAG_CANONICAL
         } else {
@@ -335,6 +343,7 @@ impl Pool {
             min_pid: min_pid.cloned(),
             d0_pair,
             flags,
+            dispatch_mask,
         };
         self.ir_cache.insert(
             hash,

@@ -326,10 +326,14 @@ pub(super) enum CachedDecomp {
     Multi(Arc<RegionDecomposition>),
 }
 
+pub(crate) const ENTRY_FLAG_EPHEMERAL: u64 = 1u64 << 63;
+pub(crate) const ENTRY_TS_MASK: u64 = !ENTRY_FLAG_EPHEMERAL;
+
 #[derive(Clone, Debug)]
 pub(crate) struct CacheEntry<T> {
     pub(crate) value: T,
     pub(crate) bytes: usize,
+    /// Bit 63 packs `ENTRY_FLAG_EPHEMERAL`; bits 0..63 store the LRU timestamp.
     pub(crate) last_used: u64,
 }
 
@@ -357,6 +361,7 @@ pub(crate) enum EvictKey {
     LowerPlan(IrHash),
     ProjCycle(IrHash),
     L0Plan(IrHash),
+    PhaseAtlas(IrHash, u32),
 }
 
 pub(crate) struct PoolQCtx<'a> {
@@ -455,6 +460,7 @@ impl Pool {
             + self.power_cache.products.len()
             + self.evict_heap.qcache.len()
             + self.evict_heap.l0_plans.len()
+            + self.phase_atlases.entries.len()
     }
 
     #[inline]
@@ -472,11 +478,16 @@ impl Pool {
         }
         let b = ir.approx_bytes();
         self.canonical_sub_irs.remove(&h);
+        let dispatch_mask = self
+            .hier_cache
+            .get(&h)
+            .map_or(0, |e| e.value.dispatch_mask());
         let entry = super::budget::IrEntry {
             ir,
             min_pid: None,
             d0_pair: self.d0_sub_links.remove(&h).map(Box::new),
             flags: super::budget::IR_FLAG_CANONICAL,
+            dispatch_mask,
         };
         load_cold!(self, ir_cache, h, entry, b, EvictKey::Ir(h));
     }
@@ -508,11 +519,12 @@ impl Pool {
         limits: Limits,
         ir_hash: IrHash,
     ) -> bool {
-        let key = (pid, limits);
-        if !self.fits_loaded_pid(&key.0) && !self.pid_index.forward.contains_key(&key) {
+        let fits = self.fits_loaded_pid(&pid);
+        let alias = super::pid_index::Alias::from_owned(pid, limits);
+        if !fits && !self.pid_index.forward.contains_key(&alias) {
             return false;
         }
-        if self.pid_index.insert(key, ir_hash, false) {
+        if self.pid_index.insert(alias, ir_hash, false) {
             self.stats.disk_loads += 1;
         }
         true
@@ -562,7 +574,7 @@ impl Pool {
         macro_rules! push_all {
             ($map:expr, $ctor:path) => {
                 for (&k, e) in &$map {
-                    items.push(Reverse((e.last_used, $ctor(k))));
+                    items.push(Reverse((e.timestamp(), $ctor(k))));
                 }
             };
         }
@@ -574,13 +586,18 @@ impl Pool {
         push_all!(self.decomp_cache, EvictKey::Decomp);
         push_all!(self.ir_cache, EvictKey::Ir);
         push_all!(self.hier_cache, EvictKey::Hier);
-        push_all!(self.power_cache.plans, EvictKey::PowerPlan);
+        for (&h, e) in &self.power_cache.plans {
+            items.push(Reverse((e.last_used, EvictKey::PowerPlan(h))));
+        }
         push_all!(self.evict_heap.qcache.summaries, EvictKey::Quotient);
         push_all!(self.evict_heap.qcache.pure_d0_trees, EvictKey::PureD0Tree);
         push_all!(self.evict_heap.qcache.guarded_d0, EvictKey::GuardedD0);
         push_all!(self.evict_heap.qcache.lower_plans, EvictKey::LowerPlan);
         push_all!(self.evict_heap.qcache.proj_cycles, EvictKey::ProjCycle);
         push_all!(self.evict_heap.l0_plans.entries, EvictKey::L0Plan);
+        for (&(h, sv), e) in &self.phase_atlases.entries {
+            items.push(Reverse((e.timestamp(), EvictKey::PhaseAtlas(h, sv))));
+        }
         for (&id, key) in &self.power_cache.product_ids {
             if let Some(pe) = self.power_cache.products.get(key) {
                 items.push(Reverse((pe.last_used, EvictKey::PowerProduct(id))));
@@ -601,7 +618,7 @@ pub(crate) fn insert_cold<K: Eq + core::hash::Hash, V>(
     if map.contains_key(&key) {
         return None;
     }
-    *clock = clock.wrapping_add(1);
+    *clock = clock.wrapping_add(1) & ENTRY_TS_MASK;
     let ts = *clock;
     *tracked_bytes += bytes;
     map.insert(
@@ -655,10 +672,10 @@ pub(crate) fn get_or_insert_guard<'a, K: Eq + core::hash::Hash>(
 }
 
 impl Pool {
-    pub(super) fn touch_hier_entry<R>(
+    fn touch_hier_entry_inner<R>(
         &mut self,
         h: IrHash,
-        f: impl FnOnce(&mut HierEntry) -> R,
+        f: impl FnOnce(&mut HierEntry) -> (bool, R),
     ) -> R {
         let now = self.tick();
         let e = self.hier_cache.entry(h).or_insert_with(|| {
@@ -671,13 +688,33 @@ impl Pool {
                 last_used: now,
             }
         });
-        e.last_used = now;
-        let (old_b, out) = (e.bytes, f(&mut e.value));
+        e.set_timestamp(now);
+        let (old_b, (mutated, out)) = (e.bytes, f(&mut e.value));
+        let mark_dirty = mutated && e.value.has_persisted_data();
         e.bytes = hier_tracked_bytes(&e.value);
         self.tracked_bytes = self.tracked_bytes.saturating_sub(old_b) + e.bytes;
+        if mark_dirty && self.is_canonical_ir(&h) {
+            self.dirty_hier.insert(h);
+        }
         self.record_touch(now, EvictKey::Hier(h));
         self.enforce_budget();
         out
+    }
+
+    pub(super) fn touch_hier_entry_aux<R>(
+        &mut self,
+        h: IrHash,
+        f: impl FnOnce(&mut HierEntry) -> R,
+    ) -> R {
+        self.touch_hier_entry_inner(h, |he| (false, f(he)))
+    }
+
+    pub(super) fn touch_hier_entry_persisted<R>(
+        &mut self,
+        h: IrHash,
+        f: impl FnOnce(&mut HierEntry) -> (bool, R),
+    ) -> R {
+        self.touch_hier_entry_inner(h, f)
     }
 
     fn peek_hier<R>(
@@ -688,7 +725,7 @@ impl Pool {
         let now = self.tick();
         let out = self.hier_cache.get_mut(&h).and_then(|e| {
             let r = f(&mut e.value)?;
-            e.last_used = now;
+            e.set_timestamp(now);
             Some(r)
         });
         if out.is_some() {
@@ -706,9 +743,11 @@ impl Pool {
             return c;
         }
         let v = build();
-        self.touch_hier_entry(h, |he| {
-            he.stop_mut().dag_bound = Some(v);
-            v
+        self.touch_hier_entry_persisted(h, |he| {
+            let stop = he.stop_mut();
+            let ch = stop.dag_bound != Some(v);
+            stop.dag_bound = Some(v);
+            (ch, v)
         })
     }
     pub(crate) fn lookup_hier_support_edge(&mut self, h: IrHash, mask: u64) -> Option<(u64, i32)> {
@@ -724,11 +763,14 @@ impl Pool {
         cost: i32,
         cap: usize,
     ) {
-        self.touch_hier_entry(h, |he| {
+        self.touch_hier_entry_persisted(h, |he| {
             let stop = he.stop_mut();
-            if stop.support_edges.len() < cap {
-                stop.support_edges.insert(mask, (next, cost));
-            }
+            let ch = if stop.support_edges.len() < cap || stop.support_edges.contains_key(&mask) {
+                stop.support_edges.insert(mask, (next, cost)) != Some((next, cost))
+            } else {
+                false
+            };
+            (ch, ())
         });
     }
     pub(crate) fn get_or_build_date_slice<F: FnOnce() -> Option<DateSlice>>(
@@ -743,12 +785,14 @@ impl Pool {
             return c;
         }
         let val = build();
-        self.touch_hier_entry(h, |he| {
+        self.touch_hier_entry_persisted(h, |he| {
             let stop = he.stop_mut();
-            if stop.date_slices.len() < cap {
-                stop.date_slices.insert(sv, val.clone());
-            }
-            val
+            let ch = if stop.date_slices.len() < cap {
+                stop.date_slices.insert(sv, val.clone()).is_none()
+            } else {
+                false
+            };
+            (ch, val)
         })
     }
     pub(crate) fn get_or_build_payment_shape<F: FnOnce() -> Option<PaymentShape>>(
@@ -766,13 +810,15 @@ impl Pool {
             self.set_hier_dispatch_flag(h, super::hier_aux::DISPATCH_NO_PAYMENT);
             return None;
         };
-        self.touch_hier_entry(h, |he| {
-            if he.payment.is_none() {
+        self.touch_hier_entry_persisted(h, |he| {
+            let ch = he.payment.is_none();
+            if ch {
                 he.payment = Some(Box::new(PaymentCacheEntry {
                     shape: shape.clone(),
                     calendars: Vec::new(),
                 }));
             }
+            (ch, ())
         });
         Some(shape)
     }
@@ -795,7 +841,8 @@ impl Pool {
         })
     }
     pub(crate) fn insert_payment_calendar(&mut self, h: IrHash, cal: CachedCalendar, cap: usize) {
-        self.touch_hier_entry(h, |he| {
+        self.touch_hier_entry_persisted(h, |he| {
+            let mut ch = false;
             if let Some(ref mut pay) = he.payment {
                 if !pay
                     .calendars
@@ -806,8 +853,10 @@ impl Pool {
                         pay.calendars.pop();
                     }
                     pay.calendars.insert(0, cal);
+                    ch = true;
                 }
             }
+            (ch, ())
         });
     }
     pub(crate) fn store_compiled_calendar(
@@ -817,7 +866,8 @@ impl Pool {
         ec: &SmallVec<[Nat; 4]>,
         comp: CompiledCalendar,
     ) {
-        self.touch_hier_entry(h, |he| {
+        self.touch_hier_entry_persisted(h, |he| {
+            let mut ch = false;
             if let Some(c) = he.payment.as_mut().and_then(|p| {
                 p.calendars
                     .iter_mut()
@@ -825,8 +875,10 @@ impl Pool {
             }) {
                 if c.compiled.is_none() {
                     c.compiled = Some(comp);
+                    ch = true;
                 }
             }
+            (ch, ())
         });
     }
     pub(crate) fn get_or_build_child_orbit<F: FnOnce() -> Option<ChildOrbit>>(
@@ -846,7 +898,7 @@ impl Pool {
             return Some(o);
         }
         let orbit = build()?;
-        self.touch_hier_entry(h, |he| {
+        self.touch_hier_entry_persisted(h, |he| {
             if he.child_orbits.len() >= cap {
                 he.child_orbits.remove(0);
             }
@@ -855,7 +907,7 @@ impl Pool {
                 stop_var: sv,
                 orbit: orbit.clone(),
             });
-            Some(orbit)
+            (true, Some(orbit))
         })
     }
     pub(crate) fn with_qctx<R>(&mut self, f: impl FnOnce(&mut PoolQCtx<'_>) -> R) -> R {
@@ -921,7 +973,7 @@ fn stale_lru_touches_preserve_persistence_flags() {
         assert!(pool.dirty_summaries.contains(&ir.ir_hash));
         assert_eq!(pool.dirty_matrices.contains(&mh), persist);
         assert_eq!(pool.dirty_supports.contains(&sh), persist);
-        assert_eq!(pool.ephemeral_matrices.contains(&mh), !persist);
-        assert_eq!(pool.ephemeral_supports.contains(&sh), !persist);
+        assert_eq!(pool.matrix_cache[&mh].is_ephemeral(), !persist);
+        assert_eq!(pool.support_cache[&sh].is_ephemeral(), !persist);
     }
 }

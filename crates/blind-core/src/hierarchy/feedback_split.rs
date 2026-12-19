@@ -12,6 +12,7 @@ use crate::hierarchy::region_summary::{build_support_orbit, get_or_build_region_
 use crate::hierarchy::{eval_call_fast, step_region_with_pool};
 use crate::l0::dynamic::NewtonPoly;
 use crate::literal::check_state_budget;
+use crate::pool::hier_aux::{DISPATCH_NO_EARLY_SPLIT, DISPATCH_NO_FEEDBACK_SPLIT};
 use crate::pool::Pool;
 use crate::types::{EvalError, EvalResult, StopResult};
 
@@ -561,10 +562,21 @@ pub(crate) fn try_run_split(
     if rem.to_u64().is_some_and(|t| t < 8) {
         return Ok(None);
     }
+    let dmask = pool.hier_dispatch_mask(region.ir_hash);
+    if (dmask & DISPATCH_NO_FEEDBACK_SPLIT) != 0
+        || (require_payloads && (dmask & DISPATCH_NO_EARLY_SPLIT) != 0)
+    {
+        return Ok(None);
+    }
     let Some(plan) = profile_split(region) else {
+        pool.set_hier_dispatch_flag(
+            region.ir_hash,
+            DISPATCH_NO_FEEDBACK_SPLIT | DISPATCH_NO_EARLY_SPLIT,
+        );
         return Ok(None);
     };
     if require_payloads && plan.payloads.is_empty() {
+        pool.set_hier_dispatch_flag(region.ir_hash, DISPATCH_NO_EARLY_SPLIT);
         return Ok(None);
     }
     let (mut cur, mut elapsed, mut pieces) = (state.to_vec(), Nat::ZERO, 0usize);

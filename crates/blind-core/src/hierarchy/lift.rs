@@ -9,6 +9,7 @@ use crate::hierarchy::region_summary::get_or_build_region_summary;
 use crate::hierarchy::step_region_with_pool;
 use crate::hierarchy::summary::eval_guarded_d0_const_matrix;
 use crate::literal::check_state_budget;
+use crate::pool::hier_aux::DISPATCH_NO_L1_RESOURCE;
 use crate::pool::Pool;
 use crate::types::{EvalError, EvalResult, StopResult};
 
@@ -227,7 +228,12 @@ pub fn try_eval_l1_resource_loop(
     steps: &Nat,
     stop_variable: Option<usize>,
 ) -> Result<Option<EvalResult>, EvalError> {
-    if !region.has_calls || region.width == 0 || region.width > 32 || steps.is_zero() {
+    if !region.has_calls
+        || region.width == 0
+        || region.width > 32
+        || steps.is_zero()
+        || (pool.hier_dispatch_mask(region.ir_hash) & DISPATCH_NO_L1_RESOURCE) != 0
+    {
         return Ok(None);
     }
     try_eval_l1_inner(pool, region, initial, steps, stop_variable, true)
@@ -253,6 +259,7 @@ pub(crate) fn try_eval_l1_inner(
             }
         })
     {
+        pool.set_hier_dispatch_flag(region.ir_hash, DISPATCH_NO_L1_RESOURCE);
         return Ok(None);
     }
     let w = region.width;
@@ -260,12 +267,26 @@ pub(crate) fn try_eval_l1_inner(
     let rm = pure_reservoir_mask_u64(region);
     let res_vars: Vec<usize> = (0..w).filter(|&v| (rm >> v) & 1 != 0).collect();
     let is_res: Vec<bool> = (0..w).map(|v| (rm >> v) & 1 != 0).collect();
+    let structurally_invalid = region.items.iter().any(|it| match it {
+        RegionItem::FlatBlock(ops) => ops.iter().any(|op| {
+            op.guard_slice().iter().any(|&g| wr[g as usize])
+                || (op.nguard == 0
+                    && op.is_delta()
+                    && is_res[op.sources[0] as usize] == is_res[op.sources[1] as usize])
+        }),
+        RegionItem::CallNode { .. } => !call_ok(it, |v| wr[v as usize], true),
+    });
+    if structurally_invalid {
+        pool.set_hier_dispatch_flag(region.ir_hash, DISPATCH_NO_L1_RESOURCE);
+        return Ok(None);
+    }
     let mut vals: Vec<_> = initial.iter().cloned().map(Some).collect();
     let mut u0 = initial.to_vec();
     for &f in &res_vars {
         (vals[f], u0[f]) = (None, Nat::ZERO);
     }
     let Some((mat, debits, timers)) = build_model_inner(
+        Some(pool),
         region,
         &vals,
         Some((initial, &wr, &res_vars, &is_res)),
@@ -308,13 +329,13 @@ pub(crate) fn try_eval_l1_inner(
             let mut sg = pool.get_support(&sh).unwrap().clone();
             match sg.first_zero(&MaskKey::from_state(initial), sv) {
                 StopResult::Found(t) if &t <= steps => {
-                    let v = pool.eval_matrix_power_cached(&mat, initial, &t)?;
+                    let v = pool.eval_matrix_power_cached_ephemeral(&mat, initial, &t)?;
                     return Ok(Some(mk_res(v, t.clone(), StopResult::Found(t), true)));
                 }
                 known => fz = known,
             }
         }
-        let v = pool.eval_matrix_power_cached(&mat, initial, steps)?;
+        let v = pool.eval_matrix_power_cached_ephemeral(&mat, initial, steps)?;
         return Ok(Some(mk_res(v, steps.clone(), fz, false)));
     }
     let (ares, adeb): (Vec<_>, Vec<_>) = active.into_iter().unzip();
@@ -346,6 +367,7 @@ type TreePass = (NatMatrix, Vec<(Vec<Nat>, Nat)>);
 type L1Ctx<'a> = (&'a [Nat], &'a [bool], &'a [usize], &'a [bool]);
 
 fn build_model_inner(
+    mut pool: Option<&mut Pool>,
     region: &RegionIr,
     vals: &[Option<Nat>],
     l1: Option<L1Ctx<'_>>,
@@ -445,8 +467,14 @@ fn build_model_inner(
                             .iter()
                             .map(|r| eval_const_dot(r, vals, b))
                             .collect::<Result<_, _>>()?;
-                        let Some((p_mat, c_timers)) =
-                            eval_pure_d0_tree_matrix(child, &sub_vals, &b_val, b, depth + 1)?
+                        let Some((p_mat, c_timers)) = eval_pure_d0_tree_matrix_opt(
+                            pool.as_deref_mut(),
+                            child,
+                            &sub_vals,
+                            &b_val,
+                            b,
+                            depth + 1,
+                        )?
                         else {
                             return Ok(None);
                         };
@@ -501,7 +529,7 @@ pub(crate) fn build_tree_pass(
     vals: &[Option<Nat>],
     b: &BitBudget,
 ) -> Result<Option<BuiltModel>, EvalError> {
-    build_model_inner(region, vals, None, b, 0)
+    build_model_inner(None, region, vals, None, b, 0)
 }
 
 fn map_mat_row(tr: &[Nat], mat: &NatMatrix, b: &BitBudget) -> Result<Vec<Nat>, EvalError> {
@@ -512,7 +540,30 @@ fn map_mat_row(tr: &[Nat], mat: &NatMatrix, b: &BitBudget) -> Result<Vec<Nat>, E
     Ok(out)
 }
 
+fn pow_mat_opt(
+    pool: Option<&mut Pool>,
+    mat: &NatMatrix,
+    steps: &Nat,
+    b: &BitBudget,
+) -> Result<NatMatrix, EvalError> {
+    match pool {
+        Some(p) => p.pow_matrix_cached_ephemeral(mat, steps),
+        None => mat.pow(steps, b),
+    }
+}
+
 pub(crate) fn eval_pure_d0_tree_matrix(
+    region: &RegionIr,
+    vals: &[Option<Nat>],
+    b_nat: &Nat,
+    b: &BitBudget,
+    depth: usize,
+) -> Result<Option<TreePass>, EvalError> {
+    eval_pure_d0_tree_matrix_opt(None, region, vals, b_nat, b, depth)
+}
+
+fn eval_pure_d0_tree_matrix_opt(
+    mut pool: Option<&mut Pool>,
     region: &RegionIr,
     vals: &[Option<Nat>],
     b_nat: &Nat,
@@ -529,7 +580,8 @@ pub(crate) fn eval_pure_d0_tree_matrix(
         try_macro_lower_child_flat_direct(region).filter(|ops| !ops.iter().any(CompactOp::is_delta))
     {
         if !ops.iter().any(|o| o.nguard > 0) {
-            let m = NatMatrix::from_d0_ops(&ops, region.width).pow(b_nat, b)?;
+            let base = NatMatrix::from_d0_ops(&ops, region.width);
+            let m = pow_mat_opt(pool, &base, b_nat, b)?;
             return Ok(Some((m, Vec::new())));
         }
         let Some((m, rc)) = eval_guarded_d0_const_matrix(&ops, region.width, vals, b_nat, b) else {
@@ -548,17 +600,21 @@ pub(crate) fn eval_pure_d0_tree_matrix(
     if region.has_deltas || region.has_guards {
         return Ok(None);
     }
-    let Some((m1, _, mut timers1)) = build_model_inner(region, vals, None, b, depth)? else {
+    let Some((m1, _, mut timers1)) =
+        build_model_inner(pool.as_deref_mut(), region, vals, None, b, depth)?
+    else {
         return Ok(None);
     };
     if b_nat.is_one() || verify_timers(&timers1, &m1, vals, b)? {
-        return Ok(Some((m1.pow(b_nat, b)?, timers1)));
+        return Ok(Some((pow_mat_opt(pool, &m1, b_nat, b)?, timers1)));
     }
     let w = region.width;
     let vals2: Vec<Option<Nat>> = (0..w)
         .map(|r| eval_const_dot(&m1.data[r * w..][..w], vals, b))
         .collect::<Result<_, _>>()?;
-    let Some((m2, _, timers2)) = build_model_inner(region, &vals2, None, b, depth)? else {
+    let Some((m2, _, timers2)) =
+        build_model_inner(pool.as_deref_mut(), region, &vals2, None, b, depth)?
+    else {
         return Ok(None);
     };
     if !verify_timers(&timers2, &m2, &vals2, b)? {
@@ -567,7 +623,7 @@ pub(crate) fn eval_pure_d0_tree_matrix(
     for (tr2, bv2) in timers2 {
         timers1.push((map_mat_row(&tr2, &m1, b)?, bv2));
     }
-    let tail = m2.pow(&b_nat.sub_u64_checked(1).unwrap(), b)?;
+    let tail = pow_mat_opt(pool, &m2, &b_nat.sub_u64_checked(1).unwrap(), b)?;
     Ok(Some((tail.mul_mat(&m1, b)?, timers1)))
 }
 
