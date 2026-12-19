@@ -401,7 +401,7 @@ mod tests {
             .contains("rc2cm_canon_step_simulates"));
 
         let cat = call(json!({ "action": "champion_catalog" }));
-        assert_eq!(cat.as_array().unwrap().len(), 13);
+        assert_eq!(cat.as_array().unwrap().len(), 22);
 
         let k2 = call(json!({ "action": "two_op_decidable_lean4" }));
         assert_eq!(k2["total_primes"], 771);

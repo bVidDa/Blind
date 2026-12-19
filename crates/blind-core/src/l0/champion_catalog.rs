@@ -1,8 +1,9 @@
-//! Wave 4 (v2.7.0): Verified Catalog of Minimal Blind TIPL Champion Programs (`L0`, `L1`, Canonical).
+//! Verified Catalog of Minimal Blind TIPL Champion Programs (`L0`, `L1`, `L2`, `L4`, Canonical).
 //!
-//! Every entry in `champion_catalog()` is constructed directly from explicit TIPL AST/IR nodes,
-//! encoded via `blind_codec::encode` under both its tightest `Limits` and General Canonical
-//! `Limits()`, and verified for exact bit-length, exact decimal PID, codec roundtrip, and
+//! Covers Universal machines (`U-RC2CM`, `UniversalBct`, `UniversalCts`), Rule 110, Antihydra BB(6),
+//! Collatz `T(n)`, Graham's Number exceeders, and Laver table `q(5)` champions.
+//! Every entry in `champion_catalog()` is verified for exact bit-length, exact decimal PID,
+//! codec roundtrip under both its tightest `Limits` and General Canonical `Limits()`, and
 //! `batch(T) == step-by-step(T)` evaluation parity.
 
 use crate::l0::universal_bct::{build_universal_bct_l0, universal_bct_l0_raw_nodes};
@@ -115,6 +116,18 @@ fn build_entry(
 
 fn nats(vals: &[u64]) -> Vec<Nat> {
     vals.iter().copied().map(Nat::from_u64).collect()
+}
+
+fn decode_entry(
+    meta: (&'static str, &'static str, &'static str, &'static str),
+    limits: Limits,
+    pid_dec: &str,
+    sample_initial: Vec<Nat>,
+    sample_steps: u64,
+) -> ChampionEntry {
+    let pid = Nat::from_decimal_str(pid_dec).expect("valid champion decimal PID");
+    let nodes = decode(&pid, &limits, None).expect("champion decode failed");
+    build_entry(meta, limits, &nodes, sample_initial, sample_steps)
 }
 
 fn bct_l1_nodes() -> Vec<Node> {
@@ -487,6 +500,144 @@ pub fn champion_catalog() -> Vec<ChampionEntry> {
             nats(&[0, 27, 0, 0, 1]),
             30,
         ),
+        decode_entry(
+            (
+                "AntihydraL0",
+                "Antihydra",
+                "Flat L0 Antihydra BB(6) Machine (74-bit L0 / 76-bit Canonical)",
+                "L0",
+            ),
+            Limits::l0(),
+            "11559650520665241972573",
+            nats(&[16, 1, 0, 0, 0, 1, 0]),
+            20,
+        ),
+        decode_entry(
+            (
+                "GrahamL4-64b-g1",
+                "Graham",
+                "1-Pass L4 > g_1 Exceeder (64-bit u64 Canonical / 50-bit Tight, D=0 G=0)",
+                "Canonical",
+            ),
+            Limits::default(),
+            "10094109374018268123",
+            nats(&[1, 1, 0, 2, 0, 0, 0]),
+            1,
+        ),
+        decode_entry(
+            (
+                "GrahamL0-206b",
+                "Graham",
+                "Flat L0 > g_64 Graham Exceeder (206-bit L0+D8+V8 / 214-bit L0 / 219-bit Canon)",
+                "L0+D8+V8",
+            ),
+            Limits {
+                max_depth: Some(0),
+                max_deltas: Some(8),
+                max_variables: Some(8),
+                max_children: None,
+            },
+            "97452744637771208474571370043395283957345050844750474813715092",
+            nats(&[0, 0, 0, 1, 0, 0, 2, 1]),
+            12,
+        ),
+        decode_entry(
+            (
+                "GrahamL2-279b",
+                "Graham",
+                "L2 > g_64 Graham Exceeder Fixed-Point Halt (279-bit L2+D4+H3+V9 / 300-bit Canon)",
+                "L2+D4+H3+V9",
+            ),
+            Limits {
+                max_depth: Some(2),
+                max_deltas: Some(4),
+                max_variables: Some(9),
+                max_children: Some(3),
+            },
+            "730543662322662884486688078347866375934299405537363399599858712684147637669270358279",
+            nats(&[0, 0, 0, 1, 0, 0, 0, 1, 1]),
+            20,
+        ),
+        decode_entry(
+            (
+                "GrahamL2-Kless-325b",
+                "Graham",
+                "L2 f_{omega+2} >> g_64 Exceeder in 8 Vars (325-bit L2+D5+H3+V8 / 354-bit Canon)",
+                "L2+D5+H3+V8",
+            ),
+            Limits {
+                max_depth: Some(2),
+                max_deltas: Some(5),
+                max_variables: Some(8),
+                max_children: Some(3),
+            },
+            "39255734503990846359334356513871003598943110736643423292551199332048317471028912899920518648662279",
+            nats(&[0, 32, 0, 1, 0, 0, 0, 2]),
+            20,
+        ),
+        decode_entry(
+            (
+                "LaverQ5-L0-273b",
+                "LaverQ5",
+                "Pure Flat L0 Laver Table q(5) Tight Champion (273-bit L0+D10+V9 / 298-bit Canon)",
+                "L0+D10+V9",
+            ),
+            Limits {
+                max_depth: Some(0),
+                max_deltas: Some(10),
+                max_variables: Some(9),
+                max_children: None,
+            },
+            "10294385330052252977353917381799265176543963265986591111300862481599621675264523255",
+            nats(&[1, 0, 0, 0, 0, 0, 0, 1, 1]),
+            15,
+        ),
+        decode_entry(
+            (
+                "LaverQ5-L0-293b-Canon",
+                "LaverQ5",
+                "Pure Flat L0 Laver Table q(5) Canonical Champion (293-bit Canon / 286-bit L0)",
+                "Canonical",
+            ),
+            Limits::default(),
+            "10968718621827817872753543054990327967798839301053742705537604500759398858129980543085401",
+            nats(&[0, 0, 0, 1, 0, 0, 0, 1, 1]),
+            15,
+        ),
+        decode_entry(
+            (
+                "LaverQ5-L1-287b",
+                "LaverQ5",
+                "L1 Single-CALL Laver Table q(5) Champion (287-bit L1+D7+H1+V10 / 310-bit Canon)",
+                "L1+D7+H1+V10",
+            ),
+            Limits {
+                max_depth: Some(1),
+                max_deltas: Some(7),
+                max_variables: Some(10),
+                max_children: Some(1),
+            },
+            "151648047882046101954595568579347326061621713948449635580044458035206348908288935295635",
+            nats(&[1, 0, 0, 0, 0, 0, 0, 0, 1, 1]),
+            15,
+        ),
+        decode_entry(
+            (
+                "LaverQ5-L2-269b",
+                "LaverQ5",
+                "L2 Laver Table q(5) Global Tight Champion (269-bit L2+D4+H3+V8 / 294-bit Canon)",
+                "L2+D4+H3+V8",
+            ),
+            Limits {
+                max_depth: Some(2),
+                max_deltas: Some(4),
+                max_variables: Some(8),
+                max_children: Some(3),
+            },
+            "637107095012526699754240964937016788060442874776538314495814642965756106347436649",
+            nats(&[0, 0, 0, 1, 0, 1, 1, 0]),
+            10,
+        ),
     ]
 }
 
@@ -498,7 +649,7 @@ mod tests {
     #[test]
     fn champion_catalog_exact_pids_bit_lengths_and_roundtrips() {
         let entries = champion_catalog();
-        assert_eq!(entries.len(), 13);
+        assert_eq!(entries.len(), 22);
 
         let expected: &[(&str, usize, &str, usize)] = &[
             ("U-RC2CM-Canon", 222, "5256514778867225725365953201918293322221895053913341847674892087151", 222),
@@ -514,6 +665,15 @@ mod tests {
             ("CollatzL0-43b", 43, "4472141144661", 44),
             ("CollatzL0-46b-Halt", 46, "47314606142421", 47),
             ("CollatzL1-43b", 43, "4497009622827", 55),
+            ("AntihydraL0", 74, "11559650520665241972573", 76),
+            ("GrahamL4-64b-g1", 64, "10094109374018268123", 64),
+            ("GrahamL0-206b", 206, "97452744637771208474571370043395283957345050844750474813715092", 219),
+            ("GrahamL2-279b", 279, "730543662322662884486688078347866375934299405537363399599858712684147637669270358279", 300),
+            ("GrahamL2-Kless-325b", 325, "39255734503990846359334356513871003598943110736643423292551199332048317471028912899920518648662279", 354),
+            ("LaverQ5-L0-273b", 273, "10294385330052252977353917381799265176543963265986591111300862481599621675264523255", 298),
+            ("LaverQ5-L0-293b-Canon", 293, "10968718621827817872753543054990327967798839301053742705537604500759398858129980543085401", 293),
+            ("LaverQ5-L1-287b", 287, "151648047882046101954595568579347326061621713948449635580044458035206348908288935295635", 310),
+            ("LaverQ5-L2-269b", 269, "637107095012526699754240964937016788060442874776538314495814642965756106347436649", 294),
         ];
 
         for (entry, &(exp_id, exp_bits, exp_pid, exp_canon_bits)) in

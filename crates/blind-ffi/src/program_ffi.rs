@@ -414,7 +414,7 @@ mod tests {
             .contains("rc2cm_canon_step_simulates"));
 
         let cat = call_ffi(blind_champion_catalog_json, json!({}));
-        assert_eq!(cat.as_array().unwrap().len(), 13);
+        assert_eq!(cat.as_array().unwrap().len(), 22);
 
         let k2 = call_ffi(blind_export_two_op_decidable_lean4_json, json!({}));
         assert_eq!(k2["total_primes"], 771);

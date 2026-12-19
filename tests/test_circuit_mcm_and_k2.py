@@ -220,7 +220,7 @@ class TestV270(unittest.TestCase):
 
         # Direct Pool.evaluate U-RC2CM-D0 batch(T) == step-by-step(T) regression
         cat = bt.champion_catalog()
-        self.assertEqual(len(cat), 13)
+        self.assertEqual(len(cat), 22)
         by_name = {entry["name"]: entry for entry in cat}
         self.assertEqual(by_name["U-RC2CM-Canon"]["bit_length"], 222)
         self.assertEqual(by_name["U-RC2CM-Tight"]["bit_length"], 209)
@@ -229,6 +229,15 @@ class TestV270(unittest.TestCase):
         self.assertEqual(by_name["UniversalBctL0"]["bit_length"], 340)
         self.assertEqual(by_name["UniversalCtsL0"]["bit_length"], 785)
         self.assertEqual(by_name["CollatzL0-31b"]["bit_length"], 31)
+        self.assertEqual(by_name["AntihydraL0"]["bit_length"], 74)
+        self.assertEqual(by_name["GrahamL4-64b-g1"]["bit_length"], 64)
+        self.assertEqual(by_name["GrahamL0-206b"]["bit_length"], 206)
+        self.assertEqual(by_name["GrahamL2-279b"]["bit_length"], 279)
+        self.assertEqual(by_name["GrahamL2-Kless-325b"]["bit_length"], 325)
+        self.assertEqual(by_name["LaverQ5-L0-273b"]["bit_length"], 273)
+        self.assertEqual(by_name["LaverQ5-L0-293b-Canon"]["bit_length"], 293)
+        self.assertEqual(by_name["LaverQ5-L1-287b"]["bit_length"], 287)
+        self.assertEqual(by_name["LaverQ5-L2-269b"]["bit_length"], 269)
 
         d0_entry = by_name["U-RC2CM-D0"]
         d0_lim = bt.Limits(**d0_entry["limits"])
