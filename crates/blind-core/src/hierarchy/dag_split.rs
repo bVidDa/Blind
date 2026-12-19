@@ -452,12 +452,16 @@ pub fn try_eval_dag_split(
             stages[dst_s].feeders.push((src_s, src_lvar, ra));
         }
     }
-    for st in &mut stages {
+    for (si, st) in stages.iter_mut().enumerate() {
+        let body_wo = match plan.stages[si].kind {
+            PlannedStageKind::Call { unit_idx } => plan.infos[unit_idx].body_wo,
+            PlannedStageKind::SourceScc { .. } => 0,
+        };
         for (li, &pv) in st.l2p.iter().enumerate() {
             if st.feeds.iter().any(|f| f.lvar == li) {
                 continue;
             }
-            if ((global_wo >> pv) & 1) != 0 {
+            if (((global_wo | body_wo) >> pv) & 1) != 0 {
                 st.wo.push(li);
             }
         }

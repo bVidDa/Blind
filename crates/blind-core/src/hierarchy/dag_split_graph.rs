@@ -403,7 +403,7 @@ pub(super) fn analyze_dag_plan<'a>(
     initial: Option<&[Nat]>,
 ) -> Option<DagPlan<'a>> {
     let (infos, all_r, all_c, all_w) = unpack_units(reg, initial)?;
-    let (n, global_wo) = (infos.len(), all_w & !all_r);
+    let n = infos.len();
     let (adj, consumers) = build_dep_graph(&infos, all_r);
     let sccs = tarjan_topo_sccs(n, &adj);
     if sccs.len() < 2 {
@@ -477,6 +477,24 @@ pub(super) fn analyze_dag_plan<'a>(
     if stages.is_empty() && !any_dead {
         return None;
     }
+
+    // Compute effective reads excluding dropped always-positive guards of peeled calls so
+    // monotonic guard variables written by >= 2 components are treated as additive write-only.
+    let mut eff_r = 0u128;
+    for (u, info) in infos.iter().enumerate() {
+        if info.dead {
+            continue;
+        }
+        if unit_stage[u].is_some_and(|s| matches!(stages[s].kind, PlannedStageKind::Call { .. })) {
+            let AtomicUnit::Call { timer, .. } = info.unit else {
+                unreachable!()
+            };
+            eff_r |= info.body[0] | (1u128 << timer);
+        } else {
+            eff_r |= info.full[0];
+        }
+    }
+    let global_wo = all_w & !eff_r;
 
     // Wire feed edges between peeled stages in topological order.
     let mut edges: Vec<(usize, usize, u32, bool)> = Vec::new();

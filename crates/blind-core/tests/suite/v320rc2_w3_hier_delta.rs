@@ -735,4 +735,80 @@ fn w3_r3_dag_split_multistage_source_scc_monotonic_guard_and_stop_before_budget(
     .expect("dag_split solves D0 absorbing stop before budget");
     assert_eq!(dag_d0.first_zero, StopResult::Found(Nat::ONE));
     assert!(dag_d0.terminated);
+
+    // Regression (fuzzer PID 63704094): peeled call has a monotonic guard variable `2` that is
+    // written by BOTH the driver op `(0, 1) -> (2, 3)` AND the peeled call's body `(4, 5)?(6) -> (2, 7)`.
+    // Both deltas to `2` MUST accumulate additively on top of `init[2]` instead of overwriting.
+    let mono_ir = lower_tree(&[
+        ord(&[0, 1], &[], &[2, 3]),
+        call(
+            &[3],
+            &[2],
+            &[0],
+            vec![ord(&[4, 5], &[6], &[2, 7]), ord(&[8], &[9], &[])],
+        ),
+    ])
+    .unwrap();
+    let mono_init: Vec<Nat> = [1u64, 2, 1, 2, 2, 1, 2, 0, 1, 0]
+        .iter()
+        .copied()
+        .map(Nat::from_u64)
+        .collect();
+    for sv in [None, Some(1), Some(2), Some(5)] {
+        for t in [1u64, 2, 5, 19] {
+            let dag = try_eval_dag_split(&mut pool, &mono_ir, &mono_init, &Nat::from_u64(t), sv)
+                .unwrap()
+                .expect("mono_ir must peel via dag_split");
+            let lit = eval_region_literal(
+                &mono_ir,
+                &mono_init,
+                &Nat::from_u64(t),
+                sv,
+                &BitBudget::default(),
+            )
+            .unwrap();
+            assert_eq!(dag.values, lit.values, "mono_ir mismatch sv={sv:?} t={t}");
+            assert_eq!(dag.steps, lit.steps, "mono_ir steps sv={sv:?} t={t}");
+            assert_eq!(
+                dag.terminated, lit.terminated,
+                "mono_ir term sv={sv:?} t={t}"
+            );
+        }
+    }
+
+    // Case B regression: an UNPEELED call in the driver reads monotonic guard `2`, while BOTH
+    // the driver and a separate peeled call's body write to `2`.
+    let mono_b_ir = lower_tree(&[
+        ord(&[0, 1], &[], &[2, 3]),
+        call(&[8], &[2], &[9], vec![ord(&[1], &[], &[10])]),
+        call(&[3], &[2], &[0], vec![ord(&[4, 5], &[6], &[2, 7])]),
+    ])
+    .unwrap();
+    let mono_b_init: Vec<Nat> = [1u64, 2, 1, 2, 2, 1, 2, 0, 1, 0, 0]
+        .iter()
+        .copied()
+        .map(Nat::from_u64)
+        .collect();
+    for sv in [None, Some(1), Some(5)] {
+        for t in [1u64, 2, 5, 19] {
+            let dag =
+                try_eval_dag_split(&mut pool, &mono_b_ir, &mono_b_init, &Nat::from_u64(t), sv)
+                    .unwrap()
+                    .expect("mono_b_ir must peel second call via dag_split");
+            let lit = eval_region_literal(
+                &mono_b_ir,
+                &mono_b_init,
+                &Nat::from_u64(t),
+                sv,
+                &BitBudget::default(),
+            )
+            .unwrap();
+            assert_eq!(dag.values, lit.values, "mono_b_ir mismatch sv={sv:?} t={t}");
+            assert_eq!(dag.steps, lit.steps, "mono_b_ir steps sv={sv:?} t={t}");
+            assert_eq!(
+                dag.terminated, lit.terminated,
+                "mono_b_ir term sv={sv:?} t={t}"
+            );
+        }
+    }
 }
