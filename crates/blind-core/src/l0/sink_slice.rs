@@ -212,11 +212,11 @@ fn emit_proj_op_cases(
     }
     let (hname, prop) = &conds[idx];
     let _ = writeln!(s, "{ind}by_cases {hname} : {prop}\n{ind}·");
-    hyps.push(format!("if_pos {hname}"));
+    hyps.push(format!("{hname}, ite_true"));
     emit_proj_op_cases(s, conds, idx + 1, hyps, ind_n + 2);
     hyps.pop();
     let _ = writeln!(s, "{ind}·");
-    hyps.push(format!("if_neg {hname}"));
+    hyps.push(format!("{hname}, ite_false"));
     if hname.starts_with("hg") {
         let _ = writeln!(s, "{ind}  simp only [{}]", hyps.join(", "));
     } else {

@@ -128,7 +128,7 @@ def run_v240_corpus(
         raise RuntimeError(f"lean --version failed: {ver_proc.stderr.strip() or ver_proc.returncode}")
     lean_version = ver_proc.stdout.strip().splitlines()[0]
 
-    eff_jobs = min(12, max(4, os.cpu_count() or 8)) if jobs is None else max(1, jobs)
+    eff_jobs = min(16, max(4, os.cpu_count() or 8)) if jobs is None else max(1, jobs)
     w74_meta_box: list[dict[str, Any]] = []
 
     def _build_w74() -> list[LeanCertCase]:
@@ -137,16 +137,19 @@ def run_v240_corpus(
         return [case]
 
     base_groups = build_certificate_groups(quick=quick)
-    # Order generation submission so ultra-fast heavy modules (`w74`, `w70`, `w71`, `flat_and_hier`)
-    # feed `lean_pool` immediately while `its_and_multiloc` generates in parallel.
-    # Group indices (0..6) preserve exact canonical output order (`base`, `w69`, `w70`, `w71`, `w74`).
+    # Order generation submission so ultra-fast heavy modules (`w74`, `flat_core`, `nondet_ml`,
+    # `w70`, `w71`, `w69`) feed `lean_pool` immediately while slower Rust searches run in parallel.
+    # Group indices preserve exact canonical output order (`base` 0..4, `w69` 10, `w70` 11, `w71` 12, `w74` 13).
     groups: list[tuple[int, Callable[[], list[LeanCertCase]]]] = [
-        (6, _build_w74),
+        (13, _build_w74),
         base_groups[0],
-        (4, lambda: build_w70_hier_basin_cases(quick=quick)),
-        (5, lambda: build_w71_phase_atlas_cases(quick=quick)),
-        (3, lambda: build_w69_l1_reduce_cases(quick=quick)),
+        base_groups[2],
+        (11, lambda: build_w70_hier_basin_cases(quick=quick)),
+        (12, lambda: build_w71_phase_atlas_cases(quick=quick)),
+        (10, lambda: build_w69_l1_reduce_cases(quick=quick)),
         base_groups[1],
+        base_groups[3],
+        base_groups[4],
     ]
 
     wall_t0 = time.perf_counter()
@@ -157,14 +160,14 @@ def run_v240_corpus(
         )
     wall_s = time.perf_counter() - wall_t0
 
-    base_cases = [*by_group[0], *by_group[1]]
+    base_cases = [c for g_idx, _ in base_groups for c in by_group[g_idx]]
     breakdown = {
         "v220_base_modules": len(base_cases),
         "v220_w68_subset": sum(1 for c in base_cases if c.name.startswith("w68_")),
-        "w69_l1_reduce_modules": len(by_group[3]),
-        "w70_hier_axiom18_modules": len(by_group[4]),
-        "w71_phase_atlas_modules": len(by_group[5]),
-        "w74_universal_cts_modules": len(by_group[6]),
+        "w69_l1_reduce_modules": len(by_group[10]),
+        "w70_hier_axiom18_modules": len(by_group[11]),
+        "w71_phase_atlas_modules": len(by_group[12]),
+        "w74_universal_cts_modules": len(by_group[13]),
         "w74_universal_cts": w74_meta_box[0],
     }
     max_workers = max(1, min(eff_jobs, len(results)))
@@ -184,11 +187,13 @@ def run_v240_corpus(
             status = "PASS" if r.passed else f"FAIL: {r.error}"
             print(f"{r.name:<38} {r.family:<34} {r.lines:>6} {r.elapsed_ms:>9.1f}  {status}")
         total_ms = sum(r.elapsed_ms for r in results)
+        axioms_checked = sum(r.theorems_checked for r in results)
         print("-" * 100)
         print(
             f"Modules: {passed_modules}/{len(results)} PASS | "
             f"Theorems: {total_theorems_passed}/{total_theorems} PASS "
-            f"(incl. {w74_core} core/gadget theorems in BlindUniversalCTS 785b) | "
+            f"(incl. {w74_core} core/gadget theorems in BlindUniversalCTS 785b, "
+            f"{axioms_checked} public theorems `#print axioms` clean) | "
             f"wall {wall_s:.2f}s (kernel {total_ms:.1f} ms)"
         )
 

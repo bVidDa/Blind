@@ -2,6 +2,7 @@
 
 use blind_bigint::Nat;
 use blind_codec::Limits;
+use blind_core::hierarchy::l1h1_d0_decidable_lean4::export_lean4_l1h1_d0_decidable;
 use blind_core::l0::universal_l0::{
     build_universal_l0, compile_minsky_to_l0, export_lean4_jzdec_soundness, minsky_add_machine,
     minsky_double_machine,
@@ -592,6 +593,15 @@ pub fn two_op_decidable_lean4_report() -> Result<Value, String> {
     Ok(json!({
         "total_k2": 30_105usize,
         "total_primes": 771usize,
+        "lean4": src,
+    }))
+}
+
+/// Export the standalone Lean 4.37.0 `L1H1-D0` `|B| = 1` decidability dichotomy module.
+pub fn l1h1_d0_decidable_lean4_report() -> Result<Value, String> {
+    let src = export_lean4_l1h1_d0_decidable();
+    Ok(json!({
+        "namespace": "BlindL1H1D0Decidable",
         "lean4": src,
     }))
 }

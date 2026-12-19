@@ -6,7 +6,7 @@ use blind_core::l0::{
 };
 use blind_core::proof_cert::{
     export_lean4_theorem, prove_growth_certificate, prove_never_certificate,
-    verify_proof_certificate, ProofAxiom, ProofCertificate,
+    try_export_lean4_theorem, verify_proof_certificate, ProofAxiom, ProofCertificate,
 };
 use blind_ir::{lower_tree, prune_dead_at_cut, CompactOp};
 
@@ -446,11 +446,14 @@ fn axiom7_geometric_saturation_and_growth_zero_axiom_lean4() {
         "foreign drained variable x5 must never appear in maskInv or tracked chain"
     );
 
-    // SemigroupGrowthWitness on D0 Fibonacci ops.
+    // SemigroupGrowthWitness on D0 Fibonacci ops must be rejected by try_export_lean4_theorem.
     let ops_d0 = vec![op(&[0], &[], &[1, 2]), op(&[1], &[], &[0])];
     let gcert = prove_growth_certificate(&ops_d0, 3, None).expect("SemigroupGrowthWitness");
-    let lean_g = check_cert_and_export(&ops_d0, 3, &[], &gcert, "SemigroupGrowthWitness");
-    assert!(lean_g.contains("def growthLaw") && lean_g.contains("theorem growth_law_eq"));
+    verify_proof_certificate(&ops_d0, 3, &[], &gcert).expect("growth cert verifies");
+    assert!(
+        try_export_lean4_theorem(&ops_d0, 3, &[], &gcert).is_err(),
+        "SemigroupGrowthWitness must not emit a vacuous Lean 4 theorem"
+    );
 }
 
 #[test]

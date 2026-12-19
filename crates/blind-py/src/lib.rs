@@ -650,6 +650,10 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(programs::export_universal_rc2cm_lean4, m)?)?;
     m.add_function(wrap_pyfunction!(programs::champion_catalog, m)?)?;
     m.add_function(wrap_pyfunction!(
+        programs::export_l1h1_d0_decidable_lean4,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
         programs::export_two_op_decidable_lean4,
         m
     )?)?;

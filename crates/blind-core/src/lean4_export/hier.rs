@@ -430,23 +430,43 @@ fn emit_hier_periodic_orbit(
     }
 }
 
-/// Export a self-contained, zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4 core proof module
-/// for ANY `RegionIr` (flat L0/D0 or hierarchical `depth >= 1` `CALL` region).
-#[must_use]
-pub fn export_lean4_region_theorem(
+/// Fallibly export a self-contained, zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4 core proof
+/// module for ANY `RegionIr` (flat L0/D0 or hierarchical `depth >= 1` `CALL` region).
+///
+/// Returns `Err` if the certificate axiom has no Lean 4 hierarchical exporter or emission fails
+/// (never emitting a silent empty namespace).
+pub fn try_export_lean4_region_theorem(
     region: &RegionIr,
     initial: &[Nat],
     cert: &ProofCertificate,
-) -> String {
+) -> Result<String, String> {
     if let Some(ops) = region.flat_ops() {
-        return super::export_lean4_theorem(ops, region.width, initial, cert);
+        return super::try_export_lean4_theorem(ops, region.width, initial, cert);
     }
     if let ProofAxiom::HierBackwardBasin(hbb) = &cert.axiom {
-        if let Some(src) =
-            crate::proof_cert::emit_lean4_hier_backward_basin(region, initial, hbb, "never_zero")
-        {
-            return src;
-        }
+        return crate::proof_cert::emit_lean4_hier_backward_basin(
+            region,
+            initial,
+            hbb,
+            "never_zero",
+        )
+        .ok_or_else(|| {
+            "failed to emit Lean 4 proof for ProofAxiom::HierBackwardBasin".to_string()
+        });
+    }
+    if !matches!(
+        cert.axiom,
+        ProofAxiom::NoReachableConsumer
+            | ProofAxiom::RecurrentGuardLock { .. }
+            | ProofAxiom::PeriodicOrbit(_)
+            | ProofAxiom::HierarchicalItsSummary(_)
+            | ProofAxiom::HierarchicalMultiLocIts(_)
+            | ProofAxiom::HierSinkProjected { .. }
+    ) {
+        return Err(format!(
+            "unsupported hierarchical Lean 4 export for axiom {:?}",
+            cert.axiom
+        ));
     }
     let mut s = String::with_capacity(4096);
     let pid_label = cert.pid.as_deref().unwrap_or("custom");
@@ -515,9 +535,22 @@ pub fn export_lean4_region_theorem(
                 inner,
             );
         }
-        _ => {}
+        _ => unreachable!(),
     }
 
     let _ = writeln!(s, "\nend BlindCert");
-    s
+    Ok(s)
+}
+
+/// Export a self-contained, zero-`axiom`, zero-`sorry`, zero-Mathlib Lean 4 core proof module
+/// for ANY `RegionIr` (flat L0/D0 or hierarchical `depth >= 1` `CALL` region).
+///
+/// Panics if `cert.axiom` cannot be exported; prefer [`try_export_lean4_region_theorem`].
+#[must_use]
+pub fn export_lean4_region_theorem(
+    region: &RegionIr,
+    initial: &[Nat],
+    cert: &ProofCertificate,
+) -> String {
+    try_export_lean4_region_theorem(region, initial, cert).unwrap_or_else(|e| panic!("{e}"))
 }

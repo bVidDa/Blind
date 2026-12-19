@@ -1,8 +1,8 @@
 use blind_bigint::Nat;
 use blind_codec::Limits;
 use blind_core::proof_cert::{
-    export_lean4_region_theorem, export_lean4_theorem, prove_growth_certificate,
-    prove_never_region_certificate, verify_proof_certificate, verify_proof_region_certificate,
+    prove_growth_certificate, prove_never_region_certificate, try_export_lean4_region_theorem,
+    verify_proof_certificate, verify_proof_region_certificate,
 };
 use blind_core::smt2_export::export_smt2_theorem;
 use blind_core::{Pool, PoolConfig};
@@ -67,6 +67,12 @@ pub(crate) fn run_prove_cmd(args: ProveArgs) -> Result<(), String> {
         .map_err(|e| format!("analyze failed: {e}"))?;
 
     if args.growth {
+        if args.lean4.is_some() {
+            return Err(
+                "`blind prove --growth --lean4` is unsupported: SemigroupGrowthWitness has no Lean 4 theorem emitter (use `--smt2` or `--json`)"
+                    .to_string(),
+            );
+        }
         let Some(ops) = ir.flat_ops() else {
             return Err("`blind prove --growth` requires a flat D0 region".to_string());
         };
@@ -75,18 +81,9 @@ pub(crate) fn run_prove_cmd(args: ProveArgs) -> Result<(), String> {
         })?;
         verify_proof_certificate(ops, ir.width, &[], &cert)
             .map_err(|e| format!("self-verification failed: {e}"))?;
-        let mut exported = false;
-        if let Some(lean_path) = &args.lean4 {
-            let lean_src = export_lean4_theorem(ops, ir.width, &[], &cert);
-            write_export(lean_path, lean_src, "Lean 4")?;
-            exported = true;
-        }
         if let Some(smt2_path) = &args.smt2 {
             let smt2_src = export_smt2_theorem(ops, ir.width, &[], &cert);
             write_export(smt2_path, smt2_src, "SMT-LIB2")?;
-            exported = true;
-        }
-        if exported {
             return Ok(());
         }
         if args.json {
@@ -132,7 +129,7 @@ pub(crate) fn run_prove_cmd(args: ProveArgs) -> Result<(), String> {
 
     let mut exported = false;
     if let Some(lean_path) = &args.lean4 {
-        let lean_src = export_lean4_region_theorem(&ir, &init, &cert);
+        let lean_src = try_export_lean4_region_theorem(&ir, &init, &cert)?;
         write_export(lean_path, lean_src, "Lean 4")?;
         exported = true;
     }

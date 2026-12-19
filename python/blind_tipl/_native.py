@@ -313,6 +313,7 @@ class NativeLib:
             "blind_eval_universal_rc2cm_json",
             "blind_export_universal_rc2cm_lean4_json",
             "blind_champion_catalog_json",
+            "blind_export_l1h1_d0_decidable_lean4_json",
             "blind_export_two_op_decidable_lean4_json",
             "blind_compile_tipl_source_json",
         ):

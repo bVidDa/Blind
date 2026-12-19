@@ -24,7 +24,7 @@ pub use inspect::{
 pub use pool::Pool;
 pub use proof_cert::{
     export_lean4_theorem, prove_growth_certificate, prove_never_certificate,
-    verify_proof_certificate, ProofAxiom, ProofCertificate, ProofError,
+    try_export_lean4_theorem, verify_proof_certificate, ProofAxiom, ProofCertificate, ProofError,
 };
 pub use smt2_export::export_smt2_theorem;
 pub use tipl_parse::{

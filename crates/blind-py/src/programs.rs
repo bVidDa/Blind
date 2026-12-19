@@ -22,9 +22,9 @@ use blind_core::l0::{
 };
 use blind_core::tipl_parse::compile_tipl_source as core_compile_tipl_source;
 use blind_dispatch::universal::{
-    champion_catalog_report, two_op_decidable_lean4_report, universal_bct_build_report,
-    universal_bct_eval_report, universal_rc2cm_build_report, universal_rc2cm_eval_report,
-    universal_rc2cm_lean4_report,
+    champion_catalog_report, l1h1_d0_decidable_lean4_report, two_op_decidable_lean4_report,
+    universal_bct_build_report, universal_bct_eval_report, universal_rc2cm_build_report,
+    universal_rc2cm_eval_report, universal_rc2cm_lean4_report,
 };
 use blind_ir::{analyze_hoist_plan, lower_tree, verify_hoist_soundness, CompactOp};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
@@ -657,6 +657,18 @@ pub(crate) fn champion_catalog(py: Python<'_>) -> PyResult<Py<PyAny>> {
 pub(crate) fn export_two_op_decidable_lean4(py: Python<'_>) -> PyResult<String> {
     let rep = py
         .allow_threads(two_op_decidable_lean4_report)
+        .map_err(PyRuntimeError::new_err)?;
+    rep.get("lean4")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| PyRuntimeError::new_err("missing 'lean4' field in report"))
+}
+
+/// Export the standalone Lean 4.37.0 `L1H1-D0` `|B| = 1` decidability dichotomy module.
+#[pyfunction]
+pub(crate) fn export_l1h1_d0_decidable_lean4(py: Python<'_>) -> PyResult<String> {
+    let rep = py
+        .allow_threads(l1h1_d0_decidable_lean4_report)
         .map_err(PyRuntimeError::new_err)?;
     rep.get("lean4")
         .and_then(Value::as_str)
