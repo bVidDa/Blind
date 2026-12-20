@@ -6,18 +6,18 @@
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
-│  Pimp-PLIM  (v0.6.0) — Unified .xd language & dual-engine compiler      │
-│  github.com/bVidDa/Plim · EID / FID / PEID / PFID · pimp-rpc-1          │
-│  FastDag/Tetrate · 0-open census · Compact loops · --opt · 13 Lean mods │
+│  Pimp-PLIM  (v0.7.0) — Unified .xd language & dual-engine compiler      │
+│  github.com/bVidDa/Plim · EID / FID / PEID / PFID · pimp-rpc-1 (9 ops)  │
+│  FastDag · 10M certified census · 8-target prove · FRACTRAN · 19 Lean   │
 └───────────────────┬─────────────────────────────────┬───────────────────┘
                     │ depends on                      │ depends on
                     ▼                                 ▼
 ┌────────────────────────────────────┐  ┌─────────────────────────────────┐
-│  Blind-TIPL  (v3.2.0)              │  │  Limb-TILC  (v1.1.0)            │
+│  Blind-TIPL  (v3.2.0)              │  │  Limb-TILC  (v1.2.0)            │
 │  github.com/bVidDa/Blind           │  │  github.com/bVidDa/Limb         │
 │  Bijective counter machines (PID)  │  │  Bijective pure-β λ-calc (LID)  │
-│  PhaseAtlas · La Gran Tabla · ITS  │  │  BLC 4..=43 · Ω_λ · BB_λ · Golf │
-│  FRACTRAN/ITS · MCP · WASM · Lean 4│  │  limb-rpc-1 · 5 deps · Lean 4   │
+│  PhaseAtlas · 24 ProofAxioms       │  │  BLC 4..=46 · 31 BLC tags       │
+│  FRACTRAN/ITS · MCP · WASM · Lean 4│  │  limb-rpc-1 · 5 deps · 68 Lean  │
 └────────────────────────────────────┘  └────────────────┬────────────────┘
                                                          │ opt-in crate
                                                          │ (crates/limb-blind)
