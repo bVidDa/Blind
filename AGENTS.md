@@ -31,7 +31,7 @@
 - **Atlas, Table & Storage:** `blind-table`, `blind-store` (SQLite WAL v5 + `--no-default-features` `wasm32` `PrimeAtlas`/`SequenceAtlas`)
 - **Formal ITS Satellite (`wasm32`-clean):** `blind-its` (`NondetIts` + `MultiLocIts` with lex `PerLocRanking`, coupled polyhedron × modular, `ItsDivWitness`, SCC acceleration)
 - **Dispatch & Entrypoints:** `blind-dispatch` → `blind-wasm` (`web/blind-wasm-demo/`), `blind-ffi`, `blind-py` (`blind_tipl._core`), `blind-cli` (`13` subcommands + `blind mcp` `38` tools / `5` resources)
-- **Precompiled Lean 4.37.0 Library:** `lean/BlindTheory/` (11 `.lean` modules + `lean/Audit.lean`, audited by `scripts/audit_all_lean.ps1`)
+- **Precompiled Lean 4.37.0 Library:** `lean/BlindTheory/` (`10` `.lean` modules) + `lean/Audit.lean` (`11` total modules audited by `scripts/audit_all_lean.ps1`)
 
 ---
 
