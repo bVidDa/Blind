@@ -99,11 +99,13 @@ $AuditTheorems = @(
     "BlindUniversalCTS.stepPass_simulates_fused_bounded",
     "BlindUniversalCTS.runSteps_simulates_fused",
     "BlindUniversalCTS.control_token_conserved", "BlindUniversalCTS.halt_fixed_point",
-    # UniversalRc2cmCanon222 (4)
+    # UniversalRc2cmCanon222 (6)
     "BlindUniversalRc2cmCanon.stepCallCBody_tok",
     "BlindUniversalRc2cmCanon.stepCallC_tok",
     "BlindUniversalRc2cmCanon.halt_fixed_point",
     "BlindUniversalRc2cmCanon.rc2cm_canon_step_simulates",
+    "BlindUniversalRc2cmCanon.rc2cmStep_preserves_valid",
+    "BlindUniversalRc2cmCanon.rc2cm_canon_run_simulates",
     # UniversalRc2cmD0254 (6)
     "BlindUniversalRc2cmD0.stepCallCBody_tok",
     "BlindUniversalRc2cmD0.stepCallC_tok",

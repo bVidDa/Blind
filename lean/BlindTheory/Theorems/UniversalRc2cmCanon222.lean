@@ -328,4 +328,77 @@ theorem rc2cm_canon_step_simulates (cfg : Rc2cmConfig) (hop : cfg.op < 4) (he : 
     rw [pre_r3 q reg0 reg1 s e p he, stepCallC_tok q 0 (reg0 + e) reg1 s e p (by omega)]; simp
   | n + 4, h => omega
 
+/-- Iterated execution of the abstract RC2CM transition function. -/
+def rc2cmRun : Nat -> Rc2cmConfig -> Rc2cmConfig
+  | 0, cfg => cfg
+  | n + 1, cfg => rc2cmRun n (rc2cmStep cfg)
+
+/-- Domain invariant required by the 1-step simulation theorem. -/
+def ValidCfg (cfg : Rc2cmConfig) : Prop :=
+  cfg.op < 4 ∧ (cfg.e = 0 ∨ cfg.e = 1)
+
+/--
+Step precondition preventing `e` from exceeding `1`.
+Note: unrestricted `(op = 0, q >= 1, s = 1, e = 1)` transitions to `e = 2`,
+breaking `ValidCfg`. Well-formed RC2CM programs maintain `SafeStep` along
+every step of their execution trace.
+-/
+def SafeStep (cfg : Rc2cmConfig) : Prop :=
+  cfg.op = 0 → cfg.q > 0 → cfg.s = 1 → cfg.e = 0
+
+theorem rc2cmStep_preserves_valid (cfg : Rc2cmConfig) (hv : ValidCfg cfg) (hs : SafeStep cfg) :
+    ValidCfg (rc2cmStep cfg) := by
+  cases cfg with | mk q op reg0 reg1 s e p =>
+  rcases hv with ⟨hop, he⟩
+  dsimp only [ValidCfg, SafeStep] at hop he hs ⊢
+  match op, hop with
+  | 0, _ =>
+    cases q with
+    | zero =>
+      cases s with
+      | zero =>
+        simp only [rc2cmStep, ite_true]
+        exact ⟨by omega, he⟩
+      | succ s' =>
+        simp only [rc2cmStep, ite_true, Nat.add_one_ne_zero, ite_false]
+        exact ⟨by omega, he⟩
+    | succ q' =>
+      match s with
+      | 0 =>
+        simp only [rc2cmStep, Nat.add_one_ne_zero, ite_false]
+        exact ⟨by omega, he⟩
+      | 1 =>
+        have he0 : e = 0 := hs rfl (Nat.succ_pos q') rfl
+        simp only [rc2cmStep, Nat.add_one_ne_zero, ite_false, he0]
+        exact ⟨by omega, Or.inr trivial⟩
+      | s' + 2 =>
+        simp only [rc2cmStep, Nat.add_one_ne_zero, ite_false]
+        exact ⟨by omega, he⟩
+  | 1, _ =>
+    simp only [rc2cmStep]
+    by_cases h : e = 1 ∧ reg0 > 0
+    · simp only [h, and_self, ite_true]
+      exact ⟨by omega, Or.inl trivial⟩
+    · simp only [h, ite_false]
+      exact ⟨by omega, he⟩
+  | 2, _ =>
+    simp only [rc2cmStep]
+    exact ⟨by omega, he⟩
+  | 3, _ =>
+    simp only [rc2cmStep]
+    exact ⟨by omega, he⟩
+  | n + 4, h => omega
+
+theorem rc2cm_canon_run_simulates (n : Nat) (cfg : Rc2cmConfig)
+    (hv : ValidCfg cfg) (hs : ∀ k, k < n → SafeStep (rc2cmRun k cfg)) :
+    runSteps n (encodeRc2cm cfg) = encodeRc2cm (rc2cmRun n cfg) := by
+  induction n generalizing cfg with
+  | zero => rfl
+  | succ k ih =>
+    simp only [runSteps, rc2cmRun]
+    rw [rc2cm_canon_step_simulates cfg hv.1 hv.2]
+    have hs0 : SafeStep cfg := hs 0 (Nat.succ_pos k)
+    have hv' : ValidCfg (rc2cmStep cfg) := rc2cmStep_preserves_valid cfg hv hs0
+    exact ih (rc2cmStep cfg) hv' (fun j hj => hs (j + 1) (Nat.succ_lt_succ hj))
+
 end BlindUniversalRc2cmCanon

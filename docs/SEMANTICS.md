@@ -67,3 +67,9 @@ To protect the host from arithmetic blowup (e.g., repeated squaring or exponenti
 - `BitBudget` enforces upper bounds on integer bit-length (`max_value_bits`), matrix cell counts (`max_matrix_cells`), and total matrix bits (`max_matrix_bits`) **before** allocating large buffers.
 - `max_instructions` bounds AST materialization during `decode` and applies to each `Pool.analyze` request, including cache hits. Each ordinary instruction and each `CALL` header counts once.
 - `max_ram_bytes` bounds retained memory inside `Pool`; LRU eviction discards cold entries while preserving correctness.
+
+---
+
+## 6. Native `FRACTRAN` Frontend Convention
+
+The optional native `FRACTRAN -> MultiLocIts` frontend (`crates/blind-core/src/fractran.rs`) uses **unreduced fraction semantics**: each fraction `num / den` is stored directly as raw prime-exponent vectors without dividing by `gcd(num, den)`. Consequently, a fraction such as `4 / 2` requires `x_2 >= 1` to fire and halts when `x_2 = 0`, which intentionally differs from Conway/MathWorld's reduced-fraction convention whenever `gcd(num, den) > 1`. Duplicate prime exponents passed through `from_exps` / `try_from_exps` are checked against `u32::MAX` overflow instead of saturating.

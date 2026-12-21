@@ -40,11 +40,18 @@ impl FractranFraction {
     }
 
     /// Construct directly from prime-exponent pairs (preserves unreduced num/den).
+    /// Panics if duplicate prime exponents overflow `u32`.
     pub fn from_exps(num_exps: Vec<(u64, u32)>, den_exps: Vec<(u64, u32)>) -> Self {
-        Self {
-            num_exps: normalize_exps(num_exps),
-            den_exps: normalize_exps(den_exps),
-        }
+        Self::try_from_exps(num_exps, den_exps).expect("FRACTRAN prime exponent overflow in u32")
+    }
+
+    /// Fallible constructor from prime-exponent pairs (preserves unreduced num/den).
+    /// Returns `None` if duplicate prime exponents overflow `u32`.
+    pub fn try_from_exps(num_exps: Vec<(u64, u32)>, den_exps: Vec<(u64, u32)>) -> Option<Self> {
+        Some(Self {
+            num_exps: try_normalize_exps(num_exps).ok()?,
+            den_exps: try_normalize_exps(den_exps).ok()?,
+        })
     }
 }
 
@@ -65,12 +72,17 @@ impl FractranProgram {
     }
 
     pub fn from_exps(fracs: Vec<(PrimeExps, PrimeExps)>) -> Self {
-        Self {
-            fractions: fracs
-                .into_iter()
-                .map(|(n, d)| FractranFraction::from_exps(n, d))
-                .collect(),
+        Self::try_from_exps(fracs).expect("FRACTRAN prime exponent overflow in u32")
+    }
+
+    /// Fallible constructor from raw prime-exponent pairs.
+    /// Returns `None` if any fraction has duplicate prime exponents overflowing `u32`.
+    pub fn try_from_exps(fracs: Vec<(PrimeExps, PrimeExps)>) -> Option<Self> {
+        let mut fractions = Vec::with_capacity(fracs.len());
+        for (n, d) in fracs {
+            fractions.push(FractranFraction::try_from_exps(n, d)?);
         }
+        Some(Self { fractions })
     }
 
     /// Conway's 14-fraction `PRIMEGAME` (never halts from `2^1`).
@@ -213,18 +225,21 @@ fn factorize_u64(mut n: u64) -> Vec<(u64, u32)> {
     out
 }
 
-fn normalize_exps(mut exps: Vec<(u64, u32)>) -> Vec<(u64, u32)> {
+fn try_normalize_exps(mut exps: Vec<(u64, u32)>) -> Result<Vec<(u64, u32)>, &'static str> {
     exps.retain(|&(_, e)| e > 0);
     exps.sort_unstable_by_key(|&(p, _)| p);
     let mut merged: Vec<(u64, u32)> = Vec::with_capacity(exps.len());
     for (p, e) in exps {
         if let Some(last) = merged.last_mut().filter(|l| l.0 == p) {
-            last.1 = last.1.saturating_add(e);
+            last.1 = last
+                .1
+                .checked_add(e)
+                .ok_or("FRACTRAN prime exponent overflow in u32")?;
         } else {
             merged.push((p, e));
         }
     }
-    merged
+    Ok(merged)
 }
 
 struct DenseProgram {
@@ -681,5 +696,36 @@ pub fn analyze_fractran(
         cert: None,
         smt2: None,
         lean4: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn try_from_exps_rejects_u32_overflow() {
+        assert!(FractranFraction::try_from_exps(vec![(2, u32::MAX), (2, 1)], vec![]).is_none());
+        assert!(FractranProgram::try_from_exps(vec![(vec![], vec![(3, u32::MAX), (3, 1)])])
+            .is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "overflow")]
+    fn from_exps_panics_on_u32_overflow_instead_of_saturating() {
+        let _ = FractranFraction::from_exps(vec![(2, u32::MAX), (2, 1)], vec![]);
+    }
+
+    #[test]
+    fn unreduced_fraction_4_over_2_differs_from_reduced_2_over_1() {
+        let prog = FractranProgram::from_pairs(&[(4, 2)]).expect("positive fraction");
+        assert_eq!(prog.fractions[0].num_exps, vec![(2, 2)]);
+        assert_eq!(prog.fractions[0].den_exps, vec![(2, 1)]);
+        // Halts immediately on x_2 = 0 (n = 1), whereas reduced 2/1 never halts.
+        let halts = analyze_fractran(&prog, &FractranInit::from_exact(&[(2, 0)]), false);
+        assert_eq!(halts.verdict, FractranVerdict::Terminates);
+        // Never halts on x_2 = 1 (n = 2): 2^1 -> 2^2 -> 2^3 -> ...
+        let loops = analyze_fractran(&prog, &FractranInit::from_exact(&[(2, 1)]), false);
+        assert_eq!(loops.verdict, FractranVerdict::NeverHalts);
     }
 }

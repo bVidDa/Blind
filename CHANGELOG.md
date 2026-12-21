@@ -2,6 +2,14 @@
 
 All notable releases of **Blind-TIPL** are summarized below. Measured performance baselines live in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
+## [3.2.1] - 2026-12-21
+
+Capstone Audit Fixes & Ecosystem Alignment (paired with `Limb-TILC v1.2.2` and `Pimp-PLIM v0.8.1`):
+
+- **Iterated `U-RC2CM` 222-Bit Simulation Theorem (`lean/BlindTheory/Theorems/UniversalRc2cmCanon222.lean`):** Added `rc2cmRun`, `ValidCfg`, `SafeStep`, `rc2cmStep_preserves_valid`, and the `n`-step iterated simulation theorem `rc2cm_canon_run_simulates`, explicitly documenting that unrestricted `(op = 0, q >= 1, s = 1, e = 1)` exits `{0, 1}` unless guarded by `SafeStep`; audited in `scripts/audit_all_lean.ps1` (`70/70` `#print axioms`, `0` warnings).
+- **Checked `FRACTRAN` Exponent Normalization & Unreduced Semantics Docs (`blind-core`, `docs/`, `README.md`):** Replaced silent `saturating_add` in `normalize_exps` with `checked_add` (`try_normalize_exps`, `FractranFraction::try_from_exps`, `FractranProgram::try_from_exps`, fail-fast `from_exps`), added regression tests for `u32` overflow rejection and `4/2` vs `2/1` behavior, and documented unreduced-fraction semantics in `README.md`, `docs/ARCHITECTURE.md`, and `docs/SEMANTICS.md`.
+- **GFM Table Fix & Ecosystem Diagram (`README.md`):** Replaced raw `` `|B| = 1` `` inside the `README.md` table cell with `` `card(B) = 1` `` and aligned the ASCII ecosystem diagram with `Limb-TILC v1.2.2` (`40` BLC tags, `81` Lean, `382` theorems) and `Pimp-PLIM v0.8.1` (`27` Lean, `350` theorems).
+
 ## [3.2.0] - 2026-12-19
 
 First-Billion L0 Closure, `lean/BlindTheory/` Precompiled Library, Depth-Independent Hierarchical-Delta Rules, Generic `blind-its` + Native `FRACTRAN`, Workspace Pruning & 15.88M PIDs/s Canonical Census Release:

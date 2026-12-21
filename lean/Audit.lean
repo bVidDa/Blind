@@ -13,6 +13,6 @@ import BlindTheory.Theorems.UniversalRc2cmD0254
 
 namespace BlindTheory
 
-def blindTheoryVersion : String := "3.2.0"
+def blindTheoryVersion : String := "3.2.1"
 
 end BlindTheory
